@@ -14,11 +14,11 @@ describe('Portfolio', () => {
     const project = await screen.findByRole('article', { name: 'Example project' })
     expect(within(project).getByText('Partial coverage')).toBeInTheDocument()
     expect(screen.getByRole('article', { name: 'Quiet project' })).toHaveTextContent('No observed activity')
-    const summary = project.querySelector('summary')!
+    const summary = project.querySelector('.portfolio-week summary')!
     fireEvent.click(summary)
     expect(summary.parentElement).toHaveAttribute('open')
     expect(within(summary.parentElement as HTMLElement).getByRole('list')).toHaveTextContent('Improve the editor')
-    const releaseDetails = [...project.querySelectorAll('details')].find((detail) => detail.textContent?.includes('Editor release'))!
+    const releaseDetails = [...project.querySelectorAll<HTMLDetailsElement>('.portfolio-week details')].find((detail) => detail.textContent?.includes('Editor release'))!
     fireEvent.click(releaseDetails.querySelector('summary')!)
     expect(within(releaseDetails).getByRole('link', { name: 'Editor release' })).toHaveAttribute('href', 'https://github.com/example/project-a/releases/tag/v1')
     expect(within(summary.parentElement as HTMLElement).getByText('PR merged')).toBeInTheDocument()

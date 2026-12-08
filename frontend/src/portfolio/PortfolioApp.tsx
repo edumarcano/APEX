@@ -66,7 +66,7 @@ function PortfolioTimeline({ portfolio }: { portfolio: Portfolio }) {
   const start = Date.parse(portfolio.window_start)
   const span = Date.parse(portfolio.window_end) - start
   return <section aria-label="Project timeline">
-    <p className="portfolio-range">{dateFormat.format(start)} – {dateFormat.format(start + span)} · Local time</p>
+    <p className="portfolio-range">{dateFormat.format(start)} – {dateFormat.format(start + span)} · Local time · ◆ Releases · ● Pull requests</p>
     <div className="portfolio-axis" aria-hidden="true"><span />{Array.from({ length: 8 }, (_, week) =>
       <span key={week}>{dateFormat.format(start + span * week / 8)}</span>)}</div>
     <div className="portfolio-projects">{portfolio.projects.map((project) =>
@@ -86,16 +86,22 @@ function ProjectRow({ project, start, end }: { project: PortfolioProject; start:
         <span data-status={repository.status}>{coverageLabels[repository.status]}</span>
         {repository.status === 'partial' && <span>Some source activity may be missing.</span>}
         {repository.status === 'failed' && <span>Showing last known activity.</span>}
-        {repository.last_attempt_at && <span>Attempted {dateTimeFormat.format(new Date(repository.last_attempt_at))}</span>}
-        {repository.last_usable_at && <span>Observed {dateTimeFormat.format(new Date(repository.last_usable_at))}</span>}
-        {repository.last_complete_at && <span>Last complete check {dateTimeFormat.format(new Date(repository.last_complete_at))}</span>}
+        {repository.last_usable_at && <span>Observed {dateFormat.format(new Date(repository.last_usable_at))}</span>}
+        {repository.last_attempt_at && <details>
+          <summary>Collection times</summary>
+          <p>Attempted {dateTimeFormat.format(new Date(repository.last_attempt_at))}</p>
+          {repository.last_usable_at && <p>Observed {dateTimeFormat.format(new Date(repository.last_usable_at))}</p>}
+          {repository.last_complete_at && <p>Last complete check {dateTimeFormat.format(new Date(repository.last_complete_at))}</p>}
+        </details>}
       </div>)}
     </div>
     <div className="portfolio-track">
       {marks.length === 0 ? <p className="portfolio-quiet">No observed activity in this window</p> : <>
         <div className="portfolio-weeks">{groups.map((group, week) => <div key={week} className="portfolio-week">
           {group.length > 0 && <details>
-            <summary>{group.some((mark) => mark.item.kind === 'release') ? '◆ ' : '● '}{group.length === 1 ? group[0].label : `${group.length} events`}</summary>
+            <summary aria-label={`${project.name}, week of ${dateFormat.format(Date.parse(start) + (Date.parse(end) - Date.parse(start)) * week / 8)}, ${group.length} events`}>
+              {group.some((mark) => mark.item.kind === 'release') ? '◆ ' : '● '}{group.length === 1 ? group[0].label : `${group.length} events`}
+            </summary>
             <MarkList marks={group} />
           </details>}
         </div>)}</div>

@@ -4,12 +4,24 @@ import { DeferredPresentation } from './components/DeferredPresentation'
 import { API_ENDPOINTS } from './lib/api'
 import { parseBootConfig, type BootConfig } from './lib/bootConfig'
 
-const loadClassic = () => import('./App')
-const loadPortfolio = () => import('./portfolio/PortfolioApp')
+const loadClassic = () => boundedImport(import('./App'))
+const loadPortfolio = () => boundedImport(import('./portfolio/PortfolioApp'))
 const BOOT_TIMEOUT_MS = 5_000
 const buttonClass = 'rounded border border-blue-400/50 px-4 py-2 text-blue-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300'
 
 type BootState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; config: BootConfig }
+
+async function boundedImport<T>(loading: Promise<T>): Promise<T> {
+  let timeout = 0
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = window.setTimeout(() => reject(new Error('Workspace loading timed out')), 10_000)
+  })
+  try {
+    return await Promise.race([loading, deadline])
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
 
 export default function ExperienceRoot() {
   const [attempt, setAttempt] = useState(0)
@@ -53,12 +65,15 @@ function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
   </main>
 
   return <DeferredPresentation
+    key={state.config.experience}
     load={state.config.experience === 'portfolio' ? loadPortfolio : loadClassic}
     componentProps={{ bootConfig: state.config.classic }}
     fallback={<StartupStatus message="Opening your workspace…" />}
     renderError={(retry) => <main className="items-center justify-center gap-5 p-6 text-center">
       <h1>Your workspace could not load</h1>
       <button className={buttonClass} onClick={retry}>Retry workspace</button>
+      {state.config.experience === 'portfolio' && <button className={buttonClass}
+        onClick={() => setState({ phase: 'ready', config: { ...state.config, experience: 'classic' } })}>Open Classic</button>}
       <button className={buttonClass} onClick={() => window.location.reload()}>Reload APEX</button>
     </main>}
   />
