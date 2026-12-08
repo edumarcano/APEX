@@ -6,11 +6,14 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
+from uuid import uuid4
 
 from core import database
 from core.activity.store import ActivityStore
 from core.briefings.store import BriefingSessionStore
 from core.conversations.store import ConversationStore
+from core.persistence_validation import PersistenceValidationError, validate_persistence
+from core.portfolio.store import PortfolioStore
 from core.retrieval.store import RetrievalStore
 from core.runs.store import RunStore
 
@@ -39,6 +42,7 @@ class PersistenceBootstrapTests(unittest.TestCase):
             retrieval.initialize()
             briefings.initialize()
             activity.initialize()
+            PortfolioStore(sqlite3.connect(self.path)).close()
             database.initialize_db()
             first_versions = self._versions()
             conversations.initialize()
@@ -46,6 +50,7 @@ class PersistenceBootstrapTests(unittest.TestCase):
             retrieval.initialize()
             briefings.initialize()
             activity.initialize()
+            PortfolioStore(sqlite3.connect(self.path)).close()
             database.initialize_db()
             self.assertEqual(self._versions(), first_versions)
 
@@ -60,6 +65,7 @@ class PersistenceBootstrapTests(unittest.TestCase):
                     "briefing_sessions": 2,
                     "briefing_speech": 1,
                     "activity": 2,
+                    "portfolio": 1,
                 },
             )
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -67,6 +73,66 @@ class PersistenceBootstrapTests(unittest.TestCase):
     def _versions(self) -> dict[str, int]:
         with closing(sqlite3.connect(self.path)) as conn:
             return dict(conn.execute("SELECT domain, version FROM schema_versions"))
+
+    def test_legacy_profile_gains_portfolio_without_altering_classic_rows(self) -> None:
+        with closing(sqlite3.connect(self.path)) as conn:
+            database.initialize_db(connection=conn)
+            with conn:
+                conn.execute("INSERT INTO reminders(id, note) VALUES (42, 'Keep this reminder')")
+        conversations = ConversationStore(self.path)
+        self.addCleanup(conversations.close)
+        conversations.initialize()
+        conversation_id = uuid4()
+        conversations.create(
+            conversation_id=conversation_id, title="Keep this conversation",
+            partition="production", origin="hud", agent="apex",
+            selected_tool_names=None, tool_profile_id=None,
+        )
+
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertTrue(validate_persistence(conn))
+            before = (
+                conn.execute("SELECT * FROM reminders").fetchall(),
+                conn.execute("SELECT * FROM conversations").fetchall(),
+            )
+        store = PortfolioStore(sqlite3.connect(self.path))
+        store.close()
+
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertTrue(validate_persistence(conn, check_integrity=True))
+            self.assertEqual(
+                (conn.execute("SELECT * FROM reminders").fetchall(),
+                 conn.execute("SELECT * FROM conversations").fetchall()),
+                before,
+            )
+            self.assertEqual(
+                conn.execute("SELECT version FROM schema_versions WHERE domain = 'portfolio'").fetchone(),
+                (1,),
+            )
+
+    def test_partial_or_unsupported_portfolio_fails_shared_compatibility_check(self) -> None:
+        for version in (1, 99):
+            with self.subTest(version=version), closing(sqlite3.connect(":memory:")) as conn:
+                conn.execute("CREATE TABLE schema_versions(domain TEXT PRIMARY KEY, version INTEGER)")
+                conn.execute("INSERT INTO schema_versions VALUES ('portfolio', ?)", (version,))
+                conn.execute("CREATE TABLE portfolio_projects(id TEXT PRIMARY KEY)")
+                before = "\n".join(conn.iterdump())
+                with self.assertRaisesRegex(PersistenceValidationError, "portfolio persistence schema") as error:
+                    validate_persistence(conn)
+                self.assertEqual(error.exception.code, "database_schema_invalid")
+                self.assertEqual("\n".join(conn.iterdump()), before)
+
+    def test_portfolio_tables_without_original_constraints_fail_preflight(self) -> None:
+        PortfolioStore(sqlite3.connect(self.path)).close()
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("CREATE TABLE replacement AS SELECT * FROM portfolio_projects")
+            conn.execute("DROP TABLE portfolio_projects")
+            conn.execute("ALTER TABLE replacement RENAME TO portfolio_projects")
+            conn.execute("CREATE UNIQUE INDEX replacement_id ON portfolio_projects(partition, id)")
+            conn.execute("CREATE UNIQUE INDEX replacement_order ON portfolio_projects(partition, sort_order)")
+        with closing(sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            with self.assertRaisesRegex(PersistenceValidationError, "portfolio_projects"):
+                validate_persistence(conn, check_integrity=True)
 
     def test_shared_in_memory_demo_connection_bootstraps_repeatedly(self) -> None:
         conn = sqlite3.connect(":memory:", check_same_thread=False)

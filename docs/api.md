@@ -15,9 +15,16 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 ## Portfolio
 
-`GET /api/v1/portfolio` returns an eight-week `window_start` and `window_end`, a `mode` (`demo`, `sandbox`, or `production`), and ordered `projects`. Each project contains repository collection status and timestamps, release/PR items, and a pin count. Source event times and observation times are distinct. The frontend draws a merged PR's terminal event once and exposes grouped events for inspection.
+`GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. The timeline groups events by source event time, separate from the observation time. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
 
-Demo takes precedence over development settings. Demo and the active development sandbox return a clock-relative synthetic projection with quiet, partial, and unavailable examples. Production returns an empty project list in this initial version. The read performs no provider calls. Repository enrollment, collection, persistence, and pin mutations arrive in later updates.
+| Operation | Behavior |
+| --- | --- |
+| `POST /api/v1/portfolio/projects` | Enrolls a project and one repository using `{"name":"Atlas","repository":"sample/atlas"}`. Repository slugs are case insensitive. Use an `owner/repo` slug of up to 39 characters for the owner and 100 for the repo. Display names are trimmed and limited to 100 characters. |
+| `PATCH /api/v1/portfolio/projects/{project_id}` | Updates the display name or `tracked` state. Untracking hides the row while preserving its ID and position. Set `tracked` to `true` to restore it. Unknown or out-of-scope projects return `404`. |
+
+Both operations return a saved project row on `200`. Posting an existing enrollment with its current display name returns the same project, including its tracked state. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
+
+The server selects the scope for every request. Clients editing from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the write returns `412` before changing either scope. Production starts empty, and the development sandbox starts with synthetic activity in a separate part of the selected profile. Demo takes precedence and seeds a temporary in-memory portfolio. Reads and enrollment work with the local backend alone. GitHub collection and pin editing are future capabilities.
 
 ## Route index
 
@@ -30,6 +37,8 @@ Demo takes precedence over development settings. Demo and the active development
 | GET | `/api/v1/device-context` | Coordinate-free location permission, availability, source, and freshness |
 | GET | `/api/v1/config` | Interface boot configuration, including `ui_experience` |
 | GET | `/api/v1/portfolio` | Project timeline projection for the active data scope |
+| POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
+| PATCH | `/api/v1/portfolio/projects/{project_id}` | Rename, untrack, or restore a saved project |
 | GET | `/api/v1/settings` | Resolved runtime settings |
 | PATCH | `/api/v1/settings` | Persist runtime-setting changes |
 | GET | `/api/v1/google-calendar/calendars` | Readable Google Calendar choices for Runtime Settings |

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from io import BytesIO
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 from uuid import uuid4
@@ -24,6 +25,8 @@ from core.conversations.store import ConversationStore
 from core.data_import.engine import ImportEngine, ImportOperationError
 from core.data_import.v2_0_0_config import V2_0_0_CONFIG
 from core.knowledge.store import KnowledgeStore
+from core.portfolio.models import PortfolioEnrollment
+from core.portfolio.store import PortfolioStore
 from core.retrieval.store import RetrievalStore
 from core.runs.store import RunStore
 from core.runtime_paths import RuntimePaths
@@ -104,6 +107,27 @@ class DataImportTests(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertFalse((self.source / ".apex-host.lock").exists())
         self.assertFalse((self.destination / ".apex-import-journal.json").exists())
+
+    def test_import_reopens_the_saved_portfolio_with_its_original_identity(self) -> None:
+        store = PortfolioStore(sqlite3.connect(self.database))
+        try:
+            request = PortfolioEnrollment(name="Imported project", repository="sample/atlas")
+            project = store.enroll("production", request)
+            store.enroll("sandbox", request)
+        finally:
+            store.close()
+
+        preview = self.engine.preview(str(self.source))
+        self.assertTrue(preview["can_import"], preview["blockers"])
+        result = self.engine.import_data(str(self.source), str(preview["preview_id"]))
+        self.assertEqual(result["phase"], "ready")
+
+        copied = PortfolioStore(sqlite3.connect(self.destination / self.database.name))
+        try:
+            portfolio = copied.read("production", mode="production", now=datetime.now(UTC))
+        finally:
+            copied.close()
+        self.assertEqual(portfolio.projects, [project])
 
     def test_relative_google_credential_is_copied_and_rewritten_without_interpolation(self) -> None:
         (self.source / "credentials.json").write_text('{"private_key":"never-log"}', encoding="utf-8")

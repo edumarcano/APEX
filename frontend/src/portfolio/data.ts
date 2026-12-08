@@ -1,4 +1,4 @@
-import type { Portfolio, PortfolioItem, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
+import type { Portfolio, PortfolioItem, PortfolioPinMarker, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -36,8 +36,14 @@ function isItem(value: unknown): value is PortfolioItem {
     isOptionalDate(value.merged_at) && isOptionalDate(value.closed_at)
 }
 
-function isProject(value: unknown): value is PortfolioProject {
+function isPinMarker(value: unknown): value is PortfolioPinMarker {
+  return isRecord(value) && typeof value.id === 'string' &&
+    (value.item_id === null || typeof value.item_id === 'string') && isDate(value.created_at)
+}
+
+export function isProject(value: unknown): value is PortfolioProject {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string' ||
+      typeof value.tracked !== 'boolean' || !Array.isArray(value.pin_markers) || !value.pin_markers.every(isPinMarker) ||
       !Number.isInteger(value.order) || !Number.isInteger(value.pin_count) || Number(value.pin_count) < 0 ||
       !Array.isArray(value.repositories) || !value.repositories.every(isRepository) ||
       !Array.isArray(value.items) || !value.items.every(isItem)) return false

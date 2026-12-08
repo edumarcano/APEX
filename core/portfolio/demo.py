@@ -11,9 +11,8 @@ from core.portfolio.models import (
     PortfolioRepository,
     PortfolioResponse,
     RepositoryStatus,
+    portfolio_window,
 )
-
-WINDOW_DAYS = 56
 
 
 @dataclass(frozen=True)
@@ -49,10 +48,7 @@ def build_portfolio(
     mode: PortfolioMode, *, clock: Callable[[], datetime] = utc_now
 ) -> PortfolioResponse:
     """Build one 56-day UTC snapshot without persistence or connector access."""
-    now = clock()
-    if now.tzinfo is None or now.utcoffset() is None:
-        raise ValueError("Portfolio clock must return a timezone-aware datetime")
-    now = now.astimezone(UTC)
+    window_start, now = portfolio_window(clock())
     projects: list[PortfolioProject] = []
     if mode in ("demo", "sandbox"):
         for order, fixture in enumerate(DEMO_PROJECTS):
@@ -117,7 +113,7 @@ def build_portfolio(
                 )
             )
     return PortfolioResponse(
-        window_start=now - timedelta(days=WINDOW_DAYS),
+        window_start=window_start,
         window_end=now,
         mode=mode,
         projects=projects,

@@ -204,6 +204,7 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         app.state.lifecycle_established = False
         app.state.lifecycle_cleanup_complete = False
         app.state.http_shutdown_timed_out = False
+        app.state.portfolio_store = None
 
     def tearDown(self) -> None:
         # Failed-drain coverage intentionally retains the lease until this
@@ -228,6 +229,7 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         retrieval_store = mock.Mock()
         knowledge_store = mock.Mock()
         activity_store = mock.Mock()
+        portfolio_store = mock.Mock()
         speech_service = speech_service or mock.Mock()
         registry = mock.Mock()
         tracing = mock.Mock()
@@ -239,7 +241,8 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
 
         with ExitStack() as stack:
             stack.enter_context(mock.patch("core.api.app.DEMO_MODE", True))
-            stack.enter_context(mock.patch("core.api.app.sqlite3.connect", return_value=demo_db))
+            stack.enter_context(mock.patch("core.api.app.sqlite3.connect", side_effect=[demo_db, mock.Mock()]))
+            stack.enter_context(mock.patch("core.api.app.PortfolioStore", return_value=portfolio_store))
             stack.enter_context(mock.patch("core.api.app.configure_logging"))
             stack.enter_context(
                 mock.patch("core.api.app.get_tracing_service", return_value=tracing)
@@ -337,6 +340,7 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         retrieval_store.close.assert_not_called()
         knowledge_store.close.assert_not_called()
         activity_store.close.assert_not_called()
+        portfolio_store.close.assert_not_called()
         registry.close.assert_not_called()
         manager.shutdown.assert_not_awaited()
         tracing.shutdown.assert_not_called()
@@ -662,6 +666,7 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         conversation_store.close.side_effect = lambda: call_order.append("conversation_store_close")
         knowledge_store = mock.Mock()
         activity_store = mock.Mock()
+        portfolio_store = mock.Mock()
         tracing = mock.Mock()
         supervisor = mock.Mock()
 
@@ -696,6 +701,7 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
                 mock.patch("core.api.app.KnowledgeService", return_value=mock.Mock())
             )
             stack.enter_context(mock.patch("core.api.app.ActivityStore", return_value=activity_store))
+            stack.enter_context(mock.patch("core.api.app.PortfolioStore", return_value=portfolio_store))
             stack.enter_context(mock.patch("core.api.app.ActivityService", return_value=mock.Mock()))
             stack.enter_context(mock.patch("core.api.app.set_activity_service"))
             stack.enter_context(mock.patch("core.api.app.get_settings_store"))
@@ -734,6 +740,7 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         retrieval_store.close.assert_called_once_with()
         knowledge_store.close.assert_called_once_with()
         activity_store.close.assert_called_once_with()
+        portfolio_store.close.assert_called_once_with()
         tracing.shutdown.assert_called_once_with()
         retrieval_service.close.assert_called_once_with(timeout_seconds=mock.ANY)
         self.assertLess(call_order.index("retrieval_close"), call_order.index("kokoro_close"))
