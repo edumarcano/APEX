@@ -173,6 +173,20 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(boot.status_code, 200)
         self.assertFalse(boot.json()["market_enabled"])
 
+    def test_ui_experience_patch_updates_boot_config(self) -> None:
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "classic")
+        response = self.client.patch(
+            "/api/v1/settings", json={"ui": {"experience": "portfolio"}},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["settings"]["ui"]["experience"], "portfolio")
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "portfolio")
+        invalid = self.client.patch(
+            "/api/v1/settings", json={"ui": {"experience": "invalid"}},
+        )
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "portfolio")
+
     def test_settings_expose_no_retired_briefing_mode_preference(self) -> None:
         response = self.client.get("/api/v1/settings")
         self.assertEqual(response.status_code, 200)

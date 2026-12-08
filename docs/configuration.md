@@ -2,6 +2,19 @@
 
 Use Runtime Settings for everyday preferences and `.env` for credentials and environment-specific setup. This reference explains where settings live, how models and connectors are configured, and which limits apply. For a first run, start with [Getting Started](getting-started.md).
 
+## Frontend experience
+
+`ui.experience` selects `classic` (the default) or `portfolio` in both the browser and Windows desktop app. Classic opens on Launch with Overview, Briefing, Cortex, and Reports. Portfolio opens a project timeline. Its first version shows synthetic releases and PR activity in demo or development sandbox mode and an empty portfolio in production.
+
+With the backend running, select Portfolio through the settings API, then reload the frontend:
+
+```powershell
+Invoke-RestMethod -Method Patch -Uri 'http://127.0.0.1:8000/api/v1/settings' `
+  -ContentType 'application/json' -Body '{"ui":{"experience":"portfolio"}}'
+```
+
+Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
+
 ## Where settings live
 
 | Location | Purpose |

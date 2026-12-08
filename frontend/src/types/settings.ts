@@ -9,6 +9,12 @@ import type { McpProviderId } from '../lib/mcpProviders'
 
 export type { McpProviderId } from '../lib/mcpProviders'
 
+export type UiExperience = 'classic' | 'portfolio'
+
+export interface UiSettings {
+  experience: UiExperience
+}
+
 export type VoiceGender = 'male' | 'female'
 export type VoiceMode = 'off' | 'manual' | 'automatic'
 
@@ -159,6 +165,7 @@ export interface McpSettings {
 }
 
 export interface RuntimeSettings {
+  ui: UiSettings
   user_designation: string
   agent_display_name: string
   features: FeaturesSettings
@@ -307,6 +314,7 @@ export interface LlamaCppServerStatusResponse {
 
 
 export interface SettingsPatch {
+  ui?: Partial<UiSettings>
   user_designation?: string
   agent_display_name?: string
   features?: FeaturesPatch

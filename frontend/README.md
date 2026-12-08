@@ -79,11 +79,11 @@ Device location has a separate opt-in in Runtime Settings > Desktop and an expli
 
 ## Source organization
 
-`App.tsx` composes the workspaces and coordinates shared flows. Components own presentation, hooks own focused state and API workflows, and `lib/` holds API endpoints and parsing or presentation helpers. Shared contracts live in `types/`; `test/` supplies test setup and fixtures. `index.css` defines tokens, materials, layout, and motion, while `main.tsx` starts the application.
+`ExperienceRoot.tsx` reads boot configuration and loads either Classic (`App.tsx`) or Portfolio (`portfolio/PortfolioApp.tsx`). Classic composes the four workspaces and coordinates their shared flows. Components own presentation, hooks own focused state and API workflows, and `lib/` holds API endpoints and parsing or presentation helpers. Shared contracts live in `types/`; `test/` supplies test setup and fixtures. `index.css` defines tokens, materials, layout, and motion, while `main.tsx` starts the application.
 
 ## State ownership
 
-Keep state with the owner that manages its lifecycle. `App.tsx` coordinates those owners without duplicating their state machines. `useApexData` handles boot configuration and reminders; it should not grow into a general application store.
+Keep state with the owner that manages its lifecycle. `App.tsx` coordinates those owners without duplicating their state machines. `useApexData` accepts the admitted boot settings and handles reminders inside Classic. Its standalone component/test path can still fetch boot configuration. Portfolio owns its projection request and loading, empty, failure, and ready states.
 
 | Area | Owners and responsibilities |
 |---|---|
@@ -100,13 +100,15 @@ App-level owners survive workspace navigation. Hooks mounted inside a workspace 
 
 ## Presentation loading
 
-Launch and Overview load with the app shell. Settings loads on its first open; Cortex, Reports, and Briefing load when selected. These boundaries defer presentation code while `ApexAssistantRuntime` and app-level state owners stay mounted. Navigating between workspaces or returning to Launch preserves conversation drafts, history, and active work.
+The browser first reads the selected experience with a five-second boot timeout. Windows performs this step after native admission. Both experience roots load on demand, and only the chosen root mounts. A backend replacement remounts the selector and reloads its boot configuration.
+
+Within Classic, Launch and Overview load with its shell. Settings loads on its first open; Cortex, Reports, and Briefing load when selected. These boundaries defer presentation code while `ApexAssistantRuntime` and app-level state owners stay mounted. Navigating between workspaces or returning to Launch preserves conversation drafts, history, and active work.
 
 Loading and failure states stay within the requested presentation, leaving workspace navigation available. Settings supplies a focus-trapped dialog while its code loads and restores focus on close. Retry starts a fresh loading attempt without resetting the shared runtime. If an asset remains unavailable, explicit page reload is available; it discards unsent text.
 
 The runtime's default assistant-message Markdown renderer loads separately. Its loading and failure fallback shows escaped plain text so the answer, composer, and activity remain usable. Cortex, Briefing, and Reports retain their own rendering rules inside their deferred presentations.
 
-The production build writes a Vite manifest and a sanitized module report under the repository's `dist/.vite/`. `npm run check:loading` follows static imports and HTML module preloads, verifies that deferred presentations and Markdown dependencies stay outside the initial graph, confirms native admission and Tauri API code stay out of browser startup imports, and reports entry, initial, deferred, and total JavaScript sizes. Gzip totals sum the compressed sizes of individual assets.
+The production build writes a Vite manifest and a sanitized module report under the repository's `dist/.vite/`. `npm run check:loading` follows static imports and HTML module preloads, verifies that deferred presentations and Markdown dependencies stay outside the initial graph, checks the Portfolio static import closure for Classic and assistant dependencies, confirms native admission and Tauri API code stay out of browser startup imports, and reports entry, initial, deferred, and total JavaScript sizes. Gzip totals sum the compressed sizes of individual assets.
 
 Its optional `--baseline` argument accepts an absolute directory containing an earlier build and manifest:
 

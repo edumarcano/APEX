@@ -36,6 +36,9 @@ from core.settings.models import (
     ToolProfilesSettings,
     VoicePatch,
     VoiceSettings,
+    UiExperience,
+    UiPatch,
+    UiSettings,
 )
 from core.settings.store import (
     RuntimeSettingsStore,
@@ -80,6 +83,9 @@ __all__ = [
     "ToolProfilesSettings",
     "VoicePatch",
     "VoiceSettings",
+    "UiExperience",
+    "UiPatch",
+    "UiSettings",
     "get_settings_store",
     "reset_settings_store_for_tests",
 ]

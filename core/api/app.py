@@ -37,7 +37,7 @@ from core.actions.microsoft_todo import (
     MicrosoftTodoTaskMutationExecutor,
     MicrosoftTodoTaskMutationVerifier,
 )
-from core.api.routers import activity, actions, cortex, briefings, market, mcp, microsoft_todo, reminders, system, telemetry, voice
+from core.api.routers import activity, actions, cortex, briefings, market, mcp, microsoft_todo, portfolio, reminders, system, telemetry, voice
 from core.config import (
     CORTEX_CONVERSATIONS_ARCHIVED_RETENTION_DAYS,
     CORTEX_RUNS_MAX_CONCURRENT_RUNS,
@@ -734,6 +734,7 @@ app.add_middleware(
 )
 
 app.include_router(system.router)
+app.include_router(portfolio.router)
 app.include_router(activity.router)
 app.include_router(briefings.router)
 app.include_router(reminders.router)

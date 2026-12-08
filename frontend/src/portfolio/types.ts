@@ -1,0 +1,47 @@
+export type CoverageStatus = 'never_checked' | 'complete' | 'partial' | 'failed'
+
+export interface PortfolioRepository {
+  id: string
+  full_name: string
+  url: string
+  status: CoverageStatus
+  reason_code: string
+  last_attempt_at: string | null
+  last_usable_at: string | null
+  last_complete_at: string | null
+}
+
+export interface PortfolioItem {
+  id: string
+  repository_id: string
+  kind: 'release' | 'pull_request'
+  title: string
+  url: string
+  created_at: string
+  published_at: string | null
+  merged_at: string | null
+  closed_at: string | null
+}
+
+export interface PortfolioProject {
+  id: string
+  name: string
+  order: number
+  repositories: PortfolioRepository[]
+  items: PortfolioItem[]
+  pin_count: number
+}
+
+export interface Portfolio {
+  window_start: string
+  window_end: string
+  mode: 'demo' | 'sandbox' | 'production'
+  projects: PortfolioProject[]
+}
+
+export interface TimelineMark {
+  id: string
+  item: PortfolioItem
+  at: string
+  label: string
+}

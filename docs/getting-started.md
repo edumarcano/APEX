@@ -60,6 +60,10 @@ Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily 
   <em>APEX opens on Launch. Choose a workspace or open Settings; Overview waits for an explicit telemetry collection.</em>
 </p>
 
+### Try Portfolio
+
+The default Classic experience opens on Launch. To try the project timeline, use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. Keep `DEMO_MODE=true` for six synthetic project rows, including a quiet project and partial collection examples. Portfolio production starts empty in this first version.
+
 ## Run the full local system
 
 Stop the demo and set this value in `.env`:

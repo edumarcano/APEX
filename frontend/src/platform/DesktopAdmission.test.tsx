@@ -21,7 +21,7 @@ const platformMocks = vi.hoisted(() => ({
 vi.mock('./index', () => ({
   loadDesktopPlatform: async () => platformMocks,
 }))
-vi.mock('../App', () => ({ default: () => <div data-testid="workspace-app">APEX workspace</div> }))
+vi.mock('../ExperienceRoot', () => ({ default: () => <div data-testid="workspace-app">APEX workspace</div> }))
 
 const identity: RuntimeIdentity = {
   app_id: 'apex',

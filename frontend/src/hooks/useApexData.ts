@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import type { ApexDataState, AgentInitialSelection, CloudEffort } from '../types/telemetry'
+import type { ApexDataState, AgentInitialSelection } from '../types/telemetry'
 import { API_ENDPOINTS } from '../lib/api'
-import { isAgentKey } from '../lib/agents'
+import { parseClassicBootSettings, type ClassicBootSettings } from '../lib/bootConfig'
 
 const REMINDERS_ENDPOINT = API_ENDPOINTS.reminders
 const REMINDERS_COMPLETE_ENDPOINT = API_ENDPOINTS.remindersComplete
@@ -162,49 +162,6 @@ async function responseFailure(response: Response, fallback: string): Promise<Er
   return new Error(fallback)
 }
 
-const VALID_CLOUD_EFFORTS: readonly CloudEffort[] = [
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-]
-
-function parseEnum<T extends string>(value: unknown, values: readonly T[]): T | null {
-  return typeof value === 'string' && values.includes(value as T) ? value as T : null
-}
-
-function parseAgentInitialSelection(value: unknown): AgentInitialSelection | undefined {
-  if (!value || typeof value !== 'object') {
-    return undefined
-  }
-  const record = value as Record<string, unknown>
-  const runtime = record.runtime
-  const agent = record.agent
-  const modelId = record.model_id
-  if (runtime !== 'cloud' && runtime !== 'local') {
-    return undefined
-  }
-  if (!isAgentKey(agent) || typeof modelId !== 'string' || modelId.length === 0) {
-    return undefined
-  }
-  const effort =
-    record.effort === null || record.effort === undefined
-      ? null
-      : parseEnum(record.effort, VALID_CLOUD_EFFORTS)
-  if (record.effort !== null && record.effort !== undefined && effort === null) {
-    return undefined
-  }
-  return {
-    runtime,
-    agent,
-    modelId,
-    effort,
-  }
-}
-
 async function fetchReminderEnvelope(): Promise<ReminderEnvelope | null> {
   const response = await fetch(REMINDERS_ENDPOINT)
   if (!response.ok) {
@@ -215,13 +172,15 @@ async function fetchReminderEnvelope(): Promise<ReminderEnvelope | null> {
   return parseReminderEnvelope(body)
 }
 
-export function useApexData(): UseApexDataReturn {
+export function useApexData(bootConfig?: ClassicBootSettings): UseApexDataReturn {
+  const [initialBootConfig] = useState(() => bootConfig)
   const [state, setState] = useState<ApexDataState>({
     activeReminders: [],
     remindersLoadState: 'loading',
     demoModeActive: false,
     devModeActive: false,
     marketEnabled: true,
+    ...initialBootConfig,
   })
 
   const stateRef = useRef(state)
@@ -441,7 +400,7 @@ export function useApexData(): UseApexDataReturn {
       try {
         const [remindersResult, configResult] = await Promise.allSettled([
           fetch(REMINDERS_ENDPOINT, { signal }),
-          fetch(CONFIG_ENDPOINT, { signal }),
+          initialBootConfig === undefined ? fetch(CONFIG_ENDPOINT, { signal }) : Promise.resolve(null),
         ])
         if (signal.aborted) return
 
@@ -453,20 +412,7 @@ export function useApexData(): UseApexDataReturn {
             const raw: unknown = await configResponse.json()
             if (raw && typeof raw === 'object') {
               const body = raw as Record<string, unknown>
-              const agentInitialSelection = parseAgentInitialSelection(body.cortex_initial_selection)
-              bootPatch = {
-                ...(agentInitialSelection ? {
-                  agentInitialSelection,
-                  defaultAgent: agentInitialSelection.agent,
-                } : {}),
-                ...(typeof body.ask_apex_enabled === 'boolean' ? { agentQueriesEnabled: body.ask_apex_enabled } : {}),
-                ...(typeof body.market_enabled === 'boolean' ? { marketEnabled: body.market_enabled } : {}),
-                ...(typeof body.demo_mode_active === 'boolean' ? { demoModeActive: body.demo_mode_active } : {}),
-                ...(typeof body.dev_mode_active === 'boolean' ? { devModeActive: body.dev_mode_active } : {}),
-                ...(parseEnum(body.voice_mode, ['off', 'manual', 'automatic'] as const)
-                  ? { voiceMode: parseEnum(body.voice_mode, ['off', 'manual', 'automatic'] as const) ?? undefined }
-                  : {}),
-              }
+              bootPatch = parseClassicBootSettings(body)
             }
           } catch {
             // Boot configuration is best-effort; local controls retain safe defaults.
@@ -503,7 +449,7 @@ export function useApexData(): UseApexDataReturn {
     })()
 
     return () => controller.abort()
-  }, [])
+  }, [initialBootConfig])
 
   return {
     ...state,

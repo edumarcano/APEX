@@ -33,6 +33,7 @@ CloudEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"
 VoiceEngine = Literal["google", "pyttsx3", "kokoro"]
 VoiceGender = Literal["male", "female"]
 VoiceMode = Literal["off", "manual", "automatic"]
+UiExperience = Literal["classic", "portfolio"]
 
 VALID_AGENT_KEYS: frozenset[str] = frozenset({"apex"})
 VALID_CLOUD_PROVIDERS: frozenset[str] = frozenset({"openrouter", "gemini"})
@@ -443,6 +444,22 @@ class DeviceContextPatch(BaseModel):
     location_enabled: StrictBool | None = None
 
 
+class UiSettings(BaseModel):
+    """Preferred HUD experience."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    experience: UiExperience = "classic"
+
+
+class UiPatch(BaseModel):
+    """Partial update for the preferred HUD experience."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    experience: UiExperience | None = None
+
+
 class RuntimeSettingsSnapshot(BaseModel):
     """Immutable published view of resolved editable settings."""
 
@@ -459,6 +476,7 @@ class RuntimeSettingsSnapshot(BaseModel):
         description="Optional local display name for the APEX Agent.",
     )
     features: FeaturesSettings = Field(default_factory=FeaturesSettings)
+    ui: UiSettings = Field(default_factory=UiSettings)
     modules: ModulesSettings = Field(default_factory=ModulesSettings)
     football: FootballSettings = Field(default_factory=FootballSettings)
     market: MarketSettings = Field(default_factory=MarketSettings)
@@ -721,6 +739,7 @@ class SettingsPatch(BaseModel):
     user_designation: str | None = Field(default=None, max_length=80)
     agent_display_name: str | None = Field(default=None, max_length=80)
     features: FeaturesPatch | None = None
+    ui: UiPatch | None = None
     modules: ModulesPatch | None = None
     football: FootballPatch | None = None
     market: MarketPatch | None = None

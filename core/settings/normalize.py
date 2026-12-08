@@ -53,6 +53,7 @@ from core.settings.models import (
     ToolProfile,
     ToolProfilesSettings,
     VoiceSettings,
+    UiSettings,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ EDITABLE_ROOT_KEYS: frozenset[str] = frozenset(
         "user_designation",
         "agent_display_name",
         "features",
+        "ui",
         "modules",
         "football",
         "market",
@@ -162,6 +164,10 @@ def normalize_layer(
             display_name = _normalize_agent_display_name(value, layer_name, issues)
             if display_name is not None:
                 normalized["agent_display_name"] = display_name
+        elif key == "ui":
+            ui = _normalize_ui(value, issues)
+            if ui is not None:
+                normalized["ui"] = ui
         elif key == "features":
             normalized["features"] = _normalize_features(
                 value, layer_name, issues
@@ -299,6 +305,26 @@ def _normalize_activity_report_folder(
                 normalized["folder_path"] = folder_path
 
     return normalized
+
+
+def _normalize_ui(
+    value: Any, issues: NormalizationIssues | None
+) -> dict[str, Any] | None:
+    """Validate UI preferences without inserting defaults into overlay layers."""
+    if not isinstance(value, dict):
+        _record_error(issues, "ui must be an object")
+        return None
+    for key in value:
+        if key != "experience":
+            _record_error(issues, f"ui contains unsupported field {key!r}")
+    if "experience" not in value:
+        return {}
+    try:
+        settings = UiSettings.model_validate({"experience": value["experience"]})
+    except ValueError:
+        _record_error(issues, "ui.experience must be classic or portfolio")
+        return None
+    return settings.model_dump()
 
 
 def _normalize_desktop(
@@ -1281,6 +1307,7 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
     device_context_raw = merged.get("device_context") if isinstance(merged.get("device_context"), dict) else {}
     device_context = DeviceContextSettings.model_validate(device_context_raw)
     return RuntimeSettingsSnapshot(
+        ui=UiSettings.model_validate(merged.get("ui", {})),
         user_designation=(
             merged.get("user_designation", "")
             if isinstance(merged.get("user_designation", ""), str)
@@ -1312,6 +1339,10 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
 def patch_to_ondisk(patch: SettingsPatch) -> dict[str, Any]:
     """Map a logical SettingsPatch onto on-disk key structure (dirty fields only)."""
     ondisk: dict[str, Any] = {}
+    if patch.ui is not None:
+        ui = patch.ui.model_dump(exclude_none=True)
+        if ui:
+            ondisk["ui"] = ui
     if patch.user_designation is not None:
         ondisk["user_designation"] = " ".join(patch.user_designation.split())
     if patch.agent_display_name is not None:

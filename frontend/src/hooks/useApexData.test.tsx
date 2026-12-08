@@ -54,6 +54,14 @@ describe('useApexData reminder completion', () => {
     vi.unstubAllGlobals()
   })
 
+  it('uses the admitted boot settings without a second config read', async () => {
+    const { result } = renderHook(() => useApexData({ demoModeActive: true, marketEnabled: false }))
+    expect(result.current.demoModeActive).toBe(true)
+    expect(result.current.marketEnabled).toBe(false)
+    await waitFor(() => expect(result.current.remindersLoadState).toBe('loaded'))
+    expect(vi.mocked(fetch).mock.calls.map(([input]) => requestUrl(input))).toEqual([API_ENDPOINTS.reminders])
+  })
+
   it('keeps reminders in a loading state until the reminder source responds', async () => {
     let resolveReminders!: (value: Response) => void
     const remindersResponse = new Promise<Response>((resolve) => {

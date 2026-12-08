@@ -1,4 +1,7 @@
 {
+  "ui": {
+    "experience": "classic"
+  },
   "features": {
     "weather": true,
     "sports": true,

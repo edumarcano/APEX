@@ -13,6 +13,12 @@ Use the sections below for operation behavior and examples. For a typical integr
 - Poll saved run/session state or subscribe to run events for asynchronous work.
 - Read the current action version or context-review revisions before making a decision.
 
+## Portfolio
+
+`GET /api/v1/portfolio` returns an eight-week `window_start` and `window_end`, a `mode` (`demo`, `sandbox`, or `production`), and ordered `projects`. Each project contains repository collection status and timestamps, release/PR items, and a pin count. Source event times and observation times are distinct. The frontend draws a merged PR's terminal event once and exposes grouped events for inspection.
+
+Demo takes precedence over development settings. Demo and the active development sandbox return a clock-relative synthetic projection with quiet, partial, and unavailable examples. Production returns an empty project list in this initial version. The read performs no provider calls. Repository enrollment, collection, persistence, and pin mutations arrive in later updates.
+
 ## Route index
 
 | Method | Path | Purpose |
@@ -22,7 +28,8 @@ Use the sections below for operation behavior and examples. For a typical integr
 | GET | `/api/v1/health/ready` | Local runtime readiness |
 | GET | `/api/v1/runtime` | Identity of the backend serving the selected data profile |
 | GET | `/api/v1/device-context` | Coordinate-free location permission, availability, source, and freshness |
-| GET | `/api/v1/config` | Interface boot configuration |
+| GET | `/api/v1/config` | Interface boot configuration, including `ui_experience` |
+| GET | `/api/v1/portfolio` | Project timeline projection for the active data scope |
 | GET | `/api/v1/settings` | Resolved runtime settings |
 | PATCH | `/api/v1/settings` | Persist runtime-setting changes |
 | GET | `/api/v1/google-calendar/calendars` | Readable Google Calendar choices for Runtime Settings |
