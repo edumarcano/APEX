@@ -48,6 +48,34 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(settings.cloud.effort, "low")
         self.assertEqual(settings.local.context_window, 16384)
 
+    def test_ui_experience_defaults_and_persists_across_reload(self) -> None:
+        store = self._store()
+        self.assertEqual(store.get_snapshot().ui.experience, "classic")
+        updated = store.apply_patch(SettingsPatch.model_validate({
+            "ui": {"experience": "portfolio"},
+        }))
+        self.assertEqual(updated.ui.experience, "portfolio")
+        self.assertEqual(
+            json.loads(self.local_path.read_text(encoding="utf-8"))["ui"],
+            {"experience": "portfolio"},
+        )
+        self.assertEqual(self._store().get_snapshot().ui.experience, "portfolio")
+        store.apply_patch(SettingsPatch.model_validate({"features": {"market": True}}))
+        self.assertEqual(store.reload().ui.experience, "portfolio")
+        store.apply_patch(SettingsPatch.model_validate({"ui": {"experience": "classic"}}))
+        self.assertEqual(self._store().get_snapshot().ui.experience, "classic")
+
+    def test_ui_experience_rejects_invalid_patch_and_local_override(self) -> None:
+        for ui in ({"experience": "unknown"}, {"experience": 1}, {"unknown": True}):
+            with self.subTest(ui=ui), self.assertRaises(ValidationError):
+                SettingsPatch.model_validate({"ui": ui})
+        _write_json(self.config_path, {"ui": {"experience": "portfolio"}})
+        _write_json(self.local_path, {"ui": {"experience": "unknown"}})
+        store = self._store()
+        self.assertFalse(store.local_override_active)
+        self.assertEqual(store.get_snapshot().ui.experience, "portfolio")
+        self.assertIn("ui.experience", store.load_warning or "")
+
     def test_desktop_preferences_default_false_and_round_trip_in_local_override(self) -> None:
         store = self._store()
         self.assertFalse(store.get_snapshot().desktop.launch_on_startup)

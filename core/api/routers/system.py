@@ -103,6 +103,7 @@ def get_global_config() -> dict[str, Any]:
     snapshot = get_settings_store().get_snapshot()
     runtime, model_id, effort = resolve_model_selection(snapshot.ask_apex)
     return {
+        "ui_experience": snapshot.ui.experience,
         "ask_apex_enabled": snapshot.ask_apex.enabled,
         "market_enabled": snapshot.features.market,
         "max_recent_conversation_messages": config.MAX_RECENT_CONVERSATION_MESSAGES,
