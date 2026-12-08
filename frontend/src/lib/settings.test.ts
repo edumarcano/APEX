@@ -86,6 +86,19 @@ describe('settings response parsing', () => {
     )
   })
 
+  it('defaults an older settings response to Classic and preserves Portfolio edits', () => {
+    const body = buildSettingsResponse()
+    const olderSettings = { ...body.settings }
+    Reflect.deleteProperty(olderSettings, 'ui')
+    expect(parseSettingsResponse({ ...body, settings: olderSettings })?.settings.ui.experience).toBe('classic')
+    const draft = cloneRuntimeSettings(BASE_SETTINGS)
+    draft.ui.experience = 'portfolio'
+    expect(BASE_SETTINGS.ui.experience).toBe('classic')
+    const patch = diffSettingsPatch(BASE_SETTINGS, draft)
+    expect(patch).toEqual({ ui: { experience: 'portfolio' } })
+    expect(isSettingsPatchEmpty(patch)).toBe(false)
+  })
+
   it('ignores the retired News feature in older settings responses', () => {
     const response = buildSettingsResponse()
     const legacyResponse = {
@@ -99,6 +112,7 @@ describe('settings response parsing', () => {
   })
 
   it.each([
+    ['experience', ['settings', 'ui', 'experience'], 'unknown'],
     ['feature boolean', ['settings', 'features', 'weather'], 'yes'],
     ['device location preference', ['settings', 'device_context', 'location_enabled'], 'yes'],
     ['market boolean', ['settings', 'features', 'market'], 'yes'],

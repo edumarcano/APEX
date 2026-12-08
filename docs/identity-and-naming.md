@@ -32,7 +32,7 @@ The selected **model** determines how the Agent runs, including its provider or 
 
 ## Screens and workspaces
 
-APEX opens on **Launch**, the starting screen for entering one of four workspaces:
+APEX has two frontend experiences. **Classic** is the default and opens on **Launch**, the starting screen for entering one of four workspaces:
 
 | Name | Purpose |
 |---|---|
@@ -40,6 +40,8 @@ APEX opens on **Launch**, the starting screen for entering one of four workspace
 | **Briefing** | Choose a briefing profile, generate briefings, revisit saved sessions, and follow up in linked conversations |
 | **Cortex** | Talk with the Agent, choose models and tools, manage personal context, and review actions |
 | **Reports** | Read external activity reports and review findings that might belong in personal context |
+
+**Portfolio** is the project timeline experience. Its first version shows synthetic project activity in demo and development sandbox mode. Select an experience through the [frontend experience setting](configuration.md#frontend-experience).
 
 Launch is the opening screen; Overview, Briefing, Cortex, and Reports are peer workspaces. Telemetry means the status collected from connected services.
 

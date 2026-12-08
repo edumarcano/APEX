@@ -67,36 +67,15 @@ export default defineConfig({
     manifest: true,
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) {
-            return
-          }
-          const normalized = id.replace(/\\/g, '/')
-          if (
-            normalized.includes('/react/') ||
-            normalized.includes('/react-dom/') ||
-            normalized.includes('/scheduler/')
-          ) {
-            return 'vendor-react'
-          }
-          if (normalized.includes('/@assistant-ui/')) {
-            return 'vendor-assistant'
-          }
-          if (
-            normalized.includes('/@lobehub/') ||
-            normalized.includes('/lucide-react/')
-          ) {
-            return 'vendor-icons'
-          }
-          if (
-            normalized.includes('/react-markdown/') ||
-            normalized.includes('/remark-gfm/') ||
-            normalized.includes('/micromark') ||
-            normalized.includes('/unist-') ||
-            normalized.includes('/vfile')
-          ) {
-            return 'vendor-markdown'
-          }
+        strictExecutionOrder: true,
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: 'vendor-react', test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/ },
+            { name: 'vendor-assistant', test: /[/\\]node_modules[/\\]@assistant-ui[/\\]/ },
+            { name: 'vendor-icons', test: /[/\\]node_modules[/\\](@lobehub[/\\]|lucide-react[/\\])/ },
+            { name: 'vendor-markdown', test: /[/\\]node_modules[/\\](react-markdown|remark-gfm|micromark[^/\\]*|unist-[^/\\]*|vfile[^/\\]*)[/\\]/ },
+          ],
         },
       },
     },

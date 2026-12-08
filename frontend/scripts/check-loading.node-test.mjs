@@ -26,9 +26,9 @@ test('counts preloaded static imports once and resolves baseline manifest import
     const result = run(['--dist', current, '--baseline', baseline])
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /Current build:[\s\S]*initial: .*\(2 JS files\)/)
-    assert.match(result.stdout, /Current build:[\s\S]*deferred: .*\(1 JS files\)/)
+    assert.match(result.stdout, /Current build:[\s\S]*deferred: .*\(3 JS files\)/)
     assert.match(result.stdout, /Baseline build:[\s\S]*initial: .*\(2 JS files\)/)
-    assert.match(result.stdout, /Baseline build:[\s\S]*deferred: .*\(1 JS files\)/)
+    assert.match(result.stdout, /Baseline build:[\s\S]*deferred: .*\(3 JS files\)/)
     assert.match(result.stdout, /Current minus baseline:/)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -62,6 +62,21 @@ test('rejects Tauri desktop code pulled into the browser startup graph', async (
     const result = run(['--dist', dist])
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /Tauri API dependency is in the browser HTML\/static import closure/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects a Classic dependency in the selected Portfolio closure', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
+  try {
+    const report = reportFixture()
+    report.chunks.find((chunk) => chunk.fileName === 'assets/portfolio.js').imports.push('assets/classic.js')
+    const dist = path.join(root, 'dist')
+    await createDist(dist, { report })
+    const result = run(['--dist', dist])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Classic module is in the Portfolio static import closure/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -141,6 +156,8 @@ async function createDist(root, { report }) {
   await writeFile(path.join(root, 'assets/main.js'), 'main')
   await writeFile(path.join(root, 'assets/shared.js'), 'shared')
   await writeFile(path.join(root, 'assets/deferred.js'), 'deferred')
+  await writeFile(path.join(root, 'assets/classic.js'), 'classic')
+  await writeFile(path.join(root, 'assets/portfolio.js'), 'portfolio')
   await writeFile(path.join(root, '.vite/manifest.json'), JSON.stringify({
     'src/main.ts': { file: 'assets/main.js', imports: ['src/shared.ts'], dynamicImports: ['src/deferred.ts'], isEntry: true },
     'src/shared.ts': { file: 'assets/shared.js', imports: [] },
@@ -152,7 +169,9 @@ async function createDist(root, { report }) {
 function reportFixture() {
   return {
     chunks: [
-      { fileName: 'assets/main.js', imports: ['assets/shared.js'], dynamicImports: ['assets/deferred.js'], modules: ['src/App.tsx'] },
+      { fileName: 'assets/classic.js', imports: ['assets/shared.js'], dynamicImports: [], modules: ['src/App.tsx', 'src/components/ApexAssistantRuntime.tsx'] },
+      { fileName: 'assets/portfolio.js', imports: ['assets/shared.js'], dynamicImports: [], modules: ['src/portfolio/PortfolioApp.tsx'] },
+      { fileName: 'assets/main.js', imports: ['assets/shared.js'], dynamicImports: ['assets/deferred.js'], modules: ['src/ExperienceRoot.tsx'] },
       { fileName: 'assets/shared.js', imports: [], dynamicImports: [], modules: [] },
       { fileName: 'assets/deferred.js', imports: [], dynamicImports: [], modules: [
         'src/platform/DesktopAdmission.tsx',

@@ -1,0 +1,86 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import ExperienceRoot from './ExperienceRoot'
+import { API_ENDPOINTS } from './lib/api'
+import { portfolioFixture } from './test/portfolioFixture'
+
+vi.mock('./App', () => ({ default: ({ bootConfig }: { bootConfig: unknown }) =>
+  <p data-testid="classic">Classic {JSON.stringify(bootConfig)}</p> }))
+
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+function useBoot(body: unknown) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === API_ENDPOINTS.config) return new Response(JSON.stringify(body))
+    if (String(input) === API_ENDPOINTS.portfolio) return new Response(JSON.stringify(portfolioFixture()))
+    throw new Error(`Unexpected request ${input}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+describe('experience selection', () => {
+  it('renders the real Portfolio with only boot and portfolio requests', async () => {
+    const fetchMock = useBoot({ ui_experience: 'portfolio', demo_mode_active: true })
+    render(<ExperienceRoot />)
+    expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Quiet project' })).toBeInTheDocument()
+    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, API_ENDPOINTS.portfolio])
+  })
+
+  it('passes boot preferences to Classic and accepts an older config response', async () => {
+    const fetchMock = useBoot({ market_enabled: false, voice_mode: 'manual' })
+    render(<ExperienceRoot />)
+    expect(await screen.findByTestId('classic')).toHaveTextContent('"marketEnabled":false')
+    expect(screen.getByTestId('classic')).toHaveTextContent('"voiceMode":"manual"')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers an explicit Classic fallback after a failed boot read', async () => {
+    const fetchMock = useBoot({})
+    fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    render(<ExperienceRoot />)
+    const openClassic = await screen.findByRole('button', { name: 'Open Classic' })
+    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
+    fireEvent.click(openClassic)
+    expect(await screen.findByTestId('classic')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries an invalid experience without silently mounting Classic', async () => {
+    const fetchMock = useBoot({ ui_experience: 'portfolio' })
+    fetchMock.mockResolvedValueOnce(new Response('{"ui_experience":"unknown"}'))
+    render(<ExperienceRoot />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
+    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
+  })
+
+  it('aborts a slow boot and ignores a response after unmount', async () => {
+    vi.useFakeTimers()
+    let resolve!: (response: Response) => void
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((accept, reject) => {
+      resolve = accept
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(<ExperienceRoot />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    view.unmount()
+    await act(async () => { resolve(new Response('{"ui_experience":"classic"}')) })
+    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
+  })
+
+  it('reloads boot configuration when a replacement backend remounts the selector', async () => {
+    const fetchMock = useBoot({ ui_experience: 'portfolio' })
+    const view = render(<ExperienceRoot key="old-backend" />)
+    await screen.findByRole('heading', { name: 'Example project' })
+    fetchMock.mockResolvedValueOnce(new Response('{"ui_experience":"classic"}'))
+    view.rerender(<ExperienceRoot key="new-backend" />)
+    expect(await screen.findByTestId('classic')).toBeInTheDocument()
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([input]) => String(input) === API_ENDPOINTS.config)).toHaveLength(2))
+  })
+})

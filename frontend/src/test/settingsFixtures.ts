@@ -5,6 +5,7 @@ import type {
 } from '../types/settings'
 
 export const BASE_SETTINGS: RuntimeSettings = {
+  ui: { experience: 'classic' },
   user_designation: '',
   agent_display_name: '',
   features: {

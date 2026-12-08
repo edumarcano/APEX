@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 
-import App from '../App'
+import ExperienceRoot from '../ExperienceRoot'
 import { API_RUNTIME_IDENTITY } from '../lib/api'
 import { loadDesktopPlatform } from './index'
 import type { DesktopBackendState, DesktopPlatform, RuntimeIdentity } from './contracts'
@@ -218,7 +218,7 @@ function DesktopBackendAdmission({ platform }: { platform: DesktopPlatform }): R
   }
 
   const backend = admission.backend
-  if (backend?.phase === 'ready' && !admission.errorCode && backend.runtime && admission.admittedKey === `${backend.generation}:${backend.revision}`) return <App />
+  if (backend?.phase === 'ready' && !admission.errorCode && backend.runtime && admission.admittedKey === `${backend.generation}:${backend.revision}`) return <ExperienceRoot key={backend.runtime.instance_id} />
   if (backend?.phase === 'stopping' || backend?.phase === 'stopped') {
     return <StatusPanel title="APEX is shutting down" description="Wait for the desktop window to close." busy />
   }

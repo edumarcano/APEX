@@ -29,6 +29,7 @@ import { WorkspaceTabs, type WorkspacePeer } from './components/WorkspaceTabs'
 import { LaunchView } from './components/LaunchView'
 import type { HudIdentityProps } from './components/overview/HudIdentity'
 import type { HudTelemetryData } from './components/overview/HudTelemetry'
+import type { ClassicBootSettings } from './lib/bootConfig'
 import { useApexData } from './hooks/useApexData'
 import { useCortex } from './hooks/useCortex'
 import { useActions } from './hooks/useActions'
@@ -150,7 +151,7 @@ interface PersistAgentSettingsOptions {
   refreshToolCatalog?: boolean
 }
 
-export default function App(): ReactElement {
+export default function App({ bootConfig }: { bootConfig?: ClassicBootSettings }): ReactElement {
   const presentationVisible = usePresentationVisibility()
   const [reminderPulseCount, setReminderPulseCount] = useState(0)
   const [activeAgent] = useState<AgentKey>('apex')
@@ -242,7 +243,7 @@ export default function App(): ReactElement {
   }, [activeAgent])
 
   const { diagnostics, status: diagnosticsStatus } = useSystemDiagnostics()
-  const apexData = useApexData()
+  const apexData = useApexData(bootConfig)
   const {
     activeReminders,
     reminderSourceState,

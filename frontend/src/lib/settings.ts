@@ -474,6 +474,11 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     return null
   }
 
+  const ui: RuntimeSettings['ui'] | null = value.ui === undefined
+    ? { experience: 'classic' as const }
+    : isRecord(value.ui) && (value.ui.experience === 'classic' || value.ui.experience === 'portfolio')
+      ? { experience: value.ui.experience }
+      : null
   const features = parseFeatures(value.features)
   const modules = parseModules(value.modules)
   const football = parseFootballSettings(value.football)
@@ -502,6 +507,7 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     ? { location_enabled: value.device_context.location_enabled }
     : null
   if (
+    !ui ||
     !features ||
     !modules ||
     !mcp ||
@@ -544,6 +550,7 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
   }
 
   return {
+    ui,
     user_designation:
       typeof value.user_designation === 'string' ? value.user_designation : '',
     agent_display_name:
@@ -583,6 +590,7 @@ export function resolveAgentKey(settings: RuntimeSettings['ask_apex']): AgentKey
 
 export function cloneRuntimeSettings(settings: RuntimeSettings): RuntimeSettings {
   return {
+    ui: { ...settings.ui },
     user_designation: settings.user_designation,
     agent_display_name: settings.agent_display_name,
     features: { ...settings.features },
@@ -714,6 +722,9 @@ export function diffSettingsPatch(
     patch.agent_display_name = draft.agent_display_name
   }
 
+  const ui = diffSection(baseline.ui, draft.ui)
+  if (ui) patch.ui = ui
+
   const features = diffSection(baseline.features, draft.features)
   if (features) {
     patch.features = features
@@ -826,6 +837,7 @@ export function diffSettingsPatch(
 
 export function isSettingsPatchEmpty(patch: SettingsPatch): boolean {
   return (
+    patch.ui === undefined &&
     patch.user_designation === undefined &&
     patch.agent_display_name === undefined &&
     patch.features === undefined &&

@@ -151,6 +151,8 @@ function assertLoadingBoundaries(build) {
   const allModules = [...build.chunks.values()].flatMap((chunk) => chunk.modules)
   const initialModules = [...build.initialFiles].flatMap((file) => build.chunks.get(file)?.modules ?? [])
   const sourceBoundaries = [
+    'src/App.tsx',
+    'src/portfolio/PortfolioApp.tsx',
     'src/components/SettingsPanel.tsx',
     'src/components/CortexWorkspace.tsx',
     'src/components/ActivityReportsWorkspace.tsx',
@@ -173,9 +175,43 @@ function assertLoadingBoundaries(build) {
     if (!allModules.includes(target)) fail(`expected desktop module is absent from production build: ${target}`)
     if (initialModules.includes(target)) fail(`desktop module is in the browser HTML/static import closure: ${target}`)
   }
+  const portfolioModules = staticModules(build.chunks, 'src/portfolio/PortfolioApp.tsx')
+  const forbiddenPortfolio = (moduleId) =>
+    moduleId === 'src/App.tsx' ||
+    moduleId === 'src/hooks/useApexData.ts' ||
+    moduleId === 'src/hooks/useCortex.ts' ||
+    moduleId === 'src/components/ApexAssistantRuntime.tsx' ||
+    moduleId.startsWith('node_modules/@assistant-ui/') ||
+    moduleId.startsWith('node_modules/react-markdown/') ||
+    moduleId.startsWith('node_modules/remark-gfm/')
+  for (const moduleId of portfolioModules) {
+    if (forbiddenPortfolio(moduleId)) fail(`Classic module is in the Portfolio static import closure: ${moduleId}`)
+  }
+  if (staticModules(build.chunks, 'src/App.tsx').has('src/portfolio/PortfolioApp.tsx')) {
+    fail('Portfolio is in the Classic static import closure')
+  }
+
   const tauriApiModule = (moduleId) => moduleId.startsWith('node_modules/@tauri-apps/api/')
   if (!allModules.some(tauriApiModule)) fail('expected Tauri API dependency is absent from production build')
   if (initialModules.some(tauriApiModule)) fail('Tauri API dependency is in the browser HTML/static import closure')
+}
+
+function staticModules(chunks, sourceModule) {
+  const root = [...chunks.values()].find((chunk) => chunk.modules.includes(sourceModule))
+  if (!root) fail(`source module is absent from production graph: ${sourceModule}`)
+  const visited = new Set()
+  const modules = new Set()
+  const queue = [root.fileName]
+  while (queue.length > 0) {
+    const file = queue.pop()
+    if (visited.has(file)) continue
+    visited.add(file)
+    const chunk = chunks.get(file)
+    if (!chunk) fail(`unresolved static chunk import: ${file}`)
+    for (const moduleId of chunk.modules) modules.add(moduleId)
+    queue.push(...chunk.imports)
+  }
+  return modules
 }
 
 function printMetrics(label, metrics) {

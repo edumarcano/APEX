@@ -48,7 +48,7 @@ Weather telemetry and default-location forecast tools share the resolver: explic
 
 ## System components
 
-The browser opens on Launch and provides four peer workspaces: Overview, Briefing, Cortex, and Reports. Navigation does not start telemetry collection or briefing generation. The shared conversation runtime and app-level state owners stay mounted while workspace presentations load on demand. Loading and retry states remain within the requested workspace; see [Presentation loading](../frontend/README.md#presentation-loading).
+The frontend reads boot configuration and loads one experience. Classic opens on Launch and provides Overview, Briefing, Cortex, and Reports. Its shared conversation runtime and app-level state owners stay mounted as presentations load on demand. Portfolio mounts its own root and reads the project projection without starting Classic's frontend hooks. The Windows shell admits either experience only after profile setup and backend identity verification. Both use the same FastAPI lifecycle. See [Presentation loading](../frontend/README.md#presentation-loading).
 
 FastAPI owns connectors, telemetry snapshots, settings, conversations, runs, tools, actions, knowledge, retrieval, briefing sessions, and speech. Its lifespan initializes services, recovers interrupted work, starts background workers, and drains work before closing dependencies. Optional embedding, Kokoro, and managed llama.cpp runtimes are not started by application startup. Retrieval and speech load their optional local engines on demand; an idle sweep releases embedding and Kokoro sessions after five minutes. Configured local LLM idle controls continue to govern their own runtimes.
 
