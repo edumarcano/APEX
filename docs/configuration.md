@@ -4,7 +4,7 @@ Use Runtime Settings for everyday preferences and `.env` for credentials and env
 
 ## Frontend experience
 
-`ui.experience` selects `classic` (the default) or `portfolio` in both the browser and Windows desktop app. Classic opens on Launch with Overview, Briefing, Cortex, and Reports. Portfolio opens a project timeline with local repository enrollment. See [Try Portfolio](getting-started.md#try-portfolio) for setup and demo behavior.
+`ui.experience` selects `classic` (the default) or `portfolio` in both the browser and Windows desktop app. Classic opens on Launch with Overview, Briefing, Cortex, and Reports. Portfolio opens a project timeline with local repository enrollment and private pins. See [Try Portfolio](getting-started.md#try-portfolio) for setup and demo behavior.
 
 With the backend running, select Portfolio through the settings API, then reload the frontend:
 
@@ -13,7 +13,7 @@ Invoke-RestMethod -Method Patch -Uri 'http://127.0.0.1:8000/api/v1/settings' `
   -ContentType 'application/json' -Body '{"ui":{"experience":"portfolio"}}'
 ```
 
-Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
+Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Portfolio projects and pins stay in that profile when you switch. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
 
 ### Portfolio GitHub access
 
