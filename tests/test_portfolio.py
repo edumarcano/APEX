@@ -180,6 +180,16 @@ class PortfolioRouteTests(unittest.TestCase):
                 [first["id"], other.json()["id"]],
             )
 
+    def test_enrollment_accepts_managed_github_owner_in_owner_repo_form(self) -> None:
+        with self._use_mode():
+            response = self.client.post(
+                f"{ROOT}/projects", json={"name": "Trial", "repository": " Mona-Cat_Octo/Trial "},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            repository, = response.json()["repositories"]
+            self.assertEqual(repository["full_name"], "mona-cat_octo/trial")
+            self.assertEqual(repository["url"], "https://github.com/mona-cat_octo/trial")
+
     def test_scope_is_server_assigned_for_reads_and_writes(self) -> None:
         root = "/api/v1/portfolio"
         enrollment = {"name": "Private project", "repository": "sample/atlas"}

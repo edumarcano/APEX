@@ -34,7 +34,8 @@ class PortfolioRequestTests(unittest.TestCase):
         self.assertEqual(request.name, "My Library")
         self.assertEqual(request.repository, f"{owner}/{repo}".lower())
         for slug in (
-            "bad--owner/repo", "-owner/repo", "owner-/repo", "owner_name/repo",
+            "bad--owner/repo", "-owner/repo", "owner-/repo",
+            "owner__name/repo", "owner_ab/repo", "owner_abcdefghi/repo", "owner_a-b/repo",
             "K/repo", "owner/é", "owner/.", "owner/..", "owner/repo/sub",
             "https://github.com/owner/repo", "owner/my repo", f"{owner}x/repo", f"owner/{repo}x",
         ):

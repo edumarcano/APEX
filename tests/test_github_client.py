@@ -34,7 +34,7 @@ def _release(identifier=100, **changes):
 def _pull(identifier=200, **changes):
     return {
         "id": identifier, "number": identifier - 192, "created_at": _OLD, "updated_at": _RECENT,
-        "merged_at": None, "closed_at": None, "title": "Add a report",
+        "state": "open", "merged_at": None, "closed_at": None, "title": "Add a report",
         "html_url": "https://other.invalid/secret", "body": "private PR body",
         **changes,
     }
@@ -121,6 +121,8 @@ class GitHubClientTests(unittest.TestCase):
             "https://[",
             "/user",
             "/repos/owner/project/pulls",
+            "/repos/mona-cat_octo/project%2Fother",
+            "/repos/mona-cat_octo_evil/project",
         ):
             with self.subTest(location=location):
                 client, _, adapter = self.client((302, {}, {"Location": location}), token="dedicated")
@@ -147,6 +149,26 @@ class GitHubClientTests(unittest.TestCase):
             "/repos/Owner/Project", "/repositories/42", "/repos/Owner/Project", "/repositories/42",
         ])
         self.assertTrue(all("Authorization" not in request.headers for request, _ in adapter.requests))
+
+    def test_managed_owner_is_accepted_in_canonical_metadata_and_redirect(self):
+        slug = "Mona-Cat_Octo/Trial"
+        metadata = {"id": 42, "full_name": slug}
+        client, _, adapter = self.client(
+            (200, metadata, {}),
+            (301, {}, {"Location": f"/repos/{slug}"}),
+            (200, metadata, {}),
+            (200, [_pull()], {}),
+        )
+        deadline = time.monotonic() + 10
+        repository = client.get_repository_by_id(42, deadline=deadline)
+        self.assertEqual(repository, GitHubRepository(42, slug))
+        self.assertEqual(client.get_repository("owner/old", deadline=deadline), repository)
+        feed = client.get_pull_requests(repository, window_start=_WINDOW, deadline=deadline)
+        self.assertIsNone(feed.reason_code)
+        self.assertEqual(feed.items[0].url, f"https://github.com/{slug}/pull/8")
+        self.assertEqual([urlsplit(request.url).path for request, _ in adapter.requests], [
+            "/repositories/42", "/repos/owner/old", f"/repos/{slug}", "/repositories/42/pulls",
+        ])
 
     def test_feed_redirect_cannot_change_repository_id(self):
         client, _, adapter = self.client((301, {}, {"Location": "/repositories/99/pulls"}))
@@ -191,23 +213,48 @@ class GitHubClientTests(unittest.TestCase):
 
     def test_pulls_include_all_states_and_translate_event_fields(self):
         client, _, adapter = self.client((200, [
-            _pull(title="Report\x00update", merged_at=_RECENT, closed_at=_RECENT),
-            _pull(201, number=9, closed_at=_RECENT),
-            _pull(202, number=10),
+            _pull(title="Report\x00update", state="closed", merged_at=_RECENT, closed_at=_RECENT),
+            _pull(201, state="closed", closed_at=_RECENT),
+            _pull(202),
+            _pull(203, state="closed", merged_at=_RECENT),
         ], {}))
         feed = self.pulls(client)
+        self.assertTrue(feed.usable)
         self.assertIsNone(feed.reason_code)
-        merged, closed, opened = feed.items
+        merged, closed, opened, merged_without_close = feed.items
         self.assertEqual(merged.title, "Report update")
         self.assertEqual(merged.url, "https://github.com/Owner/Project/pull/8")
         self.assertEqual(merged.merged_at, datetime(2026, 11, 4, 14, tzinfo=UTC))
+        self.assertEqual(merged.closed_at, merged.merged_at)
         self.assertEqual(closed.closed_at, merged.merged_at)
         self.assertIsNone(closed.merged_at)
         self.assertIsNone(opened.closed_at)
+        self.assertIsNone(opened.merged_at)
+        self.assertEqual(merged_without_close.merged_at, merged.merged_at)
+        self.assertIsNone(merged_without_close.closed_at)
         request, _ = adapter.requests[0]
         self.assertEqual(parse_qs(urlsplit(request.url).query), {
             "state": ["all"], "sort": ["updated"], "direction": ["desc"], "per_page": ["50"], "page": ["1"],
         })
+
+    def test_closed_pull_without_terminal_timestamp_keeps_valid_observations_and_marks_feed_incomplete(self):
+        opened = _pull()
+        closed_without_terminal = _pull(201, state="closed")
+        merged = _pull(202, state="closed", merged_at=_RECENT, closed_at=_RECENT)
+        client, _, _ = self.client(
+            (200, [opened], {"Link": _NEXT}),
+            (200, [closed_without_terminal, merged], {}),
+        )
+        feed = self.pulls(client)
+        self.assertEqual(feed.reason_code, "invalid_response")
+        self.assertTrue(feed.usable)
+        self.assertEqual([item.source_id for item in feed.items], ["200", "202"])
+
+        client, _, _ = self.client((200, [closed_without_terminal], {}))
+        feed = self.pulls(client)
+        self.assertEqual(feed.reason_code, "invalid_response")
+        self.assertFalse(feed.usable)
+        self.assertEqual(feed.items, ())
 
     def test_pr_cap_is_complete_with_proven_out_of_window_tail(self):
         client, _, adapter = self.client(

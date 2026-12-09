@@ -23,7 +23,9 @@ from urllib3.util import Timeout
 
 _API_ROOT = "https://api.github.com"
 _WEB_ROOT = "https://github.com"
-_OWNER = r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"
+GITHUB_REPOSITORY_SLUG_MAX_LENGTH = 140
+# GitHub.com managed usernames append an underscore and the enterprise shortcode.
+_OWNER = r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:_[A-Za-z0-9]{3,8})?"
 _SLUG = re.compile(rf"{_OWNER}/[A-Za-z0-9._-]{{1,100}}")
 _API_PATH = re.compile(
     r"/(?:repos/(?P<slug>[^/]+/[^/]+)|repositories/(?P<id>[1-9][0-9]{0,18}))(?P<feed>/pulls|/releases)?"
@@ -89,8 +91,9 @@ def _valid_id(value: object) -> bool:
     return type(value) is int and 0 < value < 2**63
 
 
-def _valid_slug(value: object) -> bool:
-    if not isinstance(value, str) or len(value) > 140 or not _SLUG.fullmatch(value):
+def is_github_repository_slug(value: object) -> bool:
+    """Check a GitHub.com owner/repo slug before using it in a path."""
+    if not isinstance(value, str) or len(value) > GITHUB_REPOSITORY_SLUG_MAX_LENGTH or not _SLUG.fullmatch(value):
         return False
     owner, repo = value.split("/")
     return len(owner) <= 39 and repo not in {".", ".."}
@@ -146,12 +149,15 @@ def _parse_item(
 
     title = _title(row.get("title"))
     number = row.get("number")
-    if not title or not _valid_id(number):
+    state = row.get("state")
+    if not title or not _valid_id(number) or state not in ("open", "closed"):
         raise ValueError
     merged = row["merged_at"]
     closed = row["closed_at"]
     merged_at = _date(merged) if merged is not None else None
     closed_at = _date(closed) if closed is not None else None
+    if state == "closed" and merged_at is None and closed_at is None:
+        raise ValueError
     if any(event < created_at for event in (merged_at, closed_at) if event is not None):
         raise ValueError
     if merged_at is not None and closed_at is not None and closed_at < merged_at:
@@ -283,7 +289,7 @@ def _redirect_path(
         raise GitHubError("unsafe_redirect")
     target_slug = match["slug"]
     if target_slug is not None:
-        if feed is not None or not _valid_slug(target_slug):
+        if feed is not None or not is_github_repository_slug(target_slug):
             raise GitHubError("unsafe_redirect")
     else:
         redirected_id = int(match["id"])
@@ -387,7 +393,7 @@ class GitHubClient:
         raise GitHubError("unsafe_redirect")
 
     def get_repository(self, slug: str, *, deadline: float) -> GitHubRepository:
-        if not _valid_slug(slug):
+        if not is_github_repository_slug(slug):
             raise GitHubError("invalid_repository")
         return self._repository(f"/repos/{slug}", deadline=deadline)
 
@@ -403,7 +409,7 @@ class GitHubClient:
         if not isinstance(payload, dict):
             raise GitHubError("invalid_response")
         github_id, full_name = payload.get("id"), payload.get("full_name")
-        if not _valid_id(github_id) or not _valid_slug(full_name):
+        if not _valid_id(github_id) or not is_github_repository_slug(full_name):
             raise GitHubError("invalid_response")
         if expected_id is not None and github_id != expected_id:
             raise GitHubError("identity_mismatch")
@@ -423,7 +429,7 @@ class GitHubClient:
         self, repository: GitHubRepository, kind: GitHubItemKind, *, window_start: datetime,
         deadline: float,
     ) -> GitHubFeed:
-        if not _valid_slug(repository.full_name) or not _valid_id(repository.github_id):
+        if not is_github_repository_slug(repository.full_name) or not _valid_id(repository.github_id):
             return GitHubFeed(reason_code="invalid_repository", usable=False)
         feed = "/releases" if kind == "release" else "/pulls"
         # The slug can be reassigned between metadata and feed requests.
