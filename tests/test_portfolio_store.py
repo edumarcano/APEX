@@ -238,7 +238,6 @@ class PortfolioStoreTests(unittest.TestCase):
 
         inactive = self.store.update("production", first.id, PortfolioProjectPatch(tracked=False))
         self.assertFalse(inactive.tracked)
-        self.assertEqual(self.store.enroll("production", request), inactive)
         self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [second])
         self.store.close()
         self.store.close()

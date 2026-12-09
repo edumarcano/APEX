@@ -102,7 +102,7 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
   return { ...portfolio, projects }
 }
 
-export function usePortfolio(refreshOnOpening: boolean) {
+export function usePortfolio() {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [inactive, setInactive] = useState<InactiveState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
@@ -117,7 +117,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
     void readPortfolio(controller.signal).then(
       (portfolio) => {
         if (controller.signal.aborted) return
-        if (refreshOnOpening && portfolio.mode === 'production') {
+        if (portfolio.mode === 'production') {
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
         }
@@ -131,7 +131,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
       controller.abort()
       operation.current?.abort()
     }
-  }, [refreshOnOpening])
+  }, [])
 
   // A synchronous lock also covers submissions made before React renders disabled controls.
   async function run(kind: Operation, task: (signal: AbortSignal) => Promise<void>) {
@@ -260,6 +260,13 @@ export function usePortfolio(refreshOnOpening: boolean) {
       onSaved?.()
       const project = isProject(payload) ? payload : null
       const message = savedMessage(change, project)
+      // Remove confirmed restorations from the inactive list even if the read fails.
+      const restoredId = change.kind === 'tracking' && change.tracked ? change.id
+        : change.kind === 'enroll' && project?.tracked ? project.id : null
+      if (restoredId) {
+        setInactive((current) => current?.phase === 'ready'
+          ? { ...current, projects: current.projects.filter((project) => project.id !== restoredId) } : current)
+      }
       if (displayedMode === 'production' && change.kind === 'enroll' && project?.tracked && project.repositories.length > 0 &&
           !state.portfolio.projects.some((current) => current.id === project.id)) {
         setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
@@ -270,16 +277,11 @@ export function usePortfolio(refreshOnOpening: boolean) {
         setFeedback({ kind: 'status', message })
         return
       }
-      // Remove a confirmed tracking change from its previous list even if the read fails.
-      if (change.kind === 'tracking') {
-        if (change.tracked) {
-          setInactive((current) => current?.phase === 'ready'
-            ? { ...current, projects: current.projects.filter((project) => project.id !== change.id) } : current)
-        } else {
-          setState((current) => current.phase === 'ready' ? {
-            ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.filter((project) => project.id !== change.id) },
-          } : current)
-        }
+      // Remove confirmed untracks from the timeline even if the read fails.
+      if (change.kind === 'tracking' && !change.tracked) {
+        setState((current) => current.phase === 'ready' ? {
+          ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.filter((project) => project.id !== change.id) },
+        } : current)
       }
       await reload(signal, message)
     })

@@ -34,11 +34,11 @@ const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium',
 
 export default function PortfolioApp() {
   const [attempt, setAttempt] = useState(0)
-  return <PortfolioAttempt key={attempt} refreshOnOpening={attempt === 0} onRetry={() => setAttempt((value) => value + 1)} />
+  return <PortfolioAttempt key={attempt} onRetry={() => setAttempt((value) => value + 1)} />
 }
 
-function PortfolioAttempt({ refreshOnOpening, onRetry }: { refreshOnOpening: boolean; onRetry: () => void }) {
-  const { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker } = usePortfolio(refreshOnOpening)
+function PortfolioAttempt({ onRetry }: { onRetry: () => void }) {
+  const { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker } = usePortfolio()
   const blocked = pending !== null || feedback?.kind === 'reload'
   const fieldsDisabled = blocked && pending?.kind !== 'refresh'
   const activeProjects = state.phase === 'ready' ? state.portfolio.projects.filter((project) => project.tracked) : []

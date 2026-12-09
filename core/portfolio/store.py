@@ -456,6 +456,10 @@ class PortfolioStore:
                 if existing["name"] != request.name:
                     raise PortfolioConflictError("Repository already belongs to a Portfolio project.")
                 project_id = existing["id"]
+                conn.execute(
+                    "UPDATE portfolio_projects SET tracked = 1 WHERE partition = ? AND id = ? AND tracked = 0",
+                    (scope, project_id),
+                )
             else:
                 project_id = str(uuid4())
                 self._insert_project(conn, scope, project_id, request.name)

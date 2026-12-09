@@ -84,16 +84,25 @@ describe('Portfolio repository refresh', () => {
     ])
   })
 
-  it('retries an initial load as a read even when it returns a repository due for refresh', async () => {
+  it('runs the opening refresh after an initial load succeeds on Retry', async () => {
+    const setVisibility = visibility('visible')
+    const portfolio = productionPortfolio({ last_usable_at: null }, { last_usable_at: now })
+    const refresh = pendingResponse()
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockResolvedValueOnce(Response.json(productionPortfolio({ last_usable_at: null })))
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockReturnValueOnce(refresh.response)
+      .mockResolvedValueOnce(Response.json(portfolio))
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('button', { name: 'Refresh example/project-a' })).toBeEnabled()
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, portfolioUrl])
+    expect(await screen.findByRole('article', { name: portfolio.projects[0].name })).toHaveTextContent('Improve the editor')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, portfolioUrl, refreshUrl('repo-a')])
+    await act(async () => refresh.resolve(Response.json(portfolio.projects[0].repositories[0])))
+    setVisibility('hidden')
+    setVisibility('visible')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
   })
 
   it('keeps cached events and drafts if the refreshed projection fails to load, then retries only the read', async () => {
@@ -202,6 +211,33 @@ describe('Portfolio repository refresh', () => {
     expect(within(row).getByRole('status')).toHaveTextContent(/backend is available/i)
     expect(screen.getByText('Project enrollment saved.')).toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, projectsUrl, refreshUrl('new/repo')])
+  })
+
+  it('moves a re-enrolled project out of the open inactive list even if refresh fails', async () => {
+    const portfolio = productionPortfolio()
+    const project = portfolio.projects[0]
+    const repository = project.repositories[0]
+    const inactiveUrl = `${portfolioUrl}?include_inactive=true`
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [] }))
+      .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [{ ...project, tracked: false }] }))
+      .mockResolvedValueOnce(Response.json(project))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Inactive projects' }))
+    expect(await screen.findByRole('button', { name: `Restore ${project.name}` })).toBeInTheDocument()
+    const form = within(screen.getByRole('region', { name: 'Enroll a project' }))
+    fireEvent.change(form.getByLabelText('Display name'), { target: { value: project.name } })
+    fireEvent.change(form.getByLabelText('GitHub repository'), { target: { value: repository.full_name } })
+    fireEvent.click(form.getByRole('button', { name: 'Enroll project' }))
+
+    const row = await screen.findByRole('article', { name: project.name })
+    expect(row).toHaveTextContent('Improve the editor')
+    expect(await within(row).findByText(/could not confirm the refresh/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: `Restore ${project.name}` })).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, inactiveUrl, projectsUrl, refreshUrl(repository.id)])
   })
 
   it('rejects writes from a stale refresh view until projects are reloaded', async () => {

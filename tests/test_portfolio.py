@@ -166,15 +166,20 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(first["repositories"][0]["status"], "never_checked")
 
             path = f"{root}/projects/{first['id']}"
+            pin = self.client.post(f"{path}/pins", json={
+                "id": "f16788eb-0f60-4b1f-bd26-eb9a3e6820cc", "text": "Keep this project note",
+            })
+            self.assertEqual(pin.status_code, 200, pin.text)
             updated = self.client.patch(path, json={"name": "Atlas renamed", "tracked": False})
             self.assertEqual(updated.status_code, 200, updated.text)
             self.assertEqual([p["id"] for p in self.client.get(root).json()["projects"]], [other.json()["id"]])
             all_rows = self.client.get(root, params={"include_inactive": "true"}).json()["projects"]
             self.assertEqual([p["name"] for p in all_rows], ["Atlas renamed", "Beacon"])
             self.assertFalse(all_rows[0]["tracked"])
-            replay = self.client.post(f"{root}/projects", json={"name": "Atlas renamed", "repository": "sample/atlas"})
-            self.assertEqual((replay.status_code, replay.json()["tracked"]), (200, False))
-            self.assertEqual(self.client.patch(path, json={"tracked": True}).status_code, 200)
+            restored = self.client.post(f"{root}/projects", json={"name": "Atlas renamed", "repository": "sample/atlas"})
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertEqual(restored.json(), {**updated.json(), "tracked": True})
+            self.assertEqual(self.client.get(f"{path}/pins").json()["pins"], [pin.json()])
             self.assertEqual(
                 [p["id"] for p in self.client.get(root).json()["projects"]],
                 [first["id"], other.json()["id"]],
