@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -13,6 +16,7 @@ from typing import Literal
 from urllib.parse import quote, urljoin, urlsplit
 
 import requests
+from urllib3.exceptions import HTTPError as Urllib3Error, ReadTimeoutError
 from urllib3.util import Timeout
 
 _API_ROOT = "https://api.github.com"
@@ -32,6 +36,7 @@ _PAGE_SIZE = 50
 _MAX_PAGES = 2
 _MAX_REDIRECTS = 2
 _REQUEST_TIMEOUT_SECONDS = 5.0
+_MAX_BODY_BYTES = 8 * 1024 * 1024
 _REDIRECTS = {301, 302, 303, 307, 308}
 
 GitHubItemKind = Literal["release", "pull_request"]
@@ -143,6 +148,10 @@ def _parse_item(
     closed = row["closed_at"]
     merged_at = _date(merged) if merged is not None else None
     closed_at = _date(closed) if closed is not None else None
+    if any(event < created_at for event in (merged_at, closed_at) if event is not None):
+        raise ValueError
+    if merged_at is not None and closed_at is not None and closed_at < merged_at:
+        raise ValueError
     updated_at = None
     try:
         updated_at = _date(row.get("updated_at"))
@@ -158,7 +167,9 @@ def _parse_item(
     ), updated_at
 
 
-def _retry_at(headers: requests.structures.CaseInsensitiveDict, *, exhausted: bool) -> datetime:
+def _retry_at(
+    headers: requests.structures.CaseInsensitiveDict, *, exhausted: bool, rate_limited: bool,
+) -> datetime | None:
     now = datetime.fromtimestamp(time.time(), UTC)
     candidates = []
     retry_after = headers.get("Retry-After")
@@ -172,48 +183,71 @@ def _retry_at(headers: requests.structures.CaseInsensitiveDict, *, exhausted: bo
                     candidates.append(retry_date.astimezone(UTC))
         except (ValueError, OverflowError):
             pass
-    if exhausted or (not candidates and headers.get("X-RateLimit-Remaining") is None):
+    if exhausted or (rate_limited and not candidates and headers.get("X-RateLimit-Remaining") is None):
         try:
             candidates.append(datetime.fromtimestamp(int(headers.get("X-RateLimit-Reset", "")), UTC))
         except (ValueError, OverflowError, OSError):
             pass
     future = [candidate for candidate in candidates if candidate >= now]
-    return max(future) if future else now + timedelta(minutes=1)
+    return max(future) if future else (now + timedelta(minutes=1) if rate_limited else None)
 
 
-def _json(response: requests.Response) -> object:
+def _check_deadline(deadline: float, request_deadline: float) -> None:
+    now = time.monotonic()
+    if now >= deadline:
+        raise GitHubError("deadline_exceeded")
+    if now >= request_deadline:
+        raise GitHubError("timeout")
+
+
+def _json(response: requests.Response, deadline: float, request_deadline: float) -> object:
+    if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+        raise GitHubError("invalid_response")
+    body = bytearray()
+    while True:
+        _check_deadline(deadline, request_deadline)
+        chunk = response.raw.read1(64 * 1024)
+        if not chunk:
+            break
+        body.extend(chunk)
+        if len(body) > _MAX_BODY_BYTES:
+            raise GitHubError("invalid_response")
+    _check_deadline(deadline, request_deadline)
     try:
-        return response.json()
+        return json.loads(body)
     except (ValueError, RecursionError):
         pass
     raise GitHubError("invalid_response")
 
 
-def _response_error(response: requests.Response) -> GitHubError:
+def _response_error(response: requests.Response, deadline: float, request_deadline: float) -> GitHubError:
     status = response.status_code
     headers = response.headers
     exhausted = headers.get("X-RateLimit-Remaining") == "0"
     limited = status == 429 or (status == 403 and (exhausted or "Retry-After" in headers))
     if status == 403 and not limited:
         try:
-            payload = _json(response)
-        except GitHubError:
+            payload = _json(response, deadline, request_deadline)
+        except GitHubError as exc:
+            if exc.reason_code != "invalid_response":
+                raise
             payload = None
         message = payload.get("message") if isinstance(payload, dict) else None
         limited = isinstance(message, str) and "secondary rate limit" in message[:512].lower()
     if limited:
-        return GitHubError("rate_limited", _retry_at(headers, exhausted=exhausted))
+        return GitHubError("rate_limited", _retry_at(headers, exhausted=exhausted, rate_limited=True))
     if status == 401:
         return GitHubError("unauthorized")
     if status == 403:
         return GitHubError("forbidden")
     if status == 404:
         return GitHubError("not_found")
-    return GitHubError("upstream_error")
+    retry_at = _retry_at(headers, exhausted=False, rate_limited=False) if status == 503 else None
+    return GitHubError("upstream_error", retry_at)
 
 
 def _redirect_path(
-    location: str, path: str, *, feed: str | None, expected_id: int | None, slug: str | None,
+    location: str, path: str, *, feed: str | None, expected_id: int | None,
 ) -> tuple[str, int | None]:
     if not location or _UNSAFE_LOCATION.search(location):
         raise GitHubError("unsafe_redirect")
@@ -232,7 +266,7 @@ def _redirect_path(
         raise GitHubError("unsafe_redirect")
     target_slug = match["slug"]
     if target_slug is not None:
-        if not _valid_slug(target_slug) or (feed is not None and target_slug.lower() != slug):
+        if feed is not None or not _valid_slug(target_slug):
             raise GitHubError("unsafe_redirect")
     else:
         redirected_id = int(match["id"])
@@ -259,7 +293,11 @@ class GitHubClient:
     def __init__(self, token: str | None = None, *, session: requests.Session | None = None) -> None:
         self._session = session if session is not None else requests.Session()
         self._session.trust_env = False
-        self._headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+        self._headers = {
+            "Accept": "application/vnd.github+json",
+            "Accept-Encoding": "identity",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
         if token:
             self._headers["Authorization"] = f"Bearer {token}"
         self._lock = threading.Lock()
@@ -271,7 +309,10 @@ class GitHubClient:
                 self._closed = True
                 self._session.close()
 
-    def _get(self, path: str, params: dict[str, str | int] | None, deadline: float) -> requests.Response:
+    @contextmanager
+    def _get(
+        self, path: str, params: dict[str, str | int] | None, deadline: float,
+    ) -> Iterator[tuple[requests.Response, float]]:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not self._lock.acquire(timeout=min(remaining, threading.TIMEOUT_MAX)):
             raise GitHubError("deadline_exceeded")
@@ -283,52 +324,48 @@ class GitHubClient:
             remaining = deadline - started
             if remaining <= 0:
                 raise GitHubError("deadline_exceeded")
-            cookies = getattr(self._session, "cookies", None)
-            if cookies is not None:
-                cookies.clear()
+            self._session.cookies.clear()
+            request_timeout = min(remaining, _REQUEST_TIMEOUT_SECONDS)
+            request_deadline = started + request_timeout
             try:
-                request_timeout = min(remaining, _REQUEST_TIMEOUT_SECONDS)
-                response = self._session.get(
-                    f"{_API_ROOT}{path}", params=params, headers=self._headers,
-                    timeout=Timeout(total=request_timeout),
-                    allow_redirects=False, stream=False,
-                )
-            except requests.Timeout:
+                request = self._session.prepare_request(requests.Request(
+                    "GET", f"{_API_ROOT}{path}", params=params, headers=self._headers,
+                ))
+                # Session.send can drain a redirect body while preparing the next
+                # request. Read directly from its pooled adapter so only this
+                # client controls redirects and how much of each body is consumed.
+                adapter = self._session.get_adapter(request.url)
+                with adapter.send(
+                    request, timeout=Timeout(total=request_timeout), stream=True,
+                    verify=self._session.verify, proxies={},
+                ) as response:
+                    _check_deadline(deadline, request_deadline)
+                    yield response, request_deadline
+                return
+            except (requests.Timeout, ReadTimeoutError):
                 error = "deadline_exceeded" if time.monotonic() >= deadline else "timeout"
-            except (requests.RequestException, UnicodeError):
+            except (requests.RequestException, Urllib3Error, UnicodeError):
                 error = "network_error"
-            else:
-                completed = time.monotonic()
-                if completed >= deadline:
-                    response.close()
-                    raise GitHubError("deadline_exceeded")
-                if completed - started >= request_timeout:
-                    response.close()
-                    raise GitHubError("timeout")
-                return response
-            finally:
-                if cookies is not None:
-                    cookies.clear()
         finally:
             self._lock.release()
         raise GitHubError(error)
 
     def _request(
         self, path: str, *, deadline: float, expected_id: int | None = None,
-        slug: str | None = None, feed: str | None = None,
+        feed: str | None = None,
         params: dict[str, str | int] | None = None,
     ) -> tuple[object, str | None, int | None]:
         for redirect_count in range(_MAX_REDIRECTS + 1):
-            with self._get(path, params, deadline) as response:
+            with self._get(path, params, deadline) as (response, request_deadline):
                 if response.status_code == 200:
-                    return _json(response), response.headers.get("Link"), expected_id
+                    return _json(response, deadline, request_deadline), response.headers.get("Link"), expected_id
                 if response.status_code not in _REDIRECTS:
-                    raise _response_error(response)
+                    raise _response_error(response, deadline, request_deadline)
                 if redirect_count == _MAX_REDIRECTS:
                     break
                 path, expected_id = _redirect_path(
                     response.headers.get("Location", ""), path,
-                    feed=feed, expected_id=expected_id, slug=slug,
+                    feed=feed, expected_id=expected_id,
                 )
         raise GitHubError("unsafe_redirect")
 
@@ -372,7 +409,8 @@ class GitHubClient:
         if not _valid_slug(repository.full_name) or not _valid_id(repository.github_id):
             return GitHubFeed(reason_code="invalid_repository", usable=False)
         feed = "/releases" if kind == "release" else "/pulls"
-        path = f"/repos/{repository.full_name}{feed}"
+        # The slug can be reassigned between metadata and feed requests.
+        path = f"/repositories/{repository.github_id}{feed}"
         params: dict[str, str | int] = {"per_page": _PAGE_SIZE}
         if kind == "pull_request":
             params.update(state="all", sort="updated", direction="desc")
@@ -385,7 +423,7 @@ class GitHubClient:
         try:
             for page in range(1, _MAX_PAGES + 1):
                 payload, link, _ = self._request(
-                    path, deadline=deadline, slug=repository.full_name.lower(),
+                    path, deadline=deadline,
                     expected_id=repository.github_id, feed=feed, params={**params, "page": page},
                 )
                 if not isinstance(payload, list):

@@ -445,7 +445,8 @@ class PortfolioStore:
         status, reason, retry_at = observation.status, observation.reason_code, observation.retry_at
         with self._transaction(write=True) as conn:
             row = conn.execute(
-                "SELECT project_id, github_id FROM portfolio_repositories WHERE partition = ? AND id = ?",
+                """SELECT project_id, github_id, COALESCE(canonical_slug, enrollment_slug) AS full_name
+                    FROM portfolio_repositories WHERE partition = ? AND id = ?""",
                 (scope, repository_id),
             ).fetchone()
             if row is None:
@@ -466,6 +467,18 @@ class PortfolioStore:
                 retry_at = retry_at or (observation.observed_at + timedelta(minutes=2))
 
             if identity is not None:
+                if identity.full_name != row["full_name"]:
+                    conn.execute(
+                        """UPDATE portfolio_items
+                            SET url = :new_prefix || substr(url, length(:old_prefix) + 1)
+                            WHERE partition = :scope AND repository_id = :repository_id
+                              AND substr(url, 1, length(:old_prefix) + 1) = :old_prefix || '/'""",
+                        {
+                            "new_prefix": f"https://github.com/{identity.full_name}",
+                            "old_prefix": f"https://github.com/{row['full_name']}",
+                            "scope": scope, "repository_id": repository_id,
+                        },
+                    )
                 conn.executemany(
                     """INSERT INTO portfolio_items(
                         partition, id, project_id, repository_id, kind, source_id, title, url,

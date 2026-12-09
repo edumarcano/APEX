@@ -304,7 +304,13 @@ export function usePortfolio(refreshOnOpening: boolean) {
         ...current.portfolio,
         projects: current.portfolio.projects.map((project) => ({
           ...project,
-          repositories: project.repositories.map((repo) => repo.id === repositoryId ? updated : repo),
+          repositories: project.repositories.map((repo) => repo.id === repositoryId ? {
+            ...updated,
+            // The outcome updates coverage. The saved projection owns activity.
+            latest_event_at: repo.latest_event_at,
+            latest_event_title: repo.latest_event_title,
+            latest_event_url: repo.latest_event_url,
+          } : repo),
         })),
       } } : current)
       try {

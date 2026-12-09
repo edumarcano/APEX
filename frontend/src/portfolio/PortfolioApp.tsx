@@ -12,15 +12,18 @@ const coverageLabels: Record<CoverageStatus, string> = {
 }
 const coverageReasons = new Map([
   ['page_limit', 'The check reached the activity page limit.'],
-  ['invalid_payload', 'GitHub returned activity APEX could not read.'],
+  ['invalid_response', 'GitHub returned activity APEX could not read.'],
   ['network_error', 'APEX could not reach GitHub.'],
   ['request_failed', 'The request to GitHub failed.'],
   ['timeout', 'The GitHub check timed out.'],
+  ['deadline_exceeded', 'The GitHub check ran out of time.'],
   ['rate_limited', 'GitHub limited activity requests.'],
   ['not_found', 'GitHub could not find this repository.'],
   ['identity_conflict', 'GitHub reported a repository identity conflict.'],
+  ['identity_mismatch', 'GitHub reported a repository identity conflict.'],
+  ['unauthorized', 'GitHub rejected the credentials for this check.'],
   ['forbidden', 'GitHub denied access to this repository.'],
-  ['unavailable', 'GitHub was unavailable.'],
+  ['upstream_error', 'GitHub was unavailable.'],
 ])
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -191,7 +194,7 @@ function RepositoryCoverage({ repository, windowHasActivity, blocked, refreshing
     <span data-status={status}>{coverageLabels[status]}</span>
     {incomplete && <span>{reason ?? (status === 'partial' ? 'Some source activity may be missing.' : 'GitHub activity could not be refreshed.')}</span>}
     {status === 'failed' && windowHasActivity && <span>Showing saved activity.</span>}
-    {incomplete && !windowHasActivity && latest_event_at && <div>
+    {!windowHasActivity && latest_event_at && <div>
       <span>Last known activity </span>
       {latest_event_url && latest_event_title ? <a href={latest_event_url} target="_blank" rel="noreferrer">{latest_event_title}</a> : latest_event_title}
       <div><CoverageTime value={latest_event_at} /></div>

@@ -637,10 +637,11 @@ async def _app_lifespan(_app: FastAPI):
             )
         _app.state.portfolio_refresh = None
         if portfolio_refresh is not None:
-            refresh_drained = await asyncio.to_thread(
-                portfolio_refresh.close, timeout=_remaining_shutdown_seconds(),
+            refresh_drained = await _cleanup(
+                "closing Portfolio refresh",
+                lambda: asyncio.to_thread(portfolio_refresh.close, timeout=_remaining_shutdown_seconds()),
             )
-            if not refresh_drained:
+            if refresh_drained is False:
                 raise RuntimeError("Portfolio refresh shutdown drain timed out; dependencies remain open.")
         if retrieval_service is not None:
             retrieval_closed = await asyncio.to_thread(

@@ -220,4 +220,26 @@ describe('Portfolio repository refresh', () => {
     expect(row.queryByRole('button', { name: /^Refresh / })).not.toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl])
   })
+
+  it('keeps the last known event when a refresh is saved but the projection read fails', async () => {
+    const portfolio = productionPortfolio({
+      status: 'partial', latest_event_at: '2026-09-30T00:00:00Z',
+      latest_event_title: 'Earlier release', latest_event_url: 'https://github.com/example/project-a/releases/tag/v0',
+    })
+    const repository = portfolio.projects[0].repositories[0]
+    portfolio.projects[0].items = []
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockResolvedValueOnce(Response.json({
+        ...repository, status: 'failed', reason_code: 'network_error',
+        latest_event_at: null, latest_event_title: null, latest_event_url: null,
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh example/project-a' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/timeline could not be reloaded/i)
+    expect(screen.getByRole('link', { name: 'Earlier release' })).toHaveAttribute('href', repository.latest_event_url)
+  })
 })

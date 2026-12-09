@@ -1,5 +1,6 @@
 """GitHub transport and payload tests using Requests with an offline adapter."""
 
+import io
 import json
 import time
 import unittest
@@ -57,8 +58,10 @@ class _OfflineAdapter(requests.adapters.BaseAdapter):
         response.url = request.url
         response.request = request
         response.headers.update(headers)
-        response._content = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-        response._content_consumed = True
+        if hasattr(payload, "read1"):
+            response.raw = payload
+        else:
+            response.raw = io.BytesIO(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
         return response
 
     def close(self):
@@ -114,6 +117,7 @@ class GitHubClientTests(unittest.TestCase):
             "https://attacker@api.github.com/repos/owner/old",
             "http://api.github.com/repos/owner/old",
             "https://api.github.com:444/repos/owner/old",
+            "https://[",
             "/user",
             "/repos/owner/project/pulls",
         ):
@@ -180,7 +184,7 @@ class GitHubClientTests(unittest.TestCase):
         for page, (request, _) in enumerate(adapter.requests, start=1):
             url = urlsplit(request.url)
             self.assertEqual(url.netloc, "api.github.com")
-            self.assertEqual(url.path, "/repos/Owner/Project/releases")
+            self.assertEqual(url.path, "/repositories/42/releases")
             self.assertEqual(parse_qs(url.query), {"per_page": ["50"], "page": [str(page)]})
         self.assertEqual(len(adapter.requests), 2)
 
@@ -319,3 +323,26 @@ class GitHubClientTests(unittest.TestCase):
         with mock.patch("clients.github_client.time.monotonic", side_effect=lambda: current):
             with self.assertRaisesRegex(GitHubError, "^timeout$"):
                 client.get_repository_by_id(42, deadline=40.0)
+
+    def test_deadline_stops_consuming_a_response_that_keeps_sending_data(self):
+        class DrippingBody:
+            def __init__(self):
+                self.reads = 0
+                self.closed = False
+
+            def read1(self, _size):
+                self.reads += 1
+                return b" " if self.reads <= 10 else b""
+
+            read = read1
+
+            def close(self):
+                self.closed = True
+
+        body = DrippingBody()
+        client, _, _ = self.client((200, body, {}))
+        with mock.patch("clients.github_client.time.monotonic", side_effect=lambda: 100 + body.reads / 4):
+            with self.assertRaisesRegex(GitHubError, "^deadline_exceeded$"):
+                client.get_repository_by_id(42, deadline=101)
+        self.assertLess(body.reads, 10)
+        self.assertTrue(body.closed)

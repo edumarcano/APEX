@@ -55,8 +55,9 @@ class GitHubFixtureAdapter(BaseAdapter):
         self.closed.set()
 
     def repository(self, name: str, source_id: int) -> str:
-        path = f"/repos/{name}"
-        self.responses[path] = (200, {}, {"id": source_id, "full_name": name})
+        path = f"/repositories/{source_id}"
+        metadata = (200, {}, {"id": source_id, "full_name": name})
+        self.responses[f"/repos/{name}"] = self.responses[path] = metadata
         self.responses[f"{path}/releases"] = (200, {}, [])
         self.responses[f"{path}/pulls"] = (200, {}, [])
         return path
@@ -168,9 +169,14 @@ class PortfolioRefreshTests(unittest.TestCase):
             pin_connection.close()
 
         self.now += timedelta(days=1)
-        self.transport.responses[path] = (404, {}, {})
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
         renamed = self.transport.repository("example/renamed", 50)
-        self.transport.responses["/repositories/50"] = self.transport.responses[renamed]
+        self.assertEqual(self._refresh(project).json()["full_name"], "example/renamed")
+        (after_empty_feed,) = self._read()
+        self.assertEqual({item["kind"]: item["id"] for item in after_empty_feed["items"]}, ids)
+        self.assertTrue(all(
+            item["url"].startswith("https://github.com/example/renamed/") for item in after_empty_feed["items"]
+        ))
         self.transport.responses[f"{renamed}/releases"] = (200, {}, [release("Preview updated", "example/renamed")])
         self.transport.responses[f"{renamed}/pulls"] = (200, {}, [pull_request("example/renamed")])
         self.assertEqual(self._refresh(project).json()["full_name"], "example/renamed")
@@ -189,7 +195,7 @@ class PortfolioRefreshTests(unittest.TestCase):
             raise requests.ConnectionError("PRIVATE_PROVIDER_DETAIL")
 
         self.now += timedelta(days=70)
-        self.transport.responses[renamed] = unreachable
+        self.transport.responses["/repos/example/renamed"] = unreachable
         failure = self._refresh(project).json()
         self.assertEqual(failure["status"], "failed")
         self.assertEqual(failure["last_usable_at"], after["repositories"][0]["last_usable_at"])
@@ -210,7 +216,27 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.transport.calls.clear()
         result = self._refresh(project).json()
         self.assertEqual((result["status"], result["reason_code"]), ("failed", "identity_conflict"))
-        self.assertEqual(self.transport.calls, [path])
+        self.assertEqual(self.transport.calls, ["/repos/example/atlas"])
+        self.assertEqual(self._read()[0]["items"], original)
+
+    def test_feeds_keep_the_verified_identity_and_reject_impossible_pr_dates(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        valid_pr = pull_request("example/atlas")
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [valid_pr])
+        self._refresh(project)
+        original = self._read()[0]["items"]
+
+        # A mutable feed URL would now serve another repository's activity.
+        self.transport.responses["/repos/example/atlas/releases"] = (
+            200, {}, [release("Replacement release", "example/atlas")],
+        )
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [
+            {**valid_pr, "merged_at": (EVENT - timedelta(days=1)).isoformat()},
+        ])
+        self.transport.calls.clear()
+        self.assertEqual(self._refresh(project).json()["status"], "partial")
+        self.assertEqual(self.transport.calls, ["/repos/example/atlas", f"{path}/releases", f"{path}/pulls"])
         self.assertEqual(self._read()[0]["items"], original)
 
     def test_rate_limit_suppresses_other_repositories_after_restart(self) -> None:
@@ -221,7 +247,7 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.transport.responses[f"{path}/releases"] = (429, {"Retry-After": "90"}, {})
         limited = self._refresh(first).json()
         self.assertEqual((limited["status"], limited["reason_code"]), ("failed", "rate_limited"))
-        self.assertEqual(self.transport.calls, [path, f"{path}/releases"])
+        self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
 
         app.state.portfolio_refresh.close(timeout=2)
         app.state.portfolio_store.close()
@@ -229,7 +255,7 @@ class PortfolioRefreshTests(unittest.TestCase):
         rejected = self._refresh(second, expected=429)
         self.assertIn("retry-after", rejected.headers["Access-Control-Expose-Headers"].lower())
         self.assertLessEqual(abs(int(rejected.headers["Retry-After"]) - 90), 5)
-        self.assertEqual(self.transport.calls, [path, f"{path}/releases"])
+        self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
         self.now = datetime.fromisoformat(limited["retry_at"]) + timedelta(seconds=1)
         self.assertEqual(self._refresh(second).json()["status"], "complete")
 
