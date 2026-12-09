@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { SubmitEvent } from 'react'
 
+import { ExternalAnchor } from '../components/ExternalAnchor'
 import { projectMarks, timelineGroups } from './data'
 import { ProjectPins } from './ProjectPins'
 import type { PinEditorTarget } from './ProjectPins'
@@ -201,10 +202,16 @@ function ProjectRow({ project, start, end, mode, blocked, fieldsDisabled, refres
       {marks.length === 0 ? <p className="portfolio-quiet">No observed activity in this window</p> : <>
         <div className="portfolio-weeks">{groups.map((group, week) => {
           const count = [...new Set(group.map((mark) => mark.item.id))].reduce((sum, id) => sum + (pinCounts.get(id) ?? 0), 0)
+          const releases = group.filter((mark) => mark.item.kind === 'release').length
+          const prEvents = group.length - releases
+          const mixed = releases > 0 && prEvents > 0
+          const activity = mixed
+            ? `${releases} ${releases === 1 ? 'release' : 'releases'} · ${prEvents} PR ${prEvents === 1 ? 'event' : 'events'}`
+            : group.length === 1 ? group[0].label : `${group.length} events`
           return <div key={week} className="portfolio-week">
             {group.length > 0 && <details>
-              <summary aria-label={`${project.name}, week of ${dateFormat.format(Date.parse(start) + (Date.parse(end) - Date.parse(start)) * week / 8)}, ${group.length} events${count ? `, ${pinCountLabel(count)}` : ''}`}>
-                {group.some((mark) => mark.item.kind === 'release') ? '◆ ' : '● '}{group.length === 1 ? group[0].label : `${group.length} events`}
+              <summary aria-label={`${project.name}, week of ${dateFormat.format(Date.parse(start) + (Date.parse(end) - Date.parse(start)) * week / 8)}, ${activity}${count ? `, ${pinCountLabel(count)}` : ''}`}>
+                {!mixed && (releases > 0 ? '◆ ' : '● ')}{activity}
                 {count > 0 && <span className="portfolio-pin-marker">{pinCountLabel(count)}</span>}
               </summary>
               <MarkList marks={group} {...markActions} />
@@ -233,13 +240,13 @@ function RepositoryCoverage({ repository, windowHasActivity, blocked, refreshing
   const incomplete = status === 'partial' || status === 'failed'
 
   return <div className="portfolio-coverage">
-    <a href={repository.url} target="_blank" rel="noreferrer">{repository.full_name}</a>
+    <ExternalAnchor href={repository.url ?? undefined} target="_blank" rel="noreferrer">{repository.full_name}</ExternalAnchor>
     <span data-status={status}>{coverageLabels[status]}</span>
     {incomplete && <span>{reason ?? (status === 'partial' ? 'Some source activity may be missing.' : 'GitHub activity could not be refreshed.')}</span>}
     {status === 'failed' && windowHasActivity && <span>Showing saved activity.</span>}
     {!windowHasActivity && latest_event_at && <div>
       <span>Last known activity </span>
-      {latest_event_url && latest_event_title ? <a href={latest_event_url} target="_blank" rel="noreferrer">{latest_event_title}</a> : latest_event_title}
+      {latest_event_title && <ExternalAnchor href={latest_event_url ?? undefined} target="_blank" rel="noreferrer">{latest_event_title}</ExternalAnchor>}
       <div><CoverageTime value={latest_event_at} /></div>
     </div>}
     {last_usable_at && <span>Last usable check <CoverageTime value={last_usable_at} short /></span>}
@@ -267,7 +274,7 @@ function MarkList({ marks, pinCounts, blocked, onPin }: {
     const count = pinCounts.get(mark.item.id) ?? 0
     return <li key={mark.id}>
       <span className="portfolio-event-kind">{mark.label}</span>
-      <a href={mark.item.url} target="_blank" rel="noreferrer">{mark.item.title}</a>
+      <ExternalAnchor href={mark.item.url ?? undefined} target="_blank" rel="noreferrer">{mark.item.title}</ExternalAnchor>
       <time dateTime={mark.at}>{dateTimeFormat.format(new Date(mark.at))}</time>
       <div className="portfolio-pin-actions">
         <button type="button" disabled={blocked} aria-label={`Add pin for ${mark.item.title} (${mark.label})`} onClick={(event) => {
