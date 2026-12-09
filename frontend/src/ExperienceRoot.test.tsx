@@ -49,6 +49,21 @@ describe('experience selection', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['empty object', {}],
+    ['service error envelope', { detail: 'Service warming up' }],
+    ['malformed legacy settings', { market_enabled: 'false', voice_mode: 'unknown' }],
+  ])('requires explicit Classic fallback for HTTP 200 with %s', async (_label, body) => {
+    const fetchMock = useBoot(body)
+    render(<ExperienceRoot />)
+    const openClassic = await screen.findByRole('button', { name: 'Open Classic' })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
+    fireEvent.click(openClassic)
+    expect(await screen.findByTestId('classic')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('retries an invalid experience without silently mounting Classic', async () => {
     const fetchMock = useBoot({ ui_experience: 'portfolio' })
     fetchMock.mockResolvedValueOnce(new Response('{"ui_experience":"unknown"}'))

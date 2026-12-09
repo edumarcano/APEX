@@ -155,7 +155,7 @@ describe('Portfolio repository refresh', () => {
     const unchecked = { status: 'never_checked', last_usable_at: null } as const
     const portfolio = productionPortfolio({ last_usable_at: null }, unchecked)
     const current = productionPortfolio({ status: 'failed', reason_code: 'not_found' }, unchecked)
-    const healthy = { ...current.projects[1].repositories[0], status: 'complete', last_usable_at: now }
+    const healthy: PortfolioRepository = { ...current.projects[1].repositories[0], status: 'complete', last_usable_at: now }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockResolvedValueOnce(Response.json({ scope: 'repository' }, { status: 429, headers: { 'Retry-After': '120' } }))
