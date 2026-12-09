@@ -141,6 +141,10 @@ _REPOSITORY_FIELDS = """
     r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at, r.retry_at
 """
 
+_PROVIDER_COOLDOWN = """
+    SELECT MAX(retry_at) FROM portfolio_repositories WHERE partition = :scope AND reason_code = 'rate_limited'
+"""
+
 _PIN_SELECT = """
     SELECT p.id, p.project_id, p.item_id, i.title AS anchor_title,
            p.text, p.created_at, p.updated_at, p.revision
@@ -236,6 +240,7 @@ class RefreshObservation:
     retry_at: datetime | None
     identity: GitHubRepository | None = None
     items: tuple[GitHubItem, ...] = ()
+    usable_empty_feed: bool = False
 
 
 def _timestamp(value: datetime | None) -> str | None:
@@ -362,7 +367,7 @@ class PortfolioStore:
                 project_id = item.pop("project_id")
                 items[project_id].append(PortfolioItem.model_validate(item))
             projects = self._read_projects(
-                conn, scope, include_inactive=include_inactive, items=items, window_start=start,
+                conn, scope, include_inactive=include_inactive, items=items, window_start=start, now=end,
             )
         return PortfolioResponse(window_start=start, window_end=end, mode=mode, projects=projects)
 
@@ -375,11 +380,12 @@ class PortfolioStore:
         project_id: str | None = None,
         items: dict[str, list[PortfolioItem]] | None = None,
         window_start: datetime | None = None,
+        now: datetime | None = None,
     ) -> list[PortfolioProject]:
         where = "WHERE p.partition = :scope AND (:include_inactive OR p.tracked)"
         parameters = {
             "scope": scope, "include_inactive": include_inactive,
-            "project_id": project_id, "window_start": _timestamp(window_start),
+            "project_id": project_id, "window_start": _timestamp(window_start), "now": _timestamp(now),
         }
         if project_id is not None:
             where += " AND p.id = :project_id"
@@ -398,7 +404,8 @@ class PortfolioStore:
                 JOIN portfolio_repositories r ON r.partition = p.partition AND r.project_id = p.id
                 LEFT JOIN portfolio_items latest ON latest.partition = r.partition AND latest.id = (
                     SELECT id FROM ({_LATEST_CACHED_ITEM}) ORDER BY event_at DESC, id LIMIT 1
-                ) AND :window_start IS NOT NULL AND r.status IN ('partial', 'failed')
+                ) AND :window_start IS NOT NULL
+                  AND (r.status IN ('partial', 'failed') OR :now < ({_PROVIDER_COOLDOWN}))
                 {where} ORDER BY r.id""",
             parameters,
         ):
@@ -600,11 +607,7 @@ class PortfolioStore:
 
     def rate_limit_until(self, scope: PortfolioScope) -> datetime | None:
         with self._transaction() as conn:
-            retry_at = conn.execute(
-                """SELECT MAX(retry_at) FROM portfolio_repositories
-                    WHERE partition = ? AND reason_code = 'rate_limited'""",
-                (scope,),
-            ).fetchone()[0]
+            retry_at = conn.execute(_PROVIDER_COOLDOWN, {"scope": scope}).fetchone()[0]
             return datetime.fromisoformat(retry_at) if retry_at else None
 
     def save_refresh(
@@ -677,7 +680,7 @@ class PortfolioStore:
                 if written < len(observation.items):
                     # A PR cannot change its opening time. Retaining cached
                     # terminal events is safe only for the original opening.
-                    status = "partial"
+                    status = "partial" if written > 0 or observation.usable_empty_feed else "failed"
                     if reason in ("observed", "page_limit"):
                         reason = "invalid_response"
                         retry_at = observation.observed_at + timedelta(minutes=2)

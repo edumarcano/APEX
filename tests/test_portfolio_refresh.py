@@ -9,6 +9,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -336,6 +337,64 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual((result["status"], result["reason_code"]), ("partial", "invalid_response"))
         self.assertEqual(self._read()[0]["items"], original)
 
+    def test_rejected_observations_do_not_advance_refresh_freshness(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        valid_pr = pull_request("example/atlas")
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [valid_pr])
+        initial = self._refresh(project).json()
+        (original,) = self._read()[0]["items"]
+
+        self.now += timedelta(days=2)
+        conflicting_pr = {**valid_pr, "created_at": (EVENT - timedelta(days=1)).isoformat(), "title": "Conflicting"}
+        self.transport.responses[f"{path}/releases"] = (503, {}, {})
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [conflicting_pr])
+        failed = self._refresh(project).json()
+        self.assertEqual((failed["status"], failed["reason_code"]), ("failed", "upstream_error"))
+        self.assertEqual(datetime.fromisoformat(failed["last_attempt_at"]), self.now)
+        self.assertEqual(failed["last_usable_at"], initial["last_usable_at"])
+        self.assertEqual(failed["last_complete_at"], initial["last_complete_at"])
+        self.assertEqual(self._read()[0]["items"], [original])
+
+        self.now += timedelta(minutes=2)
+        new_pr = {**valid_pr, "id": 206, "number": 6, "title": "New observation"}
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [conflicting_pr, new_pr])
+        partial = self._refresh(project).json()
+        self.assertEqual((partial["status"], partial["reason_code"]), ("partial", "upstream_error"))
+        self.assertEqual(datetime.fromisoformat(partial["last_usable_at"]), self.now)
+        self.assertEqual(partial["last_complete_at"], initial["last_complete_at"])
+        items = {item["title"]: item for item in self._read()[0]["items"]}
+        self.assertEqual(set(items), {original["title"], "New observation"})
+        self.assertEqual(items[original["title"]], original)
+
+    def test_usable_empty_feed_advances_partial_freshness(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        valid_pr = pull_request("example/atlas")
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [valid_pr])
+        initial = self._refresh(project).json()
+        original = self._read()[0]["items"]
+
+        self.now += timedelta(days=2)
+        self.transport.responses[f"{path}/releases"] = (503, {}, {})
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [])
+        partial = self._refresh(project).json()
+        self.assertEqual((partial["status"], partial["reason_code"]), ("partial", "upstream_error"))
+        self.assertEqual(datetime.fromisoformat(partial["last_usable_at"]), self.now)
+        self.assertEqual(partial["last_complete_at"], initial["last_complete_at"])
+        self.assertEqual(self._read()[0]["items"], original)
+
+        self.now += timedelta(minutes=2)
+        self.transport.responses[f"{path}/releases"] = (200, {}, [])
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [
+            {**valid_pr, "created_at": (EVENT - timedelta(days=1)).isoformat()},
+        ])
+        partial = self._refresh(project).json()
+        self.assertEqual((partial["status"], partial["reason_code"]), ("partial", "invalid_response"))
+        self.assertEqual(datetime.fromisoformat(partial["last_usable_at"]), self.now)
+        self.assertEqual(partial["last_complete_at"], initial["last_complete_at"])
+        self.assertEqual(self._read()[0]["items"], original)
+
     def test_verified_rename_keeps_cached_release_when_the_direct_link_would_exceed_the_limit(self) -> None:
         project = self._enroll("atlas")
         feed = self.transport.repository("example/atlas", 50)
@@ -355,11 +414,15 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(renamed["url"], f"https://github.com/{name}/releases")
 
     def test_rate_limit_suppresses_other_repositories_after_restart(self) -> None:
-        self.now = datetime.now(UTC)
+        self.now = datetime.now(UTC).replace(microsecond=0)
         first, second = self._enroll("first"), self._enroll("second")
         path = self.transport.repository("example/first", 60)
         self.transport.repository("example/second", 70)
-        self.transport.responses[f"{path}/releases"] = (429, {"Retry-After": "90"}, {})
+        self.transport.responses["/repos/example/second"] = (404, {}, {})
+        self.assertEqual(self._refresh(second).json()["reason_code"], "not_found")
+        self.transport.calls.clear()
+        deadline = format_datetime(self.now + timedelta(seconds=90), usegmt=True)
+        self.transport.responses[f"{path}/releases"] = (429, {"Retry-After": deadline}, {})
         limited = self._refresh(first).json()
         self.assertEqual((limited["status"], limited["reason_code"]), ("failed", "rate_limited"))
         self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
@@ -368,11 +431,64 @@ class PortfolioRefreshTests(unittest.TestCase):
         app.state.portfolio_store.close()
         self._open_profile()
         rejected = self._refresh(second, expected=429)
+        self.assertEqual(rejected.json(), {"detail": "Portfolio refresh is on cooldown.", "scope": "provider"})
         self.assertIn("retry-after", rejected.headers["Access-Control-Expose-Headers"].lower())
-        self.assertLessEqual(abs(int(rejected.headers["Retry-After"]) - 90), 5)
+        self.assertEqual(rejected.headers["Retry-After"], "90")
         self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
         self.now = datetime.fromisoformat(limited["retry_at"]) + timedelta(seconds=1)
+        local = self._refresh(second, expected=429)
+        self.assertEqual(local.json(), {"detail": "Portfolio refresh is on cooldown.", "scope": "repository"})
+        self.assertEqual(local.headers["Retry-After"], "29")
+        self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
+        self.now += timedelta(seconds=29)
+        self.transport.repository("example/second", 70)
         self.assertEqual(self._refresh(second).json()["status"], "complete")
+
+    def test_repository_cooldown_does_not_defer_an_independent_refresh(self) -> None:
+        first, second = self._enroll("first"), self._enroll("second")
+        self.transport.responses["/repos/example/first"] = (404, {}, {})
+        path = self.transport.repository("example/second", 70)
+        self.assertEqual(self._refresh(first).json()["reason_code"], "not_found")
+        rejected = self._refresh(first, expected=429)
+        self.assertEqual(rejected.json(), {"detail": "Portfolio refresh is on cooldown.", "scope": "repository"})
+        self.assertEqual(rejected.headers["Retry-After"], "120")
+        self.assertEqual(self._refresh(second).json()["status"], "complete")
+        self.assertEqual(
+            self.transport.calls, ["/repos/example/first", "/repos/example/second", f"{path}/releases", f"{path}/pulls"],
+        )
+
+    def test_provider_cooldown_exposes_old_evidence_without_changing_previous_check(self) -> None:
+        saved, blocked = self._enroll("saved"), self._enroll("blocked")
+        saved_path = self.transport.repository("example/saved", 60)
+        self.transport.responses[f"{saved_path}/releases"] = (200, {}, [release("Saved release", "example/saved")])
+        previous = self._refresh(saved).json()
+        self.assertEqual(previous["status"], "complete")
+
+        self.now += timedelta(days=70)
+        self.assertIsNone(self._read()[0]["repositories"][0]["latest_event_at"])
+        blocked_path = self.transport.repository("example/blocked", 70)
+        self.transport.responses[f"{blocked_path}/releases"] = (429, {}, {})
+        limited = self._refresh(blocked).json()
+        self.assertEqual(limited["reason_code"], "rate_limited")
+
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self._open_profile()
+        calls = list(self.transport.calls)
+        row = self._read()[0]
+        self.assertEqual(row["items"], [])
+        projected = row["repositories"][0]
+        self.assertEqual(projected["latest_event_title"], "Saved release")
+        self.assertEqual(projected["latest_event_url"], "https://github.com/example/saved/releases/tag/v1")
+        self.assertEqual(datetime.fromisoformat(projected["latest_event_at"]), EVENT)
+        for field in ("status", "reason_code", "last_attempt_at", "last_usable_at", "last_complete_at", "retry_at"):
+            self.assertEqual(projected[field], previous[field], field)
+        self._refresh(saved, expected=429)
+        self.assertEqual(self._read()[0], row)
+        self.assertEqual(self.transport.calls, calls)
+
+        self.now = datetime.fromisoformat(limited["retry_at"])
+        self.assertEqual(self._read()[0]["repositories"][0], previous)
 
     def test_duplicate_returns_while_first_refresh_is_in_flight_and_close_drains_it(self) -> None:
         project = self._enroll("atlas")
