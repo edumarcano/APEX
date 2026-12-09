@@ -159,8 +159,9 @@ function ProjectRow({ project, start, end, mode, blocked, fieldsDisabled, refres
   }
 
   function openPins() {
+    if (pinsOpen) return
     setPinsOpen(true)
-    if (!pins.page && !pins.listFailure) void pins.load(null)
+    void pins.load(null)
   }
 
   const markActions = {

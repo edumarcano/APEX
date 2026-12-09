@@ -8,16 +8,18 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from uuid import uuid4
 
 from pydantic import ValidationError
 
 from core.portfolio.demo import build_portfolio
-from core.portfolio.models import PortfolioEnrollment, PortfolioProjectPatch
+from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioPinPatch, PortfolioProjectPatch
 from core.portfolio.store import (
     PortfolioConflictError,
     PortfolioProjectNotFoundError,
     PortfolioStore,
     PortfolioStoreError,
+    _REFRESH_COLUMNS,
     _SCHEMA,
 )
 
@@ -70,15 +72,17 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 2)],
+                    [("classic_example", 7), ("portfolio", 3)],
                 )
             connection.close()
 
     def test_validation_rejects_missing_tables_columns_and_future_versions(self) -> None:
         for damage in (
             "DROP TABLE portfolio_pins",
+            "DROP TABLE portfolio_pin_receipts",
             "ALTER TABLE portfolio_projects RENAME COLUMN name TO bad_name",
-            "UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 4 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 2 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 1 WHERE domain = 'portfolio'",
             "ALTER TABLE portfolio_repositories DROP COLUMN retry_at",
             "DELETE FROM schema_versions WHERE domain = 'portfolio'",
@@ -135,7 +139,39 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(repository.retry_at)
                 self.assertFalse(item.prerelease)
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 3)
+
+    def test_version_two_pin_replay_survives_edit_and_removal_across_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            pin = PortfolioPinCreate(id=uuid4(), text="Original local pin")
+            pin_id = str(pin.id)
+            with closing(sqlite3.connect(path)) as conn, conn:
+                for statement in _SCHEMA.values():
+                    conn.execute(statement)
+                for table, (column, _) in _REFRESH_COLUMNS.items():
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+                conn.execute("INSERT INTO schema_versions VALUES ('portfolio', 2)")
+                conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Atlas', 0, 1)")
+                conn.execute(
+                    "INSERT INTO portfolio_pins VALUES ('production', ?, 'p', NULL, ?, ?, ?, 1)",
+                    (pin_id, pin.text, NOW.isoformat(), NOW.isoformat()),
+                )
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
                 self.assertEqual(PortfolioStore.validate_schema(read_only), 2)
+
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                edit = PortfolioPinPatch(text="Edited local pin", expected_revision=1)
+                updated = store.update_pin("production", pin_id, edit, now=NOW)
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                self.assertEqual(store.create_pin("production", "p", pin, now=NOW), updated)
+                store.delete_pin("production", pin_id, updated.revision)
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                with self.assertRaises(PortfolioConflictError):
+                    store.create_pin("production", "p", pin, now=NOW)
+                self.assertEqual(store.list_pins("production", "p", cursor=None, limit=25).pins, [])
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
+                self.assertEqual(read_only.execute("SELECT creation_digest FROM portfolio_pin_receipts").fetchall(), [(None,)])
 
     def test_setup_failure_rolls_back_all_tables_and_version_marker(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

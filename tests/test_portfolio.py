@@ -250,10 +250,10 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(newer, {
                 **created, "text": "Revised", "updated_at": "2026-12-08T14:31:00Z", "revision": 2,
             })
-            self.assertEqual(self.client.post(path, json={**payload, "text": "Revised"}).json(), newer)
+            self.assertEqual(self.client.post(path, json=payload).json(), newer)
 
             for target, conflict in (
-                (path, payload),
+                (path, {**payload, "text": "Revised"}),
                 (path, {**payload, "item_id": None, "text": "Revised"}),
                 (other_path, {**payload, "item_id": None, "text": "Revised"}),
             ):
@@ -282,6 +282,9 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(self.client.get(path).json()["pins"], [saved])
             deleted = self.client.delete(pin_path, params={"expected_revision": saved["revision"]})
             self.assertEqual((deleted.status_code, deleted.content), (204, b""))
+            self.assertEqual(self.client.get(path).json()["pins"], [])
+            replay = self.client.post(path, json={"id": pin_id, "text": "Draft"})
+            self.assertEqual(replay.status_code, 409)
             self.assertEqual(self.client.get(path).json()["pins"], [])
             self.assertEqual(self.client.delete(pin_path, params={"expected_revision": 2}).status_code, 404)
             missing = self.client.patch(pin_path, json={"text": "Stale", "expected_revision": 2})

@@ -197,4 +197,21 @@ describe('Portfolio private pins', () => {
     expect(screen.queryByRole('textbox', { name: 'Pin text' })).not.toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, listUrl, pinUrl, portfolioUrl])
   })
+
+  it('fetches the current pin list each time the panel reopens', async () => {
+    const newer = { ...pin, id: 'another-pin', text: 'Saved in a second tab' }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolioFixture()))
+      .mockResolvedValueOnce(page([pin]))
+      .mockResolvedValueOnce(page([newer, pin]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    const panel = await openPins()
+    await panel.findByText(pin.text)
+    const toggle = screen.getByRole('button', { name: 'Private pins (1)' })
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    expect(await panel.findByText(newer.text)).toBeInTheDocument()
+  })
 })

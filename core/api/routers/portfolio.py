@@ -46,14 +46,16 @@ class _PrivatePinRoute(APIRoute):
 
         async def handle(request: Request) -> Response:
             try:
-                return await handler(request)
+                response = await handler(request)
             except RequestValidationError:
                 # FastAPI's default handler can echo the input, including the entire pin body.
                 error = {"loc": ["request"], "msg": "Invalid Portfolio pin request.", "type": "value_error"}
-                return JSONResponse(
+                response = JSONResponse(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     content={"detail": [error]},
                 )
+            response.headers["Cache-Control"] = "no-store"
+            return response
 
         return handle
 

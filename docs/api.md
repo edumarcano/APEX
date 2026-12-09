@@ -36,11 +36,11 @@ Pins attach to a project or a cached release or pull request. Item pins keep the
 | Operation | Behavior |
 | --- | --- |
 | `GET /api/v1/portfolio/projects/{project_id}/pins` | Lists pins newest first, with an optional `limit` from 1 to 100 (default 25). Pass the response's `next_cursor` as `cursor` for the next page. A null cursor marks the end. |
-| `POST /api/v1/portfolio/projects/{project_id}/pins` | Creates a pin with a client-generated UUID `id`, `text`, and optional `item_id`. An identical retry using the same ID returns the saved pin. |
+| `POST /api/v1/portfolio/projects/{project_id}/pins` | Creates a pin with a client-generated UUID `id`, `text`, and optional `item_id`. An identical retry returns the current saved pin, including later edits. A deleted pin ID stays retired. |
 | `PATCH /api/v1/portfolio/pins/{pin_id}` | Saves `text` when `expected_revision` matches the stored revision. The response contains the updated pin and revision. |
 | `DELETE /api/v1/portfolio/pins/{pin_id}?expected_revision={revision}` | Removes the pin if its revision matches and returns `204`. The source item stays in the cache. |
 
-Pin text is trimmed, must contain at least one character, and is limited to 2,000 characters. A stale revision or conflicting reuse of a pin ID returns `409`. Read the current pin before retrying an edit. An unknown target, one outside the active scope, or an item anchor owned by another project returns `404`.
+Pin text is trimmed, must contain at least one character, and is limited to 2,000 characters. A stale revision or an attempt to reuse a conflicting or retired pin ID returns `409`. Read the current pin before retrying an edit. An unknown target, one outside the active scope, or an item anchor owned by another project returns `404`.
 
 ## Route index
 
