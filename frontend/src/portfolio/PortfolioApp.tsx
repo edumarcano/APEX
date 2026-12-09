@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { SubmitEvent } from 'react'
 
 import { projectMarks, timelineGroups } from './data'
+import { ProjectPins } from './ProjectPins'
+import type { PinEditorTarget } from './ProjectPins'
 import type { CoverageStatus, Portfolio, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
 import { usePortfolio } from './usePortfolio'
 import type { RefreshNotice } from './usePortfolio'
+import { useProjectPins } from './useProjectPins'
 import './portfolio.css'
 
 const coverageLabels: Record<CoverageStatus, string> = {
@@ -34,7 +37,7 @@ export default function PortfolioApp() {
 }
 
 function PortfolioAttempt({ refreshOnOpening, onRetry }: { refreshOnOpening: boolean; onRetry: () => void }) {
-  const { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh } = usePortfolio(refreshOnOpening)
+  const { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker } = usePortfolio(refreshOnOpening)
   const blocked = pending !== null || feedback?.kind === 'reload'
   const fieldsDisabled = blocked && pending?.kind !== 'refresh'
   const activeProjects = state.phase === 'ready' ? state.portfolio.projects.filter((project) => project.tracked) : []
@@ -99,11 +102,12 @@ function PortfolioAttempt({ refreshOnOpening, onRetry }: { refreshOnOpening: boo
         </div>
       </div>
       {activeProjects.length > 0 && <PortfolioTimeline
-        portfolio={state.portfolio} projects={activeProjects} blocked={blocked} fieldsDisabled={fieldsDisabled}
+        key={state.portfolio.mode} portfolio={state.portfolio} projects={activeProjects} blocked={blocked} fieldsDisabled={fieldsDisabled}
         refreshNotices={refreshNotices} refreshingId={pending?.kind === 'refresh' ? pending.repositoryId : undefined}
         onRefresh={state.portfolio.mode === 'production' ? (repository) => void refresh(repository) : undefined}
         onRename={(id, name) => void save({ kind: 'rename', id, name })}
         onUntrack={(id) => void save({ kind: 'tracking', id, tracked: false })}
+        onMarker={applyPinMarker} onReloadProjects={() => void reloadProjects()} reloadingProjects={pending !== null}
       />}
     </>}
   </main>
@@ -117,6 +121,9 @@ type ProjectActions = {
   onRefresh?: (repository: PortfolioRepository) => void
   onRename: (id: string, name: string) => void
   onUntrack: (id: string) => void
+  onMarker: ReturnType<typeof usePortfolio>['applyPinMarker']
+  onReloadProjects: () => void
+  reloadingProjects: boolean
 }
 
 function PortfolioTimeline({ portfolio, projects, ...actions }: { portfolio: Portfolio; projects: PortfolioProject[] } & ProjectActions) {
@@ -127,15 +134,41 @@ function PortfolioTimeline({ portfolio, projects, ...actions }: { portfolio: Por
     <div className="portfolio-axis" aria-hidden="true"><span />{Array.from({ length: 8 }, (_, week) =>
       <span key={week}>{dateFormat.format(start + span * week / 8)}</span>)}</div>
     <div className="portfolio-projects">{projects.map((project) =>
-      <ProjectRow key={project.id} project={project} start={portfolio.window_start} end={portfolio.window_end} {...actions} />)}</div>
+      <ProjectRow key={project.id} project={project} start={portfolio.window_start} end={portfolio.window_end}
+        mode={portfolio.mode} {...actions} />)}</div>
   </section>
 }
 
-function ProjectRow({ project, start, end, blocked, fieldsDisabled, refreshNotices, refreshingId, onRefresh, onRename, onUntrack }:
-  { project: PortfolioProject; start: string; end: string } & ProjectActions) {
+function pinCountLabel(count: number) {
+  return `${count} ${count === 1 ? 'pin' : 'pins'}`
+}
+
+function ProjectRow({ project, start, end, mode, blocked, fieldsDisabled, refreshNotices, refreshingId, onRefresh, onRename, onUntrack,
+  onMarker, onReloadProjects, reloadingProjects }:
+  { project: PortfolioProject; start: string; end: string; mode: Portfolio['mode'] } & ProjectActions) {
+  const pins = useProjectPins(mode, project.id, (marker, change) => onMarker(mode, project.id, marker, change))
+  const [pinsOpen, setPinsOpen] = useState(false)
+  const [pinEditor, setPinEditor] = useState<PinEditorTarget | null>(null)
+  const pinsId = useId()
   const marks = projectMarks(project, start, end)
   const groups = timelineGroups(marks, start, end)
   const headingId = `project-${project.id}`
+  const pinCounts = new Map<string, number>()
+  for (const { item_id } of project.pin_markers) {
+    if (item_id !== null) pinCounts.set(item_id, (pinCounts.get(item_id) ?? 0) + 1)
+  }
+
+  function openPins() {
+    setPinsOpen(true)
+    if (!pins.page && !pins.listFailure) void pins.load(null)
+  }
+
+  const markActions = {
+    pinCounts, blocked: pinEditor !== null || pins.modeChanged, onPin: (item: TimelineMark['item']) => {
+      setPinEditor({ kind: 'add', item: { id: item.id, title: item.title } })
+      openPins()
+    },
+  }
 
   function rename(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -159,20 +192,28 @@ function ProjectRow({ project, start, end, blocked, fieldsDisabled, refreshNotic
           </fieldset>
         </form>
       </details>
+      <button className="portfolio-pin-toggle" type="button" aria-expanded={pinsOpen} aria-controls={pinsId}
+        onClick={() => pinsOpen ? setPinsOpen(false) : openPins()}>Private pins ({project.pin_count})</button>
     </div>
     <div className="portfolio-track">
       {marks.length === 0 ? <p className="portfolio-quiet">No observed activity in this window</p> : <>
-        <div className="portfolio-weeks">{groups.map((group, week) => <div key={week} className="portfolio-week">
-          {group.length > 0 && <details>
-            <summary aria-label={`${project.name}, week of ${dateFormat.format(Date.parse(start) + (Date.parse(end) - Date.parse(start)) * week / 8)}, ${group.length} events`}>
-              {group.some((mark) => mark.item.kind === 'release') ? '◆ ' : '● '}{group.length === 1 ? group[0].label : `${group.length} events`}
-            </summary>
-            <MarkList marks={group} />
-          </details>}
-        </div>)}</div>
-        <div className="portfolio-compact"><MarkList marks={marks} /></div>
+        <div className="portfolio-weeks">{groups.map((group, week) => {
+          const count = [...new Set(group.map((mark) => mark.item.id))].reduce((sum, id) => sum + (pinCounts.get(id) ?? 0), 0)
+          return <div key={week} className="portfolio-week">
+            {group.length > 0 && <details>
+              <summary aria-label={`${project.name}, week of ${dateFormat.format(Date.parse(start) + (Date.parse(end) - Date.parse(start)) * week / 8)}, ${group.length} events${count ? `, ${pinCountLabel(count)}` : ''}`}>
+                {group.some((mark) => mark.item.kind === 'release') ? '◆ ' : '● '}{group.length === 1 ? group[0].label : `${group.length} events`}
+                {count > 0 && <span className="portfolio-pin-marker">{pinCountLabel(count)}</span>}
+              </summary>
+              <MarkList marks={group} {...markActions} />
+            </details>}
+          </div>
+        })}</div>
+        <div className="portfolio-compact"><MarkList marks={marks} {...markActions} /></div>
       </>}
     </div>
+    <ProjectPins id={pinsId} projectName={project.name} open={pinsOpen} pins={pins} target={pinEditor} onEdit={setPinEditor}
+      onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} />
   </article>
 }
 
@@ -217,10 +258,22 @@ function CoverageTime({ value, short }: { value: string; short?: boolean }) {
   return <time dateTime={value}>{(short ? dateFormat : dateTimeFormat).format(new Date(value))}</time>
 }
 
-function MarkList({ marks }: { marks: TimelineMark[] }) {
-  return <ol className="portfolio-marks">{marks.map((mark) => <li key={mark.id}>
-    <span className="portfolio-event-kind">{mark.label}</span>
-    <a href={mark.item.url} target="_blank" rel="noreferrer">{mark.item.title}</a>
-    <time dateTime={mark.at}>{dateTimeFormat.format(new Date(mark.at))}</time>
-  </li>)}</ol>
+function MarkList({ marks, pinCounts, blocked, onPin }: {
+  marks: TimelineMark[]; pinCounts: Map<string, number>; blocked: boolean; onPin: (item: TimelineMark['item']) => void
+}) {
+  return <ol className="portfolio-marks">{marks.map((mark) => {
+    const count = pinCounts.get(mark.item.id) ?? 0
+    return <li key={mark.id}>
+      <span className="portfolio-event-kind">{mark.label}</span>
+      <a href={mark.item.url} target="_blank" rel="noreferrer">{mark.item.title}</a>
+      <time dateTime={mark.at}>{dateTimeFormat.format(new Date(mark.at))}</time>
+      <div className="portfolio-pin-actions">
+        <button type="button" disabled={blocked} aria-label={`Add pin for ${mark.item.title} (${mark.label})`} onClick={(event) => {
+          event.currentTarget.closest('details')?.removeAttribute('open')
+          onPin(mark.item)
+        }}>Add pin</button>
+        {count > 0 && <span className="portfolio-pin-marker">{pinCountLabel(count)}</span>}
+      </div>
+    </li>
+  })}</ol>
 }

@@ -34,6 +34,19 @@ export interface PortfolioPinMarker {
   created_at: string
 }
 
+export interface PortfolioPin extends PortfolioPinMarker {
+  project_id: string
+  anchor_title: string | null
+  text: string
+  updated_at: string
+  revision: number
+}
+
+export interface PortfolioPinPage {
+  pins: PortfolioPin[]
+  next_cursor: string | null
+}
+
 export interface PortfolioProject {
   id: string
   name: string
