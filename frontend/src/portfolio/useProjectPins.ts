@@ -32,14 +32,16 @@ export function useProjectPins(mode: Portfolio['mode'], projectId: string, onMar
   const [listFailure, setListFailure] = useState<{ cursor: string | null } | null>(null)
   const [pending, setPending] = useState<PinOperation | null>(null)
   const [modeChanged, setModeChanged] = useState(false)
-  const operation = useRef<AbortController | null>(null)
+  const operation = useRef<{ kind: PinOperation; controller: AbortController } | null>(null)
 
-  useEffect(() => () => operation.current?.abort(), [])
+  useEffect(() => () => operation.current?.controller.abort(), [])
 
-  async function run<T>(kind: PinOperation, request: (signal: AbortSignal) => Promise<T>): Promise<PinResult<T> | null> {
-    if (operation.current) return null
+  async function run<T>(kind: PinOperation, request: (signal: AbortSignal) => Promise<T>, restartList = false): Promise<PinResult<T> | null> {
+    const active = operation.current
+    if (active && (!restartList || active.kind !== 'list')) return null
+    active?.controller.abort()
     const controller = new AbortController()
-    operation.current = controller
+    operation.current = { kind, controller }
     setPending(kind)
     try {
       const value = await request(requestSignal(controller.signal))
@@ -51,8 +53,10 @@ export function useProjectPins(mode: Portfolio['mode'], projectId: string, onMar
       if (status === 412) setModeChanged(true)
       return { ok: false, status }
     } finally {
-      operation.current = null
-      if (!controller.signal.aborted) setPending(null)
+      if (operation.current?.controller === controller) {
+        operation.current = null
+        if (!controller.signal.aborted) setPending(null)
+      }
     }
   }
 
@@ -66,7 +70,7 @@ export function useProjectPins(mode: Portfolio['mode'], projectId: string, onMar
   }
 
   async function load(cursor: string | null) {
-    const result = await run('list', (signal) => readPage(cursor, signal))
+    const result = await run('list', (signal) => readPage(cursor, signal), cursor === null)
     if (!result) return
     if (!result.ok) {
       setListFailure({ cursor })

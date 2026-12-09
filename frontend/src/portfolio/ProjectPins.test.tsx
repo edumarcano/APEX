@@ -214,4 +214,28 @@ describe('Portfolio private pins', () => {
     fireEvent.click(toggle)
     expect(await panel.findByText(newer.text)).toBeInTheDocument()
   })
+
+  it('replaces a pending older page when the pin panel reopens', async () => {
+    const peer = { ...pin, id: 'peer-pin', text: 'Newer note from another tab' }
+    const older = { ...pin, id: 'older-pin', text: 'Previous page result' }
+    let finishOlderPage!: (response: Response) => void
+    const olderPage = new Promise<Response>((resolve) => { finishOlderPage = resolve })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolioFixture()))
+      .mockResolvedValueOnce(page([pin], 'older'))
+      .mockReturnValueOnce(olderPage)
+      .mockResolvedValueOnce(page([peer, pin], 'older'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    const panel = await openPins()
+    fireEvent.click(await panel.findByRole('button', { name: 'Load older pins' }))
+    const toggle = screen.getByRole('button', { name: 'Private pins (1)' })
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    await act(async () => finishOlderPage(page([older])))
+    expect(await panel.findByText(peer.text)).toBeInTheDocument()
+    expect(panel.queryByText(older.text)).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls[2][1].signal.aborted).toBe(true)
+  })
 })

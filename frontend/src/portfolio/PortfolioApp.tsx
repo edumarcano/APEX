@@ -194,6 +194,7 @@ function ProjectRow({ project, start, end, mode, blocked, fieldsDisabled, refres
         </form>
       </details>
       <button className="portfolio-pin-toggle" type="button" aria-expanded={pinsOpen} aria-controls={pinsId}
+        disabled={pins.pending !== null && pins.pending !== 'list'}
         onClick={() => pinsOpen ? setPinsOpen(false) : openPins()}>Private pins ({project.pin_count})</button>
     </div>
     <div className="portfolio-track">
