@@ -1,0 +1,309 @@
+"""Portfolio validation and local persistence through the domain interface."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+import tempfile
+import threading
+import unittest
+
+from pydantic import ValidationError
+
+from core.portfolio.demo import build_portfolio
+from core.portfolio.models import PortfolioEnrollment, PortfolioProjectPatch
+from core.portfolio.store import (
+    PortfolioConflictError,
+    PortfolioProjectNotFoundError,
+    PortfolioStore,
+    PortfolioStoreError,
+)
+
+NOW = datetime(2026, 12, 8, 14, 30, tzinfo=UTC)
+
+
+class PortfolioRequestTests(unittest.TestCase):
+    def test_enrollment_trims_name_and_normalizes_ascii_slug(self) -> None:
+        owner = "O" * 37 + "-X"
+        repo = "R" * 96 + ".X_-"
+        request = PortfolioEnrollment(name="  My Library  ", repository=f" \t{owner}/{repo} \n")
+        self.assertEqual(request.name, "My Library")
+        self.assertEqual(request.repository, f"{owner}/{repo}".lower())
+        for slug in (
+            "bad--owner/repo", "-owner/repo", "owner-/repo", "owner_name/repo",
+            "K/repo", "owner/é", "owner/.", "owner/..", "owner/repo/sub",
+            "https://github.com/owner/repo", "owner/my repo", f"{owner}x/repo", f"owner/{repo}x",
+        ):
+            with self.subTest(slug=slug), self.assertRaises(ValidationError):
+                PortfolioEnrollment(name="Library", repository=slug)
+
+    def test_patch_requires_a_valid_change(self) -> None:
+        self.assertEqual(PortfolioProjectPatch.model_validate_json('{"name":"  New name  "}').name, "New name")
+        self.assertIs(PortfolioProjectPatch.model_validate_json('{"tracked":false}').tracked, False)
+        for invalid in (
+            {}, {"name": None}, {"tracked": None}, {"name": "   "}, {"name": "a" * 101},
+            {"name": "\0hidden"}, {"tracked": "false"}, {"tracked": 0}, {"repository": "owner/repo"},
+            {"name": "Library", "tracked": None},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                PortfolioProjectPatch.model_validate(invalid)
+
+
+class PortfolioSchemaTests(unittest.TestCase):
+    def test_validation_accepts_absent_domain_read_only_and_setup_is_additive(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            with sqlite3.connect(path) as connection:
+                connection.execute("CREATE TABLE schema_versions(domain TEXT PRIMARY KEY, version INTEGER)")
+                connection.execute("INSERT INTO schema_versions VALUES ('classic_example', 7)")
+            connection.close()
+            with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as connection:
+                PortfolioStore.validate_schema(connection)
+                self.assertEqual(connection.execute("SELECT domain FROM schema_versions").fetchall(), [("classic_example",)])
+            connection.close()
+
+            store = PortfolioStore(sqlite3.connect(path, check_same_thread=False))
+            store.close()
+            with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as connection:
+                PortfolioStore.validate_schema(connection)
+                self.assertEqual(
+                    connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
+                    [("classic_example", 7), ("portfolio", 1)],
+                )
+            connection.close()
+
+    def test_validation_rejects_missing_tables_columns_and_future_versions(self) -> None:
+        for damage in (
+            "DROP TABLE portfolio_pins",
+            "ALTER TABLE portfolio_projects RENAME COLUMN name TO bad_name",
+            "UPDATE schema_versions SET version = 2 WHERE domain = 'portfolio'",
+            "DELETE FROM schema_versions WHERE domain = 'portfolio'",
+        ):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "profile.sqlite"
+                connection = sqlite3.connect(path, check_same_thread=False)
+                store = PortfolioStore(connection)
+                with connection:
+                    connection.execute(damage)
+                store.close()
+
+                invalid = sqlite3.connect(path, check_same_thread=False)
+                before = path.read_bytes()
+                with self.assertRaises(PortfolioStoreError):
+                    PortfolioStore.validate_schema(invalid)
+                with self.assertRaises(PortfolioStoreError):
+                    PortfolioStore(invalid)
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    invalid.execute("SELECT 1")
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_setup_failure_rolls_back_all_tables_and_version_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            connection = sqlite3.connect(path, check_same_thread=False)
+            connection.execute("CREATE TABLE existing(id TEXT)")
+
+            def fail_final_index(action, name, *_args):
+                if action == sqlite3.SQLITE_CREATE_INDEX and name == "idx_portfolio_pins_project":
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            connection.set_authorizer(fail_final_index)
+            with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
+                PortfolioStore(connection)
+            with sqlite3.connect(path) as check:
+                self.assertEqual(check.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall(),
+                                 [("existing",)])
+            check.close()
+
+
+class PortfolioStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "portfolio.sqlite"
+        self.connection = sqlite3.connect(self.path, check_same_thread=False)
+        self.store = PortfolioStore(self.connection)
+        self.addCleanup(self.store.close)
+
+    def test_enrollment_lifecycle_preserves_ids_and_order_across_reopen(self) -> None:
+        request = PortfolioEnrollment(name="  Project A ", repository=" OWNER/REPO-A ")
+        first = self.store.enroll("production", request)
+        self.assertEqual(first.name, "Project A")
+        self.assertEqual(first.repositories[0].full_name, "owner/repo-a")
+        self.assertEqual(first.repositories[0].status, "never_checked")
+        self.assertEqual(first.items, [])
+        second = self.store.enroll("production", PortfolioEnrollment(name="Project B", repository="owner/repo-b"))
+        self.assertEqual(self.store.enroll("production", request), first)
+        with self.assertRaises(PortfolioConflictError):
+            self.store.enroll("production", PortfolioEnrollment(name="project A", repository="owner/repo-a"))
+
+        inactive = self.store.update("production", first.id, PortfolioProjectPatch(tracked=False))
+        self.assertFalse(inactive.tracked)
+        self.assertEqual(self.store.enroll("production", request), inactive)
+        self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [second])
+        self.store.close()
+        self.store.close()
+        with self.assertRaises(sqlite3.ProgrammingError):
+            self.connection.execute("SELECT 1")
+
+        reopened = PortfolioStore(sqlite3.connect(self.path, check_same_thread=False))
+        self.addCleanup(reopened.close)
+        self.assertEqual(
+            reopened.read("production", mode="production", now=NOW, include_inactive=True).projects,
+            [inactive, second],
+        )
+        renamed = reopened.update("production", first.id, PortfolioProjectPatch(name="  Renamed  ", tracked=True))
+        self.assertEqual(renamed, first.model_copy(update={"name": "Renamed"}))
+        self.assertEqual(reopened.read("production", mode="production", now=NOW).projects, [renamed, second])
+
+    def test_failed_repository_insert_leaves_no_project_and_can_retry(self) -> None:
+        self.connection.execute("""
+            CREATE TRIGGER reject_repository BEFORE INSERT ON portfolio_repositories
+            BEGIN
+                SELECT RAISE(ABORT, 'test repository insert failure');
+            END
+        """)
+        request = PortfolioEnrollment(name="Project", repository="owner/repo")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.enroll("production", request)
+        self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [])
+        self.connection.execute("DROP TRIGGER reject_repository")
+        self.assertEqual(self.store.enroll("production", request).order, 0)
+
+    def test_concurrent_exact_retries_share_the_same_enrollment(self) -> None:
+        other = PortfolioStore(sqlite3.connect(self.path, check_same_thread=False))
+        self.addCleanup(other.close)
+        start = threading.Barrier(3)
+        request = PortfolioEnrollment(name="Concurrent", repository="owner/concurrent")
+
+        def enroll(store: PortfolioStore):
+            start.wait(timeout=5)
+            return store.enroll("production", request)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(enroll, [self.store, self.store, other]))
+        self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, results[:1])
+        self.assertEqual(results, [results[0]] * 3)
+
+    def _item(
+        self, partition, project_id, repository_id, item_id, *,
+        kind="pull_request", source_id=None, created=NOW, published=None, merged=None, closed=None,
+    ) -> None:
+        self.connection.execute(
+            """INSERT INTO portfolio_items(
+                partition, id, project_id, repository_id, kind, source_id, title, url,
+                created_at, published_at, merged_at, closed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (partition, item_id, project_id, repository_id, kind, source_id or item_id, item_id,
+             "https://github.com/owner/repo", created.isoformat(),
+             *(value.isoformat() if value is not None else None for value in (published, merged, closed))),
+        )
+
+    def _pin(self, partition, project_id, pin_id, item_id=None, created=NOW) -> None:
+        self.connection.execute(
+            """INSERT INTO portfolio_pins(partition, id, project_id, item_id, text, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'private pin text', ?, ?)""",
+            (partition, pin_id, project_id, item_id, created.isoformat(), created.isoformat()),
+        )
+
+    def test_partition_and_ownership_foreign_keys_and_scoped_uniqueness(self) -> None:
+        def enroll(scope, repo):
+            return self.store.enroll(scope, PortfolioEnrollment(name=repo, repository=f"owner/{repo}"))
+
+        prod = enroll("production", "same")
+        sandbox = enroll("sandbox", "same")
+        second = enroll("production", "other")
+        self.assertNotEqual(prod.id, sandbox.id)
+        with self.assertRaises(PortfolioProjectNotFoundError):
+            self.store.update("sandbox", prod.id, PortfolioProjectPatch(tracked=False))
+        prod_repo = prod.repositories[0].id
+        second_repo = second.repositories[0].id
+        with self.connection:
+            self.connection.execute(
+                """UPDATE portfolio_repositories SET github_id = 10
+                    WHERE (partition, id) IN (('production', ?), ('sandbox', ?))""",
+                (prod_repo, sandbox.repositories[0].id),
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.connection.execute("UPDATE portfolio_repositories SET github_id = 10 WHERE id = ?", (second_repo,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.connection.execute(
+                    """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug)
+                        VALUES ('sandbox', 'bad-repo', ?, 'owner/bad')""", (prod.id,),
+                )
+            self._item("production", prod.id, prod_repo, "original", source_id="101")
+            self._item("production", prod.id, prod_repo, "release", kind="release", source_id="101", published=NOW)
+            self._item("production", second.id, second_repo, "other-repo", source_id="101")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._item("production", prod.id, prod_repo, "duplicate", source_id="101")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._item("production", second.id, prod_repo, "mismatched-owner")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._item("sandbox", sandbox.id, prod_repo, "sandbox-item")
+            self._pin("production", prod.id, "anchored", "original")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._pin("production", second.id, "mismatched-pin", "original")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._pin("sandbox", sandbox.id, "sandbox-pin", "original")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.connection.execute("DELETE FROM portfolio_items WHERE id = 'original'")
+        snapshot = self.store.read("sandbox", mode="sandbox", now=NOW)
+        self.assertEqual(snapshot.projects, [sandbox])
+
+    def test_range_uses_inclusive_lifecycle_times_and_keeps_old_pin_metadata(self) -> None:
+        project = self.store.enroll("production", PortfolioEnrollment(name="Project", repository="owner/repo"))
+        repo = project.repositories[0].id
+        start = NOW - timedelta(days=56)
+        old = start - timedelta(microseconds=1)
+        future = NOW + timedelta(microseconds=1)
+        with self.connection:
+            self._item("production", project.id, repo, "publication-at-start", kind="release",
+                       created=old, published=start)
+            self._item("production", project.id, repo, "publication-after-end", kind="release",
+                       created=NOW, published=future)
+            self._item("production", project.id, repo, "merge-at-end", created=old, merged=NOW, closed=NOW)
+            self._item("production", project.id, repo, "opening-at-end", created=NOW)
+            self._item("production", project.id, repo, "opening-after-end", created=future)
+            self._item("production", project.id, repo, "close-only", created=old, closed=start)
+            self._item("production", project.id, repo, "open-and-close", created=start, closed=NOW)
+            self._item("production", project.id, repo, "merged-before-start", created=old, merged=old, closed=NOW)
+            self._item("production", project.id, repo, "old-anchor", created=old)
+            self._pin("production", project.id, "old-pin", "old-anchor", created=old)
+            self._pin("production", project.id, "project-pin")
+        snapshot = self.store.read("production", mode="production", now=NOW.astimezone(timezone(timedelta(hours=-5))))
+        self.assertEqual((snapshot.window_start, snapshot.window_end), (start, NOW))
+        (row,) = snapshot.projects
+        self.assertEqual([item.id for item in row.items], [
+            "merge-at-end", "open-and-close", "opening-at-end", "close-only", "publication-at-start",
+        ])
+        self.assertEqual(row.pin_count, 2)
+        self.assertEqual([pin.model_dump() for pin in row.pin_markers], [
+            {"id": "old-pin", "item_id": "old-anchor", "created_at": old},
+            {"id": "project-pin", "item_id": None, "created_at": NOW},
+        ])
+        self.assertNotIn("private pin text", snapshot.model_dump_json())
+        self.assertIsNotNone(self.connection.execute("SELECT 1 FROM portfolio_items WHERE id = 'old-anchor'").fetchone())
+        saved = self.store.update("production", project.id, PortfolioProjectPatch(tracked=False))
+        self.assertEqual(saved.pin_markers, row.pin_markers)
+        self.assertEqual(saved.items, [])
+
+    def test_synthetic_seed_reuses_fixture_shape_and_preserves_sandbox_edits(self) -> None:
+        self.store.seed_synthetic(NOW)
+        demo = self.store.read("sandbox", mode="demo", now=NOW)
+        self.assertEqual(demo, build_portfolio("demo", clock=lambda: NOW))
+        self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [])
+        original = demo.projects[0]
+        updated = self.store.update("sandbox", original.id, PortfolioProjectPatch(name="Edited", tracked=False))
+        reopened = PortfolioStore(sqlite3.connect(self.path, check_same_thread=False))
+        self.addCleanup(reopened.close)
+        reopened.seed_synthetic(NOW + timedelta(days=1))
+        self.assertEqual(
+            reopened.read("sandbox", mode="demo", now=NOW, include_inactive=True).projects,
+            [updated.model_copy(update={"items": original.items}), *demo.projects[1:]],
+        )
+        self.assertNotIn(original.id, {p.id for p in reopened.read("sandbox", mode="sandbox", now=NOW).projects})
+
+
+if __name__ == "__main__":
+    unittest.main()

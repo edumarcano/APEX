@@ -43,6 +43,7 @@ from core.config import (
     CORTEX_RUNS_MAX_CONCURRENT_RUNS,
     CORTEX_RUNS_SHUTDOWN_DRAIN_SECONDS,
     DEMO_MODE,
+    is_dev_mode,
     MAX_RECENT_CONVERSATION_MESSAGES,
     APEX_CONTEXT_VAULT_PATH,
 )
@@ -73,6 +74,8 @@ from core.knowledge.reconciliation import (
     ContextReconciliationVerifier,
 )
 from core.retrieval import RetrievalService, RetrievalStore, set_retrieval_service
+from core.portfolio.demo import utc_now as portfolio_utc_now
+from core.portfolio.store import PortfolioStore
 from core.mcp import load_mcp_config, set_mcp_manager
 from core.mcp.manager import MCPClientManager
 from core.runtime_logging import configure_logging
@@ -260,6 +263,7 @@ async def _app_lifespan(_app: FastAPI):
     retrieval_service: RetrievalService | None = None
     knowledge_store: KnowledgeStore | None = None
     activity_store: ActivityStore | None = None
+    portfolio_store: PortfolioStore | None = None
     activity_report_folder: ActivityReportFolder | None = None
     activity_report_folder_stop: asyncio.Event | None = None
     activity_report_folder_task: asyncio.Task[None] | None = None
@@ -302,6 +306,12 @@ async def _app_lifespan(_app: FastAPI):
             include_actions=not DEMO_MODE,
             connection=demo_db if DEMO_MODE else None,
         )
+        portfolio_store = PortfolioStore(
+            sqlite3.connect(":memory:" if DEMO_MODE else database.DB_NAME, timeout=30.0, check_same_thread=False)
+        )
+        if DEMO_MODE or is_dev_mode():
+            portfolio_store.seed_synthetic(portfolio_utc_now())
+        _app.state.portfolio_store = portfolio_store
         conversation_store = ConversationStore(
             None if DEMO_MODE else database.DB_NAME,
             connection=demo_db,
@@ -682,6 +692,9 @@ async def _app_lifespan(_app: FastAPI):
             await _cleanup("closing knowledge store", knowledge_store.close)
         if activity_store is not None:
             await _cleanup("closing activity store", activity_store.close)
+        _app.state.portfolio_store = None
+        if portfolio_store is not None:
+            await _cleanup("closing Portfolio store", portfolio_store.close)
         if demo_db is not None:
             await _cleanup("closing demo database", demo_db.close)
         await _cleanup("stopping tracing", get_tracing_service().shutdown)

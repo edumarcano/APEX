@@ -23,13 +23,21 @@ export interface PortfolioItem {
   closed_at: string | null
 }
 
+export interface PortfolioPinMarker {
+  id: string
+  item_id: string | null
+  created_at: string
+}
+
 export interface PortfolioProject {
   id: string
   name: string
   order: number
+  tracked: boolean
   repositories: PortfolioRepository[]
   items: PortfolioItem[]
   pin_count: number
+  pin_markers: PortfolioPinMarker[]
 }
 
 export interface Portfolio {

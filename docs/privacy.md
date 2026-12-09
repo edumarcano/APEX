@@ -4,7 +4,9 @@ APEX stores its settings and history locally, but connected services, cloud mode
 
 ## Local storage and credentials
 
-`apex_memory.db` holds conversations, run records, briefing artifacts and speech, personal-context evidence and history, review proposals, external activity reports, reminder state, retrieval indexes, and action evidence. Runtime Settings saves non-secret preferences in `config.local.json`.
+`apex_memory.db` holds conversations, run records, briefing artifacts and speech, personal-context evidence and history, review proposals, external activity reports, reminder state, retrieval indexes, action evidence, and Portfolio enrollments. Runtime Settings saves non-secret preferences in `config.local.json`.
+
+Portfolio keeps display names and repository slugs in the selected profile and exposes them through the local Portfolio UI and API. Enrollment saves the slug without contacting GitHub. Profile backups and imports include enrolled projects. Development sandbox projects are separate from production projects, and demo changes live in memory.
 
 Windows desktop completion notifications are off by default. When enabled, they reveal only that an APEX run completed, using the fixed title `APEX` and body `An APEX run has completed.`; they omit prompts, answers, run identifiers, and provider details. Only successful committed Cortex and Briefing completions qualify, and each completion is notified at most once per app session. Notifications are shown only while the desktop window is hidden or minimized. The preference is stored locally with other Runtime Settings.
 

@@ -6,7 +6,8 @@ export function portfolioFixture(): Portfolio {
     window_start: '2026-10-01T00:00:00Z',
     window_end: '2026-11-26T00:00:00Z',
     projects: [{
-      id: 'project-a', name: 'Example project', order: 0, pin_count: 0,
+      id: 'project-a', name: 'Example project', order: 0, tracked: true,
+      pin_count: 1, pin_markers: [{ id: 'pin-a', item_id: 'pr-a', created_at: '2026-11-12T00:00:00Z' }],
       repositories: [{
         id: 'repo-a', full_name: 'example/project-a', url: 'https://github.com/example/project-a',
         status: 'partial', reason_code: 'page_limit',
@@ -23,7 +24,8 @@ export function portfolioFixture(): Portfolio {
         published_at: '2026-11-12T00:00:00Z', merged_at: null, closed_at: null,
       }],
     }, {
-      id: 'project-b', name: 'Quiet project', order: 1, pin_count: 0, repositories: [], items: [],
+      id: 'project-b', name: 'Quiet project', order: 1, tracked: true,
+      pin_count: 0, pin_markers: [], repositories: [], items: [],
     }],
   }
 }

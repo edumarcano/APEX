@@ -30,6 +30,7 @@ def validate_persistence(
     from core.briefings.store import BriefingSessionStore
     from core.conversations import ConversationStore
     from core.knowledge.store import KnowledgeStore
+    from core.portfolio.store import PortfolioStore
     from core.retrieval.store import RetrievalSchemaCompatibilityError, RetrievalStore
     from core.runs import RunStore
 
@@ -50,6 +51,7 @@ def validate_persistence(
         BriefingSessionStore.validate_schema(connection)
         KnowledgeStore.validate_schema(connection)
         ActivityStore.validate_schema(connection)
+        PortfolioStore.validate_schema(connection)
         try:
             RetrievalStore.validate_schema(connection)
         except RetrievalSchemaCompatibilityError:

@@ -62,7 +62,9 @@ Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily 
 
 ### Try Portfolio
 
-The default Classic experience opens on Launch. To try the project timeline, use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. Keep `DEMO_MODE=true` for six synthetic project rows, including a quiet project and partial collection examples. Portfolio production starts empty in this first version.
+The default Classic experience opens on Launch. To try the project timeline, use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. Demo starts with six synthetic project rows, and enrollment changes reset when the demo backend restarts.
+
+With demo off, add a project by entering a display name and a GitHub repository slug such as `sample/atlas`. APEX saves the row in the selected profile, so it reopens in the same position even when GitHub is unreachable. GitHub collection is a later step, so new rows start without activity. You can rename or untrack a project and restore it later.
 
 ## Run the full local system
 

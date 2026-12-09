@@ -187,13 +187,15 @@ The opt-in loopback gateway exposes submission through JSON HTTP and Streamable 
 
 ## Persistence and lifecycle
 
-SQLite owns conversations, runs, briefing sessions, knowledge and review history, actions, external reports, and derived retrieval records. The browser owns presentation state; vault notes, retrieval indexes, and speech output are derived from application records rather than replacing them.
+SQLite owns conversations, runs, briefing sessions, knowledge and review history, actions, external reports, Portfolio records, and derived retrieval records. The browser owns presentation state. Vault notes, retrieval indexes, and speech output are derived from application records.
+
+Portfolio keeps stable project and repository IDs in the selected profile. Production and development sandbox rows use separate keys, and demo uses its own in-memory database. The timeline reads local rows and chooses which source events to display for the window.
 
 On shutdown, FastAPI signals speech cancellation and closes run admission. It drains active runs and application-owned tasks, then the speech worker, before releasing stores, connectors, and other dependencies. A failed drain leaves dependencies open, avoiding cleanup underneath a running worker. The [backend host](#backend-hosting) enforces the overall shutdown deadline and retains profile ownership until it can release safely or the process exits.
 
 ### Persistence compatibility
 
-The v2.0.0-beta.6 database schema is the supported upgrade floor. Before bootstrap or recovery, startup checks core persistence versions and required table shapes through a read-only connection. Fresh databases receive the current schema. Unsupported core schemas stop startup without rewriting data or deleting tables; APEX does not automatically migrate older schemas.
+The v2.0.0-beta.6 database schema is the supported upgrade floor. Before bootstrap or recovery, startup checks core persistence versions and required table shapes through a read-only connection. Fresh databases receive the current schema. A supported profile with no Portfolio tables gains the new domain at startup. A partial or unsupported core domain stops startup before bootstrap writes.
 
 Fresh `cortex_runs` tables no longer allow `max_total_tokens` as a stop reason. Existing databases may retain that older table constraint; this does not block startup, and APEX does not rebuild it automatically. To normalize an existing database, stop APEX and run `uv run python scripts/normalize_run_constraint.py --database path\to\apex_memory.db --apply`. Without `--apply`, the command checks eligibility without changing the database. It refuses unsupported table shapes and rows that use the retired stop reason. On an eligible apply, it takes a uniquely named adjacent SQLite backup, then rebuilds only the `cortex_runs` table and validates its rows, indexes, triggers, foreign keys, and database integrity before committing. The `RunLimitSnapshot` reader still accepts historical snapshots containing `max_total_tokens`.
 

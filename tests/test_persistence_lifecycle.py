@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import ExitStack, closing
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 from uuid import uuid4
@@ -417,7 +418,14 @@ class PersistenceLifecycleTests(unittest.TestCase):
                     )
                     with self.assertRaisesRegex(RuntimeError, expected_error):
                         with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
-                            pass
+                            # Keep the fixture cleanup separate from the runtime
+                            # contract to retain dependencies after a failed drain.
+                            portfolio_store = app.state.portfolio_store
+                            stack.callback(portfolio_store.close)
+                    self.assertEqual(
+                        portfolio_store.read("production", mode="production", now=datetime.now(UTC)).projects,
+                        [],
+                    )
 
                 retrieval_close.assert_called_once_with(timeout_seconds=mock.ANY)
                 if failed_resource == "retrieval":
@@ -444,6 +452,7 @@ class PersistenceLifecycleTests(unittest.TestCase):
                 app.state.lifecycle_entered = False
                 app.state.lifecycle_established = False
                 app.state.lifecycle_cleanup_complete = False
+                app.state.portfolio_store = None
                 for setter in (
                     "set_action_service",
                     "set_connector_http_sessions",
