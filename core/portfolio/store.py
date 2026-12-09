@@ -470,7 +470,11 @@ class PortfolioStore:
                 if identity.full_name != row["full_name"]:
                     conn.execute(
                         """UPDATE portfolio_items
-                            SET url = :new_prefix || substr(url, length(:old_prefix) + 1)
+                            SET url = CASE
+                                WHEN length(:new_prefix) + length(url) - length(:old_prefix) <= 2048
+                                    THEN :new_prefix || substr(url, length(:old_prefix) + 1)
+                                ELSE :new_prefix || CASE WHEN kind = 'release' THEN '/releases' ELSE '/pulls' END
+                            END
                             WHERE partition = :scope AND repository_id = :repository_id
                               AND substr(url, 1, length(:old_prefix) + 1) = :old_prefix || '/'""",
                         {
@@ -479,7 +483,7 @@ class PortfolioStore:
                             "scope": scope, "repository_id": repository_id,
                         },
                     )
-                conn.executemany(
+                written = conn.executemany(
                     """INSERT INTO portfolio_items(
                         partition, id, project_id, repository_id, kind, source_id, title, url,
                         created_at, published_at, merged_at, closed_at, prerelease
@@ -489,14 +493,22 @@ class PortfolioStore:
                         published_at = excluded.published_at,
                         merged_at = COALESCE(excluded.merged_at, portfolio_items.merged_at),
                         closed_at = COALESCE(excluded.closed_at, portfolio_items.closed_at),
-                        prerelease = excluded.prerelease""",
+                        prerelease = excluded.prerelease
+                    WHERE portfolio_items.kind != 'pull_request' OR portfolio_items.created_at = excluded.created_at""",
                     (
                         (scope, str(uuid4()), row["project_id"], repository_id, item.kind, item.source_id,
                          item.title, item.url, _timestamp(item.created_at), _timestamp(item.published_at),
                          _timestamp(item.merged_at), _timestamp(item.closed_at), item.prerelease)
                         for item in observation.items
                     ),
-                )
+                ).rowcount
+                if written < len(observation.items):
+                    # A PR cannot change its opening time. Retaining cached
+                    # terminal events is safe only for the original opening.
+                    status = "partial"
+                    if reason in ("observed", "page_limit"):
+                        reason = "invalid_response"
+                        retry_at = observation.observed_at + timedelta(minutes=2)
 
             observed_at = _timestamp(observation.observed_at)
             conn.execute(

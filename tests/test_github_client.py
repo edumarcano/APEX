@@ -6,6 +6,7 @@ import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -329,6 +330,11 @@ class GitHubClientTests(unittest.TestCase):
             def __init__(self):
                 self.reads = 0
                 self.closed = False
+                self.timeouts = []
+                # Model the response file ownership used with Connection: close.
+                self._fp = SimpleNamespace(fp=SimpleNamespace(raw=SimpleNamespace(
+                    _sock=SimpleNamespace(settimeout=self.timeouts.append),
+                )))
 
             def read1(self, _size):
                 self.reads += 1
@@ -345,4 +351,5 @@ class GitHubClientTests(unittest.TestCase):
             with self.assertRaisesRegex(GitHubError, "^deadline_exceeded$"):
                 client.get_repository_by_id(42, deadline=101)
         self.assertLess(body.reads, 10)
+        self.assertEqual(body.timeouts, [1, 0.75, 0.5, 0.25])
         self.assertTrue(body.closed)

@@ -239,6 +239,33 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(self.transport.calls, ["/repos/example/atlas", f"{path}/releases", f"{path}/pulls"])
         self.assertEqual(self._read()[0]["items"], original)
 
+        self.now += timedelta(minutes=3)
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [{
+            **valid_pr, "created_at": (EVENT + timedelta(days=2)).isoformat(),
+            "updated_at": (EVENT + timedelta(days=2)).isoformat(), "merged_at": None, "closed_at": None,
+        }])
+        result = self._refresh(project).json()
+        self.assertEqual((result["status"], result["reason_code"]), ("partial", "invalid_response"))
+        self.assertEqual(self._read()[0]["items"], original)
+
+    def test_verified_rename_keeps_cached_release_when_the_direct_link_would_exceed_the_limit(self) -> None:
+        project = self._enroll("atlas")
+        feed = self.transport.repository("example/atlas", 50)
+        self.transport.responses[f"{feed}/releases"] = (200, {}, [
+            {**release("Wide name", "example/atlas"), "tag_name": "\u754c" * 220},
+        ])
+        self.assertEqual(self._refresh(project).json()["status"], "complete")
+        (original,) = self._read()[0]["items"]
+        self.assertIn("/releases/tag/", original["url"])
+
+        name = f"example/{'x' * 100}"
+        self.transport.repository(name, 50)
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
+        self.assertEqual(self._refresh(project).json()["status"], "complete")
+        (renamed,) = self._read()[0]["items"]
+        self.assertEqual(renamed["id"], original["id"])
+        self.assertEqual(renamed["url"], f"https://github.com/{name}/releases")
+
     def test_rate_limit_suppresses_other_repositories_after_restart(self) -> None:
         self.now = datetime.now(UTC)
         first, second = self._enroll("first"), self._enroll("second")

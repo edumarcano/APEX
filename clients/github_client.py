@@ -12,11 +12,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from socket import socket
 from typing import Literal
 from urllib.parse import quote, urljoin, urlsplit
 
 import requests
 from urllib3.exceptions import HTTPError as Urllib3Error, ReadTimeoutError
+from urllib3.response import HTTPResponse
 from urllib3.util import Timeout
 
 _API_ROOT = "https://api.github.com"
@@ -133,8 +135,10 @@ def _parse_item(
             raise ValueError
         url = f"{base_url}/releases/tag/{quote(tag, safe='')}"
         title = _title(row.get("name")) or _title(tag)
-        if not title or len(url) > 2048:
+        if not title:
             raise ValueError
+        if len(url) > 2048:
+            url = f"{base_url}/releases"
         return GitHubItem(
             str(source_id), kind, title, url, created_at,
             published_at=_date(row.get("published_at")), prerelease=prerelease,
@@ -192,12 +196,22 @@ def _retry_at(
     return max(future) if future else (now + timedelta(minutes=1) if rate_limited else None)
 
 
-def _check_deadline(deadline: float, request_deadline: float) -> None:
+def _remaining_request_time(deadline: float, request_deadline: float) -> float:
     now = time.monotonic()
     if now >= deadline:
         raise GitHubError("deadline_exceeded")
     if now >= request_deadline:
         raise GitHubError("timeout")
+    return min(deadline, request_deadline) - now
+
+
+def _body_socket(raw: HTTPResponse) -> socket | None:
+    sock = getattr(getattr(raw, "connection", None), "sock", None)
+    if sock is not None:
+        return sock
+    # For Connection: close, http.client's response file owns the socket.
+    response_file = getattr(getattr(raw, "_fp", None), "fp", None)
+    return getattr(getattr(response_file, "raw", None), "_sock", None)
 
 
 def _json(response: requests.Response, deadline: float, request_deadline: float) -> object:
@@ -205,14 +219,17 @@ def _json(response: requests.Response, deadline: float, request_deadline: float)
         raise GitHubError("invalid_response")
     body = bytearray()
     while True:
-        _check_deadline(deadline, request_deadline)
+        remaining = _remaining_request_time(deadline, request_deadline)
+        sock = _body_socket(response.raw)
+        if sock is not None:
+            sock.settimeout(remaining)
         chunk = response.raw.read1(64 * 1024)
         if not chunk:
             break
         body.extend(chunk)
         if len(body) > _MAX_BODY_BYTES:
             raise GitHubError("invalid_response")
-    _check_deadline(deadline, request_deadline)
+    _remaining_request_time(deadline, request_deadline)
     try:
         return json.loads(body)
     except (ValueError, RecursionError):
@@ -339,12 +356,12 @@ class GitHubClient:
                     request, timeout=Timeout(total=request_timeout), stream=True,
                     verify=self._session.verify, proxies={},
                 ) as response:
-                    _check_deadline(deadline, request_deadline)
+                    _remaining_request_time(deadline, request_deadline)
                     yield response, request_deadline
                 return
-            except (requests.Timeout, ReadTimeoutError):
+            except (requests.Timeout, ReadTimeoutError, TimeoutError):
                 error = "deadline_exceeded" if time.monotonic() >= deadline else "timeout"
-            except (requests.RequestException, Urllib3Error, UnicodeError):
+            except (OSError, Urllib3Error, UnicodeError):
                 error = "network_error"
         finally:
             self._lock.release()
