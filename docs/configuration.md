@@ -15,6 +15,10 @@ Invoke-RestMethod -Method Patch -Uri 'http://127.0.0.1:8000/api/v1/settings' `
 
 Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
 
+### Portfolio GitHub access
+
+Public repositories can refresh anonymously. For private repositories or higher limits, set `APEX_PORTFOLIO_GITHUB_TOKEN` in the selected profile's `.env` or the backend process environment and restart APEX. Use a dedicated fine-grained token with read-only **Contents** and **Pull requests** permissions for the repositories you enroll. Portfolio uses this credential independently of the GitHub MCP preset.
+
 ## Where settings live
 
 | Location | Purpose |

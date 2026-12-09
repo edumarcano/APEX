@@ -1,0 +1,154 @@
+"""Collect GitHub observations without holding a database transaction."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+
+from clients.github_client import GitHubClient, GitHubError, GitHubFeed, GitHubRepository
+from core.portfolio.demo import utc_now
+from core.portfolio.models import PortfolioMode, PortfolioRepository, portfolio_window
+from core.portfolio.store import PortfolioStore, RefreshObservation, RefreshTarget
+
+_REFRESH_SECONDS = 20
+_FAILURE_COOLDOWN = timedelta(minutes=2)
+_RATE_LIMIT_COOLDOWN = timedelta(minutes=15)
+
+
+class RefreshInProgress(RuntimeError):
+    """A refresh already owns this repository."""
+
+
+class RefreshUnavailable(RuntimeError):
+    """The collection service cannot admit a refresh."""
+
+
+class RefreshDeferred(RuntimeError):
+    def __init__(self, retry_at: datetime, now: datetime) -> None:
+        super().__init__("Portfolio refresh is on cooldown.")
+        self.retry_at = retry_at
+        self.now = now
+
+
+class PortfolioRefreshService:
+    """Serialize provider access and drain admitted work before closing the client."""
+
+    def __init__(
+        self, store: PortfolioStore, client: GitHubClient | None, *, clock: Callable[[], datetime] = utc_now,
+    ) -> None:
+        self._store = store
+        self._client = client
+        self._clock = clock
+        self._condition = threading.Condition()
+        self._active: set[tuple[PortfolioMode, str]] = set()
+        self._closing = False
+        self._provider = threading.Lock()
+
+    @contextmanager
+    def _admit(self, mode: PortfolioMode, repository_id: str) -> Iterator[None]:
+        key = (mode, repository_id)
+        with self._condition:
+            if self._closing:
+                raise RefreshUnavailable()
+            if key in self._active:
+                raise RefreshInProgress()
+            self._active.add(key)
+        try:
+            yield
+        finally:
+            with self._condition:
+                self._active.remove(key)
+                self._condition.notify_all()
+
+    def close(self, *, timeout: float) -> bool:
+        with self._condition:
+            self._closing = True
+            if not self._condition.wait_for(lambda: not self._active, timeout=timeout):
+                return False
+            client, self._client = self._client, None
+            if client is not None:
+                client.close()
+            return True
+
+    def refresh(self, mode: PortfolioMode, repository_id: str) -> PortfolioRepository:
+        deadline = time.monotonic() + _REFRESH_SECONDS
+        with self._admit(mode, repository_id):
+            if mode != "production":
+                return self._store.refresh_target("sandbox", repository_id).repository
+            # Confirm scope before waiting for the shared provider. Recheck
+            # tracking and cooldown at the point where the fetch can start.
+            self._store.refresh_target("production", repository_id)
+            if not self._provider.acquire(timeout=max(0, deadline - time.monotonic())):
+                raise RefreshUnavailable()
+            try:
+                target = self._store.refresh_target("production", repository_id)
+                started = self._clock()
+                deadlines = (self._store.rate_limit_until("production"), target.repository.retry_at)
+                retry_at = max((value for value in deadlines if value is not None), default=None)
+                if retry_at is not None and retry_at > started:
+                    raise RefreshDeferred(retry_at, started)
+                if self._client is None:
+                    raise RefreshUnavailable()
+                observation = self._collect(self._client, target, started, deadline)
+                return self._store.save_refresh("production", repository_id, observation)
+            finally:
+                self._provider.release()
+
+    @staticmethod
+    def _resolve(client: GitHubClient, target: RefreshTarget, deadline: float) -> GitHubRepository:
+        try:
+            return client.get_repository(target.repository.full_name, deadline=deadline)
+        except GitHubError as exc:
+            if exc.reason_code != "not_found" or target.github_id is None:
+                raise
+            return client.get_repository_by_id(target.github_id, deadline=deadline)
+
+    def _collect(
+        self, client: GitHubClient, target: RefreshTarget, started: datetime, deadline: float,
+    ) -> RefreshObservation:
+        try:
+            identity = self._resolve(client, target, deadline)
+        except GitHubError as exc:
+            return self._failure(started, exc.reason_code, exc.retry_at)
+        if target.github_id is not None and target.github_id != identity.github_id:
+            return self._failure(started, "identity_conflict")
+
+        start, _ = portfolio_window(started)
+        feeds: list[GitHubFeed] = [client.get_releases(identity, window_start=start, deadline=deadline)]
+        if feeds[0].reason_code != "rate_limited":
+            feeds.append(client.get_pull_requests(identity, window_start=start, deadline=deadline))
+
+        items = tuple(item for feed in feeds for item in feed.items)
+        observed = self._clock()
+        reasons = [feed.reason_code for feed in feeds if feed.reason_code is not None]
+        if not reasons:
+            return RefreshObservation(started, observed, "complete", "observed", None, identity, items)
+
+        reason = "rate_limited" if "rate_limited" in reasons else next(
+            (code for code in reasons if code != "page_limit"), "page_limit",
+        )
+        retry_at = max((feed.retry_at for feed in feeds if feed.retry_at is not None), default=None)
+        return RefreshObservation(
+            started, observed, "partial" if any(feed.usable for feed in feeds) else "failed",
+            reason, self._retry_time(observed, reason, retry_at), identity, items,
+        )
+
+    def _failure(
+        self, started: datetime, reason: str, retry_at: datetime | None = None,
+    ) -> RefreshObservation:
+        observed = self._clock()
+        return RefreshObservation(
+            started, observed, "failed", reason, self._retry_time(observed, reason, retry_at),
+        )
+
+    @staticmethod
+    def _retry_time(observed: datetime, reason: str, provider_retry: datetime | None) -> datetime | None:
+        if reason == "page_limit":
+            return None
+        if provider_retry is not None and provider_retry > observed:
+            return provider_retry
+        delay = _RATE_LIMIT_COOLDOWN if reason == "rate_limited" else _FAILURE_COOLDOWN
+        return observed + delay

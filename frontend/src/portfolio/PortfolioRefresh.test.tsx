@@ -1,0 +1,245 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { API_ENDPOINTS } from '../lib/api'
+import { portfolioFixture } from '../test/portfolioFixture'
+import PortfolioApp from './PortfolioApp'
+import type { Portfolio, PortfolioRepository } from './types'
+
+const portfolioUrl = API_ENDPOINTS.portfolio
+const projectsUrl = `${portfolioUrl}/projects`
+const refreshUrl = (id: string) => `${portfolioUrl}/repositories/${encodeURIComponent(id)}/refresh`
+const now = '2026-11-26T00:00:00.000Z'
+const tomorrow = '2026-11-27T00:00:00.000Z'
+
+beforeEach(() => vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now)))
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function productionPortfolio(first: Partial<PortfolioRepository> = {}, ...others: Partial<PortfolioRepository>[]): Portfolio {
+  const portfolio = portfolioFixture()
+  const base = portfolio.projects[0].repositories[0]
+  portfolio.projects[0].repositories = [{ ...base, ...first }]
+  portfolio.projects[1].repositories = others.map((repo, index) => ({
+    ...base, id: `repo-${index}`, full_name: `example/repo-${index}`, url: `https://github.com/example/repo-${index}`, ...repo,
+  }))
+  return { ...portfolio, mode: 'production' }
+}
+
+function pendingResponse() {
+  let resolve!: (response: Response) => void
+  const response = new Promise<Response>((done) => { resolve = done })
+  return { response, resolve }
+}
+
+function visibility(initial: DocumentVisibilityState) {
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(initial)
+  return (next: DocumentVisibilityState) => act(() => {
+    visible.mockReturnValue(next)
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+}
+
+describe('Portfolio repository refresh', () => {
+  it('renders cache when hidden and completes a single sequential pass when visible', async () => {
+    const setVisibility = visibility('hidden')
+    const portfolio = productionPortfolio(
+      { last_usable_at: '2026-11-24T00:00:00Z' },
+      { status: 'never_checked', reason_code: 'never_checked', last_attempt_at: null, last_usable_at: null },
+      {}, // Exactly 24 hours since usable. It is still fresh.
+      { last_usable_at: null, retry_at: tomorrow },
+    )
+    portfolio.projects.push({ ...portfolio.projects[1], id: 'inactive', tracked: false, repositories: [{
+      ...portfolio.projects[1].repositories[0], id: 'untracked',
+    }] })
+    const first = pendingResponse()
+    const second = pendingResponse()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockReturnValueOnce(first.response)
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockReturnValueOnce(second.response)
+      .mockResolvedValueOnce(Response.json(portfolio))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    expect(await screen.findByRole('article', { name: 'Example project' })).toHaveTextContent('Improve the editor')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl])
+    setVisibility('visible')
+    expect(fetchMock.mock.calls[1]).toEqual([refreshUrl('repo-a'), expect.objectContaining({
+      method: 'POST', headers: { 'X-APEX-Portfolio-Mode': 'production' },
+    })])
+    setVisibility('hidden')
+    await act(async () => first.resolve(Response.json(portfolio.projects[0].repositories[0])))
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
+    setVisibility('visible')
+    expect(fetchMock.mock.calls[3][0]).toBe(refreshUrl('repo-0'))
+    await act(async () => second.resolve(Response.json(portfolio.projects[1].repositories[0])))
+    setVisibility('hidden')
+    setVisibility('visible')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      portfolioUrl, refreshUrl('repo-a'), portfolioUrl, refreshUrl('repo-0'), portfolioUrl,
+    ])
+  })
+
+  it('retries an initial load as a read even when it returns a repository due for refresh', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(productionPortfolio({ last_usable_at: null })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'Refresh example/project-a' })).toBeEnabled()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, portfolioUrl])
+  })
+
+  it('keeps cached events and drafts if the refreshed projection fails to load, then retries only the read', async () => {
+    const portfolio = productionPortfolio()
+    const updated: PortfolioRepository = { ...portfolio.projects[0].repositories[0], status: 'failed', reason_code: 'timeout', last_attempt_at: now }
+    const reread = productionPortfolio(updated)
+    reread.projects[0].items[1].prerelease = true
+    const refresh = pendingResponse()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockReturnValueOnce(refresh.response)
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(reread))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    const row = await screen.findByRole('article', { name: 'Example project' })
+    fireEvent.click(within(row).getByLabelText('Manage project Example project'))
+    const rename = within(row).getByLabelText('Display name')
+    fireEvent.change(rename, { target: { value: 'Editor draft' } })
+    fireEvent.click(within(row).getByRole('button', { name: 'Refresh example/project-a' }))
+    expect(rename).toBeEnabled()
+    fireEvent.submit(within(row).getByRole('button', { name: 'Save name' }).closest('form')!)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    await act(async () => refresh.resolve(Response.json(updated)))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/saved.*timeline could not be reloaded/i)
+    expect(row).toHaveTextContent('Check failed')
+    expect(row).toHaveTextContent('GitHub check timed out')
+    expect(row).toHaveTextContent('Improve the editor')
+    fireEvent.click(screen.getByRole('button', { name: 'Reload projects' }))
+    expect(await screen.findByText('Projects reloaded.')).toBeInTheDocument()
+    expect(rename).toHaveValue('Editor draft')
+    expect(within(row).getAllByText('Prerelease', { exact: true }).length).toBeGreaterThan(0)
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl('repo-a'), portfolioUrl, portfolioUrl])
+  })
+
+  it.each(['429 cooldown', 'recorded rate limit'])('stops the rest of the opening pass on %s', async (result) => {
+    const httpCooldown = result === '429 cooldown'
+    const portfolio = productionPortfolio({ last_usable_at: null }, { last_usable_at: null })
+    const retry = '2026-11-26T00:01:00.000Z'
+    const limited: PortfolioRepository = {
+      ...portfolio.projects[0].repositories[0], status: 'failed', reason_code: 'rate_limited', last_attempt_at: now, retry_at: retry,
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockResolvedValueOnce(httpCooldown
+        ? new Response(null, { status: 429, headers: { 'Retry-After': '60' } }) : Response.json(limited))
+      .mockResolvedValueOnce(Response.json(productionPortfolio(limited, { last_usable_at: null })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    expect((await screen.findByText('Retry after')).querySelector('time')).toHaveAttribute('dateTime', retry)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh example/project-a' }))
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(httpCooldown
+      ? [portfolioUrl, refreshUrl('repo-a')] : [portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
+  })
+
+  it('refreshes a confirmed enrollment once and keeps its row when APEX cannot confirm the refresh', async () => {
+    const portfolio = productionPortfolio()
+    const repo = { ...portfolio.projects[0].repositories[0], id: 'new/repo', status: 'never_checked', reason_code: 'never_checked',
+      last_attempt_at: null, last_usable_at: null } satisfies PortfolioRepository
+    const project = { ...portfolio.projects[0], repositories: [repo], items: [] }
+    const enrollment = pendingResponse()
+    const refresh = pendingResponse()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [] }))
+      .mockReturnValueOnce(enrollment.response)
+      .mockReturnValueOnce(refresh.response)
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    const form = within(await screen.findByRole('region', { name: 'Enroll a project' }))
+    fireEvent.change(form.getByLabelText('Display name'), { target: { value: project.name } })
+    fireEvent.change(form.getByLabelText('GitHub repository'), { target: { value: repo.full_name } })
+    fireEvent.submit(form.getByRole('button', { name: 'Enroll project' }).closest('form')!)
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, projectsUrl])
+    await act(async () => enrollment.resolve(Response.json(project)))
+    const row = screen.getByRole('article', { name: project.name })
+    expect(row).toHaveTextContent('Never checked')
+    expect(form.getByLabelText('Display name')).toHaveValue('')
+    expect(fetchMock.mock.calls[2][0]).toBe(refreshUrl('new/repo'))
+
+    await act(async () => refresh.resolve(new Response(null, { status: 503 })))
+    expect(row).toHaveTextContent('Never checked')
+    expect(within(row).getByRole('status')).toHaveTextContent(/backend is available/i)
+    expect(screen.getByText('Project enrollment saved.')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, projectsUrl, refreshUrl('new/repo')])
+  })
+
+  it('rejects writes from a stale refresh view until projects are reloaded', async () => {
+    const portfolio = productionPortfolio()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockResolvedValueOnce(new Response(null, { status: 412 }))
+      .mockResolvedValueOnce(Response.json({ ...portfolio, mode: 'sandbox' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh example/project-a' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/mode changed.*reload projects/i)
+    expect(screen.getByRole('button', { name: 'Enroll project' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload projects' }))
+    expect(await screen.findByText('Sandbox data')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Refresh / })).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
+  })
+
+  it('links last known activity for incomplete coverage when no activity falls in the window', async () => {
+    const latestUrl = 'https://github.com/example/project-a/releases/tag/v0'
+    const lastEvent = '2026-09-30T00:00:00Z'
+    const portfolio = productionPortfolio({
+      status: 'partial', last_complete_at: '2026-11-24T00:00:00Z',
+      latest_event_at: lastEvent, latest_event_title: 'Earlier release', latest_event_url: latestUrl,
+    })
+    portfolio.projects[0].items = []
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ ...portfolio, mode: 'demo' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    const row = within(await screen.findByRole('article', { name: 'Example project' }))
+    expect(row.getByRole('link', { name: 'Earlier release' })).toHaveAttribute('href', latestUrl)
+    expect(row.getByText('Last known activity').parentElement?.querySelector('time')).toHaveAttribute('dateTime', lastEvent)
+    expect(row.queryByRole('button', { name: /^Refresh / })).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl])
+  })
+
+  it('keeps the last known event when a refresh is saved but the projection read fails', async () => {
+    const portfolio = productionPortfolio({
+      status: 'partial', latest_event_at: '2026-09-30T00:00:00Z',
+      latest_event_title: 'Earlier release', latest_event_url: 'https://github.com/example/project-a/releases/tag/v0',
+    })
+    const repository = portfolio.projects[0].repositories[0]
+    portfolio.projects[0].items = []
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockResolvedValueOnce(Response.json({
+        ...repository, status: 'failed', reason_code: 'network_error',
+        latest_event_at: null, latest_event_title: null, latest_event_url: null,
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh example/project-a' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/timeline could not be reloaded/i)
+    expect(screen.getByRole('link', { name: 'Earlier release' })).toHaveAttribute('href', repository.latest_event_url)
+  })
+})

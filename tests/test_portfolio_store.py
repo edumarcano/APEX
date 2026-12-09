@@ -1,6 +1,7 @@
 """Portfolio validation and local persistence through the domain interface."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
@@ -17,6 +18,7 @@ from core.portfolio.store import (
     PortfolioProjectNotFoundError,
     PortfolioStore,
     PortfolioStoreError,
+    _SCHEMA,
 )
 
 NOW = datetime(2026, 12, 8, 14, 30, tzinfo=UTC)
@@ -68,7 +70,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 1)],
+                    [("classic_example", 7), ("portfolio", 2)],
                 )
             connection.close()
 
@@ -76,7 +78,9 @@ class PortfolioSchemaTests(unittest.TestCase):
         for damage in (
             "DROP TABLE portfolio_pins",
             "ALTER TABLE portfolio_projects RENAME COLUMN name TO bad_name",
-            "UPDATE schema_versions SET version = 2 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 1 WHERE domain = 'portfolio'",
+            "ALTER TABLE portfolio_repositories DROP COLUMN retry_at",
             "DELETE FROM schema_versions WHERE domain = 'portfolio'",
         ):
             with self.subTest(damage=damage), tempfile.TemporaryDirectory() as temp:
@@ -96,6 +100,42 @@ class PortfolioSchemaTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.ProgrammingError):
                     invalid.execute("SELECT 1")
                 self.assertEqual(path.read_bytes(), before)
+
+    def test_version_one_migration_preserves_repository_items_and_pin_anchors(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            with closing(sqlite3.connect(path)) as conn, conn:
+                for statement in _SCHEMA.values():
+                    conn.execute(statement)
+                conn.execute("INSERT INTO schema_versions VALUES ('portfolio', 1)")
+                conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Atlas', 0, 1)")
+                conn.execute(
+                    """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug)
+                        VALUES ('production', 'r', 'p', 'example/atlas')""",
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_items VALUES
+                        ('production', 'i', 'p', 'r', 'release', '1', 'Release',
+                         'https://github.com/example/atlas/releases/tag/v1', ?, ?, NULL, NULL)""",
+                    (NOW.isoformat(), NOW.isoformat()),
+                )
+                conn.execute(
+                    "INSERT INTO portfolio_pins VALUES ('production', 'a', 'p', 'i', 'Local pin', ?, ?, 1)",
+                    (NOW.isoformat(), NOW.isoformat()),
+                )
+
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 1)
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                (project,) = store.read("production", mode="production", now=NOW).projects
+                (repository,) = project.repositories
+                (item,) = project.items
+                (pin,) = project.pin_markers
+                self.assertEqual((project.id, repository.id, item.id, pin.item_id), ("p", "r", "i", "i"))
+                self.assertIsNone(repository.retry_at)
+                self.assertFalse(item.prerelease)
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 2)
 
     def test_setup_failure_rolls_back_all_tables_and_version_marker(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

@@ -189,7 +189,7 @@ The opt-in loopback gateway exposes submission through JSON HTTP and Streamable 
 
 SQLite owns conversations, runs, briefing sessions, knowledge and review history, actions, external reports, Portfolio records, and derived retrieval records. The browser owns presentation state. Vault notes, retrieval indexes, and speech output are derived from application records.
 
-Portfolio keeps stable project and repository IDs in the selected profile. Production and development sandbox rows use separate keys, and demo uses its own in-memory database. The timeline reads local rows and chooses which source events to display for the window.
+Portfolio keeps stable project, repository, and item IDs in the selected profile. Production and development sandbox rows use separate keys, and demo uses its own in-memory database. The timeline reads SQLite directly. A separate refresh endpoint resolves the GitHub repository ID, reads both feeds by that ID, and commits validated items and coverage together. The lifecycle-owned GitHub session reads up to two pages of 50 results per feed. A verified rename updates cached links while preserving local IDs.
 
 On shutdown, FastAPI signals speech cancellation and closes run admission. It drains active runs and application-owned tasks, then the speech worker, before releasing stores, connectors, and other dependencies. A failed drain leaves dependencies open, avoiding cleanup underneath a running worker. The [backend host](#backend-hosting) enforces the overall shutdown deadline and retains profile ownership until it can release safely or the process exits.
 

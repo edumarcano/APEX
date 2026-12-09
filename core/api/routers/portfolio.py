@@ -1,6 +1,7 @@
 """Local Portfolio projection and project enrollment."""
 
 from datetime import datetime
+from math import ceil
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -12,12 +13,15 @@ from core.portfolio.models import (
     PortfolioMode,
     PortfolioProject,
     PortfolioProjectPatch,
+    PortfolioRepository,
     PortfolioResponse,
     PortfolioScope,
 )
+from core.portfolio.service import PortfolioRefreshService, RefreshDeferred, RefreshInProgress, RefreshUnavailable
 from core.portfolio.store import (
     PortfolioConflictError,
     PortfolioProjectNotFoundError,
+    PortfolioRepositoryNotFoundError,
     PortfolioStore,
 )
 from core.settings import get_settings_store
@@ -38,6 +42,13 @@ def _portfolio_store(request: Request) -> PortfolioStore:
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Portfolio storage is unavailable.")
     return store
+
+
+def _refresh_service(request: Request) -> PortfolioRefreshService:
+    service = getattr(request.app.state, "portfolio_refresh", None)
+    if service is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Portfolio refresh is unavailable.")
+    return service
 
 
 def _partition(mode: PortfolioMode) -> PortfolioScope:
@@ -93,3 +104,26 @@ def update_project(
         return store.update(_partition(mode), project_id, payload)
     except PortfolioProjectNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Portfolio project not found.") from exc
+
+
+@router.post("/repositories/{repository_id}/refresh", response_model=PortfolioRepository)
+def refresh_repository(
+    repository_id: str,
+    mode: WriteMode,
+    service: Annotated[PortfolioRefreshService, Depends(_refresh_service)],
+) -> PortfolioRepository:
+    try:
+        return service.refresh(mode, repository_id)
+    except PortfolioRepositoryNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tracked repository not found.") from exc
+    except RefreshInProgress as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Repository is already refreshing.") from exc
+    except RefreshDeferred as exc:
+        retry_seconds = max(1, ceil((exc.retry_at - exc.now).total_seconds()))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Portfolio refresh is on cooldown.",
+            headers={"Retry-After": str(retry_seconds)},
+        ) from exc
+    except RefreshUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Portfolio refresh is unavailable.") from exc

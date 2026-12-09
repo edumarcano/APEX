@@ -1,0 +1,342 @@
+"""Exercise Portfolio HTTP refresh against SQLite and a fixture GitHub transport."""
+
+import io
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+import requests
+from fastapi.testclient import TestClient
+from requests.adapters import BaseAdapter
+
+from clients.github_client import GitHubClient
+from core.api import app
+from core.api.routers.portfolio import _portfolio_mode
+from core.portfolio.demo import utc_now
+from core.portfolio.service import PortfolioRefreshService
+from core.portfolio.store import PortfolioStore
+from tests.support import LOOPBACK_API_BASE_URL
+
+ROOT = "/api/v1/portfolio"
+NOW = datetime(2026, 12, 8, 14, 30, tzinfo=UTC)
+EVENT = NOW - timedelta(days=5)
+
+
+class GitHubFixtureAdapter(BaseAdapter):
+    def __init__(self) -> None:
+        self.responses = {}
+        self.calls = []
+        self.closed = threading.Event()
+
+    def send(self, request, **kwargs) -> requests.Response:
+        url = urlsplit(request.url)
+        assert url.scheme == "https" and url.netloc == "api.github.com"
+        assert request.method == "GET"
+        self.calls.append(url.path)
+        output = self.responses[url.path]
+        if callable(output):
+            output = output()
+        status, headers, payload = output
+        response = requests.Response()
+        response.request, response.url = request, request.url
+        response.status_code = status
+        response.headers.update(headers)
+        response.raw = io.BytesIO(json.dumps(payload).encode())
+        return response
+
+    def close(self) -> None:
+        self.closed.set()
+
+    def repository(self, name: str, source_id: int) -> str:
+        path = f"/repositories/{source_id}"
+        metadata = (200, {}, {"id": source_id, "full_name": name})
+        self.responses[f"/repos/{name}"] = self.responses[path] = metadata
+        self.responses[f"{path}/releases"] = (200, {}, [])
+        self.responses[f"{path}/pulls"] = (200, {}, [])
+        return path
+
+
+def release(name: str, slug: str) -> dict:
+    return {
+        "id": 121, "name": name, "tag_name": "v1", "draft": False, "prerelease": True,
+        "html_url": f"https://github.com/{slug}/releases/tag/v1",
+        "created_at": EVENT.isoformat(), "published_at": EVENT.isoformat(),
+    }
+
+
+def pull_request(slug: str) -> dict:
+    return {
+        "id": 205, "number": 5, "title": "Add planning view", "state": "closed",
+        "html_url": f"https://github.com/{slug}/pull/5",
+        "created_at": EVENT.isoformat(), "updated_at": (EVENT + timedelta(days=1)).isoformat(),
+        "merged_at": (EVENT + timedelta(days=1)).isoformat(),
+        "closed_at": (EVENT + timedelta(days=1)).isoformat(),
+    }
+
+
+class PortfolioRefreshTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="apex_portfolio_refresh_")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "profile.sqlite"
+        self.mode = "production"
+        self.now = NOW
+        self.transport = GitHubFixtureAdapter()
+        self.http = TestClient(app, base_url=LOOPBACK_API_BASE_URL)
+        self.addCleanup(self.http.close)
+        overrides = {**app.dependency_overrides, _portfolio_mode: lambda: self.mode, utc_now: lambda: self.now}
+        self.enterContext(patch.object(app, "dependency_overrides", overrides))
+        self.enterContext(patch.object(app.state, "portfolio_store", None, create=True))
+        self.enterContext(patch.object(app.state, "portfolio_refresh", None, create=True))
+        self._open_profile()
+
+    def _open_profile(self) -> None:
+        store = PortfolioStore(sqlite3.connect(self.path, check_same_thread=False))
+        self.addCleanup(store.close)
+        session = requests.Session()
+        session.mount("https://api.github.com/", self.transport)
+        service = PortfolioRefreshService(store, GitHubClient(session=session), clock=lambda: self.now)
+        self.addCleanup(service.close, timeout=2)
+        app.state.portfolio_store, app.state.portfolio_refresh = store, service
+
+    def _enroll(self, name: str) -> dict:
+        response = self.http.post(f"{ROOT}/projects", json={"name": name, "repository": f"example/{name}"})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def _refresh(self, project: dict, *, expected=200, mode=None):
+        repository_id = project["repositories"][0]["id"]
+        response = self.http.post(
+            f"{ROOT}/repositories/{repository_id}/refresh",
+            headers={"X-APEX-Portfolio-Mode": mode or self.mode, "Origin": "http://127.0.0.1:5500"},
+        )
+        self.assertEqual(response.status_code, expected, response.text)
+        return response
+
+    def _read(self) -> list[dict]:
+        response = self.http.get(ROOT)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["projects"]
+
+    def test_empty_partial_and_failed_repositories_keep_their_rows(self) -> None:
+        empty, partial, inaccessible = (self._enroll(name) for name in ("quiet", "partial", "inaccessible"))
+        self.assertEqual(self.transport.calls, [])
+        self.transport.repository("example/quiet", 30)
+        path = self.transport.repository("example/partial", 40)
+        self.transport.responses[f"{path}/releases"] = (200, {}, [release("Preview", "example/partial")])
+        self.transport.responses[f"{path}/pulls"] = (200, {}, {"raw": "PRIVATE_PROVIDER_DETAIL"})
+        self.transport.responses["/repos/example/inaccessible"] = (404, {}, {"message": "PRIVATE_PROVIDER_DETAIL"})
+
+        results = [self._refresh(project).json() for project in (empty, partial, inaccessible)]
+        self.assertEqual([repo["status"] for repo in results], ["complete", "partial", "failed"])
+        self.assertIsNotNone(results[0]["last_complete_at"])
+        self.assertIsNotNone(results[1]["last_usable_at"])
+        self.assertIsNone(results[1]["last_complete_at"])
+        self.assertIsNone(results[2]["last_usable_at"])
+        calls = list(self.transport.calls)
+        rows = self._read()
+        self.assertEqual(self.transport.calls, calls)
+        self.assertEqual([p["id"] for p in rows], [empty["id"], partial["id"], inaccessible["id"]])
+        self.assertEqual(rows[0]["items"], [])
+        self.assertTrue(rows[1]["items"][0]["prerelease"])
+        self.assertEqual(rows[2]["items"], [])
+        self.assertNotIn("PRIVATE_PROVIDER_DETAIL", json.dumps(rows + results))
+
+    def test_rename_repeat_restart_and_outage_preserve_the_last_known_observations(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        self.transport.responses[f"{path}/releases"] = (200, {}, [release("Preview", "example/atlas")])
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [pull_request("example/atlas")])
+        self._refresh(project)
+        (before,) = self._read()
+        self.assertEqual(len(before["items"]), 2)
+        ids = {item["kind"]: item["id"] for item in before["items"]}
+        pin_connection = sqlite3.connect(self.path)
+        try:
+            with pin_connection:
+                pin_connection.execute(
+                    "INSERT INTO portfolio_pins VALUES ('production', 'anchor', ?, ?, 'LOCAL TEXT', ?, ?, 1)",
+                    (project["id"], ids["release"], EVENT.isoformat(), EVENT.isoformat()),
+                )
+        finally:
+            pin_connection.close()
+
+        self.now += timedelta(days=1)
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
+        renamed = self.transport.repository("example/renamed", 50)
+        self.assertEqual(self._refresh(project).json()["full_name"], "example/renamed")
+        (after_empty_feed,) = self._read()
+        self.assertEqual({item["kind"]: item["id"] for item in after_empty_feed["items"]}, ids)
+        self.assertTrue(all(
+            item["url"].startswith("https://github.com/example/renamed/") for item in after_empty_feed["items"]
+        ))
+        self.transport.responses[f"{renamed}/releases"] = (200, {}, [release("Preview updated", "example/renamed")])
+        self.transport.responses[f"{renamed}/pulls"] = (200, {}, [pull_request("example/renamed")])
+        self.assertEqual(self._refresh(project).json()["full_name"], "example/renamed")
+        self._refresh(project)
+        (after,) = self._read()
+        self.assertEqual({item["kind"]: item["id"] for item in after["items"]}, ids)
+        self.assertEqual(after["pin_markers"][0]["item_id"], ids["release"])
+        self.assertNotIn("LOCAL TEXT", json.dumps(after))
+
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self._open_profile()
+        self.assertEqual(self._read(), [after])
+
+        def unreachable():
+            raise requests.ConnectionError("PRIVATE_PROVIDER_DETAIL")
+
+        self.now += timedelta(days=70)
+        self.transport.responses["/repos/example/renamed"] = unreachable
+        failure = self._refresh(project).json()
+        self.assertEqual(failure["status"], "failed")
+        self.assertEqual(failure["last_usable_at"], after["repositories"][0]["last_usable_at"])
+        (cached,) = self._read()
+        self.assertEqual(cached["items"], [])
+        repository = cached["repositories"][0]
+        self.assertEqual(repository["latest_event_title"], "Add planning view")
+        self.assertEqual(repository["latest_event_at"], (EVENT + timedelta(days=1)).isoformat().replace("+00:00", "Z"))
+        self.assertEqual(cached["pin_markers"], after["pin_markers"])
+
+    def test_recycled_slug_keeps_original_repository_binding(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        self.transport.responses[f"{path}/releases"] = (200, {}, [release("Original", "example/atlas")])
+        self._refresh(project)
+        original = self._read()[0]["items"]
+        self.transport.repository("example/atlas", 51)
+        self.transport.calls.clear()
+        result = self._refresh(project).json()
+        self.assertEqual((result["status"], result["reason_code"]), ("failed", "identity_conflict"))
+        self.assertEqual(self.transport.calls, ["/repos/example/atlas"])
+        self.assertEqual(self._read()[0]["items"], original)
+
+    def test_feeds_keep_the_verified_identity_and_reject_impossible_pr_dates(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        valid_pr = pull_request("example/atlas")
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [valid_pr])
+        self._refresh(project)
+        original = self._read()[0]["items"]
+
+        # A mutable feed URL would now serve another repository's activity.
+        self.transport.responses["/repos/example/atlas/releases"] = (
+            200, {}, [release("Replacement release", "example/atlas")],
+        )
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [
+            {**valid_pr, "merged_at": (EVENT - timedelta(days=1)).isoformat()},
+        ])
+        self.transport.calls.clear()
+        self.assertEqual(self._refresh(project).json()["status"], "partial")
+        self.assertEqual(self.transport.calls, ["/repos/example/atlas", f"{path}/releases", f"{path}/pulls"])
+        self.assertEqual(self._read()[0]["items"], original)
+
+        self.now += timedelta(minutes=3)
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [{
+            **valid_pr, "created_at": (EVENT + timedelta(days=2)).isoformat(),
+            "updated_at": (EVENT + timedelta(days=2)).isoformat(), "merged_at": None, "closed_at": None,
+        }])
+        result = self._refresh(project).json()
+        self.assertEqual((result["status"], result["reason_code"]), ("partial", "invalid_response"))
+        self.assertEqual(self._read()[0]["items"], original)
+
+    def test_verified_rename_keeps_cached_release_when_the_direct_link_would_exceed_the_limit(self) -> None:
+        project = self._enroll("atlas")
+        feed = self.transport.repository("example/atlas", 50)
+        self.transport.responses[f"{feed}/releases"] = (200, {}, [
+            {**release("Wide name", "example/atlas"), "tag_name": "\u754c" * 220},
+        ])
+        self.assertEqual(self._refresh(project).json()["status"], "complete")
+        (original,) = self._read()[0]["items"]
+        self.assertIn("/releases/tag/", original["url"])
+
+        name = f"example/{'x' * 100}"
+        self.transport.repository(name, 50)
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
+        self.assertEqual(self._refresh(project).json()["status"], "complete")
+        (renamed,) = self._read()[0]["items"]
+        self.assertEqual(renamed["id"], original["id"])
+        self.assertEqual(renamed["url"], f"https://github.com/{name}/releases")
+
+    def test_rate_limit_suppresses_other_repositories_after_restart(self) -> None:
+        self.now = datetime.now(UTC)
+        first, second = self._enroll("first"), self._enroll("second")
+        path = self.transport.repository("example/first", 60)
+        self.transport.repository("example/second", 70)
+        self.transport.responses[f"{path}/releases"] = (429, {"Retry-After": "90"}, {})
+        limited = self._refresh(first).json()
+        self.assertEqual((limited["status"], limited["reason_code"]), ("failed", "rate_limited"))
+        self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
+
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self._open_profile()
+        rejected = self._refresh(second, expected=429)
+        self.assertIn("retry-after", rejected.headers["Access-Control-Expose-Headers"].lower())
+        self.assertLessEqual(abs(int(rejected.headers["Retry-After"]) - 90), 5)
+        self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
+        self.now = datetime.fromisoformat(limited["retry_at"]) + timedelta(seconds=1)
+        self.assertEqual(self._refresh(second).json()["status"], "complete")
+
+    def test_duplicate_returns_while_first_refresh_is_in_flight_and_close_drains_it(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        entered, release_response = threading.Event(), threading.Event()
+
+        def blocked_response():
+            entered.set()
+            if not release_response.wait(5):
+                raise AssertionError("test did not release transport")
+            return 200, {}, []
+
+        self.transport.responses[f"{path}/releases"] = blocked_response
+        service = app.state.portfolio_refresh
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(self._refresh, project)
+            try:
+                self.assertTrue(entered.wait(3))
+                self.assertEqual(self._read()[0]["items"], [])
+                self._refresh(project, expected=409)
+                self.mode = "sandbox"
+                self.assertEqual(self._read(), [])
+                self.assertFalse(service.close(timeout=0))
+                self.assertFalse(self.transport.closed.is_set())
+                self.mode = "production"
+                self._refresh(project, expected=503)
+            finally:
+                release_response.set()
+            self.assertEqual(first.result(timeout=5).json()["status"], "complete")
+        self.assertTrue(service.close(timeout=2))
+        self.assertTrue(self.transport.closed.is_set())
+
+    def test_synthetic_untracked_and_stale_mode_do_not_request_github(self) -> None:
+        production = self._enroll("atlas")
+        self.mode = "sandbox"
+        synthetic = self._enroll("atlas")
+        self._refresh(production, expected=412, mode="production")
+        self._refresh(production, expected=404)
+        self.assertEqual(self._refresh(synthetic).json()["status"], "never_checked")
+        self.mode = "demo"
+        # Demo uses a different in-memory store even though it shares the sandbox partition name.
+        demo_store = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(demo_store.close)
+        demo_service = PortfolioRefreshService(demo_store, None)
+        self.addCleanup(demo_service.close, timeout=2)
+        with (
+            patch.object(app.state, "portfolio_store", demo_store),
+            patch.object(app.state, "portfolio_refresh", demo_service),
+        ):
+            self._refresh(synthetic, expected=404)
+            self.assertEqual(self._refresh(self._enroll("atlas")).json()["status"], "never_checked")
+        self.mode = "production"
+        self.http.patch(f"{ROOT}/projects/{production['id']}", json={"tracked": False}).raise_for_status()
+        self._refresh(production, expected=404)
+        self.assertEqual(self.transport.calls, [])

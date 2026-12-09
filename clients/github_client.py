@@ -1,0 +1,474 @@
+"""Read repository identity, releases, and pull requests from GitHub's REST API."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from socket import socket
+from typing import Literal
+from urllib.parse import quote, urljoin, urlsplit
+
+import requests
+from urllib3.exceptions import HTTPError as Urllib3Error, ReadTimeoutError
+from urllib3.response import HTTPResponse
+from urllib3.util import Timeout
+
+_API_ROOT = "https://api.github.com"
+_WEB_ROOT = "https://github.com"
+_OWNER = r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"
+_SLUG = re.compile(rf"{_OWNER}/[A-Za-z0-9._-]{{1,100}}")
+_API_PATH = re.compile(
+    r"/(?:repos/(?P<slug>[^/]+/[^/]+)|repositories/(?P<id>[1-9][0-9]{0,18}))(?P<feed>/pulls|/releases)?"
+)
+_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+)
+_UNSAFE_LOCATION = re.compile(r"[\x00-\x20\x7f\\]")
+_INVALID_TAG_CHAR = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
+_PAGINATION_LINK = re.compile(r'<[^<>\s]+>\s*;\s*rel\s*=\s*"(first|prev|next|last)"')
+_PAGE_SIZE = 50
+_MAX_PAGES = 2
+_MAX_REDIRECTS = 2
+_REQUEST_TIMEOUT_SECONDS = 5.0
+_MAX_BODY_BYTES = 8 * 1024 * 1024
+_REDIRECTS = {301, 302, 303, 307, 308}
+
+GitHubItemKind = Literal["release", "pull_request"]
+GitHubReason = Literal[
+    "invalid_repository", "identity_mismatch", "unsafe_redirect", "invalid_response",
+    "closed", "deadline_exceeded", "timeout", "network_error", "rate_limited",
+    "unauthorized", "forbidden", "not_found", "upstream_error", "page_limit",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class GitHubRepository:
+    github_id: int
+    full_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class GitHubItem:
+    source_id: str
+    kind: GitHubItemKind
+    title: str
+    url: str
+    created_at: datetime
+    published_at: datetime | None = None
+    merged_at: datetime | None = None
+    closed_at: datetime | None = None
+    prerelease: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class GitHubFeed:
+    items: tuple[GitHubItem, ...] = ()
+    reason_code: GitHubReason | None = None
+    usable: bool = True
+    retry_at: datetime | None = None
+
+
+class GitHubError(RuntimeError):
+    """An upstream failure represented without request or response content."""
+
+    def __init__(self, reason_code: GitHubReason, retry_at: datetime | None = None) -> None:
+        super().__init__(reason_code)
+        self.reason_code = reason_code
+        self.retry_at = retry_at
+
+
+def _valid_id(value: object) -> bool:
+    return type(value) is int and 0 < value < 2**63
+
+
+def _valid_slug(value: object) -> bool:
+    if not isinstance(value, str) or len(value) > 140 or not _SLUG.fullmatch(value):
+        return False
+    owner, repo = value.split("/")
+    return len(owner) <= 39 and repo not in {".", ".."}
+
+
+def _date(value: object) -> datetime:
+    if not isinstance(value, str) or not _TIMESTAMP.fullmatch(value):
+        raise ValueError
+    return datetime.fromisoformat(value).astimezone(UTC)
+
+
+def _title(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return "".join(
+        " " if unicodedata.category(char) in {"Cc", "Cs"} else char for char in value
+    ).strip()[:512].rstrip()
+
+
+def _parse_item(
+    row: object, kind: GitHubItemKind, full_name: str,
+) -> tuple[GitHubItem | None, datetime | None]:
+    if not isinstance(row, dict):
+        raise ValueError
+    if kind == "release" and row.get("draft") is True:
+        return None, None
+    source_id = row.get("id")
+    if not _valid_id(source_id):
+        raise ValueError
+    created_at = _date(row.get("created_at"))
+    base_url = f"{_WEB_ROOT}/{full_name}"
+    if kind == "release":
+        tag = row.get("tag_name")
+        prerelease = row.get("prerelease")
+        if (
+            row.get("draft") is not False or type(prerelease) is not bool
+            or not isinstance(tag, str) or not 1 <= len(tag) <= 512 or ".." in tag
+            or any(not part or part.startswith(".") for part in tag.split("/"))
+            or _INVALID_TAG_CHAR.search(tag)
+            or any(unicodedata.category(char) in {"Cc", "Cs"} for char in tag)
+        ):
+            raise ValueError
+        url = f"{base_url}/releases/tag/{quote(tag, safe='')}"
+        title = _title(row.get("name")) or _title(tag)
+        if not title:
+            raise ValueError
+        if len(url) > 2048:
+            url = f"{base_url}/releases"
+        return GitHubItem(
+            str(source_id), kind, title, url, created_at,
+            published_at=_date(row.get("published_at")), prerelease=prerelease,
+        ), None
+
+    title = _title(row.get("title"))
+    number = row.get("number")
+    if not title or not _valid_id(number):
+        raise ValueError
+    merged = row["merged_at"]
+    closed = row["closed_at"]
+    merged_at = _date(merged) if merged is not None else None
+    closed_at = _date(closed) if closed is not None else None
+    if any(event < created_at for event in (merged_at, closed_at) if event is not None):
+        raise ValueError
+    if merged_at is not None and closed_at is not None and closed_at < merged_at:
+        raise ValueError
+    updated_at = None
+    try:
+        updated_at = _date(row.get("updated_at"))
+    except (ValueError, OverflowError):
+        pass
+    if updated_at is not None and any(
+        event > updated_at for event in (created_at, merged_at, closed_at) if event is not None
+    ):
+        updated_at = None
+    return GitHubItem(
+        str(source_id), kind, title, f"{base_url}/pull/{number}", created_at,
+        merged_at=merged_at, closed_at=closed_at,
+    ), updated_at
+
+
+def _retry_at(
+    headers: requests.structures.CaseInsensitiveDict, *, exhausted: bool, rate_limited: bool,
+) -> datetime | None:
+    now = datetime.fromtimestamp(time.time(), UTC)
+    candidates = []
+    retry_after = headers.get("Retry-After")
+    if retry_after:
+        try:
+            if retry_after.isascii() and retry_after.isdigit():
+                candidates.append(now + timedelta(seconds=int(retry_after)))
+            else:
+                retry_date = parsedate_to_datetime(retry_after)
+                if retry_date.tzinfo is not None:
+                    candidates.append(retry_date.astimezone(UTC))
+        except (ValueError, OverflowError):
+            pass
+    if exhausted or (rate_limited and not candidates and headers.get("X-RateLimit-Remaining") is None):
+        try:
+            candidates.append(datetime.fromtimestamp(int(headers.get("X-RateLimit-Reset", "")), UTC))
+        except (ValueError, OverflowError, OSError):
+            pass
+    future = [candidate for candidate in candidates if candidate >= now]
+    return max(future) if future else (now + timedelta(minutes=1) if rate_limited else None)
+
+
+def _remaining_request_time(deadline: float, request_deadline: float) -> float:
+    now = time.monotonic()
+    if now >= deadline:
+        raise GitHubError("deadline_exceeded")
+    if now >= request_deadline:
+        raise GitHubError("timeout")
+    return min(deadline, request_deadline) - now
+
+
+def _body_socket(raw: HTTPResponse) -> socket | None:
+    sock = getattr(getattr(raw, "connection", None), "sock", None)
+    if sock is not None:
+        return sock
+    # For Connection: close, http.client's response file owns the socket.
+    response_file = getattr(getattr(raw, "_fp", None), "fp", None)
+    return getattr(getattr(response_file, "raw", None), "_sock", None)
+
+
+def _json(response: requests.Response, deadline: float, request_deadline: float) -> object:
+    if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+        raise GitHubError("invalid_response")
+    body = bytearray()
+    while True:
+        remaining = _remaining_request_time(deadline, request_deadline)
+        sock = _body_socket(response.raw)
+        if sock is not None:
+            sock.settimeout(remaining)
+        chunk = response.raw.read1(64 * 1024)
+        if not chunk:
+            break
+        body.extend(chunk)
+        if len(body) > _MAX_BODY_BYTES:
+            raise GitHubError("invalid_response")
+    _remaining_request_time(deadline, request_deadline)
+    try:
+        return json.loads(body)
+    except (ValueError, RecursionError):
+        pass
+    raise GitHubError("invalid_response")
+
+
+def _response_error(response: requests.Response, deadline: float, request_deadline: float) -> GitHubError:
+    status = response.status_code
+    headers = response.headers
+    exhausted = headers.get("X-RateLimit-Remaining") == "0"
+    limited = status == 429 or (status == 403 and (exhausted or "Retry-After" in headers))
+    if status == 403 and not limited:
+        try:
+            payload = _json(response, deadline, request_deadline)
+        except GitHubError as exc:
+            if exc.reason_code != "invalid_response":
+                raise
+            payload = None
+        message = payload.get("message") if isinstance(payload, dict) else None
+        limited = isinstance(message, str) and "secondary rate limit" in message[:512].lower()
+    if limited:
+        return GitHubError("rate_limited", _retry_at(headers, exhausted=exhausted, rate_limited=True))
+    if status == 401:
+        return GitHubError("unauthorized")
+    if status == 403:
+        return GitHubError("forbidden")
+    if status == 404:
+        return GitHubError("not_found")
+    retry_at = _retry_at(headers, exhausted=False, rate_limited=False) if status == 503 else None
+    return GitHubError("upstream_error", retry_at)
+
+
+def _redirect_path(
+    location: str, path: str, *, feed: str | None, expected_id: int | None,
+) -> tuple[str, int | None]:
+    if not location or _UNSAFE_LOCATION.search(location):
+        raise GitHubError("unsafe_redirect")
+    try:
+        target = urlsplit(urljoin(f"{_API_ROOT}{path}", location))
+    except ValueError:
+        target = None
+    if (
+        target is None or target.scheme != "https"
+        or target.netloc.lower() not in {"api.github.com", "api.github.com:443"}
+        or target.fragment
+    ):
+        raise GitHubError("unsafe_redirect")
+    match = _API_PATH.fullmatch(target.path)
+    if match is None or match["feed"] != feed:
+        raise GitHubError("unsafe_redirect")
+    target_slug = match["slug"]
+    if target_slug is not None:
+        if feed is not None or not _valid_slug(target_slug):
+            raise GitHubError("unsafe_redirect")
+    else:
+        redirected_id = int(match["id"])
+        if not _valid_id(redirected_id):
+            raise GitHubError("unsafe_redirect")
+        if expected_id is not None and redirected_id != expected_id:
+            raise GitHubError("identity_mismatch")
+        expected_id = redirected_id
+    return target.path, expected_id
+
+
+def _has_next(link_header: str | None) -> bool:
+    if link_header is None:
+        return False
+    links = [_PAGINATION_LINK.fullmatch(part.strip()) for part in re.split(r",\s*(?=<)", link_header)]
+    if any(link is None for link in links):
+        raise GitHubError("invalid_response")
+    return any(link is not None and link[1] == "next" for link in links)
+
+
+class GitHubClient:
+    """Own a dedicated Requests session for GitHub collection."""
+
+    def __init__(self, token: str | None = None, *, session: requests.Session | None = None) -> None:
+        self._session = session if session is not None else requests.Session()
+        self._session.trust_env = False
+        self._headers = {
+            "Accept": "application/vnd.github+json",
+            "Accept-Encoding": "identity",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if token:
+            self._headers["Authorization"] = f"Bearer {token}"
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def close(self) -> None:
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._session.close()
+
+    @contextmanager
+    def _get(
+        self, path: str, params: dict[str, str | int] | None, deadline: float,
+    ) -> Iterator[tuple[requests.Response, float]]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not self._lock.acquire(timeout=min(remaining, threading.TIMEOUT_MAX)):
+            raise GitHubError("deadline_exceeded")
+        error: GitHubReason
+        try:
+            if self._closed:
+                raise GitHubError("closed")
+            started = time.monotonic()
+            remaining = deadline - started
+            if remaining <= 0:
+                raise GitHubError("deadline_exceeded")
+            self._session.cookies.clear()
+            request_timeout = min(remaining, _REQUEST_TIMEOUT_SECONDS)
+            request_deadline = started + request_timeout
+            try:
+                request = self._session.prepare_request(requests.Request(
+                    "GET", f"{_API_ROOT}{path}", params=params, headers=self._headers,
+                ))
+                # Session.send can drain a redirect body while preparing the next
+                # request. Read directly from its pooled adapter so only this
+                # client controls redirects and how much of each body is consumed.
+                adapter = self._session.get_adapter(request.url)
+                with adapter.send(
+                    request, timeout=Timeout(total=request_timeout), stream=True,
+                    verify=self._session.verify, proxies={},
+                ) as response:
+                    _remaining_request_time(deadline, request_deadline)
+                    yield response, request_deadline
+                return
+            except (requests.Timeout, ReadTimeoutError, TimeoutError):
+                error = "deadline_exceeded" if time.monotonic() >= deadline else "timeout"
+            except (OSError, Urllib3Error, UnicodeError):
+                error = "network_error"
+        finally:
+            self._lock.release()
+        raise GitHubError(error)
+
+    def _request(
+        self, path: str, *, deadline: float, expected_id: int | None = None,
+        feed: str | None = None,
+        params: dict[str, str | int] | None = None,
+    ) -> tuple[object, str | None, int | None]:
+        for redirect_count in range(_MAX_REDIRECTS + 1):
+            with self._get(path, params, deadline) as (response, request_deadline):
+                if response.status_code == 200:
+                    return _json(response, deadline, request_deadline), response.headers.get("Link"), expected_id
+                if response.status_code not in _REDIRECTS:
+                    raise _response_error(response, deadline, request_deadline)
+                if redirect_count == _MAX_REDIRECTS:
+                    break
+                path, expected_id = _redirect_path(
+                    response.headers.get("Location", ""), path,
+                    feed=feed, expected_id=expected_id,
+                )
+        raise GitHubError("unsafe_redirect")
+
+    def get_repository(self, slug: str, *, deadline: float) -> GitHubRepository:
+        if not _valid_slug(slug):
+            raise GitHubError("invalid_repository")
+        return self._repository(f"/repos/{slug}", deadline=deadline)
+
+    def get_repository_by_id(self, github_id: int, *, deadline: float) -> GitHubRepository:
+        if not _valid_id(github_id):
+            raise GitHubError("invalid_repository")
+        return self._repository(f"/repositories/{github_id}", deadline=deadline, expected_id=github_id)
+
+    def _repository(
+        self, path: str, *, deadline: float, expected_id: int | None = None,
+    ) -> GitHubRepository:
+        payload, _, expected_id = self._request(path, deadline=deadline, expected_id=expected_id)
+        if not isinstance(payload, dict):
+            raise GitHubError("invalid_response")
+        github_id, full_name = payload.get("id"), payload.get("full_name")
+        if not _valid_id(github_id) or not _valid_slug(full_name):
+            raise GitHubError("invalid_response")
+        if expected_id is not None and github_id != expected_id:
+            raise GitHubError("identity_mismatch")
+        return GitHubRepository(github_id, full_name)
+
+    def get_releases(
+        self, repository: GitHubRepository, *, window_start: datetime, deadline: float,
+    ) -> GitHubFeed:
+        return self._feed(repository, "release", window_start=window_start, deadline=deadline)
+
+    def get_pull_requests(
+        self, repository: GitHubRepository, *, window_start: datetime, deadline: float,
+    ) -> GitHubFeed:
+        return self._feed(repository, "pull_request", window_start=window_start, deadline=deadline)
+
+    def _feed(
+        self, repository: GitHubRepository, kind: GitHubItemKind, *, window_start: datetime,
+        deadline: float,
+    ) -> GitHubFeed:
+        if not _valid_slug(repository.full_name) or not _valid_id(repository.github_id):
+            return GitHubFeed(reason_code="invalid_repository", usable=False)
+        feed = "/releases" if kind == "release" else "/pulls"
+        # The slug can be reassigned between metadata and feed requests.
+        path = f"/repositories/{repository.github_id}{feed}"
+        params: dict[str, str | int] = {"per_page": _PAGE_SIZE}
+        if kind == "pull_request":
+            params.update(state="all", sort="updated", direction="desc")
+
+        items: dict[str, GitHubItem] = {}
+        usable = False
+        malformed = False
+        ordered = kind == "pull_request"
+        previous_update = None
+        try:
+            for page in range(1, _MAX_PAGES + 1):
+                payload, link, _ = self._request(
+                    path, deadline=deadline,
+                    expected_id=repository.github_id, feed=feed, params={**params, "page": page},
+                )
+                if not isinstance(payload, list):
+                    raise GitHubError("invalid_response")
+                if len(payload) > _PAGE_SIZE:
+                    malformed = True
+                usable = usable or not payload
+                for row in payload[:_PAGE_SIZE]:
+                    try:
+                        item, updated_at = _parse_item(row, kind, repository.full_name)
+                    except (ValueError, KeyError, OverflowError):
+                        malformed = True
+                        ordered = False
+                        continue
+                    usable = True
+                    if item is not None:
+                        if item.source_id in items:
+                            # Moving entries can create gaps in page-based pagination.
+                            malformed = True
+                        items.setdefault(item.source_id, item)
+                    if updated_at is None or (previous_update is not None and updated_at > previous_update):
+                        ordered = False
+                    previous_update = updated_at
+                if not _has_next(link) or (
+                    not malformed and ordered and previous_update is not None and previous_update < window_start
+                ):
+                    reason = "invalid_response" if malformed else None
+                    return GitHubFeed(tuple(items.values()), reason, usable)
+        except GitHubError as error:
+            return GitHubFeed(tuple(items.values()), error.reason_code, usable, error.retry_at)
+        return GitHubFeed(tuple(items.values()), "invalid_response" if malformed else "page_limit", usable)

@@ -6,7 +6,9 @@ APEX stores its settings and history locally, but connected services, cloud mode
 
 `apex_memory.db` holds conversations, run records, briefing artifacts and speech, personal-context evidence and history, review proposals, external activity reports, reminder state, retrieval indexes, action evidence, and Portfolio enrollments. Runtime Settings saves non-secret preferences in `config.local.json`.
 
-Portfolio keeps display names and repository slugs in the selected profile and exposes them through the local Portfolio UI and API. Enrollment saves the slug without contacting GitHub. Profile backups and imports include enrolled projects. Development sandbox projects are separate from production projects, and demo changes live in memory.
+Portfolio stores display names, repository slugs, refresh coverage, and selected GitHub release and pull request fields in the selected profile. Profile backups and imports include these records, including cached activity from private repositories. The Portfolio UI and loopback API can read that cache offline. Portfolio records stay outside Classic prompts, external report intake, and Context vault publication.
+
+In production, Portfolio checks GitHub after enrollment, on opening a stale timeline, or when you select **Refresh**. The backend sends repository identifiers and, if configured, the dedicated Portfolio token to the GitHub API. Project display names stay local. The cache stores display fields such as titles, links, and timestamps. Development sandbox and demo refreshes use local data.
 
 Windows desktop completion notifications are off by default. When enabled, they reveal only that an APEX run completed, using the fixed title `APEX` and body `An APEX run has completed.`; they omit prompts, answers, run identifiers, and provider details. Only successful committed Cortex and Briefing completions qualify, and each completion is notified at most once per app session. Notifications are shown only while the desktop window is hidden or minimized. The preference is stored locally with other Runtime Settings.
 
