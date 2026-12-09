@@ -80,6 +80,10 @@ class PortfolioRepository(BaseModel):
     last_attempt_at: AwareDatetime | None
     last_usable_at: AwareDatetime | None
     last_complete_at: AwareDatetime | None
+    retry_at: AwareDatetime | None = None
+    latest_event_at: AwareDatetime | None = None
+    latest_event_title: str | None = None
+    latest_event_url: str | None = None
 
 
 class PortfolioItem(BaseModel):
@@ -94,6 +98,7 @@ class PortfolioItem(BaseModel):
     published_at: AwareDatetime | None
     merged_at: AwareDatetime | None
     closed_at: AwareDatetime | None
+    prerelease: bool = False
 
 
 class PortfolioPinMarker(BaseModel):

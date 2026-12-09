@@ -64,9 +64,10 @@ def validate_versioned_schema(
     domain: str,
     version: int,
     tables: Mapping[str, Sequence[str]],
+    legacy_versions: frozenset[int] = frozenset(),
     optional_tables: Mapping[str, Sequence[str]] | None = None,
     error_type: type[Exception] = RuntimeError,
-) -> None:
+) -> int | None:
     """Check a version marker and canonical table columns without writing."""
     optional_tables = optional_tables or {}
     owned_tables = {**tables, **optional_tables}
@@ -124,7 +125,7 @@ def validate_versioned_schema(
 
     if marker is None and not present:
         return
-    if marker != version:
+    if marker != version and marker not in legacy_versions:
         raise error_type(
             f"Unsupported {domain} persistence schema: expected version {version}, "
             f"found {marker if marker is not None else 'no version marker'}."
@@ -140,3 +141,4 @@ def validate_versioned_schema(
         validate_table_columns(
             conn, table=table, columns=columns, error_type=error_type
         )
+    return marker

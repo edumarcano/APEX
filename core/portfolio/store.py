@@ -7,7 +7,9 @@ import threading
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from core.persistence_schema import validate_versioned_schema
@@ -25,7 +27,10 @@ from core.portfolio.models import (
     portfolio_window,
 )
 
-_SCHEMA_VERSION = 1
+if TYPE_CHECKING:
+    from clients.github_client import GitHubItem, GitHubRepository
+
+_SCHEMA_VERSION = 2
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -111,6 +116,32 @@ _SCHEMA = {
 }
 _OWNED_SCHEMA = {name: sql for name, sql in _SCHEMA.items() if name != "schema_versions"}
 _TABLE_NAMES = {name: () for name, sql in _OWNED_SCHEMA.items() if sql.startswith("CREATE TABLE")}
+_REFRESH_COLUMNS = {
+    "portfolio_repositories": ("retry_at TEXT", "PRIMARY KEY"),
+    "portfolio_items": ("prerelease INTEGER NOT NULL DEFAULT 0 CHECK(prerelease IN (0, 1))", "CHECK(\n"),
+}
+
+_REPOSITORY_FIELDS = """
+    r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
+    'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) AS url,
+    r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at, r.retry_at
+"""
+
+# The three probes use the same indexed event times as the window query.
+_EVENT_TIMES = (
+    ("release", "published_at"),
+    ("pull_request", "created_at"),
+    ("pull_request", "COALESCE(merged_at, closed_at)"),
+)
+_LATEST_CACHED_ITEM = " UNION ALL ".join(
+    f"""SELECT * FROM (
+        SELECT id, {event_time} AS event_at FROM portfolio_items
+        WHERE (partition, project_id, repository_id) = (r.partition, r.project_id, r.id)
+          AND kind = '{kind}' AND {event_time} < :window_start
+        ORDER BY {event_time} DESC LIMIT 1
+    )"""
+    for kind, event_time in _EVENT_TIMES
+)
 
 # Drive each event lookup from its repository so SQLite can use the indexed time bounds.
 _VISIBLE_ITEMS = """
@@ -137,7 +168,7 @@ _VISIBLE_ITEMS = """
         SELECT partition, id, MAX(event_at) AS latest_at FROM events GROUP BY partition, id
     )
     SELECT i.project_id, i.id, i.repository_id, i.kind, i.title, i.url,
-           i.created_at, i.published_at, i.merged_at, i.closed_at
+           i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease
     FROM visible v JOIN portfolio_items i ON (i.partition, i.id) = (v.partition, v.id)
     ORDER BY v.latest_at DESC, i.id
 """
@@ -153,6 +184,27 @@ class PortfolioConflictError(PortfolioStoreError):
 
 class PortfolioProjectNotFoundError(PortfolioStoreError):
     """The requested project is absent from this scope."""
+
+
+class PortfolioRepositoryNotFoundError(PortfolioStoreError):
+    """The requested repository is absent or untracked in this scope."""
+
+
+@dataclass(frozen=True)
+class RefreshTarget:
+    repository: PortfolioRepository
+    github_id: int | None
+
+
+@dataclass(frozen=True)
+class RefreshObservation:
+    attempted_at: datetime
+    observed_at: datetime
+    status: Literal["complete", "partial", "failed"]
+    reason_code: str
+    retry_at: datetime | None
+    identity: GitHubRepository | None = None
+    items: tuple[GitHubItem, ...] = ()
 
 
 def _timestamp(value: datetime | None) -> str | None:
@@ -171,25 +223,31 @@ class PortfolioStore:
             if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
                 raise PortfolioStoreError("Portfolio requires SQLite foreign key enforcement.")
             with self._transaction(write=True) as conn:
-                self.validate_schema(conn)
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'portfolio_projects'").fetchone() is None:
+                version = self.validate_schema(conn)
+                if version is None:
                     for statement in _SCHEMA.values():
                         conn.execute(statement)
                     conn.execute(
                         "INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)",
-                        (_SCHEMA_VERSION,),
+                        (1,),
                     )
+                if version != _SCHEMA_VERSION:
+                    for table, (column, _) in _REFRESH_COLUMNS.items():
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+                    conn.execute("UPDATE schema_versions SET version = ? WHERE domain = 'portfolio'", (_SCHEMA_VERSION,))
+                    self.validate_schema(conn)
         except BaseException:
             self.close()
             raise
 
     @staticmethod
-    def validate_schema(connection: sqlite3.Connection) -> None:
+    def validate_schema(connection: sqlite3.Connection) -> int | None:
         """Accept absent Portfolio data and reject incompatible schemas without writing."""
-        validate_versioned_schema(
+        version = validate_versioned_schema(
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
+            legacy_versions=frozenset({1}),
             tables=_TABLE_NAMES,
             error_type=PortfolioStoreError,
         )
@@ -201,13 +259,17 @@ class PortfolioStore:
             )
         }
         if not objects:
-            return
-        # Version 1 has one canonical layout. SQLite backups preserve these
-        # definitions, including keys and defaults that column names cannot prove.
+            return version
+        # Validate constraints and indexes as well as column names. Version 2
+        # adds columns in the position SQLite uses for ALTER TABLE ADD COLUMN.
         for name, expected in _OWNED_SCHEMA.items():
+            if version == _SCHEMA_VERSION and name in _REFRESH_COLUMNS:
+                column, before = _REFRESH_COLUMNS[name]
+                expected = expected.replace(f"        {before}", f"        {column}, {before}", 1)
             actual = objects.get(name)
             if actual is None or actual.split() != expected.split():
                 raise PortfolioStoreError(f"Unsupported portfolio persistence schema: invalid definition for {name!r}.")
+        return version
 
     @contextmanager
     def _transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -243,7 +305,9 @@ class PortfolioStore:
                 item = dict(row)
                 project_id = item.pop("project_id")
                 items[project_id].append(PortfolioItem.model_validate(item))
-            projects = self._read_projects(conn, scope, include_inactive=include_inactive, items=items)
+            projects = self._read_projects(
+                conn, scope, include_inactive=include_inactive, items=items, window_start=start,
+            )
         return PortfolioResponse(window_start=start, window_end=end, mode=mode, projects=projects)
 
     @staticmethod
@@ -254,19 +318,31 @@ class PortfolioStore:
         include_inactive: bool,
         project_id: str | None = None,
         items: dict[str, list[PortfolioItem]] | None = None,
+        window_start: datetime | None = None,
     ) -> list[PortfolioProject]:
         where = "WHERE p.partition = :scope AND (:include_inactive OR p.tracked)"
-        parameters = {"scope": scope, "include_inactive": include_inactive, "project_id": project_id}
+        parameters = {
+            "scope": scope, "include_inactive": include_inactive,
+            "project_id": project_id, "window_start": _timestamp(window_start),
+        }
         if project_id is not None:
             where += " AND p.id = :project_id"
 
         repos: dict[str, list[PortfolioRepository]] = defaultdict(list)
         for row in conn.execute(
-            f"""SELECT r.project_id, r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
-                       'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) AS url,
-                       r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at
+            f"""SELECT r.project_id, {_REPOSITORY_FIELDS}, latest.title AS latest_event_title,
+                       latest.url AS latest_event_url,
+                       CASE
+                           WHEN latest.kind = 'release' THEN latest.published_at
+                           WHEN COALESCE(latest.merged_at, latest.closed_at) < :window_start
+                               THEN COALESCE(latest.merged_at, latest.closed_at)
+                           ELSE latest.created_at
+                       END AS latest_event_at
                 FROM portfolio_projects p
                 JOIN portfolio_repositories r ON r.partition = p.partition AND r.project_id = p.id
+                LEFT JOIN portfolio_items latest ON latest.partition = r.partition AND latest.id = (
+                    SELECT id FROM ({_LATEST_CACHED_ITEM}) ORDER BY event_at DESC, id LIMIT 1
+                ) AND :window_start IS NOT NULL AND r.status IN ('partial', 'failed')
                 {where} ORDER BY r.id""",
             parameters,
         ):
@@ -309,8 +385,9 @@ class PortfolioStore:
             existing = conn.execute(
                 """SELECT p.id, p.name FROM portfolio_repositories r
                     JOIN portfolio_projects p ON p.partition = r.partition AND p.id = r.project_id
-                    WHERE r.partition = ? AND r.enrollment_slug = ?""",
-                (scope, request.repository),
+                    WHERE r.partition = ? AND (r.enrollment_slug = ? OR r.canonical_slug = ? COLLATE NOCASE)
+                    ORDER BY (r.enrollment_slug = ?) DESC LIMIT 1""",
+                (scope, request.repository, request.repository, request.repository),
             ).fetchone()
             if existing is not None:
                 if existing["name"] != request.name:
@@ -336,6 +413,96 @@ class PortfolioStore:
             if cursor.rowcount != 1:
                 raise PortfolioProjectNotFoundError("Portfolio project was not found.")
             return self._read_projects(conn, scope, include_inactive=True, project_id=project_id)[0]
+
+    def refresh_target(self, scope: PortfolioScope, repository_id: str) -> RefreshTarget:
+        with self._transaction() as conn:
+            row = conn.execute(
+                f"""SELECT {_REPOSITORY_FIELDS}, r.github_id
+                    FROM portfolio_repositories r
+                    JOIN portfolio_projects p ON (p.partition, p.id) = (r.partition, r.project_id)
+                    WHERE r.partition = ? AND r.id = ? AND p.tracked""",
+                (scope, repository_id),
+            ).fetchone()
+            if row is None:
+                raise PortfolioRepositoryNotFoundError("Tracked Portfolio repository was not found.")
+            values = dict(row)
+            github_id = values.pop("github_id")
+            return RefreshTarget(PortfolioRepository.model_validate(values), github_id)
+
+    def rate_limit_until(self, scope: PortfolioScope) -> datetime | None:
+        with self._transaction() as conn:
+            retry_at = conn.execute(
+                """SELECT MAX(retry_at) FROM portfolio_repositories
+                    WHERE partition = ? AND reason_code = 'rate_limited'""",
+                (scope,),
+            ).fetchone()[0]
+            return datetime.fromisoformat(retry_at) if retry_at else None
+
+    def save_refresh(
+        self, scope: PortfolioScope, repository_id: str, observation: RefreshObservation,
+    ) -> PortfolioRepository:
+        identity = observation.identity
+        status, reason, retry_at = observation.status, observation.reason_code, observation.retry_at
+        with self._transaction(write=True) as conn:
+            row = conn.execute(
+                "SELECT project_id, github_id FROM portfolio_repositories WHERE partition = ? AND id = ?",
+                (scope, repository_id),
+            ).fetchone()
+            if row is None:
+                raise PortfolioRepositoryNotFoundError("Portfolio repository was not found.")
+
+            if identity is not None and (
+                row["github_id"] not in (None, identity.github_id)
+                or conn.execute(
+                    "SELECT 1 FROM portfolio_repositories WHERE partition = ? AND github_id = ? AND id != ?",
+                    (scope, identity.github_id, repository_id),
+                ).fetchone() is not None
+            ):
+                # Protect an existing repository binding and its item anchors.
+                identity = None
+                status = "failed"
+                if reason != "rate_limited":
+                    reason = "identity_conflict"
+                retry_at = retry_at or (observation.observed_at + timedelta(minutes=2))
+
+            if identity is not None:
+                conn.executemany(
+                    """INSERT INTO portfolio_items(
+                        partition, id, project_id, repository_id, kind, source_id, title, url,
+                        created_at, published_at, merged_at, closed_at, prerelease
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(partition, repository_id, kind, source_id) DO UPDATE SET
+                        title = excluded.title, url = excluded.url, created_at = excluded.created_at,
+                        published_at = excluded.published_at,
+                        merged_at = COALESCE(excluded.merged_at, portfolio_items.merged_at),
+                        closed_at = COALESCE(excluded.closed_at, portfolio_items.closed_at),
+                        prerelease = excluded.prerelease""",
+                    (
+                        (scope, str(uuid4()), row["project_id"], repository_id, item.kind, item.source_id,
+                         item.title, item.url, _timestamp(item.created_at), _timestamp(item.published_at),
+                         _timestamp(item.merged_at), _timestamp(item.closed_at), item.prerelease)
+                        for item in observation.items
+                    ),
+                )
+
+            observed_at = _timestamp(observation.observed_at)
+            conn.execute(
+                """UPDATE portfolio_repositories SET
+                    github_id = COALESCE(?, github_id), canonical_slug = COALESCE(?, canonical_slug),
+                    status = ?, reason_code = ?, retry_at = ?, last_attempt_at = ?,
+                    last_usable_at = COALESCE(?, last_usable_at),
+                    last_complete_at = COALESCE(?, last_complete_at)
+                WHERE partition = ? AND id = ?""",
+                (identity.github_id if identity else None, identity.full_name if identity else None,
+                 status, reason, _timestamp(retry_at), _timestamp(observation.attempted_at),
+                 observed_at if status != "failed" else None, observed_at if status == "complete" else None,
+                 scope, repository_id),
+            )
+            saved = conn.execute(
+                f"SELECT {_REPOSITORY_FIELDS} FROM portfolio_repositories r WHERE r.partition = ? AND r.id = ?",
+                (scope, repository_id),
+            ).fetchone()
+            return PortfolioRepository.model_validate(dict(saved))
 
     def seed_synthetic(self, now: datetime) -> None:
         """Add sandbox fixtures once per enrollment, preserving local changes and dates."""

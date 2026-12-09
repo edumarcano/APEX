@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from clients.microsoft_todo_client import MicrosoftTodoClient, set_microsoft_todo_client
+from clients.github_client import GitHubClient
 from clients.http_sessions import ConnectorHttpSessions, set_connector_http_sessions
 
 from clients.microsoft_auth import MicrosoftTodoAuthenticationService, set_microsoft_auth_service
@@ -75,6 +76,7 @@ from core.knowledge.reconciliation import (
 )
 from core.retrieval import RetrievalService, RetrievalStore, set_retrieval_service
 from core.portfolio.demo import utc_now as portfolio_utc_now
+from core.portfolio.service import PortfolioRefreshService
 from core.portfolio.store import PortfolioStore
 from core.mcp import load_mcp_config, set_mcp_manager
 from core.mcp.manager import MCPClientManager
@@ -264,6 +266,7 @@ async def _app_lifespan(_app: FastAPI):
     knowledge_store: KnowledgeStore | None = None
     activity_store: ActivityStore | None = None
     portfolio_store: PortfolioStore | None = None
+    portfolio_refresh: PortfolioRefreshService | None = None
     activity_report_folder: ActivityReportFolder | None = None
     activity_report_folder_stop: asyncio.Event | None = None
     activity_report_folder_task: asyncio.Task[None] | None = None
@@ -312,6 +315,10 @@ async def _app_lifespan(_app: FastAPI):
         if DEMO_MODE or is_dev_mode():
             portfolio_store.seed_synthetic(portfolio_utc_now())
         _app.state.portfolio_store = portfolio_store
+        portfolio_refresh = PortfolioRefreshService(
+            portfolio_store, None if DEMO_MODE else GitHubClient(os.getenv("APEX_PORTFOLIO_GITHUB_TOKEN")),
+        )
+        _app.state.portfolio_refresh = portfolio_refresh
         conversation_store = ConversationStore(
             None if DEMO_MODE else database.DB_NAME,
             connection=demo_db,
@@ -628,6 +635,13 @@ async def _app_lifespan(_app: FastAPI):
             raise RuntimeError(
                 "HTTP request shutdown drain timed out; application dependencies remain open."
             )
+        _app.state.portfolio_refresh = None
+        if portfolio_refresh is not None:
+            refresh_drained = await asyncio.to_thread(
+                portfolio_refresh.close, timeout=_remaining_shutdown_seconds(),
+            )
+            if not refresh_drained:
+                raise RuntimeError("Portfolio refresh shutdown drain timed out; dependencies remain open.")
         if retrieval_service is not None:
             retrieval_closed = await asyncio.to_thread(
                 retrieval_service.close,
@@ -740,6 +754,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
 app.add_middleware(
     TrustedHostMiddleware,

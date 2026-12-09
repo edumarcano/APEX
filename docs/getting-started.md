@@ -64,7 +64,9 @@ Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily 
 
 The default Classic experience opens on Launch. To try the project timeline, use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. Demo starts with six synthetic project rows, and enrollment changes reset when the demo backend restarts.
 
-With demo off, add a project by entering a display name and a GitHub repository slug such as `sample/atlas`. APEX saves the row in the selected profile, so it reopens in the same position even when GitHub is unreachable. GitHub collection is a later step, so new rows start without activity. You can rename or untrack a project and restore it later.
+In production, enter a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the row locally and then checks GitHub for published releases and pull request openings, merges, and closures in the last eight weeks. On opening Portfolio, it shows the saved view first and checks tracked repositories whose last usable check is over 24 hours old or missing. Use **Refresh** on a repository to check it directly.
+
+Each row shows coverage and the last usable check, so you can distinguish a quiet repository from a partial or failed refresh. Saved activity remains visible when GitHub is unreachable. You can rename a project, untrack it to pause collection, and restore it later. See [Portfolio GitHub access](configuration.md#portfolio-github-access) for private repositories. Demo and the development sandbox use synthetic activity.
 
 ## Run the full local system
 
