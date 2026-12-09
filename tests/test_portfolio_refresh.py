@@ -7,18 +7,23 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import requests
 from fastapi.testclient import TestClient
 from requests.adapters import BaseAdapter
 
 from clients.github_client import GitHubClient
+from core.activity import ActivityService, ActivityStore
 from core.api import app
 from core.api.routers.portfolio import _portfolio_mode
+from core.conversations import ConversationService, ConversationStore
+from core.knowledge import KnowledgeService, KnowledgeStore
 from core.portfolio.demo import utc_now
 from core.portfolio.service import PortfolioRefreshService
 from core.portfolio.store import PortfolioStore
@@ -33,6 +38,7 @@ class GitHubFixtureAdapter(BaseAdapter):
     def __init__(self) -> None:
         self.responses = {}
         self.calls = []
+        self.sent_requests = []
         self.closed = threading.Event()
 
     def send(self, request, **kwargs) -> requests.Response:
@@ -40,6 +46,7 @@ class GitHubFixtureAdapter(BaseAdapter):
         assert url.scheme == "https" and url.netloc == "api.github.com"
         assert request.method == "GET"
         self.calls.append(url.path)
+        self.sent_requests.append(request)
         output = self.responses[url.path]
         if callable(output):
             output = output()
@@ -158,15 +165,19 @@ class PortfolioRefreshTests(unittest.TestCase):
         (before,) = self._read()
         self.assertEqual(len(before["items"]), 2)
         ids = {item["kind"]: item["id"] for item in before["items"]}
-        pin_connection = sqlite3.connect(self.path)
-        try:
-            with pin_connection:
-                pin_connection.execute(
-                    "INSERT INTO portfolio_pins VALUES ('production', 'anchor', ?, ?, 'LOCAL TEXT', ?, ?, 1)",
-                    (project["id"], ids["release"], EVENT.isoformat(), EVENT.isoformat()),
-                )
-        finally:
-            pin_connection.close()
+        pins_path = f"{ROOT}/projects/{project['id']}/pins"
+        pin_id = str(uuid4())
+        pin_path = f"{ROOT}/pins/{pin_id}"
+        initial_text, edited_text, project_text = "PRIVATE_INITIAL_PIN", "PRIVATE_EDITED_PIN", "PRIVATE_PROJECT_PIN"
+        request_count = len(self.transport.sent_requests)
+        created = self.http.post(pins_path, json={"id": pin_id, "item_id": ids["release"], "text": initial_text})
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(created.json()["anchor_title"], "Preview")
+        project_pin = self.http.post(pins_path, json={"id": str(uuid4()), "text": project_text})
+        self.assertEqual(project_pin.status_code, 200, project_pin.text)
+        revised = self.http.patch(pin_path, json={"text": edited_text, "expected_revision": 1})
+        self.assertEqual(revised.status_code, 200, revised.text)
+        self.assertEqual(len(self.transport.sent_requests), request_count)
 
         self.now += timedelta(days=1)
         self.transport.responses["/repos/example/atlas"] = (404, {}, {})
@@ -183,8 +194,17 @@ class PortfolioRefreshTests(unittest.TestCase):
         self._refresh(project)
         (after,) = self._read()
         self.assertEqual({item["kind"]: item["id"] for item in after["items"]}, ids)
-        self.assertEqual(after["pin_markers"][0]["item_id"], ids["release"])
-        self.assertNotIn("LOCAL TEXT", json.dumps(after))
+        self.assertEqual(after["pin_count"], 2)
+        self.assertEqual(
+            {marker["id"]: marker["item_id"] for marker in after["pin_markers"]},
+            {pin_id: ids["release"], project_pin.json()["id"]: None},
+        )
+        for marker in after["pin_markers"]:
+            self.assertEqual(set(marker), {"id", "item_id", "created_at"})
+        expected = {
+            pin_id: {**revised.json(), "anchor_title": "Preview updated"},
+            project_pin.json()["id"]: project_pin.json(),
+        }
 
         app.state.portfolio_refresh.close(timeout=2)
         app.state.portfolio_store.close()
@@ -205,6 +225,45 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(repository["latest_event_title"], "Add planning view")
         self.assertEqual(repository["latest_event_at"], (EVENT + timedelta(days=1)).isoformat().replace("+00:00", "Z"))
         self.assertEqual(cached["pin_markers"], after["pin_markers"])
+        page = self.http.get(pins_path)
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual({pin["id"]: pin for pin in page.json()["pins"]}, expected)
+        for private_text in (initial_text, edited_text, project_text):
+            self.assertNotIn(private_text, json.dumps([after, cached]))
+            for request in self.transport.sent_requests:
+                self.assertNotIn(private_text, f"{request.url}\n{request.headers}\n{request.body}")
+
+        deleted = self.http.delete(pin_path, params={"expected_revision": revised.json()["revision"]})
+        self.assertEqual(deleted.status_code, 204)
+        self.assertEqual(self.http.get(pins_path).json()["pins"], [project_pin.json()])
+        with closing(sqlite3.connect(self.path)) as conn:
+            item = conn.execute("SELECT 1 FROM portfolio_items WHERE id = ?", (ids["release"],)).fetchone()
+            self.assertIsNotNone(item)
+
+    def test_portfolio_pin_is_excluded_from_classic_reads_of_the_same_profile(self) -> None:
+        activity = ActivityStore(self.path)
+        conversations = ConversationStore(self.path)
+        knowledge = KnowledgeStore(self.path, retrieval_enabled=False)
+        for store in (activity, conversations, knowledge):
+            self.addCleanup(store.close)
+            store.initialize()
+
+        conversation_service = ConversationService(conversations, history_limit=10)
+        self.enterContext(patch("core.conversations.service._service", conversation_service))
+        self.enterContext(patch("core.conversations.service.is_dev_mode", return_value=False))
+        self.enterContext(patch("core.activity.service._service", ActivityService(activity)))
+        self.enterContext(patch("core.knowledge.service._service", KnowledgeService(knowledge)))
+
+        project = self._enroll("atlas")
+        note = "PRIVATE_PORTFOLIO_PIN"
+        response = self.http.post(f"{ROOT}/projects/{project['id']}/pins", json={"id": str(uuid4()), "text": note})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["text"], note)
+        for path in ("/api/v1/cortex/context", "/api/v1/activity/reports", "/api/v1/cortex/conversations"):
+            with self.subTest(path=path):
+                response = self.http.get(path)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), [])
 
     def test_recycled_slug_keeps_original_repository_binding(self) -> None:
         project = self._enroll("atlas")

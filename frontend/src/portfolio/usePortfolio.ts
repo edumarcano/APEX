@@ -2,7 +2,8 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
 import { isProject, isRepository, parsePortfolio } from './data'
-import type { Portfolio, PortfolioProject, PortfolioRepository } from './types'
+import { modeHeaders, requestSignal } from './requests'
+import type { Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository } from './types'
 
 type PortfolioState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; portfolio: Portfolio }
 type InactiveState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; projects: PortfolioProject[] }
@@ -10,6 +11,9 @@ type Feedback = { kind: 'status' | 'error' | 'reload'; message: string }
 type Operation = { kind: 'inactive' | 'reload' | 'save' } | { kind: 'refresh'; repositoryId: string }
 type QueuedRefresh = { repositoryId: string; source: 'opening' | 'enrollment' }
 export type RefreshNotice = { message: string; retryAt?: string }
+type PinMarkerChange = {
+  mode: Portfolio['mode']; projectId: string; marker: PortfolioPinMarker; kind: 'add' | 'remove'
+}
 
 type Change =
   | { kind: 'enroll'; name: string; repository: string }
@@ -17,10 +21,6 @@ type Change =
   | { kind: 'tracking'; id: string; tracked: boolean }
 
 const staleAge = 24 * 60 * 60 * 1000
-
-function requestSignal(signal: AbortSignal, deadline = 10_000) {
-  return AbortSignal.any([signal, AbortSignal.timeout(deadline)])
-}
 
 function repositoryRetryTime(repository: PortfolioRepository, notice?: RefreshNotice) {
   return Math.max(Date.parse(repository.retry_at ?? '') || 0, Date.parse(notice?.retryAt ?? '') || 0)
@@ -87,6 +87,21 @@ function savedMessage(change: Change, project: PortfolioProject | null) {
   return change.tracked ? 'Project restored.' : 'Project untracked.'
 }
 
+function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: PinMarkerChange): Portfolio {
+  if (portfolio.mode !== mode) return portfolio
+  const projects = portfolio.projects.map((project) => {
+    if (project.id !== projectId) return project
+    const exists = project.pin_markers.some((pin) => pin.id === marker.id)
+    if (kind === 'add') {
+      return exists ? project : { ...project, pin_count: project.pin_count + 1, pin_markers: [...project.pin_markers, marker] }
+    }
+    return exists ? {
+      ...project, pin_count: Math.max(0, project.pin_count - 1), pin_markers: project.pin_markers.filter((pin) => pin.id !== marker.id),
+    } : project
+  })
+  return { ...portfolio, projects }
+}
+
 export function usePortfolio(refreshOnOpening: boolean) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [inactive, setInactive] = useState<InactiveState | null>(null)
@@ -95,6 +110,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
   const [refreshNotices, setRefreshNotices] = useState<Record<string, RefreshNotice | undefined>>({})
   const operation = useRef<AbortController | null>(null)
   const refreshQueue = useRef<QueuedRefresh[]>([])
+  const pinChangesDuringRead = useRef<PinMarkerChange[] | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -150,10 +166,32 @@ export function usePortfolio(refreshOnOpening: boolean) {
     if (!operation.current) setInactive(null)
   }
 
-  async function reload(signal: AbortSignal, saved?: string) {
+  function applyPinMarker(mode: Portfolio['mode'], projectId: string, marker: PortfolioPinMarker, kind: PinMarkerChange['kind']) {
+    const change = { mode, projectId, marker, kind }
+    pinChangesDuringRead.current?.push(change)
+    setState((current) => current.phase === 'ready'
+      ? { phase: 'ready', portfolio: withPinMarker(current.portfolio, change) }
+      : current)
+  }
+
+  async function readAndPublishPortfolio(signal: AbortSignal, expectedMode?: Portfolio['mode']) {
+    const changes: PinMarkerChange[] = []
+    pinChangesDuringRead.current = changes
     try {
       const portfolio = await readPortfolio(signal)
-      setState({ phase: 'ready', portfolio })
+      if (expectedMode === undefined || expectedMode === portfolio.mode) {
+        // Overlay only the pin writes confirmed during this read. The server snapshot owns all other pins.
+        setState({ phase: 'ready', portfolio: changes.reduce(withPinMarker, portfolio) })
+      }
+      return portfolio
+    } finally {
+      pinChangesDuringRead.current = null
+    }
+  }
+
+  async function reload(signal: AbortSignal, saved?: string) {
+    try {
+      const portfolio = await readAndPublishPortfolio(signal)
       const modeChanged = state.phase === 'ready' && portfolio.mode !== state.portfolio.mode
       if (modeChanged) setRefreshNotices({})
       if (inactive) {
@@ -204,7 +242,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
       try {
         response = await fetch(url, {
           method: change.kind === 'enroll' ? 'POST' : 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-APEX-Portfolio-Mode': displayedMode },
+          headers: { 'Content-Type': 'application/json', ...modeHeaders(displayedMode) },
           body: JSON.stringify(body),
           signal: requestSignal(signal),
         })
@@ -224,9 +262,9 @@ export function usePortfolio(refreshOnOpening: boolean) {
       const message = savedMessage(change, project)
       if (displayedMode === 'production' && change.kind === 'enroll' && project?.tracked && project.repositories.length > 0 &&
           !state.portfolio.projects.some((current) => current.id === project.id)) {
-        setState({ phase: 'ready', portfolio: {
-          ...state.portfolio, projects: [...state.portfolio.projects, project].sort((left, right) => left.order - right.order),
-        } })
+        setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
+          ...current.portfolio, projects: [...current.portfolio.projects, project].sort((left, right) => left.order - right.order),
+        } } : current)
         // The confirmed enrollment is safe to display while its first refresh runs.
         refreshQueue.current.unshift(...project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'enrollment' as const })))
         setFeedback({ kind: 'status', message })
@@ -270,7 +308,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
       try {
         const response = await fetch(`${API_ENDPOINTS.portfolio}/repositories/${encodeURIComponent(repositoryId)}/refresh`, {
           method: 'POST',
-          headers: { 'X-APEX-Portfolio-Mode': mode },
+          headers: modeHeaders(mode),
           signal: requestSignal(signal, 30_000),
         })
         if (signal.aborted) return
@@ -314,10 +352,8 @@ export function usePortfolio(refreshOnOpening: boolean) {
         })),
       } } : current)
       try {
-        const portfolio = await readPortfolio(signal)
-        if (portfolio.mode === mode) {
-          setState({ phase: 'ready', portfolio })
-        } else {
+        const portfolio = await readAndPublishPortfolio(signal, mode)
+        if (portfolio.mode !== mode) {
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
         }
       } catch {
@@ -347,5 +383,5 @@ export function usePortfolio(refreshOnOpening: boolean) {
     return () => document.removeEventListener('visibilitychange', advance)
   })
 
-  return { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh }
+  return { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker }
 }

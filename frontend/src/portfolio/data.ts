@@ -1,4 +1,4 @@
-import type { Portfolio, PortfolioItem, PortfolioPinMarker, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
+import type { Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -44,6 +44,17 @@ function isItem(value: unknown): value is PortfolioItem {
 function isPinMarker(value: unknown): value is PortfolioPinMarker {
   return isRecord(value) && typeof value.id === 'string' &&
     (value.item_id === null || typeof value.item_id === 'string') && isDate(value.created_at)
+}
+
+export function isPin(value: unknown): value is PortfolioPin {
+  return isRecord(value) && typeof value.project_id === 'string' && typeof value.text === 'string' &&
+    (value.anchor_title === null || typeof value.anchor_title === 'string') && isDate(value.updated_at) &&
+    typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision > 0 && isPinMarker(value)
+}
+
+export function isPinPage(value: unknown, projectId: string): value is PortfolioPinPage {
+  return isRecord(value) && (value.next_cursor === null || typeof value.next_cursor === 'string') &&
+    Array.isArray(value.pins) && value.pins.every((pin: unknown) => isPin(pin) && pin.project_id === projectId)
 }
 
 export function isProject(value: unknown): value is PortfolioProject {

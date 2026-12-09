@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
+from base64 import b64decode, urlsafe_b64encode
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
@@ -18,7 +21,11 @@ from core.portfolio.models import (
     PortfolioEnrollment,
     PortfolioItem,
     PortfolioMode,
+    PortfolioPin,
+    PortfolioPinCreate,
     PortfolioPinMarker,
+    PortfolioPinPage,
+    PortfolioPinPatch,
     PortfolioProject,
     PortfolioProjectPatch,
     PortfolioRepository,
@@ -30,7 +37,7 @@ from core.portfolio.models import (
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubRepository
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -120,11 +127,24 @@ _REFRESH_COLUMNS = {
     "portfolio_repositories": ("retry_at TEXT", "PRIMARY KEY"),
     "portfolio_items": ("prerelease INTEGER NOT NULL DEFAULT 0 CHECK(prerelease IN (0, 1))", "CHECK(\n"),
 }
+_PIN_RECEIPT_SCHEMA = """CREATE TABLE portfolio_pin_receipts (
+    partition TEXT NOT NULL CHECK(partition IN ('production', 'sandbox')),
+    id TEXT NOT NULL,
+    creation_digest BLOB CHECK(creation_digest IS NULL OR (typeof(creation_digest) = 'blob' AND length(creation_digest) = 32)),
+    PRIMARY KEY (partition, id)
+)"""
 
 _REPOSITORY_FIELDS = """
     r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
     'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) AS url,
     r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at, r.retry_at
+"""
+
+_PIN_SELECT = """
+    SELECT p.id, p.project_id, p.item_id, i.title AS anchor_title,
+           p.text, p.created_at, p.updated_at, p.revision
+    FROM portfolio_pins p
+    LEFT JOIN portfolio_items i ON (i.partition, i.project_id, i.id) = (p.partition, p.project_id, p.item_id)
 """
 
 # The three probes use the same indexed event times as the window query.
@@ -179,7 +199,7 @@ class PortfolioStoreError(RuntimeError):
 
 
 class PortfolioConflictError(PortfolioStoreError):
-    """The requested repository already belongs to another enrollment."""
+    """The requested change conflicts with a saved Portfolio record."""
 
 
 class PortfolioProjectNotFoundError(PortfolioStoreError):
@@ -188,6 +208,14 @@ class PortfolioProjectNotFoundError(PortfolioStoreError):
 
 class PortfolioRepositoryNotFoundError(PortfolioStoreError):
     """The requested repository is absent or untracked in this scope."""
+
+
+class PortfolioPinNotFoundError(PortfolioStoreError):
+    """The requested pin or anchor is absent from the applicable scope."""
+
+
+class PortfolioPinCursorError(PortfolioStoreError):
+    """The pin page cursor is malformed."""
 
 
 @dataclass(frozen=True)
@@ -211,6 +239,10 @@ def _timestamp(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat() if value is not None else None
 
 
+def _pin_digest(pin_id: str, project_id: str, item_id: str | None, text: str) -> bytes:
+    return sha256(json.dumps([pin_id, project_id, item_id, text]).encode("ascii")).digest()
+
+
 class PortfolioStore:
     """Owns an idle SQLite connection opened with check_same_thread=False."""
 
@@ -227,14 +259,25 @@ class PortfolioStore:
                 if version is None:
                     for statement in _SCHEMA.values():
                         conn.execute(statement)
-                    conn.execute(
-                        "INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)",
-                        (1,),
-                    )
-                if version != _SCHEMA_VERSION:
+                if version in (None, 1):
                     for table, (column, _) in _REFRESH_COLUMNS.items():
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
-                    conn.execute("UPDATE schema_versions SET version = ? WHERE domain = 'portfolio'", (_SCHEMA_VERSION,))
+                if version != _SCHEMA_VERSION:
+                    conn.execute(_PIN_RECEIPT_SCHEMA)
+                    conn.executemany(
+                        "INSERT INTO portfolio_pin_receipts(partition, id, creation_digest) VALUES (?, ?, ?)",
+                        (
+                            (scope, pin_id, _pin_digest(pin_id, project_id, item_id, text))
+                            for scope, pin_id, project_id, item_id, text in conn.execute(
+                                "SELECT partition, id, project_id, item_id, text FROM portfolio_pins"
+                            )
+                        ),
+                    )
+                    conn.execute(
+                        """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
+                            ON CONFLICT(domain) DO UPDATE SET version = excluded.version""",
+                        (_SCHEMA_VERSION,),
+                    )
                     self.validate_schema(conn)
         except BaseException:
             self.close()
@@ -247,27 +290,32 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1}),
+            legacy_versions=frozenset({1, 2}),
             tables=_TABLE_NAMES,
+            optional_tables={"portfolio_pin_receipts": ()},
             error_type=PortfolioStoreError,
         )
-        placeholders = ", ".join("?" for _ in _OWNED_SCHEMA)
+        expected_schema = dict(_OWNED_SCHEMA)
+        if version == _SCHEMA_VERSION:
+            expected_schema["portfolio_pin_receipts"] = _PIN_RECEIPT_SCHEMA
+        owned_names = (*_OWNED_SCHEMA, "portfolio_pin_receipts")
+        placeholders = ", ".join("?" for _ in owned_names)
         objects = {
             row[0]: row[1] for row in connection.execute(
                 f"SELECT name, sql FROM sqlite_master WHERE name IN ({placeholders})",
-                tuple(_OWNED_SCHEMA),
+                owned_names,
             )
         }
         if not objects:
             return version
-        # Validate constraints and indexes as well as column names. Version 2
-        # adds columns in the position SQLite uses for ALTER TABLE ADD COLUMN.
-        for name, expected in _OWNED_SCHEMA.items():
-            if version == _SCHEMA_VERSION and name in _REFRESH_COLUMNS:
+        if objects.keys() != expected_schema.keys():
+            raise PortfolioStoreError("Unsupported portfolio persistence schema: incomplete or unexpected objects.")
+        # SQLite writes added columns at the end of the column list, before table constraints.
+        for name, expected in expected_schema.items():
+            if version in (2, _SCHEMA_VERSION) and name in _REFRESH_COLUMNS:
                 column, before = _REFRESH_COLUMNS[name]
                 expected = expected.replace(f"        {before}", f"        {column}, {before}", 1)
-            actual = objects.get(name)
-            if actual is None or actual.split() != expected.split():
+            if objects[name].split() != expected.split():
                 raise PortfolioStoreError(f"Unsupported portfolio persistence schema: invalid definition for {name!r}.")
         return version
 
@@ -413,6 +461,119 @@ class PortfolioStore:
             if cursor.rowcount != 1:
                 raise PortfolioProjectNotFoundError("Portfolio project was not found.")
             return self._read_projects(conn, scope, include_inactive=True, project_id=project_id)[0]
+
+    @staticmethod
+    def _require_project(conn: sqlite3.Connection, scope: PortfolioScope, project_id: str) -> None:
+        if conn.execute(
+            "SELECT 1 FROM portfolio_projects WHERE partition = ? AND id = ?", (scope, project_id),
+        ).fetchone() is None:
+            raise PortfolioProjectNotFoundError("Portfolio project not found.")
+
+    @staticmethod
+    def _pin_row(conn: sqlite3.Connection, scope: PortfolioScope, pin_id: str) -> sqlite3.Row | None:
+        return conn.execute(f"{_PIN_SELECT} WHERE p.partition = ? AND p.id = ?", (scope, pin_id)).fetchone()
+
+    def create_pin(
+        self, scope: PortfolioScope, project_id: str, request: PortfolioPinCreate, *, now: datetime,
+    ) -> PortfolioPin:
+        pin_id = str(request.id)
+        digest = _pin_digest(pin_id, project_id, request.item_id, request.text)
+        with self._transaction(write=True) as conn:
+            self._require_project(conn, scope, project_id)
+            if request.item_id is not None and conn.execute(
+                "SELECT 1 FROM portfolio_items WHERE partition = ? AND project_id = ? AND id = ?",
+                (scope, project_id, request.item_id),
+            ).fetchone() is None:
+                raise PortfolioPinNotFoundError("Portfolio pin anchor not found.")
+
+            receipt = conn.execute(
+                "SELECT creation_digest FROM portfolio_pin_receipts WHERE partition = ? AND id = ?", (scope, pin_id),
+            ).fetchone()
+            if receipt is not None:
+                existing = self._pin_row(conn, scope, pin_id) if receipt[0] == digest else None
+                if existing is None:
+                    raise PortfolioConflictError("Portfolio pin ID is already in use or was removed.")
+                return PortfolioPin.model_validate(dict(existing))
+
+            timestamp = _timestamp(now)
+            conn.execute(
+                """INSERT INTO portfolio_pins(partition, id, project_id, item_id, text, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (scope, pin_id, project_id, request.item_id, request.text, timestamp, timestamp),
+            )
+            conn.execute(
+                "INSERT INTO portfolio_pin_receipts(partition, id, creation_digest) VALUES (?, ?, ?)",
+                (scope, pin_id, digest),
+            )
+            return PortfolioPin.model_validate(dict(self._pin_row(conn, scope, pin_id)))
+
+    @staticmethod
+    def _raise_pin_write_error(conn: sqlite3.Connection, scope: PortfolioScope, pin_id: str) -> None:
+        if conn.execute(
+            "SELECT 1 FROM portfolio_pins WHERE partition = ? AND id = ?", (scope, pin_id),
+        ).fetchone() is None:
+            raise PortfolioPinNotFoundError("Portfolio pin not found.")
+        raise PortfolioConflictError("Portfolio pin revision changed. Reload pins before saving.")
+
+    def update_pin(
+        self, scope: PortfolioScope, pin_id: str, request: PortfolioPinPatch, *, now: datetime,
+    ) -> PortfolioPin:
+        with self._transaction(write=True) as conn:
+            # SQLite's integer affinity compares decimal parameters without a Python int64 packing limit.
+            updated = conn.execute(
+                """UPDATE portfolio_pins SET text = ?, updated_at = ?, revision = revision + 1
+                    WHERE partition = ? AND id = ? AND revision = ?""",
+                (request.text, _timestamp(now), scope, pin_id, str(request.expected_revision)),
+            )
+            if updated.rowcount != 1:
+                self._raise_pin_write_error(conn, scope, pin_id)
+            return PortfolioPin.model_validate(dict(self._pin_row(conn, scope, pin_id)))
+
+    def delete_pin(self, scope: PortfolioScope, pin_id: str, expected_revision: int) -> None:
+        with self._transaction(write=True) as conn:
+            deleted = conn.execute(
+                "DELETE FROM portfolio_pins WHERE partition = ? AND id = ? AND revision = ?",
+                (scope, pin_id, str(expected_revision)),
+            )
+            if deleted.rowcount != 1:
+                self._raise_pin_write_error(conn, scope, pin_id)
+            # Retire the client ID so an in-flight create retry cannot restore the removed text.
+            conn.execute(
+                """INSERT INTO portfolio_pin_receipts(partition, id) VALUES (?, ?)
+                    ON CONFLICT(partition, id) DO UPDATE SET creation_digest = NULL""",
+                (scope, pin_id),
+            )
+
+    def list_pins(
+        self, scope: PortfolioScope, project_id: str, *, cursor: str | None, limit: int,
+    ) -> PortfolioPinPage:
+        where = "p.partition = ? AND p.project_id = ?"
+        parameters = [scope, project_id]
+        if cursor is not None:
+            try:
+                timestamp, pin_id = b64decode(cursor, altchars=b"-_", validate=True).decode("utf-8").split("\n", 1)
+                if datetime.fromisoformat(timestamp).utcoffset() is None or not pin_id:
+                    raise ValueError
+            except ValueError:
+                raise PortfolioPinCursorError("Invalid Portfolio pin cursor.") from None
+            where += " AND (p.created_at, p.id) < (?, ?)"
+            parameters.extend((timestamp, pin_id))
+
+        with self._transaction() as conn:
+            self._require_project(conn, scope, project_id)
+            rows = conn.execute(
+                f"{_PIN_SELECT} WHERE {where} ORDER BY p.created_at DESC, p.id DESC LIMIT ?",
+                (*parameters, limit + 1),
+            ).fetchall()
+
+        next_cursor = None
+        if len(rows) > limit:
+            rows.pop()
+            last = rows[-1]
+            next_cursor = urlsafe_b64encode(f"{last['created_at']}\n{last['id']}".encode("utf-8")).decode("ascii")
+        return PortfolioPinPage(
+            pins=[PortfolioPin.model_validate(dict(row)) for row in rows], next_cursor=next_cursor,
+        )
 
     def refresh_target(self, scope: PortfolioScope, repository_id: str) -> RefreshTarget:
         with self._transaction() as conn:

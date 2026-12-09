@@ -3,6 +3,7 @@
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, Self
+from uuid import UUID
 
 from pydantic import (
     AwareDatetime,
@@ -22,6 +23,10 @@ RepositoryStatus = Literal["never_checked", "complete", "partial", "failed"]
 ProjectName = Annotated[
     str,
     StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$"),
+]
+PinText = Annotated[
+    str,
+    StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$"),
 ]
 _REPOSITORY_SLUG = re.compile(r"[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*/[a-zA-Z0-9._-]{1,100}")
 WINDOW_DAYS = 56
@@ -107,6 +112,41 @@ class PortfolioPinMarker(BaseModel):
     id: str
     item_id: str | None = None
     created_at: AwareDatetime
+
+
+class PortfolioPinCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: UUID
+    text: PinText
+    item_id: str | None = None
+
+
+class PortfolioPinPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: PinText
+    expected_revision: Annotated[int, Field(strict=True, gt=0)]
+
+
+class PortfolioPin(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    project_id: str
+    item_id: str | None
+    anchor_title: str | None
+    text: str
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    revision: int
+
+
+class PortfolioPinPage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    pins: list[PortfolioPin]
+    next_cursor: str | None
 
 
 class PortfolioProject(BaseModel):

@@ -15,7 +15,7 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 ## Portfolio
 
-`GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. The timeline groups events by source event time, separate from the observation time. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
+`GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. Pin text is available through the dedicated pin routes. The timeline groups events by source event time, separate from the observation time. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
 
 | Operation | Behavior |
 | --- | --- |
@@ -25,9 +25,22 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 Enrollment and project edits return the saved project row on `200`. Posting an existing enrollment with its current display name returns the same project, including its tracked state. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
 
-The server selects the scope for every request. Clients editing or refreshing from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412` before contacting GitHub or writing. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
+The server selects the scope for every request. Clients editing projects, refreshing repositories, or reading and editing pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
 
 Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage with separate times for the last attempt, usable observation, and complete check. A complete check may return zero events. A partial check can retain both new observations and earlier cached data. A failed check preserves cached items. The repository outcome may include `retry_at`. After refresh, read the timeline again to get the saved items and any older cached event shown during incomplete coverage.
+
+### Private pins
+
+Pins attach to a project or a cached release or pull request. Item pins keep their local anchor and its label after the event leaves the eight-week timeline. Pin operations use the local profile and work during a GitHub outage.
+
+| Operation | Behavior |
+| --- | --- |
+| `GET /api/v1/portfolio/projects/{project_id}/pins` | Lists pins newest first, with an optional `limit` from 1 to 100 (default 25). Pass the response's `next_cursor` as `cursor` for the next page. A null cursor marks the end. |
+| `POST /api/v1/portfolio/projects/{project_id}/pins` | Creates a pin with a client-generated UUID `id`, `text`, and optional `item_id`. An identical retry returns the current saved pin, including later edits. A deleted pin ID stays retired. |
+| `PATCH /api/v1/portfolio/pins/{pin_id}` | Saves `text` when `expected_revision` matches the stored revision. The response contains the updated pin and revision. |
+| `DELETE /api/v1/portfolio/pins/{pin_id}?expected_revision={revision}` | Removes the pin if its revision matches and returns `204`. The source item stays in the cache. |
+
+Pin text is trimmed, must contain at least one character, and is limited to 2,000 characters. A stale revision or an attempt to reuse a conflicting or retired pin ID returns `409`. Read the current pin before retrying an edit. An unknown target, one outside the active scope, or an item anchor owned by another project returns `404`.
 
 ## Route index
 
@@ -43,6 +56,10 @@ Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage wit
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Rename, untrack, or restore a saved project |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
+| GET | `/api/v1/portfolio/projects/{project_id}/pins` | List private pins for a project |
+| POST | `/api/v1/portfolio/projects/{project_id}/pins` | Create a private project or item pin |
+| PATCH | `/api/v1/portfolio/pins/{pin_id}` | Edit a private pin using its saved revision |
+| DELETE | `/api/v1/portfolio/pins/{pin_id}` | Remove a private pin using its saved revision |
 | GET | `/api/v1/settings` | Resolved runtime settings |
 | PATCH | `/api/v1/settings` | Persist runtime-setting changes |
 | GET | `/api/v1/google-calendar/calendars` | Readable Google Calendar choices for Runtime Settings |
