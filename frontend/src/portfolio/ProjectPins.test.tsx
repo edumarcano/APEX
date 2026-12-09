@@ -135,11 +135,15 @@ describe('Portfolio private pins', () => {
     expect(fetchMock.mock.calls[4]).toEqual([`${pinUrl}?expected_revision=2`, expect.objectContaining({ method: 'DELETE', headers: demoHeaders })])
   })
 
-  it('keeps an item pin and its markers when an older refresh projection arrives', async () => {
+  it('combines a confirmed item pin with other pins returned by an overlapping refresh', async () => {
     const portfolio = { ...portfolioFixture(), mode: 'production' as const }
     portfolio.projects[0].repositories[0].last_usable_at = new Date().toISOString()
     const refreshed = { ...portfolio.projects[0].repositories[0], status: 'failed', reason_code: 'network_error' }
-    const snapshot = { ...portfolio, projects: [{ ...portfolio.projects[0], repositories: [refreshed] }, portfolio.projects[1]] }
+    const peer = { id: 'other-tab-pin', item_id: 'pr-a', created_at: pin.created_at }
+    const snapshot = { ...portfolio, projects: [{
+      ...portfolio.projects[0], repositories: [refreshed], pin_count: 2,
+      pin_markers: [...portfolio.projects[0].pin_markers, peer],
+    }, portfolio.projects[1]] }
     let resolveProjection!: (response: Response) => void
     const projection = new Promise<Response>((resolve) => { resolveProjection = resolve })
     const fetchMock = vi.fn()
@@ -165,8 +169,8 @@ describe('Portfolio private pins', () => {
     expect(await panel.findByText('Local note', { selector: 'p' })).toBeInTheDocument()
     await act(async () => resolveProjection(Response.json(snapshot)))
 
-    expect(within(row).getByRole('button', { name: 'Private pins (2)' })).toBeInTheDocument()
-    expect(within(row).getByLabelText(/2 pins$/)).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Private pins (3)' })).toBeInTheDocument()
+    expect(within(row).getByLabelText(/3 pins$/)).toBeInTheDocument()
     expect(within(row).getByText('Check failed')).toBeInTheDocument()
     expect(fetchMock.mock.calls[4][1].headers['X-APEX-Portfolio-Mode']).toBe('production')
     expect(JSON.parse(fetchMock.mock.calls[4][1].body).item_id).toBe(pin.item_id)

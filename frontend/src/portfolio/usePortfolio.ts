@@ -11,6 +11,9 @@ type Feedback = { kind: 'status' | 'error' | 'reload'; message: string }
 type Operation = { kind: 'inactive' | 'reload' | 'save' } | { kind: 'refresh'; repositoryId: string }
 type QueuedRefresh = { repositoryId: string; source: 'opening' | 'enrollment' }
 export type RefreshNotice = { message: string; retryAt?: string }
+type PinMarkerChange = {
+  mode: Portfolio['mode']; projectId: string; marker: PortfolioPinMarker; kind: 'add' | 'remove'
+}
 
 type Change =
   | { kind: 'enroll'; name: string; repository: string }
@@ -84,6 +87,21 @@ function savedMessage(change: Change, project: PortfolioProject | null) {
   return change.tracked ? 'Project restored.' : 'Project untracked.'
 }
 
+function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: PinMarkerChange): Portfolio {
+  if (portfolio.mode !== mode) return portfolio
+  const projects = portfolio.projects.map((project) => {
+    if (project.id !== projectId) return project
+    const exists = project.pin_markers.some((pin) => pin.id === marker.id)
+    if (kind === 'add') {
+      return exists ? project : { ...project, pin_count: project.pin_count + 1, pin_markers: [...project.pin_markers, marker] }
+    }
+    return exists ? {
+      ...project, pin_count: Math.max(0, project.pin_count - 1), pin_markers: project.pin_markers.filter((pin) => pin.id !== marker.id),
+    } : project
+  })
+  return { ...portfolio, projects }
+}
+
 export function usePortfolio(refreshOnOpening: boolean) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [inactive, setInactive] = useState<InactiveState | null>(null)
@@ -92,8 +110,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
   const [refreshNotices, setRefreshNotices] = useState<Record<string, RefreshNotice | undefined>>({})
   const operation = useRef<AbortController | null>(null)
   const refreshQueue = useRef<QueuedRefresh[]>([])
-  const pinProjectionVersion = useRef(0)
-  const pinProjectVersions = useRef(new Map<string, number>())
+  const pinChangesDuringRead = useRef<PinMarkerChange[] | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -149,42 +166,32 @@ export function usePortfolio(refreshOnOpening: boolean) {
     if (!operation.current) setInactive(null)
   }
 
-  function applyPinMarker(mode: Portfolio['mode'], projectId: string, marker: PortfolioPinMarker, change: 'add' | 'remove') {
-    pinProjectVersions.current.set(projectId, ++pinProjectionVersion.current)
-    setState((current) => {
-      if (current.phase !== 'ready' || current.portfolio.mode !== mode) return current
-      const projects = current.portfolio.projects.map((project) => {
-        if (project.id !== projectId) return project
-        const exists = project.pin_markers.some((pin) => pin.id === marker.id)
-        if (change === 'add') {
-          return exists ? project : { ...project, pin_count: project.pin_count + 1, pin_markers: [...project.pin_markers, marker] }
-        }
-        return exists ? {
-          ...project, pin_count: Math.max(0, project.pin_count - 1), pin_markers: project.pin_markers.filter((pin) => pin.id !== marker.id),
-        } : project
-      })
-      return { phase: 'ready', portfolio: { ...current.portfolio, projects } }
-    })
+  function applyPinMarker(mode: Portfolio['mode'], projectId: string, marker: PortfolioPinMarker, kind: PinMarkerChange['kind']) {
+    const change = { mode, projectId, marker, kind }
+    pinChangesDuringRead.current?.push(change)
+    setState((current) => current.phase === 'ready'
+      ? { phase: 'ready', portfolio: withPinMarker(current.portfolio, change) }
+      : current)
   }
 
-  function publishPortfolio(portfolio: Portfolio, readVersion: number) {
-    // A projection read can overlap a pin write. Keep confirmed markers for the affected rows.
-    const changed = new Set(portfolio.projects.filter(({ id }) => (pinProjectVersions.current.get(id) ?? 0) > readVersion).map(({ id }) => id))
-    setState((current) => {
-      if (!changed.size || current.phase !== 'ready' || current.portfolio.mode !== portfolio.mode) return { phase: 'ready', portfolio }
-      const projects = portfolio.projects.map((project) => {
-        const saved = changed.has(project.id) && current.portfolio.projects.find(({ id }) => id === project.id)
-        return saved ? { ...project, pin_count: saved.pin_count, pin_markers: saved.pin_markers } : project
-      })
-      return { phase: 'ready', portfolio: { ...portfolio, projects } }
-    })
+  async function readAndPublishPortfolio(signal: AbortSignal, expectedMode?: Portfolio['mode']) {
+    const changes: PinMarkerChange[] = []
+    pinChangesDuringRead.current = changes
+    try {
+      const portfolio = await readPortfolio(signal)
+      if (expectedMode === undefined || expectedMode === portfolio.mode) {
+        // Overlay only the pin writes confirmed during this read. The server snapshot owns all other pins.
+        setState({ phase: 'ready', portfolio: changes.reduce(withPinMarker, portfolio) })
+      }
+      return portfolio
+    } finally {
+      pinChangesDuringRead.current = null
+    }
   }
 
   async function reload(signal: AbortSignal, saved?: string) {
     try {
-      const readVersion = pinProjectionVersion.current
-      const portfolio = await readPortfolio(signal)
-      publishPortfolio(portfolio, readVersion)
+      const portfolio = await readAndPublishPortfolio(signal)
       const modeChanged = state.phase === 'ready' && portfolio.mode !== state.portfolio.mode
       if (modeChanged) setRefreshNotices({})
       if (inactive) {
@@ -345,11 +352,8 @@ export function usePortfolio(refreshOnOpening: boolean) {
         })),
       } } : current)
       try {
-        const readVersion = pinProjectionVersion.current
-        const portfolio = await readPortfolio(signal)
-        if (portfolio.mode === mode) {
-          publishPortfolio(portfolio, readVersion)
-        } else {
+        const portfolio = await readAndPublishPortfolio(signal, mode)
+        if (portfolio.mode !== mode) {
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
         }
       } catch {
