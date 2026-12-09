@@ -79,7 +79,7 @@ class PortfolioRepository(BaseModel):
 
     id: str
     full_name: str
-    url: str
+    url: str | None
     status: RepositoryStatus
     reason_code: str
     last_attempt_at: AwareDatetime | None
@@ -98,7 +98,7 @@ class PortfolioItem(BaseModel):
     repository_id: str
     kind: Literal["release", "pull_request"]
     title: str
-    url: str
+    url: str | None
     created_at: AwareDatetime
     published_at: AwareDatetime | None
     merged_at: AwareDatetime | None

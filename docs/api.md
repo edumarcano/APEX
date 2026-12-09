@@ -21,13 +21,15 @@ Use the sections below for operation behavior and examples. For a typical integr
 | --- | --- |
 | `POST /api/v1/portfolio/projects` | Enrolls a project and one repository using `{"name":"Atlas","repository":"sample/atlas"}`. Repository slugs are case insensitive. Use an `owner/repo` slug of up to 39 characters for the owner and 100 for the repo. Display names are trimmed and limited to 100 characters. |
 | `PATCH /api/v1/portfolio/projects/{project_id}` | Updates the display name or `tracked` state. Untracking hides the row while preserving its ID and position. Set `tracked` to `true` to restore it. Unknown or out-of-scope projects return `404`. |
-| `POST /api/v1/portfolio/repositories/{repository_id}/refresh` | Refreshes one tracked repository. Returns the saved coverage on `200`, including an upstream failure. Returns `404` for an unknown, untracked, or out-of-scope repository, `409` during a duplicate refresh, and `429` with `Retry-After` in seconds during cooldown. |
+| `POST /api/v1/portfolio/repositories/{repository_id}/refresh` | Refreshes one tracked repository. Returns the saved coverage on `200`, including an upstream failure. Returns `404` for an unknown, untracked, or out-of-scope repository, `409` during a duplicate refresh, and `429` with `Retry-After` in seconds during cooldown. A `429` body includes `scope`, either `repository` for this repository or `provider` for a shared GitHub limit. |
 
 Enrollment and project edits return the saved project row on `200`. Posting an existing enrollment with its current display name returns the same project, including its tracked state. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
 
 The server selects the scope for every request. Clients editing projects, refreshing repositories, or reading and editing pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
 
-Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage with separate times for the last attempt, usable observation, and complete check. A complete check may return zero events. A partial check can retain both new observations and earlier cached data. A failed check preserves cached items. The repository outcome may include `retry_at`. After refresh, read the timeline again to get the saved items and any older cached event shown during incomplete coverage.
+Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage with separate times for the last attempt, usable observation, and complete check. A complete check may return zero events. A partial check can retain both new observations and earlier cached data. A failed check preserves cached items. The repository outcome may include `retry_at`. Read the timeline again for saved items and older activity retained during incomplete coverage or a shared cooldown.
+
+When GitHub reports a different repository at a saved slug, the repository and its activity stay in the timeline and their link URLs are null until APEX verifies the saved identity again. Pins keep their original anchors.
 
 ### Private pins
 

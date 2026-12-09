@@ -37,7 +37,7 @@ from core.portfolio.models import (
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubRepository
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -127,6 +127,7 @@ _REFRESH_COLUMNS = {
     "portfolio_repositories": ("retry_at TEXT", "PRIMARY KEY"),
     "portfolio_items": ("prerelease INTEGER NOT NULL DEFAULT 0 CHECK(prerelease IN (0, 1))", "CHECK(\n"),
 }
+_LINK_BLOCK_COLUMN = "links_blocked INTEGER NOT NULL DEFAULT 0 CHECK(links_blocked IN (0, 1))"
 _PIN_RECEIPT_SCHEMA = """CREATE TABLE portfolio_pin_receipts (
     partition TEXT NOT NULL CHECK(partition IN ('production', 'sandbox')),
     id TEXT NOT NULL,
@@ -136,7 +137,7 @@ _PIN_RECEIPT_SCHEMA = """CREATE TABLE portfolio_pin_receipts (
 
 _REPOSITORY_FIELDS = """
     r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
-    'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) AS url,
+    CASE WHEN NOT r.links_blocked THEN 'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) END AS url,
     r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at, r.retry_at
 """
 
@@ -187,9 +188,11 @@ _VISIBLE_ITEMS = """
     visible AS (
         SELECT partition, id, MAX(event_at) AS latest_at FROM events GROUP BY partition, id
     )
-    SELECT i.project_id, i.id, i.repository_id, i.kind, i.title, i.url,
+    SELECT i.project_id, i.id, i.repository_id, i.kind, i.title,
+           CASE WHEN NOT r.links_blocked THEN i.url END AS url,
            i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease
     FROM visible v JOIN portfolio_items i ON (i.partition, i.id) = (v.partition, v.id)
+    JOIN portfolio_repositories r ON (r.partition, r.id) = (i.partition, i.repository_id)
     ORDER BY v.latest_at DESC, i.id
 """
 
@@ -262,7 +265,7 @@ class PortfolioStore:
                 if version in (None, 1):
                     for table, (column, _) in _REFRESH_COLUMNS.items():
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
-                if version != _SCHEMA_VERSION:
+                if version in (None, 1, 2):
                     conn.execute(_PIN_RECEIPT_SCHEMA)
                     conn.executemany(
                         "INSERT INTO portfolio_pin_receipts(partition, id, creation_digest) VALUES (?, ?, ?)",
@@ -273,6 +276,9 @@ class PortfolioStore:
                             )
                         ),
                     )
+                if version != _SCHEMA_VERSION:
+                    conn.execute(f"ALTER TABLE portfolio_repositories ADD COLUMN {_LINK_BLOCK_COLUMN}")
+                    conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE reason_code = 'identity_conflict'")
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
                             ON CONFLICT(domain) DO UPDATE SET version = excluded.version""",
@@ -290,13 +296,13 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2}),
+            legacy_versions=frozenset({1, 2, 3}),
             tables=_TABLE_NAMES,
             optional_tables={"portfolio_pin_receipts": ()},
             error_type=PortfolioStoreError,
         )
         expected_schema = dict(_OWNED_SCHEMA)
-        if version == _SCHEMA_VERSION:
+        if version in (3, _SCHEMA_VERSION):
             expected_schema["portfolio_pin_receipts"] = _PIN_RECEIPT_SCHEMA
         owned_names = (*_OWNED_SCHEMA, "portfolio_pin_receipts")
         placeholders = ", ".join("?" for _ in owned_names)
@@ -312,8 +318,10 @@ class PortfolioStore:
             raise PortfolioStoreError("Unsupported portfolio persistence schema: incomplete or unexpected objects.")
         # SQLite writes added columns at the end of the column list, before table constraints.
         for name, expected in expected_schema.items():
-            if version in (2, _SCHEMA_VERSION) and name in _REFRESH_COLUMNS:
+            if version in (2, 3, _SCHEMA_VERSION) and name in _REFRESH_COLUMNS:
                 column, before = _REFRESH_COLUMNS[name]
+                if version == _SCHEMA_VERSION and name == "portfolio_repositories":
+                    column = f"{column}, {_LINK_BLOCK_COLUMN}"
                 expected = expected.replace(f"        {before}", f"        {column}, {before}", 1)
             if objects[name].split() != expected.split():
                 raise PortfolioStoreError(f"Unsupported portfolio persistence schema: invalid definition for {name!r}.")
@@ -379,7 +387,7 @@ class PortfolioStore:
         repos: dict[str, list[PortfolioRepository]] = defaultdict(list)
         for row in conn.execute(
             f"""SELECT r.project_id, {_REPOSITORY_FIELDS}, latest.title AS latest_event_title,
-                       latest.url AS latest_event_url,
+                       CASE WHEN NOT r.links_blocked THEN latest.url END AS latest_event_url,
                        CASE
                            WHEN latest.kind = 'release' THEN latest.published_at
                            WHEN COALESCE(latest.merged_at, latest.closed_at) < :window_start
@@ -613,6 +621,7 @@ class PortfolioStore:
             if row is None:
                 raise PortfolioRepositoryNotFoundError("Portfolio repository was not found.")
 
+            links_blocked = True if reason == "identity_conflict" else None
             if identity is not None and (
                 row["github_id"] not in (None, identity.github_id)
                 or conn.execute(
@@ -622,12 +631,14 @@ class PortfolioStore:
             ):
                 # Protect an existing repository binding and its item anchors.
                 identity = None
+                links_blocked = True
                 status = "failed"
                 if reason != "rate_limited":
                     reason = "identity_conflict"
                 retry_at = retry_at or (observation.observed_at + timedelta(minutes=2))
 
             if identity is not None:
+                links_blocked = False
                 if identity.full_name != row["full_name"]:
                     conn.execute(
                         """UPDATE portfolio_items
@@ -675,12 +686,13 @@ class PortfolioStore:
             conn.execute(
                 """UPDATE portfolio_repositories SET
                     github_id = COALESCE(?, github_id), canonical_slug = COALESCE(?, canonical_slug),
+                    links_blocked = COALESCE(?, links_blocked),
                     status = ?, reason_code = ?, retry_at = ?, last_attempt_at = ?,
                     last_usable_at = COALESCE(?, last_usable_at),
                     last_complete_at = COALESCE(?, last_complete_at)
                 WHERE partition = ? AND id = ?""",
                 (identity.github_id if identity else None, identity.full_name if identity else None,
-                 status, reason, _timestamp(retry_at), _timestamp(observation.attempted_at),
+                 links_blocked, status, reason, _timestamp(retry_at), _timestamp(observation.attempted_at),
                  observed_at if status != "failed" else None, observed_at if status == "complete" else None,
                  scope, repository_id),
             )

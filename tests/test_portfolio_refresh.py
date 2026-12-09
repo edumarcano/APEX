@@ -270,13 +270,42 @@ class PortfolioRefreshTests(unittest.TestCase):
         path = self.transport.repository("example/atlas", 50)
         self.transport.responses[f"{path}/releases"] = (200, {}, [release("Original", "example/atlas")])
         self._refresh(project)
-        original = self._read()[0]["items"]
+        (original,) = self._read()[0]["items"]
+        pin = self.http.post(f"{ROOT}/projects/{project['id']}/pins", json={
+            "id": str(uuid4()), "text": "Keep this anchor", "item_id": original["id"],
+        })
+        self.assertEqual(pin.status_code, 200, pin.text)
         self.transport.repository("example/atlas", 51)
         self.transport.calls.clear()
         result = self._refresh(project).json()
         self.assertEqual((result["status"], result["reason_code"]), ("failed", "identity_conflict"))
+        self.assertIsNone(result["url"])
         self.assertEqual(self.transport.calls, ["/repos/example/atlas"])
-        self.assertEqual(self._read()[0]["items"], original)
+        self.assertEqual(self._read()[0]["items"], [{**original, "url": None}])
+
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self._open_profile()
+        self.now += timedelta(days=70)
+        self.transport.responses["/repos/example/atlas"] = (503, {}, {})
+        outage = self._refresh(project).json()
+        self.assertEqual(outage["reason_code"], "upstream_error")
+        self.assertIsNone(outage["url"])
+        row = self._read()[0]["repositories"][0]
+        self.assertEqual(row["latest_event_title"], original["title"])
+        self.assertIsNone(row["latest_event_url"])
+        pins = self.http.get(f"{ROOT}/projects/{project['id']}/pins").json()["pins"]
+        self.assertEqual([p["item_id"] for p in pins], [original["id"]])
+
+        self.now += timedelta(minutes=3)
+        self.transport.repository("example/renamed", 50)
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
+        recovered = self._refresh(project).json()
+        self.assertEqual(recovered["url"], "https://github.com/example/renamed")
+        self.now = NOW
+        self.assertEqual(self._read()[0]["items"], [{
+            **original, "url": "https://github.com/example/renamed/releases/tag/v1",
+        }])
 
     def test_feeds_keep_the_verified_identity_and_reject_impossible_pr_dates(self) -> None:
         project = self._enroll("atlas")

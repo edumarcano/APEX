@@ -304,7 +304,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
       refreshQueue.current = refreshQueue.current.filter((queued) => queued.repositoryId !== repositoryId)
       showNotice()
 
-      let updated: PortfolioRepository
+      let updated: PortfolioRepository | undefined
       try {
         const response = await fetch(`${API_ENDPOINTS.portfolio}/repositories/${encodeURIComponent(repositoryId)}/refresh`, {
           method: 'POST',
@@ -313,51 +313,58 @@ export function usePortfolio(refreshOnOpening: boolean) {
         })
         if (signal.aborted) return
         if (response.status === 429) {
-          stopOpeningPass()
+          const result: unknown = await response.json().catch(() => null)
+          if (signal.aborted) return
+          if (!(result && typeof result === 'object' && 'scope' in result && result.scope === 'repository')) {
+            stopOpeningPass()
+          }
           showNotice({ message: 'Refresh is on cooldown.', retryAt: retryAfter(response) })
-          return
-        }
-        if (response.status === 409) {
+        } else if (response.status === 409) {
           showNotice({ message: 'A refresh is already in progress for this repository.' })
           return
-        }
-        if (response.status === 412 || response.status === 404) {
+        } else if (response.status === 412 || response.status === 404) {
           setFeedback({ kind: 'reload', message: response.status === 412
             ? 'The portfolio mode changed. Reload projects before refreshing.'
             : 'This tracked repository is no longer available. Reload projects to see the current portfolio.' })
           return
+        } else {
+          if (!response.ok) throw new Error('Refresh unavailable')
+          const result: unknown = await response.json()
+          if (signal.aborted) return
+          if (!isRepository(result) || result.id !== repositoryId) throw new Error('Invalid refresh result')
+          updated = result
         }
-        if (!response.ok) throw new Error('Refresh unavailable')
-        const result: unknown = await response.json()
-        if (signal.aborted) return
-        if (!isRepository(result) || result.id !== repositoryId) throw new Error('Invalid refresh result')
-        updated = result
       } catch {
         if (!signal.aborted) showNotice({ message: 'APEX could not confirm the refresh. Check that the backend is available.' })
         return
       }
 
-      if (updated.reason_code === 'rate_limited') stopOpeningPass()
-      setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
-        ...current.portfolio,
-        projects: current.portfolio.projects.map((project) => ({
-          ...project,
-          repositories: project.repositories.map((repo) => repo.id === repositoryId ? {
-            ...updated,
-            // The outcome updates coverage. The saved projection owns activity.
-            latest_event_at: repo.latest_event_at,
-            latest_event_title: repo.latest_event_title,
-            latest_event_url: repo.latest_event_url,
-          } : repo),
-        })),
-      } } : current)
+      if (updated) {
+        const outcome = updated
+        if (outcome.reason_code === 'rate_limited') stopOpeningPass()
+        setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
+          ...current.portfolio,
+          projects: current.portfolio.projects.map((project) => ({
+            ...project,
+            repositories: project.repositories.map((repo) => repo.id === repositoryId ? {
+              ...outcome,
+              // Keep saved evidence until the projection returns, but drop stale links.
+              latest_event_at: repo.latest_event_at,
+              latest_event_title: repo.latest_event_title,
+              latest_event_url: outcome.url === repo.url ? repo.latest_event_url : null,
+            } : repo),
+            items: outcome.url === repository.url ? project.items : project.items.map((item) =>
+              item.repository_id === repositoryId ? { ...item, url: null } : item),
+          })),
+        } } : current)
+      }
       try {
         const portfolio = await readAndPublishPortfolio(signal, mode)
         if (portfolio.mode !== mode) {
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
         }
       } catch {
-        if (!signal.aborted) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The timeline could not be reloaded.' })
+        if (!signal.aborted && updated) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The timeline could not be reloaded.' })
       }
     })
   }
