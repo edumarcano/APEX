@@ -56,8 +56,10 @@ Pin text is trimmed, must contain at least one character, and is limited to 2,00
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Rename, untrack, or restore a saved project |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
-| GET, POST | `/api/v1/portfolio/projects/{project_id}/pins` | List or create private project and item pins |
-| PATCH, DELETE | `/api/v1/portfolio/pins/{pin_id}` | Edit or remove a private pin using its saved revision |
+| GET | `/api/v1/portfolio/projects/{project_id}/pins` | List private pins for a project |
+| POST | `/api/v1/portfolio/projects/{project_id}/pins` | Create a private project or item pin |
+| PATCH | `/api/v1/portfolio/pins/{pin_id}` | Edit a private pin using its saved revision |
+| DELETE | `/api/v1/portfolio/pins/{pin_id}` | Remove a private pin using its saved revision |
 | GET | `/api/v1/settings` | Resolved runtime settings |
 | PATCH | `/api/v1/settings` | Persist runtime-setting changes |
 | GET | `/api/v1/google-calendar/calendars` | Readable Google Calendar choices for Runtime Settings |
