@@ -2,24 +2,38 @@ import { useState } from 'react'
 import type { SubmitEvent } from 'react'
 
 import { projectMarks, timelineGroups } from './data'
-import type { CoverageStatus, Portfolio, PortfolioProject, TimelineMark } from './types'
+import type { CoverageStatus, Portfolio, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
 import { usePortfolio } from './usePortfolio'
+import type { RefreshNotice } from './usePortfolio'
 import './portfolio.css'
 
 const coverageLabels: Record<CoverageStatus, string> = {
   never_checked: 'Never checked', complete: 'Collected', partial: 'Partial coverage', failed: 'Check failed',
 }
+const coverageReasons = new Map([
+  ['page_limit', 'The check reached the activity page limit.'],
+  ['invalid_payload', 'GitHub returned activity APEX could not read.'],
+  ['network_error', 'APEX could not reach GitHub.'],
+  ['request_failed', 'The request to GitHub failed.'],
+  ['timeout', 'The GitHub check timed out.'],
+  ['rate_limited', 'GitHub limited activity requests.'],
+  ['not_found', 'GitHub could not find this repository.'],
+  ['identity_conflict', 'GitHub reported a repository identity conflict.'],
+  ['forbidden', 'GitHub denied access to this repository.'],
+  ['unavailable', 'GitHub was unavailable.'],
+])
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 export default function PortfolioApp() {
   const [attempt, setAttempt] = useState(0)
-  return <PortfolioAttempt key={attempt} onRetry={() => setAttempt((value) => value + 1)} />
+  return <PortfolioAttempt key={attempt} refreshOnOpening={attempt === 0} onRetry={() => setAttempt((value) => value + 1)} />
 }
 
-function PortfolioAttempt({ onRetry }: { onRetry: () => void }) {
-  const { state, inactive, feedback, pending, openInactive, closeInactive, reloadProjects, save } = usePortfolio()
+function PortfolioAttempt({ refreshOnOpening, onRetry }: { refreshOnOpening: boolean; onRetry: () => void }) {
+  const { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh } = usePortfolio(refreshOnOpening)
   const blocked = pending !== null || feedback?.kind === 'reload'
+  const fieldsDisabled = blocked && pending?.kind !== 'refresh'
   const activeProjects = state.phase === 'ready' ? state.portfolio.projects.filter((project) => project.tracked) : []
 
   function enroll(event: SubmitEvent<HTMLFormElement>) {
@@ -48,13 +62,13 @@ function PortfolioAttempt({ onRetry }: { onRetry: () => void }) {
       <section aria-labelledby="enroll-project" className="portfolio-enrollment">
         <h2 id="enroll-project">Enroll a project</h2>
         <form onSubmit={enroll}>
-          <fieldset className="portfolio-fields" disabled={blocked}>
+          <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
             <label>Display name<input name="name" required /></label>
             <label>GitHub repository<input name="repository" required placeholder="owner/repo" spellCheck={false} autoCapitalize="none" /></label>
-            <button>Enroll project</button>
+            <button disabled={blocked}>Enroll project</button>
           </fieldset>
         </form>
-        <p role="status">{pending === 'save' ? 'Saving project…' : pending === 'reload' ? 'Reloading projects…'
+        <p role="status">{pending?.kind === 'save' ? 'Saving project…' : pending?.kind === 'reload' ? 'Reloading projects…'
           : feedback?.kind === 'status' ? feedback.message : ''}</p>
         {feedback && feedback.kind !== 'status' && <div>
           <p role="alert">{feedback.message}</p>
@@ -82,7 +96,9 @@ function PortfolioAttempt({ onRetry }: { onRetry: () => void }) {
         </div>
       </div>
       {activeProjects.length > 0 && <PortfolioTimeline
-        portfolio={state.portfolio} projects={activeProjects} blocked={blocked}
+        portfolio={state.portfolio} projects={activeProjects} blocked={blocked} fieldsDisabled={fieldsDisabled}
+        refreshNotices={refreshNotices} refreshingId={pending?.kind === 'refresh' ? pending.repositoryId : undefined}
+        onRefresh={state.portfolio.mode === 'production' ? (repository) => void refresh(repository) : undefined}
         onRename={(id, name) => void save({ kind: 'rename', id, name })}
         onUntrack={(id) => void save({ kind: 'tracking', id, tracked: false })}
       />}
@@ -92,6 +108,10 @@ function PortfolioAttempt({ onRetry }: { onRetry: () => void }) {
 
 type ProjectActions = {
   blocked: boolean
+  fieldsDisabled: boolean
+  refreshNotices: Record<string, RefreshNotice | undefined>
+  refreshingId?: string
+  onRefresh?: (repository: PortfolioRepository) => void
   onRename: (id: string, name: string) => void
   onUntrack: (id: string) => void
 }
@@ -108,7 +128,8 @@ function PortfolioTimeline({ portfolio, projects, ...actions }: { portfolio: Por
   </section>
 }
 
-function ProjectRow({ project, start, end, blocked, onRename, onUntrack }: { project: PortfolioProject; start: string; end: string } & ProjectActions) {
+function ProjectRow({ project, start, end, blocked, fieldsDisabled, refreshNotices, refreshingId, onRefresh, onRename, onUntrack }:
+  { project: PortfolioProject; start: string; end: string } & ProjectActions) {
   const marks = projectMarks(project, start, end)
   const groups = timelineGroups(marks, start, end)
   const headingId = `project-${project.id}`
@@ -122,26 +143,16 @@ function ProjectRow({ project, start, end, blocked, onRename, onUntrack }: { pro
   return <article className="portfolio-row" aria-labelledby={headingId}>
     <div className="portfolio-project-label">
       <h2 id={headingId}>{project.name}</h2>
-      {project.repositories.map((repository) => <div key={repository.id} className="portfolio-coverage">
-        <a href={repository.url} target="_blank" rel="noreferrer">{repository.full_name}</a>
-        <span data-status={repository.status}>{coverageLabels[repository.status]}</span>
-        {repository.status === 'partial' && <span>Some source activity may be missing.</span>}
-        {repository.status === 'failed' && <span>Showing last known activity.</span>}
-        {repository.last_usable_at && <span>Observed {dateFormat.format(new Date(repository.last_usable_at))}</span>}
-        {repository.last_attempt_at && <details>
-          <summary>Collection times</summary>
-          <p>Attempted {dateTimeFormat.format(new Date(repository.last_attempt_at))}</p>
-          {repository.last_usable_at && <p>Observed {dateTimeFormat.format(new Date(repository.last_usable_at))}</p>}
-          {repository.last_complete_at && <p>Last complete check {dateTimeFormat.format(new Date(repository.last_complete_at))}</p>}
-        </details>}
-      </div>)}
+      {project.repositories.map((repository) => <RepositoryCoverage key={repository.id} repository={repository}
+        windowHasActivity={marks.some((mark) => mark.item.repository_id === repository.id)}
+        blocked={blocked} refreshing={refreshingId === repository.id} notice={refreshNotices[repository.id]} onRefresh={onRefresh} />)}
       <details className="portfolio-row-actions">
         <summary aria-label={`Manage project ${project.name}`}>Manage project</summary>
         <form key={project.name} onSubmit={rename}>
-          <fieldset className="portfolio-fields" disabled={blocked}>
+          <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
             <label>Display name<input name="name" required defaultValue={project.name} /></label>
-            <button>Save name</button>
-            <button type="button" onClick={() => onUntrack(project.id)}>Untrack</button>
+            <button disabled={blocked}>Save name</button>
+            <button type="button" disabled={blocked} onClick={() => onUntrack(project.id)}>Untrack</button>
           </fieldset>
         </form>
       </details>
@@ -160,6 +171,47 @@ function ProjectRow({ project, start, end, blocked, onRename, onUntrack }: { pro
       </>}
     </div>
   </article>
+}
+
+function RepositoryCoverage({ repository, windowHasActivity, blocked, refreshing, notice, onRefresh }: {
+  repository: PortfolioRepository
+  windowHasActivity: boolean
+  blocked: boolean
+  refreshing: boolean
+  notice?: RefreshNotice
+  onRefresh?: ProjectActions['onRefresh']
+}) {
+  const { status, reason_code, last_attempt_at, last_usable_at, last_complete_at, latest_event_at, latest_event_title, latest_event_url } = repository
+  const reason = coverageReasons.get(reason_code)
+  const retryAt = notice?.retryAt ?? repository.retry_at
+  const incomplete = status === 'partial' || status === 'failed'
+
+  return <div className="portfolio-coverage">
+    <a href={repository.url} target="_blank" rel="noreferrer">{repository.full_name}</a>
+    <span data-status={status}>{coverageLabels[status]}</span>
+    {incomplete && <span>{reason ?? (status === 'partial' ? 'Some source activity may be missing.' : 'GitHub activity could not be refreshed.')}</span>}
+    {status === 'failed' && windowHasActivity && <span>Showing saved activity.</span>}
+    {incomplete && !windowHasActivity && latest_event_at && <div>
+      <span>Last known activity </span>
+      {latest_event_url && latest_event_title ? <a href={latest_event_url} target="_blank" rel="noreferrer">{latest_event_title}</a> : latest_event_title}
+      <div><CoverageTime value={latest_event_at} /></div>
+    </div>}
+    {last_usable_at && <span>Last usable check <CoverageTime value={last_usable_at} short /></span>}
+    {(last_attempt_at || last_usable_at || last_complete_at) && <details>
+      <summary>Collection times</summary>
+      {last_attempt_at && <p>Last attempt <CoverageTime value={last_attempt_at} /></p>}
+      {last_usable_at && <p>Last usable check <CoverageTime value={last_usable_at} /></p>}
+      {last_complete_at && <p>Last complete check <CoverageTime value={last_complete_at} /></p>}
+    </details>}
+    {notice && <span role="status">{notice.message}</span>}
+    {retryAt && <span>Retry after <CoverageTime value={retryAt} /></span>}
+    {onRefresh && <button type="button" disabled={blocked} aria-label={`Refresh ${repository.full_name}`}
+      onClick={() => onRefresh(repository)}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>}
+  </div>
+}
+
+function CoverageTime({ value, short }: { value: string; short?: boolean }) {
+  return <time dateTime={value}>{(short ? dateFormat : dateTimeFormat).format(new Date(value))}</time>
 }
 
 function MarkList({ marks }: { marks: TimelineMark[] }) {

@@ -9,6 +9,10 @@ export interface PortfolioRepository {
   last_attempt_at: string | null
   last_usable_at: string | null
   last_complete_at: string | null
+  retry_at?: string | null
+  latest_event_at?: string | null
+  latest_event_title?: string | null
+  latest_event_url?: string | null
 }
 
 export interface PortfolioItem {
@@ -21,6 +25,7 @@ export interface PortfolioItem {
   published_at: string | null
   merged_at: string | null
   closed_at: string | null
+  prerelease?: boolean
 }
 
 export interface PortfolioPinMarker {

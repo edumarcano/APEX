@@ -1,21 +1,36 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { isProject, parsePortfolio } from './data'
-import type { Portfolio, PortfolioProject } from './types'
+import { isProject, isRepository, parsePortfolio } from './data'
+import type { Portfolio, PortfolioProject, PortfolioRepository } from './types'
 
 type PortfolioState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; portfolio: Portfolio }
 type InactiveState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; projects: PortfolioProject[] }
 type Feedback = { kind: 'status' | 'error' | 'reload'; message: string }
-type Operation = 'inactive' | 'reload' | 'save'
+type Operation = { kind: 'inactive' | 'reload' | 'save' } | { kind: 'refresh'; repositoryId: string }
+type QueuedRefresh = { repositoryId: string; source: 'opening' | 'enrollment' }
+export type RefreshNotice = { message: string; retryAt?: string }
 
 type Change =
   | { kind: 'enroll'; name: string; repository: string }
   | { kind: 'rename'; id: string; name: string }
   | { kind: 'tracking'; id: string; tracked: boolean }
 
-function requestSignal(signal: AbortSignal) {
-  return AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+const staleAge = 24 * 60 * 60 * 1000
+
+function requestSignal(signal: AbortSignal, deadline = 10_000) {
+  return AbortSignal.any([signal, AbortSignal.timeout(deadline)])
+}
+
+function repositoryRetryTime(repository: PortfolioRepository, notice?: RefreshNotice) {
+  return Math.max(Date.parse(repository.retry_at ?? '') || 0, Date.parse(notice?.retryAt ?? '') || 0)
+}
+
+function retryAfter(response: Response) {
+  const header = response.headers.get('Retry-After')
+  if (!header || !/^\d+$/.test(header)) return undefined
+  const time = new Date(Date.now() + Number(header) * 1000)
+  return Number.isFinite(time.getTime()) ? time.toISOString() : undefined
 }
 
 async function readPortfolio(signal: AbortSignal, includeInactive = false) {
@@ -72,18 +87,25 @@ function savedMessage(change: Change, project: PortfolioProject | null) {
   return change.tracked ? 'Project restored.' : 'Project untracked.'
 }
 
-export function usePortfolio() {
+export function usePortfolio(refreshOnOpening: boolean) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [inactive, setInactive] = useState<InactiveState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [pending, setPending] = useState<Operation | null>(null)
+  const [refreshNotices, setRefreshNotices] = useState<Record<string, RefreshNotice | undefined>>({})
   const operation = useRef<AbortController | null>(null)
+  const refreshQueue = useRef<QueuedRefresh[]>([])
 
   useEffect(() => {
     const controller = new AbortController()
     void readPortfolio(controller.signal).then(
       (portfolio) => {
-        if (!controller.signal.aborted) setState({ phase: 'ready', portfolio })
+        if (controller.signal.aborted) return
+        if (refreshOnOpening && portfolio.mode === 'production') {
+          refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
+            project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
+        }
+        setState({ phase: 'ready', portfolio })
       },
       () => {
         if (!controller.signal.aborted) setState({ phase: 'failed' })
@@ -93,7 +115,7 @@ export function usePortfolio() {
       controller.abort()
       operation.current?.abort()
     }
-  }, [])
+  }, [refreshOnOpening])
 
   // A synchronous lock also covers submissions made before React renders disabled controls.
   async function run(kind: Operation, task: (signal: AbortSignal) => Promise<void>) {
@@ -110,7 +132,7 @@ export function usePortfolio() {
   }
 
   function openInactive(mode: Portfolio['mode']) {
-    return run('inactive', async (signal) => {
+    return run({ kind: 'inactive' }, async (signal) => {
       setInactive({ phase: 'loading' })
       try {
         const projects = await readInactive(signal, mode)
@@ -132,8 +154,10 @@ export function usePortfolio() {
     try {
       const portfolio = await readPortfolio(signal)
       setState({ phase: 'ready', portfolio })
+      const modeChanged = state.phase === 'ready' && portfolio.mode !== state.portfolio.mode
+      if (modeChanged) setRefreshNotices({})
       if (inactive) {
-        if (state.phase === 'ready' && portfolio.mode !== state.portfolio.mode) {
+        if (modeChanged) {
           setInactive(null)
         } else {
           const projects = await readInactive(signal, portfolio.mode)
@@ -152,7 +176,10 @@ export function usePortfolio() {
   }
 
   function reloadProjects() {
-    return run('reload', (signal) => reload(signal))
+    return run({ kind: 'reload' }, (signal) => {
+      refreshQueue.current = []
+      return reload(signal)
+    })
   }
 
   function save(change: Change, onSaved?: () => void) {
@@ -167,7 +194,7 @@ export function usePortfolio() {
       return
     }
     const displayedMode = state.portfolio.mode
-    return run('save', async (signal) => {
+    return run({ kind: 'save' }, async (signal) => {
       setFeedback(null)
       const endpoint = `${API_ENDPOINTS.portfolio}/projects`
       const url = change.kind === 'enroll' ? endpoint : `${endpoint}/${encodeURIComponent(change.id)}`
@@ -193,6 +220,18 @@ export function usePortfolio() {
       const payload: unknown = await response.json().catch(() => null)
       if (signal.aborted) return
       onSaved?.()
+      const project = isProject(payload) ? payload : null
+      const message = savedMessage(change, project)
+      if (displayedMode === 'production' && change.kind === 'enroll' && project?.tracked && project.repositories.length > 0 &&
+          !state.portfolio.projects.some((current) => current.id === project.id)) {
+        setState({ phase: 'ready', portfolio: {
+          ...state.portfolio, projects: [...state.portfolio.projects, project].sort((left, right) => left.order - right.order),
+        } })
+        // The confirmed enrollment is safe to display while its first refresh runs.
+        refreshQueue.current.unshift(...project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'enrollment' as const })))
+        setFeedback({ kind: 'status', message })
+        return
+      }
       // Remove a confirmed tracking change from its previous list even if the read fails.
       if (change.kind === 'tracking') {
         if (change.tracked) {
@@ -204,9 +243,103 @@ export function usePortfolio() {
           } : current)
         }
       }
-      await reload(signal, savedMessage(change, isProject(payload) ? payload : null))
+      await reload(signal, message)
     })
   }
 
-  return { state, inactive, feedback, pending, openInactive, closeInactive, reloadProjects, save }
+  function refresh(repository: PortfolioRepository) {
+    if (state.phase !== 'ready' || state.portfolio.mode !== 'production' || feedback?.kind === 'reload') return
+    if (operation.current) return
+    if (repositoryRetryTime(repository, refreshNotices[repository.id]) > Date.now()) {
+      setRefreshNotices((current) => ({
+        ...current, [repository.id]: { ...current[repository.id], message: 'Refresh is on cooldown.' },
+      }))
+      return
+    }
+    return run({ kind: 'refresh', repositoryId: repository.id }, async (signal) => {
+      const repositoryId = repository.id
+      const mode = state.portfolio.mode
+      const showNotice = (notice?: RefreshNotice) => setRefreshNotices((current) => ({ ...current, [repositoryId]: notice }))
+      const stopOpeningPass = () => {
+        refreshQueue.current = refreshQueue.current.filter(({ source }) => source !== 'opening')
+      }
+      refreshQueue.current = refreshQueue.current.filter((queued) => queued.repositoryId !== repositoryId)
+      showNotice()
+
+      let updated: PortfolioRepository
+      try {
+        const response = await fetch(`${API_ENDPOINTS.portfolio}/repositories/${encodeURIComponent(repositoryId)}/refresh`, {
+          method: 'POST',
+          headers: { 'X-APEX-Portfolio-Mode': mode },
+          signal: requestSignal(signal, 30_000),
+        })
+        if (signal.aborted) return
+        if (response.status === 429) {
+          stopOpeningPass()
+          showNotice({ message: 'Refresh is on cooldown.', retryAt: retryAfter(response) })
+          return
+        }
+        if (response.status === 409) {
+          showNotice({ message: 'A refresh is already in progress for this repository.' })
+          return
+        }
+        if (response.status === 412 || response.status === 404) {
+          setFeedback({ kind: 'reload', message: response.status === 412
+            ? 'The portfolio mode changed. Reload projects before refreshing.'
+            : 'This tracked repository is no longer available. Reload projects to see the current portfolio.' })
+          return
+        }
+        if (!response.ok) throw new Error('Refresh unavailable')
+        const result: unknown = await response.json()
+        if (signal.aborted) return
+        if (!isRepository(result) || result.id !== repositoryId) throw new Error('Invalid refresh result')
+        updated = result
+      } catch {
+        if (!signal.aborted) showNotice({ message: 'APEX could not confirm the refresh. Check that the backend is available.' })
+        return
+      }
+
+      if (updated.reason_code === 'rate_limited') stopOpeningPass()
+      setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
+        ...current.portfolio,
+        projects: current.portfolio.projects.map((project) => ({
+          ...project,
+          repositories: project.repositories.map((repo) => repo.id === repositoryId ? updated : repo),
+        })),
+      } } : current)
+      try {
+        const portfolio = await readPortfolio(signal)
+        if (portfolio.mode === mode) {
+          setState({ phase: 'ready', portfolio })
+        } else {
+          setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
+        }
+      } catch {
+        if (!signal.aborted) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The timeline could not be reloaded.' })
+      }
+    })
+  }
+
+  const advanceQueue = useEffectEvent(() => {
+    if (document.visibilityState !== 'visible' || state.phase !== 'ready' || state.portfolio.mode !== 'production' ||
+        pending || operation.current || feedback?.kind === 'reload' || !refreshQueue.current.length) return
+    const repositories = state.portfolio.projects.filter((project) => project.tracked).flatMap((project) => project.repositories)
+    const now = Date.now()
+    for (let queued = refreshQueue.current.shift(); queued; queued = refreshQueue.current.shift()) {
+      const repository = repositories.find((repo) => repo.id === queued.repositoryId)
+      if (!repository || repositoryRetryTime(repository, refreshNotices[repository.id]) > now) continue
+      if (queued.source === 'opening' && repository.last_usable_at && Date.parse(repository.last_usable_at) >= now - staleAge) continue
+      void refresh(repository)
+      break
+    }
+  })
+
+  useEffect(() => {
+    const advance = () => advanceQueue()
+    advance()
+    document.addEventListener('visibilitychange', advance)
+    return () => document.removeEventListener('visibilitychange', advance)
+  })
+
+  return { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh }
 }
