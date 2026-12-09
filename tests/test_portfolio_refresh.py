@@ -433,7 +433,7 @@ class PortfolioRefreshTests(unittest.TestCase):
         rejected = self._refresh(second, expected=429)
         self.assertEqual(rejected.json(), {"detail": "Portfolio refresh is on cooldown.", "scope": "provider"})
         self.assertIn("retry-after", rejected.headers["Access-Control-Expose-Headers"].lower())
-        self.assertEqual(rejected.headers["Retry-After"], "90")
+        self.assertEqual(rejected.headers["Retry-After"], "120")
         self.assertEqual(self.transport.calls, ["/repos/example/first", f"{path}/releases"])
         self.now = datetime.fromisoformat(limited["retry_at"]) + timedelta(seconds=1)
         local = self._refresh(second, expected=429)

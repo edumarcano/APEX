@@ -89,9 +89,10 @@ class PortfolioRefreshService:
                 target = self._store.refresh_target("production", repository_id)
                 started = self._clock()
                 provider_retry = self._store.rate_limit_until("production")
-                if provider_retry is not None and provider_retry > started:
-                    raise RefreshDeferred(provider_retry, started, scope="provider")
                 repository_retry = target.repository.retry_at
+                if provider_retry is not None and provider_retry > started:
+                    retry_at = max(provider_retry, repository_retry) if repository_retry is not None else provider_retry
+                    raise RefreshDeferred(retry_at, started, scope="provider")
                 if repository_retry is not None and repository_retry > started:
                     raise RefreshDeferred(repository_retry, started, scope="repository")
                 if self._client is None:
