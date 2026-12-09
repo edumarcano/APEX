@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 
@@ -19,6 +20,8 @@ from core.portfolio.store import PortfolioStore
 from core.settings.models import SettingsPatch
 from core.settings.store import RuntimeSettingsStore
 from tests.support import LOOPBACK_API_BASE_URL
+
+ROOT = "/api/v1/portfolio"
 
 
 class PortfolioFixtureTests(unittest.TestCase):
@@ -218,6 +221,178 @@ class PortfolioRouteTests(unittest.TestCase):
             )
             self.assertEqual(stale_patch.status_code, 412)
             self.assertEqual(self.client.get(root).json()["projects"], [current.json()])
+
+    def _pin_project(self, name: str) -> str:
+        response = self.client.post(f"{ROOT}/projects", json={"name": name, "repository": f"example/{name}"})
+        self.assertEqual(response.status_code, 200, response.text)
+        return f"{ROOT}/projects/{response.json()['id']}/pins"
+
+    def test_pin_creation_replays_current_row_and_conflicting_ids_leave_it_intact(self) -> None:
+        with self._use_mode(dev=True):
+            project = next(project for project in self.client.get(ROOT).json()["projects"] if project["items"])
+            path = f"{ROOT}/projects/{project['id']}/pins"
+            other_path = self._pin_project("beacon")
+            item = project["items"][0]
+            pin_id = str(UUID(int=1))
+            pin_path = f"{ROOT}/pins/{pin_id}"
+            payload = {"id": pin_id, "item_id": item["id"], "text": "  <example>\nfollow up  "}
+            response = self.client.post(path, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            created = response.json()
+            self.assertEqual(created, {
+                "id": pin_id, "project_id": project["id"], "item_id": item["id"], "anchor_title": item["title"],
+                "text": "<example>\nfollow up", "created_at": "2026-12-08T14:30:00Z",
+                "updated_at": "2026-12-08T14:30:00Z", "revision": 1,
+            })
+            self.anchor += timedelta(minutes=1)
+            self.assertEqual(self.client.post(path, json=payload).json(), created)
+            newer = self.client.patch(pin_path, json={"text": "Revised", "expected_revision": 1}).json()
+            self.assertEqual(newer, {
+                **created, "text": "Revised", "updated_at": "2026-12-08T14:31:00Z", "revision": 2,
+            })
+            self.assertEqual(self.client.post(path, json={**payload, "text": "Revised"}).json(), newer)
+
+            for target, conflict in (
+                (path, payload),
+                (path, {**payload, "item_id": None, "text": "Revised"}),
+                (other_path, {**payload, "item_id": None, "text": "Revised"}),
+            ):
+                response = self.client.post(target, json=conflict)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertNotIn(created["text"], response.text)
+                self.assertNotIn(newer["text"], response.text)
+            self.assertEqual(self.client.get(path).json(), {"pins": [newer], "next_cursor": None})
+            self.assertEqual(self.client.get(other_path).json(), {"pins": [], "next_cursor": None})
+
+    def test_pin_revision_conflicts_preserve_saved_text_until_current_delete(self) -> None:
+        with self._use_mode():
+            path = self._pin_project("atlas")
+            pin_id = str(UUID(int=1))
+            pin_path = f"{ROOT}/pins/{pin_id}"
+            response = self.client.post(path, json={"id": pin_id, "text": "Draft"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIsNone(response.json()["item_id"])
+            self.assertIsNone(response.json()["anchor_title"])
+            saved = self.client.patch(pin_path, json={"text": "Saved", "expected_revision": 1}).json()
+            for revision in (1, 2**63):
+                edit = self.client.patch(pin_path, json={"text": "Stale edit", "expected_revision": revision})
+                self.assertEqual(edit.status_code, 409, edit.text)
+                removal = self.client.delete(pin_path, params={"expected_revision": revision})
+                self.assertEqual(removal.status_code, 409, removal.text)
+            self.assertEqual(self.client.get(path).json()["pins"], [saved])
+            deleted = self.client.delete(pin_path, params={"expected_revision": saved["revision"]})
+            self.assertEqual((deleted.status_code, deleted.content), (204, b""))
+            self.assertEqual(self.client.get(path).json()["pins"], [])
+            self.assertEqual(self.client.delete(pin_path, params={"expected_revision": 2}).status_code, 404)
+            missing = self.client.patch(pin_path, json={"text": "Stale", "expected_revision": 2})
+            self.assertEqual(missing.status_code, 404)
+
+    def test_pin_scope_and_mode_precondition_apply_to_reads_and_writes(self) -> None:
+        pin_id = str(UUID(int=1))
+        pin_path = f"{ROOT}/pins/{pin_id}"
+        payload = {"id": pin_id, "text": "Production draft"}
+        with self._use_mode():
+            production_path = self._pin_project("atlas")
+            original = self.client.post(production_path, json=payload).json()
+
+        with self._use_mode(dev=True):
+            scope = self.client.get(ROOT).json()["projects"]
+            owner = next(project for project in scope if project["items"])
+            sandbox_path = f"{ROOT}/projects/{owner['id']}/pins"
+            item_id = owner["items"][0]["id"]
+            self.assertEqual(self.client.get(production_path).status_code, 404)
+            self.assertEqual(self.client.post(production_path, json=payload).status_code, 404)
+            edit = self.client.patch(pin_path, json={"text": "Wrong scope", "expected_revision": 1})
+            self.assertEqual(edit.status_code, 404)
+            self.assertEqual(self.client.delete(pin_path, params={"expected_revision": 1}).status_code, 404)
+            self.assertEqual(self.client.post(sandbox_path, json={**payload, "item_id": "missing"}).status_code, 404)
+            wrong_project = self._pin_project("beacon")
+            self.assertEqual(self.client.post(wrong_project, json={**payload, "item_id": item_id}).status_code, 404)
+
+            sandbox_payload = {**payload, "item_id": item_id, "text": "Sandbox draft"}
+            sandbox = self.client.post(sandbox_path, json=sandbox_payload).json()
+            for method, path, args in (
+                ("GET", sandbox_path, {}),
+                ("POST", sandbox_path, {"json": sandbox_payload}),
+                ("PATCH", pin_path, {"json": {"text": "Wrong mode", "expected_revision": 1}}),
+                ("DELETE", pin_path, {"params": {"expected_revision": 1}}),
+            ):
+                response = self.client.request(method, path, headers={"X-APEX-Portfolio-Mode": "production"}, **args)
+                self.assertEqual(response.status_code, 412, response.text)
+            listing = self.client.get(sandbox_path, headers={"X-APEX-Portfolio-Mode": "sandbox"})
+            self.assertEqual(listing.json()["pins"], [sandbox])
+            self.assertEqual(sandbox["text"], "Sandbox draft")
+
+        with self._use_mode(demo=True, dev=True):
+            self.assertEqual(self.client.get(sandbox_path).json()["pins"], [])
+            self.assertEqual(self.client.delete(pin_path, params={"expected_revision": 1}).status_code, 404)
+            demo = self.client.post(sandbox_path, json={**sandbox_payload, "text": "Demo draft"})
+            self.assertEqual(demo.status_code, 200, demo.text)
+        with self._use_mode(dev=True):
+            self.assertEqual(self.client.get(sandbox_path).json()["pins"], [sandbox])
+        with self._use_mode():
+            self.assertEqual(self.client.get(production_path).json()["pins"], [original])
+            self.assertEqual(self.client.post(production_path, json={**payload, "item_id": item_id}).status_code, 404)
+
+    def test_pin_pagination_uses_stable_creation_order_even_when_the_boundary_is_deleted(self) -> None:
+        with self._use_mode():
+            path = self._pin_project("atlas")
+
+            def add(number: int) -> dict:
+                response = self.client.post(path, json={"id": str(UUID(int=number)), "text": f"Note {number}"})
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()
+
+            older = add(4)
+            self.anchor += timedelta(minutes=1)
+            first, second, third = (add(number) for number in (3, 2, 1))
+            page = self.client.get(path, params={"limit": 2}).json()
+            self.assertEqual(page["pins"], [first, second])
+            self.assertTrue(page["next_cursor"])
+            self.anchor += timedelta(minutes=1)
+            newest = add(5)
+            deleted = self.client.delete(f"{ROOT}/pins/{second['id']}", params={"expected_revision": 1})
+            self.assertEqual(deleted.status_code, 204)
+            more = self.client.get(path, params={"limit": 2, "cursor": page["next_cursor"]}).json()
+            self.assertEqual(more, {"pins": [third, older], "next_cursor": None})
+            untruncated = self.client.get(path, params={"limit": 100}).json()
+            self.assertEqual(untruncated["pins"], [newest, first, third, older])
+
+    def test_invalid_pin_requests_never_echo_input(self) -> None:
+        with self._use_mode():
+            path = self._pin_project("atlas")
+            pin_id = str(UUID(int=1))
+            pin_path = f"{ROOT}/pins/{pin_id}"
+            sample = "PRIVATE_PIN_SENTINEL"
+            oversized = sample + "x" * 2000
+            payload = {"id": pin_id, "text": sample}
+            requests = [
+                self.client.post(path, json={**payload, "text": text})
+                for text in (oversized, " \t\n", None, {"private": sample}, sample + "\x00")
+            ] + [
+                self.client.post(path, json={**payload, "id": sample}),
+                self.client.post(path, json={**payload, sample: "production"}),
+                self.client.post(path, json={**payload, "item_id": [sample]}),
+                self.client.post(path, content=f'{{"text":"{sample}"', headers={"Content-Type": "application/json"}),
+                self.client.post(path, content=json.dumps({**payload, "text": sample + "\ud800"}),
+                                 headers={"Content-Type": "application/json"}),
+                self.client.post(path, json=payload, headers={"X-APEX-Portfolio-Mode": sample}),
+                self.client.patch(pin_path, json={"text": sample, "expected_revision": "1"}),
+                self.client.patch(pin_path, json={"text": sample, "expected_revision": False}),
+                self.client.patch(pin_path, json={"text": oversized, "expected_revision": 1}),
+                self.client.delete(pin_path, params={"expected_revision": sample}),
+                self.client.get(path, params={"cursor": sample}),
+                self.client.get(path, params={"limit": 101}),
+                self.client.get(path, params={"limit": 0}),
+            ]
+            for response in requests:
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertNotIn(sample, response.text)
+                self.assertNotIn('"input"', response.text)
+            self.assertEqual(self.client.get(path).json()["pins"], [])
+            boundary = self.client.post(path, json={**payload, "text": " " + "x" * 2000 + " "})
+            self.assertEqual(boundary.status_code, 200, boundary.text)
+            self.assertEqual(len(boundary.json()["text"]), 2000)
 
     def test_registered_schema_exposes_portfolio_response(self) -> None:
         schema = self.client.get("/openapi.json")

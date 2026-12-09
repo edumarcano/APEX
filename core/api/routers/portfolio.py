@@ -1,16 +1,25 @@
-"""Local Portfolio projection and project enrollment."""
+"""Local Portfolio timeline, enrollment, refresh, and private pins."""
 
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from math import ceil
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
 from core.config import DEMO_MODE, is_dev_mode
 from core.portfolio.demo import utc_now
 from core.portfolio.models import (
     PortfolioEnrollment,
     PortfolioMode,
+    PortfolioPin,
+    PortfolioPinCreate,
+    PortfolioPinPage,
+    PortfolioPinPatch,
     PortfolioProject,
     PortfolioProjectPatch,
     PortfolioRepository,
@@ -20,6 +29,8 @@ from core.portfolio.models import (
 from core.portfolio.service import PortfolioRefreshService, RefreshDeferred, RefreshInProgress, RefreshUnavailable
 from core.portfolio.store import (
     PortfolioConflictError,
+    PortfolioPinCursorError,
+    PortfolioPinNotFoundError,
     PortfolioProjectNotFoundError,
     PortfolioRepositoryNotFoundError,
     PortfolioStore,
@@ -27,6 +38,27 @@ from core.portfolio.store import (
 from core.settings import get_settings_store
 
 router = APIRouter(prefix="/api/v1/portfolio", tags=["portfolio"])
+
+
+class _PrivatePinRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # FastAPI's default handler can echo the input, including the entire pin body.
+                error = {"loc": ["request"], "msg": "Invalid Portfolio pin request.", "type": "value_error"}
+                return JSONResponse(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    content={"detail": [error]},
+                )
+
+        return handle
+
+
+_pin_router = APIRouter(route_class=_PrivatePinRoute)
 
 
 def _portfolio_mode() -> PortfolioMode:
@@ -73,13 +105,14 @@ def _write_mode(
 
 
 WriteMode = Annotated[PortfolioMode, Depends(_write_mode)]
+Clock = Annotated[datetime, Depends(utc_now)]
 
 
 @router.get("", response_model=PortfolioResponse)
 def get_portfolio(
     store: Store,
     mode: Mode,
-    now: Annotated[datetime, Depends(utc_now)],
+    now: Clock,
     include_inactive: bool = False,
 ) -> PortfolioResponse:
     return store.read(_partition(mode), mode=mode, now=now, include_inactive=include_inactive)
@@ -127,3 +160,53 @@ def refresh_repository(
         ) from exc
     except RefreshUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Portfolio refresh is unavailable.") from exc
+
+
+@contextmanager
+def _pin_errors() -> Iterator[None]:
+    try:
+        yield
+    except (PortfolioPinNotFoundError, PortfolioProjectNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PortfolioConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except PortfolioPinCursorError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+
+@_pin_router.get("/projects/{project_id}/pins", response_model=PortfolioPinPage)
+def list_pins(
+    project_id: str,
+    mode: WriteMode,
+    store: Store,
+    cursor: Annotated[str | None, Query(max_length=1024)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PortfolioPinPage:
+    with _pin_errors():
+        return store.list_pins(_partition(mode), project_id, cursor=cursor, limit=limit)
+
+
+@_pin_router.post("/projects/{project_id}/pins", response_model=PortfolioPin)
+def create_pin(
+    project_id: str, payload: PortfolioPinCreate, mode: WriteMode, store: Store, now: Clock,
+) -> PortfolioPin:
+    with _pin_errors():
+        return store.create_pin(_partition(mode), project_id, payload, now=now)
+
+
+@_pin_router.patch("/pins/{pin_id}", response_model=PortfolioPin)
+def update_pin(pin_id: str, payload: PortfolioPinPatch, mode: WriteMode, store: Store, now: Clock) -> PortfolioPin:
+    with _pin_errors():
+        return store.update_pin(_partition(mode), pin_id, payload, now=now)
+
+
+@_pin_router.delete("/pins/{pin_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_pin(
+    pin_id: str, expected_revision: Annotated[int, Query(gt=0)], mode: WriteMode, store: Store,
+) -> Response:
+    with _pin_errors():
+        store.delete_pin(_partition(mode), pin_id, expected_revision)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+router.include_router(_pin_router)
