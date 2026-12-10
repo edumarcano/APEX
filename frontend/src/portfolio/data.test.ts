@@ -1,13 +1,23 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { portfolioFixture } from '../test/portfolioFixture'
-import { projectMarks, timelineGroups, timelineWeeks } from './data'
+import { isOpenWorkPage, projectMarks, timelineGroups, timelineWeeks } from './data'
 
 beforeEach(() => vi.stubEnv('TZ', 'America/New_York'))
 afterEach(() => vi.unstubAllEnvs())
 
 const time = (year: number, month: number, day: number, hour = 0) => new Date(year, month - 1, day, hour).toISOString()
 const hour = 60 * 60 * 1000
+
+it('requires safe repository URLs for exactly the repositories covered by an open-work page', () => {
+  const [{ repositories: [repo] }] = portfolioFixture().projects
+  const repositoryIds = new Set([repo.id])
+  const payload = { items: [], next_cursor: null, coverage: { [repo.id]: { ...repo, cached_count: 0, confirmed_count: 0 } } }
+  expect(isOpenWorkPage({ ...payload, repository_urls: { [repo.id]: null } }, 'issue', repositoryIds)).toBe(true)
+  expect(isOpenWorkPage(payload, 'issue', repositoryIds)).toBe(false)
+  expect(isOpenWorkPage({ ...payload, repository_urls: { other: null } }, 'issue', repositoryIds)).toBe(false)
+  expect(isOpenWorkPage({ ...payload, repository_urls: { [repo.id]: 'https://github.com.example/project' } }, 'issue', repositoryIds)).toBe(false)
+})
 
 function populatedWeeks(start: string, end: string, events: string[]) {
   const project = portfolioFixture().projects[0]

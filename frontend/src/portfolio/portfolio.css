@@ -12,7 +12,7 @@
 .portfolio h2 { color: #dbeafe; font-size: 1.1rem; overflow-wrap: anywhere; }
 .portfolio p { margin-block: 0.5rem; }
 .portfolio a { color: #93c5fd; text-decoration: underline; text-underline-offset: 0.2em; overflow-wrap: anywhere; }
-.portfolio :is(a, summary, button, input, textarea, h3, h5):focus-visible { outline: 2px solid #93c5fd; outline-offset: 4px; }
+.portfolio :is(a, summary, button, input, textarea, h2, h3, h5):focus-visible { outline: 2px solid #93c5fd; outline-offset: 4px; }
 .portfolio button { padding: 0.5rem 1rem; border: 1px solid #64748b; border-radius: 0.5rem; cursor: pointer; }
 .portfolio button:disabled { opacity: 0.65; cursor: default; }
 .portfolio-heading-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }

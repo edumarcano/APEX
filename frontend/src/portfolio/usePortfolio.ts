@@ -214,6 +214,7 @@ export function usePortfolio() {
         }
       }
       setFeedback({ kind: 'status', message: saved ?? 'Projects reloaded.' })
+      return portfolio
     } catch {
       if (signal.aborted) return
       setFeedback({
@@ -223,10 +224,10 @@ export function usePortfolio() {
     }
   }
 
-  function reloadProjects() {
-    return run({ kind: 'reload' }, (signal) => {
+  function reloadProjects(onLoaded?: () => void) {
+    return run({ kind: 'reload' }, async (signal) => {
       refreshQueue.current = []
-      return reload(signal)
+      if (await reload(signal)) onLoaded?.()
     })
   }
 

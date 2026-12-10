@@ -1,7 +1,7 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 
-import { projectMarks, timelineWeeks, type TimelineWeek } from './data'
+import { projectMarks, sameRepositoryUrls, timelineWeeks, type TimelineWeek } from './data'
 import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
 import type { PinActions } from './ProjectActivity'
 import { ProjectFeedback, ProjectManagement, RepositoryCoverage, enrollmentInputId } from './ProjectManagement'
@@ -9,7 +9,7 @@ import { ProjectPins, type PinEditorTarget } from './ProjectPins'
 import { PortfolioTimeline } from './PortfolioTimeline'
 import { LocalTime } from './PortfolioTime'
 import { PortfolioWorkspace } from './PortfolioWorkspace'
-import { openWorkKinds, type Portfolio, type PortfolioProject } from './types'
+import { openWorkKinds, type OpenWorkPage, type Portfolio, type PortfolioProject } from './types'
 import { usePortfolio } from './usePortfolio'
 import { useProjectPins } from './useProjectPins'
 import './portfolio.css'
@@ -24,7 +24,7 @@ type ProjectActions = {
   refreshNotices: ReturnType<typeof usePortfolio>['refreshNotices']
   onManage: (trigger: HTMLButtonElement, focusId: string) => void
   onMarker: ReturnType<typeof usePortfolio>['applyPinMarker']
-  onReloadProjects: () => void
+  onReloadProjects: (onLoaded?: () => void) => void
   reloadingProjects: boolean
 }
 
@@ -77,7 +77,7 @@ function PortfolioAttempt({ onRetry }: { onRetry: () => void }) {
       </div> : <PortfolioViews
         key={state.portfolio.mode} portfolio={state.portfolio} projects={projects}
         refreshNotices={refreshNotices} onManage={openManagement} onMarker={applyPinMarker}
-        onReloadProjects={() => void reloadProjects()} reloadingProjects={pending !== null}
+        onReloadProjects={(onLoaded) => void reloadProjects(onLoaded)} reloadingProjects={pending !== null}
       />}
       <ProjectManagement dialogRef={dialog} open={managementOpen} onClose={closeManagement} mode={state.portfolio.mode}
         asOf={Date.parse(state.portfolio.window_end)} projects={projects} actions={portfolio} />
@@ -128,7 +128,17 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
   const headingId = `${id}-project`
   const pinsId = `${id}-pins`
   const bodyId = `${id}-body`
-  const marks = projectMarks(project, start, end)
+  const projectionUrls = Object.fromEntries(project.repositories.map(({ id, url }) => [id, url]))
+  const [observedUrls, setObservedUrls] = useState<OpenWorkPage['repository_urls'] | null>(null)
+  const linksChanged = observedUrls !== null && !sameRepositoryUrls(projectionUrls, observedUrls)
+  if (observedUrls && !linksChanged) setObservedUrls(null)
+  const repositoryUrls = linksChanged ? observedUrls : projectionUrls
+  const latestUrls = useRef(repositoryUrls)
+  useLayoutEffect(() => { latestUrls.current = repositoryUrls }, [repositoryUrls])
+  const suppressedRepositories = new Set(project.repositories.filter(({ id, url }) => url === null || repositoryUrls[id] !== url)
+    .map(({ id }) => id))
+  const marks = projectMarks(project, start, end).map((mark) => suppressedRepositories.has(mark.item.repository_id)
+    ? { ...mark, item: { ...mark.item, url: null } } : mark)
   const asOf = Date.parse(end)
   const pinCounts = new Map<string, number>()
   for (const { item_id } of project.pin_markers) {
@@ -141,6 +151,16 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
     void pins.load(null)
   }
 
+  function observeRepositoryUrls(expected: OpenWorkPage['repository_urls'], received: OpenWorkPage['repository_urls']) {
+    // The sibling feed can observe a link change before React commits the new projection of this row.
+    if (!sameRepositoryUrls(latestUrls.current, expected)) return false
+    if (!sameRepositoryUrls(expected, received)) {
+      latestUrls.current = received
+      setObservedUrls(received)
+    }
+    return true
+  }
+
   const markActions: PinActions = {
     pinCounts, blocked: pinEditor !== null || pins.modeChanged, onPin: (item) => {
       setPinEditor({ kind: 'add', item: { id: item.id, title: item.title } })
@@ -150,10 +170,19 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
 
   return <article className="portfolio-row" aria-labelledby={headingId} data-collapsed={collapsed}>
     <div className="portfolio-project-label">
-      <h2 id={headingId}>{project.name}</h2>
-      {project.repositories.map((repository) => <RepositoryCoverage key={repository.id} repository={repository} asOf={asOf}
+      <h2 id={headingId} tabIndex={-1}>{project.name}</h2>
+      {project.repositories.map((repository) => <RepositoryCoverage key={repository.id}
+        repository={suppressedRepositories.has(repository.id) ? { ...repository, url: null, latest_event_url: null } : repository} asOf={asOf}
         windowHasActivity={marks.some((mark) => mark.item.repository_id === repository.id)}
         notice={refreshNotices[repository.id]} onManage={onManage} />)}
+      {linksChanged && <button type="button" className="portfolio-more" aria-disabled={reloadingProjects} onClick={(event) => {
+        if (reloadingProjects) return
+        const trigger = event.currentTarget
+        onReloadProjects(() => {
+          setObservedUrls((current) => current === observedUrls ? null : current)
+          if (document.activeElement === trigger) document.getElementById(headingId)?.focus()
+        })
+      }}>Reload project links</button>}
       {paused && <button type="button" className="portfolio-paused-toggle" aria-expanded={!collapsed} aria-controls={bodyId}
         aria-label={`${collapsed ? 'Expand' : 'Collapse'} paused project ${project.name}`}
         onClick={() => setDisclosure({ focus: project.focus, open: collapsed })}>Paused <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span></button>}
@@ -166,11 +195,12 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
         repository={project.repositories.length > 1 ? repo.full_name : undefined} />))}</ul>}
     <div id={bodyId} className="portfolio-project-body" hidden={collapsed}>
       <PortfolioWorkspace hidden={view !== 'workspace'} project={project} mode={mode} asOf={asOf} marks={marks}
-        onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} {...markActions} />
+        repositoryUrls={repositoryUrls} observeRepositoryUrls={observeRepositoryUrls}
+        onReloadProjects={() => onReloadProjects()} reloadingProjects={reloadingProjects} {...markActions} />
       {weeks.length > 0 && <PortfolioTimeline hidden={view !== 'timeline'} projectName={project.name} headingId={headingId}
         marks={marks} weeks={weeks} {...markActions} />}
       <ProjectPins id={pinsId} projectName={project.name} open={pinsOpen} pins={pins} target={pinEditor} onEdit={setPinEditor}
-        onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} />
+        onReloadProjects={() => onReloadProjects()} reloadingProjects={reloadingProjects} />
     </div>
   </article>
 }

@@ -36,6 +36,7 @@ export interface OpenWorkPreview {
 
 export interface OpenWorkPage {
   coverage: Record<string, OpenWorkCoverage>
+  repository_urls: Record<string, string | null>
   items: OpenWorkItem[]
   next_cursor: string | null
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { feedLabels, isOpenWorkPage } from './data'
+import { feedLabels, isOpenWorkPage, sameRepositoryUrls } from './data'
 import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
 import { ActivityLine, MaintenanceMerges, MarkList, type PinActions } from './ProjectActivity'
 import { modeHeaders, requestSignal } from './requests'
@@ -9,10 +9,15 @@ import { openWorkKinds, type OpenWorkKind, type OpenWorkPage, type Portfolio, ty
 
 const previewSize = 2
 
-export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, onReloadProjects, reloadingProjects, ...actions }: {
+type RepositoryLinks = {
+  repositoryUrls: OpenWorkPage['repository_urls']
+  observeRepositoryUrls: (expected: OpenWorkPage['repository_urls'], received: OpenWorkPage['repository_urls']) => boolean
+}
+
+export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, repositoryUrls, observeRepositoryUrls, onReloadProjects, reloadingProjects, ...actions }: {
   project: PortfolioProject; mode: Portfolio['mode']; asOf: number; marks: TimelineMark[]; hidden: boolean
   onReloadProjects: () => void; reloadingProjects: boolean
-} & PinActions) {
+} & PinActions & RepositoryLinks) {
   const shipped = marks.filter((mark) => mark.item.kind === 'release' || mark.label === 'PR merged').reverse()
   const releases = shipped.filter((mark) => mark.item.kind === 'release')
   const merges = shipped.filter((mark) => mark.label === 'PR merged')
@@ -26,6 +31,7 @@ export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, onReloa
       {project.repositories.length === 0 && <p className="portfolio-workspace-muted">No repository linked.</p>}
       {project.repositories.length > 0 && openWorkKinds.map((kind) => <OpenWorkFeed
         key={kind} project={project} kind={kind} mode={mode} asOf={asOf}
+        repositoryUrls={repositoryUrls} observeRepositoryUrls={observeRepositoryUrls}
         onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} {...actions} />)}
     </section>
     <section aria-label="Shipped" className="portfolio-workspace-column">
@@ -47,10 +53,10 @@ type FeedRead = {
   phase: 'ready' | 'loading' | 'failed' | 'cache-changed' | 'mode-changed'
 }
 
-function OpenWorkFeed({ project, mode, kind, asOf, onReloadProjects, reloadingProjects, ...actions }: {
+function OpenWorkFeed({ project, mode, kind, asOf, repositoryUrls, observeRepositoryUrls, onReloadProjects, reloadingProjects, ...actions }: {
   project: PortfolioProject; mode: Portfolio['mode']; kind: OpenWorkKind; asOf: number
   onReloadProjects: () => void; reloadingProjects: boolean
-} & PinActions) {
+} & PinActions & RepositoryLinks) {
   const [read, setRead] = useState<FeedRead | null>(null)
   const [disclosure, setDisclosure] = useState<'initial' | 'expanded' | 'collapsed'>('initial')
   const inFlight = useRef<AbortController | null>(null)
@@ -60,8 +66,9 @@ function OpenWorkFeed({ project, mode, kind, asOf, onReloadProjects, reloadingPr
     const preview = repo.open_work?.[kind]
     return [repo.id, repo.url, preview?.coverage, preview?.items.map(({ id, url }) => [id, url])]
   })])
-  // Use the projection immediately when its coverage or verified links change.
-  const current = read?.revision === revision ? read : null
+  const linksVersion = JSON.stringify(Object.entries(repositoryUrls).sort())
+  // Reuse pages only while both the feed projection and the shared repository links agree.
+  const current = read?.revision === revision && (!read.page || sameRepositoryUrls(read.page.repository_urls, repositoryUrls)) ? read : null
   if (read && !current) setRead(null)
   const page = current?.page ?? null
 
@@ -69,13 +76,13 @@ function OpenWorkFeed({ project, mode, kind, asOf, onReloadProjects, reloadingPr
     inFlight.current?.abort()
     inFlight.current = null
   }, [])
-  useLayoutEffect(() => cancelRead, [cancelRead, revision])
+  useLayoutEffect(() => cancelRead, [cancelRead, revision, linksVersion])
   const ensureFirstPage = useEffectEvent(() => {
-    if (!page) void loadMore()
+    if (!page && current?.phase !== 'cache-changed') void loadMore()
   })
   useEffect(() => {
     if (expanded) ensureFirstPage()
-  }, [expanded, revision])
+  }, [expanded, revision, linksVersion])
 
   const label = feedLabels[kind].toLowerCase()
   const previews = project.repositories.flatMap((repo) => repo.open_work?.[kind].items ?? [])
@@ -85,7 +92,8 @@ function OpenWorkFeed({ project, mode, kind, asOf, onReloadProjects, reloadingPr
   const coverageFor = (repo: PortfolioProject['repositories'][number]) => page ? page.coverage[repo.id] : repo.open_work?.[kind].coverage
   const cachedCount = project.repositories.reduce((sum, repo) => sum + (coverageFor(repo)?.cached_count ?? 0), 0)
   const canExpand = cachedCount > previewSize || Boolean(page?.next_cursor)
-  const blockedRepositories = new Set(project.repositories.filter(({ url }) => url === null).map(({ id }) => id))
+  const blockedRepositories = new Set(project.repositories.filter(({ id, url }) =>
+    repositoryUrls[id] === null || (!page && repositoryUrls[id] !== url)).map(({ id }) => id))
 
   async function loadMore() {
     if (inFlight.current || page?.next_cursor === null) return
@@ -109,7 +117,9 @@ function OpenWorkFeed({ project, mode, kind, asOf, onReloadProjects, reloadingPr
       if (!ownsRead()) return
       const repositoryIds = new Set(project.repositories.map(({ id }) => id))
       if (!isOpenWorkPage(value, kind, repositoryIds)) throw new Error('Invalid open work')
-      if (page && project.repositories.some(({ id }) => value.coverage[id].last_attempt_at !== page.coverage[id].last_attempt_at)) {
+      if (!observeRepositoryUrls(repositoryUrls, value.repository_urls)) return
+      if (page && (!sameRepositoryUrls(page.repository_urls, value.repository_urls) ||
+          project.repositories.some(({ id }) => value.coverage[id].last_attempt_at !== page.coverage[id].last_attempt_at))) {
         setRead({ revision, page: null, phase: 'cache-changed' })
         return
       }

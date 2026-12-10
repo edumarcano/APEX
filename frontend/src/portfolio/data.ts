@@ -69,7 +69,14 @@ export function isOpenWorkPage(value: unknown, kind: OpenWorkKind, repositoryIds
   return isRecord(value) && (value.next_cursor === null || typeof value.next_cursor === 'string') &&
     isRecord(value.coverage) && Object.keys(value.coverage).length === repositoryIds.size &&
     Object.entries(value.coverage).every(([id, coverage]) => repositoryIds.has(id) && isOpenCoverage(coverage)) &&
+    isRecord(value.repository_urls) && Object.keys(value.repository_urls).length === repositoryIds.size &&
+    Object.entries(value.repository_urls).every(([id, url]) => repositoryIds.has(id) && (url === null || isGitHubUrl(url))) &&
     Array.isArray(value.items) && value.items.every((item: unknown) => isOpenItem(item, kind, repositoryIds))
+}
+
+export function sameRepositoryUrls(left: OpenWorkPage['repository_urls'], right: OpenWorkPage['repository_urls']) {
+  return Object.keys(left).length === Object.keys(right).length &&
+    Object.entries(left).every(([id, url]) => Object.hasOwn(right, id) && right[id] === url)
 }
 
 function isOpenWork(value: unknown, repositoryId: string) {
