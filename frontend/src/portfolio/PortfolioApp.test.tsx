@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
@@ -36,6 +36,64 @@ describe('Portfolio', () => {
     fireEvent.click(releaseDetails.querySelector('summary')!)
     expect(within(releaseDetails).getByRole('link', { name: 'Editor release' })).toHaveAttribute('href', 'https://github.com/example/project-a/releases/tag/v1')
     expect(within(summary.parentElement as HTMLElement).getByText('PR merged')).toBeInTheDocument()
+  })
+
+  it.each([false, true])('opens all three source links through the appropriate path (native: %s)', async (native) => {
+    const portfolio = portfolioFixture()
+    const [active, quiet] = portfolio.projects
+    active.items[1].published_at = active.items[1].created_at
+    quiet.repositories = [{
+      ...active.repositories[0], id: 'repo-b', full_name: 'example/project-b',
+      url: 'https://github.com/example/project-b', status: 'failed', reason_code: 'upstream_error',
+      latest_event_at: '2026-09-10T00:00:00Z', latest_event_title: 'Earlier release',
+      latest_event_url: 'https://github.com/example/project-b/releases/tag/v1',
+    }]
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolio)))
+    render(<PortfolioApp />)
+
+    const row = await screen.findByRole('article', { name: active.name })
+    const summary = within(row).getByLabelText(/Example project, week of/)
+    fireEvent.click(summary)
+    const week = within(summary.parentElement!)
+    const links = [
+      [within(row).getByRole('link', { name: 'example/project-a' }), 'https://github.com/example/project-a'],
+      [week.getByRole('link', { name: 'Editor release' }), 'https://github.com/example/project-a/releases/tag/v1'],
+      [screen.getByRole('link', { name: 'Earlier release' }), 'https://github.com/example/project-b/releases/tag/v1'],
+    ] as const
+
+    const invoke = vi.fn().mockResolvedValue(undefined)
+    if (native) vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
+    for (const [link, url] of links) {
+      expect(link).toHaveAttribute('href', url)
+      expect(link).toHaveAttribute('target', '_blank')
+      let preventedByApp = false
+      window.addEventListener('click', (event) => {
+        preventedByApp = event.defaultPrevented
+        event.preventDefault()
+      }, { once: true })
+      fireEvent.click(link)
+      expect(preventedByApp).toBe(native)
+    }
+
+    if (native) {
+      await waitFor(() => expect(invoke.mock.calls.map(([command, args]) => [command, args])).toEqual(
+        links.map(([, url]) => ['desktop_open_external', { url }]),
+      ))
+    } else {
+      expect(invoke).not.toHaveBeenCalled()
+    }
+  })
+
+  it('shows the activity types in a mixed week before expansion', async () => {
+    const portfolio = portfolioFixture()
+    const release = portfolio.projects[0].items[1]
+    release.published_at = release.created_at
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolio)))
+    render(<PortfolioApp />)
+
+    const summary = await screen.findByLabelText(/Example project, week of .*, 1 release · 2 PR events/)
+    expect(summary).toHaveTextContent('1 release · 2 PR events')
+    expect(summary.parentElement).not.toHaveAttribute('open')
   })
 
   it('distinguishes an empty production portfolio from a failed request and supports retry', async () => {

@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from typing import Literal
 
 from clients.github_client import GitHubClient, GitHubError, GitHubFeed, GitHubRepository
 from core.portfolio.demo import utc_now
@@ -27,10 +28,11 @@ class RefreshUnavailable(RuntimeError):
 
 
 class RefreshDeferred(RuntimeError):
-    def __init__(self, retry_at: datetime, now: datetime) -> None:
+    def __init__(self, retry_at: datetime, now: datetime, *, scope: Literal["provider", "repository"]) -> None:
         super().__init__("Portfolio refresh is on cooldown.")
         self.retry_at = retry_at
         self.now = now
+        self.scope = scope
 
 
 class PortfolioRefreshService:
@@ -86,10 +88,13 @@ class PortfolioRefreshService:
             try:
                 target = self._store.refresh_target("production", repository_id)
                 started = self._clock()
-                deadlines = (self._store.rate_limit_until("production"), target.repository.retry_at)
-                retry_at = max((value for value in deadlines if value is not None), default=None)
-                if retry_at is not None and retry_at > started:
-                    raise RefreshDeferred(retry_at, started)
+                provider_retry = self._store.rate_limit_until("production")
+                repository_retry = target.repository.retry_at
+                if provider_retry is not None and provider_retry > started:
+                    retry_at = max(provider_retry, repository_retry) if repository_retry is not None else provider_retry
+                    raise RefreshDeferred(retry_at, started, scope="provider")
+                if repository_retry is not None and repository_retry > started:
+                    raise RefreshDeferred(repository_retry, started, scope="repository")
                 if self._client is None:
                     raise RefreshUnavailable()
                 observation = self._collect(self._client, target, started, deadline)
@@ -122,10 +127,14 @@ class PortfolioRefreshService:
             feeds.append(client.get_pull_requests(identity, window_start=start, deadline=deadline))
 
         items = tuple(item for feed in feeds for item in feed.items)
+        usable_empty_feed = any(feed.usable and not feed.items for feed in feeds)
         observed = self._clock()
         reasons = [feed.reason_code for feed in feeds if feed.reason_code is not None]
         if not reasons:
-            return RefreshObservation(started, observed, "complete", "observed", None, identity, items)
+            return RefreshObservation(
+                started, observed, "complete", "observed", None, identity, items,
+                usable_empty_feed=usable_empty_feed,
+            )
 
         reason = "rate_limited" if "rate_limited" in reasons else next(
             (code for code in reasons if code != "page_limit"), "page_limit",
@@ -134,6 +143,7 @@ class PortfolioRefreshService:
         return RefreshObservation(
             started, observed, "partial" if any(feed.usable for feed in feeds) else "failed",
             reason, self._retry_time(observed, reason, retry_at), identity, items,
+            usable_empty_feed=usable_empty_feed,
         )
 
     def _failure(

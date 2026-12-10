@@ -102,7 +102,7 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
   return { ...portfolio, projects }
 }
 
-export function usePortfolio(refreshOnOpening: boolean) {
+export function usePortfolio() {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [inactive, setInactive] = useState<InactiveState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
@@ -117,7 +117,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
     void readPortfolio(controller.signal).then(
       (portfolio) => {
         if (controller.signal.aborted) return
-        if (refreshOnOpening && portfolio.mode === 'production') {
+        if (portfolio.mode === 'production') {
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
         }
@@ -131,7 +131,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
       controller.abort()
       operation.current?.abort()
     }
-  }, [refreshOnOpening])
+  }, [])
 
   // A synchronous lock also covers submissions made before React renders disabled controls.
   async function run(kind: Operation, task: (signal: AbortSignal) => Promise<void>) {
@@ -260,6 +260,13 @@ export function usePortfolio(refreshOnOpening: boolean) {
       onSaved?.()
       const project = isProject(payload) ? payload : null
       const message = savedMessage(change, project)
+      // Remove confirmed restorations from the inactive list even if the read fails.
+      const restoredId = change.kind === 'tracking' && change.tracked ? change.id
+        : change.kind === 'enroll' && project?.tracked ? project.id : null
+      if (restoredId) {
+        setInactive((current) => current?.phase === 'ready'
+          ? { ...current, projects: current.projects.filter((project) => project.id !== restoredId) } : current)
+      }
       if (displayedMode === 'production' && change.kind === 'enroll' && project?.tracked && project.repositories.length > 0 &&
           !state.portfolio.projects.some((current) => current.id === project.id)) {
         setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
@@ -270,16 +277,11 @@ export function usePortfolio(refreshOnOpening: boolean) {
         setFeedback({ kind: 'status', message })
         return
       }
-      // Remove a confirmed tracking change from its previous list even if the read fails.
-      if (change.kind === 'tracking') {
-        if (change.tracked) {
-          setInactive((current) => current?.phase === 'ready'
-            ? { ...current, projects: current.projects.filter((project) => project.id !== change.id) } : current)
-        } else {
-          setState((current) => current.phase === 'ready' ? {
-            ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.filter((project) => project.id !== change.id) },
-          } : current)
-        }
+      // Remove confirmed untracks from the timeline even if the read fails.
+      if (change.kind === 'tracking' && !change.tracked) {
+        setState((current) => current.phase === 'ready' ? {
+          ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.filter((project) => project.id !== change.id) },
+        } : current)
       }
       await reload(signal, message)
     })
@@ -304,7 +306,7 @@ export function usePortfolio(refreshOnOpening: boolean) {
       refreshQueue.current = refreshQueue.current.filter((queued) => queued.repositoryId !== repositoryId)
       showNotice()
 
-      let updated: PortfolioRepository
+      let updated: PortfolioRepository | undefined
       try {
         const response = await fetch(`${API_ENDPOINTS.portfolio}/repositories/${encodeURIComponent(repositoryId)}/refresh`, {
           method: 'POST',
@@ -313,51 +315,58 @@ export function usePortfolio(refreshOnOpening: boolean) {
         })
         if (signal.aborted) return
         if (response.status === 429) {
-          stopOpeningPass()
+          const result: unknown = await response.json().catch(() => null)
+          if (signal.aborted) return
+          if (!(result && typeof result === 'object' && 'scope' in result && result.scope === 'repository')) {
+            stopOpeningPass()
+          }
           showNotice({ message: 'Refresh is on cooldown.', retryAt: retryAfter(response) })
-          return
-        }
-        if (response.status === 409) {
+        } else if (response.status === 409) {
           showNotice({ message: 'A refresh is already in progress for this repository.' })
           return
-        }
-        if (response.status === 412 || response.status === 404) {
+        } else if (response.status === 412 || response.status === 404) {
           setFeedback({ kind: 'reload', message: response.status === 412
             ? 'The portfolio mode changed. Reload projects before refreshing.'
             : 'This tracked repository is no longer available. Reload projects to see the current portfolio.' })
           return
+        } else {
+          if (!response.ok) throw new Error('Refresh unavailable')
+          const result: unknown = await response.json()
+          if (signal.aborted) return
+          if (!isRepository(result) || result.id !== repositoryId) throw new Error('Invalid refresh result')
+          updated = result
         }
-        if (!response.ok) throw new Error('Refresh unavailable')
-        const result: unknown = await response.json()
-        if (signal.aborted) return
-        if (!isRepository(result) || result.id !== repositoryId) throw new Error('Invalid refresh result')
-        updated = result
       } catch {
         if (!signal.aborted) showNotice({ message: 'APEX could not confirm the refresh. Check that the backend is available.' })
         return
       }
 
-      if (updated.reason_code === 'rate_limited') stopOpeningPass()
-      setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
-        ...current.portfolio,
-        projects: current.portfolio.projects.map((project) => ({
-          ...project,
-          repositories: project.repositories.map((repo) => repo.id === repositoryId ? {
-            ...updated,
-            // The outcome updates coverage. The saved projection owns activity.
-            latest_event_at: repo.latest_event_at,
-            latest_event_title: repo.latest_event_title,
-            latest_event_url: repo.latest_event_url,
-          } : repo),
-        })),
-      } } : current)
+      if (updated) {
+        const outcome = updated
+        if (outcome.reason_code === 'rate_limited') stopOpeningPass()
+        setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
+          ...current.portfolio,
+          projects: current.portfolio.projects.map((project) => ({
+            ...project,
+            repositories: project.repositories.map((repo) => repo.id === repositoryId ? {
+              ...outcome,
+              // Keep saved evidence until the projection returns, but drop stale links.
+              latest_event_at: repo.latest_event_at,
+              latest_event_title: repo.latest_event_title,
+              latest_event_url: outcome.url === repo.url ? repo.latest_event_url : null,
+            } : repo),
+            items: outcome.url === repository.url ? project.items : project.items.map((item) =>
+              item.repository_id === repositoryId ? { ...item, url: null } : item),
+          })),
+        } } : current)
+      }
       try {
         const portfolio = await readAndPublishPortfolio(signal, mode)
         if (portfolio.mode !== mode) {
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
         }
       } catch {
-        if (!signal.aborted) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The timeline could not be reloaded.' })
+        if (!signal.aborted && updated) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The timeline could not be reloaded.' })
       }
     })
   }

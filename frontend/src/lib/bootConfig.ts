@@ -12,7 +12,9 @@ export function parseBootConfig(value: unknown): BootConfig | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const body = value as Record<string, unknown>
   if (body.ui_experience !== undefined && body.ui_experience !== 'classic' && body.ui_experience !== 'portfolio') return null
-  return { experience: body.ui_experience ?? 'classic', classic: parseClassicBootSettings(body) }
+  const classic = parseClassicBootSettings(body)
+  if (body.ui_experience === undefined && Object.keys(classic).length === 0) return null
+  return { experience: body.ui_experience ?? 'classic', classic }
 }
 
 export function parseClassicBootSettings(body: Record<string, unknown>): ClassicBootSettings {

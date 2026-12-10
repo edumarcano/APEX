@@ -3,7 +3,7 @@ export type CoverageStatus = 'never_checked' | 'complete' | 'partial' | 'failed'
 export interface PortfolioRepository {
   id: string
   full_name: string
-  url: string
+  url: string | null
   status: CoverageStatus
   reason_code: string
   last_attempt_at: string | null
@@ -20,7 +20,7 @@ export interface PortfolioItem {
   repository_id: string
   kind: 'release' | 'pull_request'
   title: string
-  url: string
+  url: string | null
   created_at: string
   published_at: string | null
   merged_at: string | null

@@ -24,7 +24,7 @@ function isGitHubUrl(value: unknown): value is string {
 
 export function isRepository(value: unknown): value is PortfolioRepository {
   return isRecord(value) && typeof value.id === 'string' && typeof value.full_name === 'string' &&
-    isGitHubUrl(value.url) && typeof value.status === 'string' && ['never_checked', 'complete', 'partial', 'failed'].includes(value.status) &&
+    (value.url === null || isGitHubUrl(value.url)) && typeof value.status === 'string' && ['never_checked', 'complete', 'partial', 'failed'].includes(value.status) &&
     typeof value.reason_code === 'string' && isOptionalDate(value.last_attempt_at) &&
     isOptionalDate(value.last_usable_at) && isOptionalDate(value.last_complete_at) &&
     (value.retry_at === undefined || isOptionalDate(value.retry_at)) &&
@@ -36,7 +36,7 @@ export function isRepository(value: unknown): value is PortfolioRepository {
 function isItem(value: unknown): value is PortfolioItem {
   return isRecord(value) && typeof value.id === 'string' && typeof value.repository_id === 'string' &&
     (value.kind === 'release' || value.kind === 'pull_request') && typeof value.title === 'string' &&
-    isGitHubUrl(value.url) && isDate(value.created_at) && isOptionalDate(value.published_at) &&
+    (value.url === null || isGitHubUrl(value.url)) && isDate(value.created_at) && isOptionalDate(value.published_at) &&
     isOptionalDate(value.merged_at) && isOptionalDate(value.closed_at) &&
     (value.prerelease === undefined || typeof value.prerelease === 'boolean')
 }

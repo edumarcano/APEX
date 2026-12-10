@@ -166,19 +166,34 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(first["repositories"][0]["status"], "never_checked")
 
             path = f"{root}/projects/{first['id']}"
+            pin = self.client.post(f"{path}/pins", json={
+                "id": "f16788eb-0f60-4b1f-bd26-eb9a3e6820cc", "text": "Keep this project note",
+            })
+            self.assertEqual(pin.status_code, 200, pin.text)
             updated = self.client.patch(path, json={"name": "Atlas renamed", "tracked": False})
             self.assertEqual(updated.status_code, 200, updated.text)
             self.assertEqual([p["id"] for p in self.client.get(root).json()["projects"]], [other.json()["id"]])
             all_rows = self.client.get(root, params={"include_inactive": "true"}).json()["projects"]
             self.assertEqual([p["name"] for p in all_rows], ["Atlas renamed", "Beacon"])
             self.assertFalse(all_rows[0]["tracked"])
-            replay = self.client.post(f"{root}/projects", json={"name": "Atlas renamed", "repository": "sample/atlas"})
-            self.assertEqual((replay.status_code, replay.json()["tracked"]), (200, False))
-            self.assertEqual(self.client.patch(path, json={"tracked": True}).status_code, 200)
+            restored = self.client.post(f"{root}/projects", json={"name": "Atlas renamed", "repository": "sample/atlas"})
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertEqual(restored.json(), {**updated.json(), "tracked": True})
+            self.assertEqual(self.client.get(f"{path}/pins").json()["pins"], [pin.json()])
             self.assertEqual(
                 [p["id"] for p in self.client.get(root).json()["projects"]],
                 [first["id"], other.json()["id"]],
             )
+
+    def test_enrollment_accepts_managed_github_owner_in_owner_repo_form(self) -> None:
+        with self._use_mode():
+            response = self.client.post(
+                f"{ROOT}/projects", json={"name": "Trial", "repository": " Mona-Cat_Octo/Trial "},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            repository, = response.json()["repositories"]
+            self.assertEqual(repository["full_name"], "mona-cat_octo/trial")
+            self.assertEqual(repository["url"], "https://github.com/mona-cat_octo/trial")
 
     def test_scope_is_server_assigned_for_reads_and_writes(self) -> None:
         root = "/api/v1/portfolio"

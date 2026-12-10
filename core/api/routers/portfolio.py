@@ -146,7 +146,7 @@ def refresh_repository(
     repository_id: str,
     mode: WriteMode,
     service: Annotated[PortfolioRefreshService, Depends(_refresh_service)],
-) -> PortfolioRepository:
+) -> PortfolioRepository | JSONResponse:
     try:
         return service.refresh(mode, repository_id)
     except PortfolioRepositoryNotFoundError as exc:
@@ -155,11 +155,11 @@ def refresh_repository(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Repository is already refreshing.") from exc
     except RefreshDeferred as exc:
         retry_seconds = max(1, ceil((exc.retry_at - exc.now).total_seconds()))
-        raise HTTPException(
+        return JSONResponse(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Portfolio refresh is on cooldown.",
+            content={"detail": str(exc), "scope": exc.scope},
             headers={"Retry-After": str(retry_seconds)},
-        ) from exc
+        )
     except RefreshUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Portfolio refresh is unavailable.") from exc
 

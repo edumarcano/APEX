@@ -34,7 +34,8 @@ class PortfolioRequestTests(unittest.TestCase):
         self.assertEqual(request.name, "My Library")
         self.assertEqual(request.repository, f"{owner}/{repo}".lower())
         for slug in (
-            "bad--owner/repo", "-owner/repo", "owner-/repo", "owner_name/repo",
+            "bad--owner/repo", "-owner/repo", "owner-/repo",
+            "owner__name/repo", "owner_ab/repo", "owner_abcdefghi/repo", "owner_a-b/repo",
             "K/repo", "owner/é", "owner/.", "owner/..", "owner/repo/sub",
             "https://github.com/owner/repo", "owner/my repo", f"{owner}x/repo", f"owner/{repo}x",
         ):
@@ -72,7 +73,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 3)],
+                    [("classic_example", 7), ("portfolio", 4)],
                 )
             connection.close()
 
@@ -81,7 +82,8 @@ class PortfolioSchemaTests(unittest.TestCase):
             "DROP TABLE portfolio_pins",
             "DROP TABLE portfolio_pin_receipts",
             "ALTER TABLE portfolio_projects RENAME COLUMN name TO bad_name",
-            "UPDATE schema_versions SET version = 4 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 5 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 2 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 1 WHERE domain = 'portfolio'",
             "ALTER TABLE portfolio_repositories DROP COLUMN retry_at",
@@ -139,7 +141,27 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(repository.retry_at)
                 self.assertFalse(item.prerelease)
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
-                self.assertEqual(PortfolioStore.validate_schema(read_only), 3)
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 4)
+
+    def test_version_three_migration_blocks_already_disputed_repository_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                store.enroll("production", PortfolioEnrollment(name="Atlas", repository="example/atlas"))
+                store.enroll("production", PortfolioEnrollment(name="Other", repository="example/other"))
+            with closing(sqlite3.connect(path)) as conn, conn:
+                conn.execute("ALTER TABLE portfolio_repositories DROP COLUMN links_blocked")
+                conn.execute("UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'")
+                conn.execute(
+                    """UPDATE portfolio_repositories SET github_id = 50, status = 'failed', reason_code = 'identity_conflict'
+                        WHERE enrollment_slug = 'example/atlas'""",
+                )
+                self.assertEqual(PortfolioStore.validate_schema(conn), 3)
+
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                atlas, other = store.read("production", mode="production", now=NOW).projects
+                self.assertIsNone(atlas.repositories[0].url)
+                self.assertEqual(other.repositories[0].url, "https://github.com/example/other")
 
     def test_version_two_pin_replay_survives_edit_and_removal_across_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -216,7 +238,6 @@ class PortfolioStoreTests(unittest.TestCase):
 
         inactive = self.store.update("production", first.id, PortfolioProjectPatch(tracked=False))
         self.assertFalse(inactive.tracked)
-        self.assertEqual(self.store.enroll("production", request), inactive)
         self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [second])
         self.store.close()
         self.store.close()

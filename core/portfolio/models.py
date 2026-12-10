@@ -1,6 +1,5 @@
 """Portfolio request and response contracts."""
 
-import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -17,6 +16,8 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from clients.github_client import GITHUB_REPOSITORY_SLUG_MAX_LENGTH, is_github_repository_slug
+
 PortfolioMode = Literal["demo", "sandbox", "production"]
 PortfolioScope = Literal["production", "sandbox"]
 RepositoryStatus = Literal["never_checked", "complete", "partial", "failed"]
@@ -28,7 +29,6 @@ PinText = Annotated[
     str,
     StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$"),
 ]
-_REPOSITORY_SLUG = re.compile(r"[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*/[a-zA-Z0-9._-]{1,100}")
 WINDOW_DAYS = 56
 
 
@@ -43,13 +43,14 @@ class PortfolioEnrollment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: ProjectName
-    repository: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, max_length=140)]
+    repository: Annotated[
+        str, StringConstraints(strict=True, strip_whitespace=True, max_length=GITHUB_REPOSITORY_SLUG_MAX_LENGTH),
+    ]
 
     @field_validator("repository")
     @classmethod
     def _normalize_repository(cls, value: str) -> str:
-        owner, _, repo = value.partition("/")
-        if len(owner) > 39 or repo in (".", "..") or _REPOSITORY_SLUG.fullmatch(value) is None:
+        if not is_github_repository_slug(value):
             raise ValueError("Use a GitHub repository slug in owner/repo format")
         return value.lower()
 
@@ -79,7 +80,7 @@ class PortfolioRepository(BaseModel):
 
     id: str
     full_name: str
-    url: str
+    url: str | None
     status: RepositoryStatus
     reason_code: str
     last_attempt_at: AwareDatetime | None
@@ -98,7 +99,7 @@ class PortfolioItem(BaseModel):
     repository_id: str
     kind: Literal["release", "pull_request"]
     title: str
-    url: str
+    url: str | None
     created_at: AwareDatetime
     published_at: AwareDatetime | None
     merged_at: AwareDatetime | None
