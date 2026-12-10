@@ -19,9 +19,8 @@ from core.portfolio.store import (
     PortfolioProjectNotFoundError,
     PortfolioStore,
     PortfolioStoreError,
-    _REFRESH_COLUMNS,
-    _SCHEMA,
 )
+from tests.support.portfolio import create_legacy_portfolio
 
 NOW = datetime(2026, 12, 8, 14, 30, tzinfo=UTC)
 
@@ -73,7 +72,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 4)],
+                    [("classic_example", 7), ("portfolio", 5)],
                 )
             connection.close()
 
@@ -82,7 +81,11 @@ class PortfolioSchemaTests(unittest.TestCase):
             "DROP TABLE portfolio_pins",
             "DROP TABLE portfolio_pin_receipts",
             "ALTER TABLE portfolio_projects RENAME COLUMN name TO bad_name",
-            "UPDATE schema_versions SET version = 5 WHERE domain = 'portfolio'",
+            "DROP TABLE portfolio_open_work",
+            "DROP TABLE portfolio_open_feeds",
+            "DROP INDEX idx_portfolio_open_project",
+            "UPDATE schema_versions SET version = 6 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 4 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 2 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 1 WHERE domain = 'portfolio'",
@@ -111,9 +114,7 @@ class PortfolioSchemaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "profile.sqlite"
             with closing(sqlite3.connect(path)) as conn, conn:
-                for statement in _SCHEMA.values():
-                    conn.execute(statement)
-                conn.execute("INSERT INTO schema_versions VALUES ('portfolio', 1)")
+                create_legacy_portfolio(conn, 1)
                 conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Atlas', 0, 1)")
                 conn.execute(
                     """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug)
@@ -141,17 +142,21 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(repository.retry_at)
                 self.assertFalse(item.prerelease)
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
-                self.assertEqual(PortfolioStore.validate_schema(read_only), 4)
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 5)
 
     def test_version_three_migration_blocks_already_disputed_repository_links(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "profile.sqlite"
-            with closing(PortfolioStore(sqlite3.connect(path))) as store:
-                store.enroll("production", PortfolioEnrollment(name="Atlas", repository="example/atlas"))
-                store.enroll("production", PortfolioEnrollment(name="Other", repository="example/other"))
             with closing(sqlite3.connect(path)) as conn, conn:
-                conn.execute("ALTER TABLE portfolio_repositories DROP COLUMN links_blocked")
-                conn.execute("UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'")
+                create_legacy_portfolio(conn, 3)
+                conn.execute(
+                    "INSERT INTO portfolio_projects VALUES ('production', 'p1', 'Atlas', 0, 1), "
+                    "('production', 'p2', 'Other', 1, 1)",
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug)
+                        VALUES ('production', 'r1', 'p1', 'example/atlas'), ('production', 'r2', 'p2', 'example/other')""",
+                )
                 conn.execute(
                     """UPDATE portfolio_repositories SET github_id = 50, status = 'failed', reason_code = 'identity_conflict'
                         WHERE enrollment_slug = 'example/atlas'""",
@@ -169,11 +174,7 @@ class PortfolioSchemaTests(unittest.TestCase):
             pin = PortfolioPinCreate(id=uuid4(), text="Original local pin")
             pin_id = str(pin.id)
             with closing(sqlite3.connect(path)) as conn, conn:
-                for statement in _SCHEMA.values():
-                    conn.execute(statement)
-                for table, (column, _) in _REFRESH_COLUMNS.items():
-                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
-                conn.execute("INSERT INTO schema_versions VALUES ('portfolio', 2)")
+                create_legacy_portfolio(conn, 2)
                 conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Atlas', 0, 1)")
                 conn.execute(
                     "INSERT INTO portfolio_pins VALUES ('production', ?, 'p', NULL, ?, ?, ?, 1)",
@@ -202,7 +203,7 @@ class PortfolioSchemaTests(unittest.TestCase):
             connection.execute("CREATE TABLE existing(id TEXT)")
 
             def fail_final_index(action, name, *_args):
-                if action == sqlite3.SQLITE_CREATE_INDEX and name == "idx_portfolio_pins_project":
+                if action == sqlite3.SQLITE_CREATE_INDEX and name == "idx_portfolio_open_project":
                     return sqlite3.SQLITE_DENY
                 return sqlite3.SQLITE_OK
 

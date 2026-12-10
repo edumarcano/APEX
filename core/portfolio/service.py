@@ -9,10 +9,10 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Literal
 
-from clients.github_client import GitHubClient, GitHubError, GitHubFeed, GitHubRepository
+from clients.github_client import GitHubClient, GitHubError, GitHubFeed, GitHubOpenItem, GitHubOpenKind, GitHubRepository
 from core.portfolio.demo import utc_now
-from core.portfolio.models import PortfolioMode, PortfolioRepository, portfolio_window
-from core.portfolio.store import PortfolioStore, RefreshObservation, RefreshTarget
+from core.portfolio.models import OPEN_WORK_KINDS, PortfolioMode, PortfolioRepository, portfolio_window
+from core.portfolio.store import OpenFeedObservation, PortfolioStore, RefreshObservation, RefreshTarget
 
 _REFRESH_SECONDS = 20
 _FAILURE_COOLDOWN = timedelta(minutes=2)
@@ -122,18 +122,27 @@ class PortfolioRefreshService:
             return self._failure(started, "identity_conflict")
 
         start, _ = portfolio_window(started)
-        feeds: list[GitHubFeed] = [client.get_releases(identity, window_start=start, deadline=deadline)]
+        feeds = [client.get_releases(identity, window_start=start, deadline=deadline)]
         if feeds[0].reason_code != "rate_limited":
             feeds.append(client.get_pull_requests(identity, window_start=start, deadline=deadline))
 
         items = tuple(item for feed in feeds for item in feed.items)
         usable_empty_feed = any(feed.usable and not feed.items for feed in feeds)
-        observed = self._clock()
         reasons = [feed.reason_code for feed in feeds if feed.reason_code is not None]
+        observed = self._clock()
+        open_feeds = []
+        if "rate_limited" not in reasons:
+            for kind in OPEN_WORK_KINDS:
+                attempt = self._clock()
+                feed = client.get_open_work(identity, kind, deadline=deadline)
+                open_feeds.append(self._open_observation(kind, feed, attempt))
+                if feed.reason_code == "rate_limited":
+                    break
+
         if not reasons:
             return RefreshObservation(
                 started, observed, "complete", "observed", None, identity, items,
-                usable_empty_feed=usable_empty_feed,
+                usable_empty_feed=usable_empty_feed, open_feeds=tuple(open_feeds),
             )
 
         reason = "rate_limited" if "rate_limited" in reasons else next(
@@ -143,15 +152,31 @@ class PortfolioRefreshService:
         return RefreshObservation(
             started, observed, "partial" if any(feed.usable for feed in feeds) else "failed",
             reason, self._retry_time(observed, reason, retry_at), identity, items,
-            usable_empty_feed=usable_empty_feed,
+            usable_empty_feed=usable_empty_feed, open_feeds=tuple(open_feeds),
+        )
+
+    def _open_observation(
+        self, kind: GitHubOpenKind, feed: GitHubFeed[GitHubOpenItem], attempted: datetime,
+    ) -> OpenFeedObservation:
+        observed = self._clock()
+        reason = feed.reason_code
+        if reason is None:
+            return OpenFeedObservation(kind, attempted, observed, "complete", "observed", None, feed.items)
+        return OpenFeedObservation(
+            kind, attempted, observed, "partial" if feed.usable else "failed",
+            reason, self._retry_time(observed, reason, feed.retry_at), feed.items,
         )
 
     def _failure(
         self, started: datetime, reason: str, retry_at: datetime | None = None,
     ) -> RefreshObservation:
         observed = self._clock()
+        retry = self._retry_time(observed, reason, retry_at)
         return RefreshObservation(
-            started, observed, "failed", reason, self._retry_time(observed, reason, retry_at),
+            started, observed, "failed", reason, retry,
+            open_feeds=tuple(
+                OpenFeedObservation(kind, started, observed, "failed", reason, retry) for kind in OPEN_WORK_KINDS
+            ),
         )
 
     @staticmethod

@@ -177,6 +177,37 @@ class GitHubClientTests(unittest.TestCase):
         self.assertFalse(feed.usable)
         self.assertEqual(len(adapter.requests), 1)
 
+    def test_open_issues_scan_old_pages_and_never_follow_the_link_target(self):
+        issue = {"id": 150, "number": 9, "title": "Old issue", "state": "open", "created_at": _OLD, "updated_at": _OLD}
+        link = {'Link': '<https://elsewhere.invalid/incorrect?page=29>; rel="next"'}
+        client, _, adapter = self.client(
+            (200, [issue, *[{"pull_request": {}} for _ in range(49)]], link),
+            (200, [{**issue, "id": 151, "number": 10}], {}),
+        )
+        feed = client.get_open_work(_REPOSITORY, "issue", deadline=time.monotonic() + 10)
+        self.assertIsNone(feed.reason_code)
+        self.assertEqual([item.number for item in feed.items], [9, 10])
+        self.assertEqual([item.anchor.url for item in feed.items], [
+            "https://github.com/Owner/Project/issues/9", "https://github.com/Owner/Project/issues/10",
+        ])
+        for page, (request, _) in enumerate(adapter.requests, 1):
+            url = urlsplit(request.url)
+            self.assertEqual((url.netloc, url.path), ("api.github.com", "/repositories/42/issues"))
+            self.assertEqual(parse_qs(url.query), {
+                "state": ["open"], "sort": ["updated"], "direction": ["desc"], "per_page": ["50"], "page": [str(page)],
+            })
+
+    def test_open_pull_snapshot_requires_valid_draft_number_and_dates(self):
+        client, _, _ = self.client((200, [
+            _pull(draft=True), _pull(201, draft=1),
+            _pull(202, draft=False, number=True), _pull(203, draft=False, updated_at="wrong"),
+        ], {}))
+        feed = client.get_open_work(_REPOSITORY, "pull_request", deadline=time.monotonic() + 10)
+        self.assertTrue(feed.usable)
+        self.assertEqual(feed.reason_code, "invalid_response")
+        (item,) = feed.items
+        self.assertIs(item.draft, True)
+
     def test_release_collection_preserves_valid_records_and_reconstructs_links(self):
         client, _, _ = self.client((200, [
             _release(draft=True, published_at=None),

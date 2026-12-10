@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from core.portfolio.models import (
+    OPEN_WORK_KINDS,
+    OpenWorkCoverage,
+    OpenWorkItem,
+    OpenWorkPreview,
     PortfolioItem,
     PortfolioMode,
     PortfolioProject,
@@ -44,6 +48,40 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _open_work(fixture: _ProjectFixture, repository_id: str, url: str, now: datetime) -> dict:
+    previews = {kind: OpenWorkPreview() for kind in OPEN_WORK_KINDS}
+    if fixture.status == "never_checked":
+        return previews
+    for kind in OPEN_WORK_KINDS:
+        examples = {
+            ("apex", "pull_request"): ((101, "Draft profile import preview", 90, True, True),),
+            ("apex", "issue"): ((102, "Improve snapshot keyboard navigation", 3, None, True),),
+            ("vulpes", "issue"): ((101, "Review weekly goal wording", 8, None, True),),
+            ("remora", "issue"): (
+                (101, "Document rollback example", 2, None, True),
+                (102, "Review checklist after import", 17, None, False),
+            ),
+        }.get((fixture.slug, kind), ())
+        segment = "pull" if kind == "pull_request" else "issues"
+        items = [
+            OpenWorkItem(
+                id=f"synthetic-{fixture.slug}-open-{number}", repository_id=repository_id, kind=kind,
+                number=number, title=title, url=f"{url}/{segment}/{number}",
+                updated_at=now - timedelta(days=days), draft=draft, confirmed=confirmed,
+            )
+            for number, title, days, draft, confirmed in examples
+        ]
+        partial = fixture.slug == "remora" and kind == "issue"
+        coverage = OpenWorkCoverage(
+            status="partial" if partial else "complete", reason_code="page_limit" if partial else "observed",
+            last_attempt_at=now, last_usable_at=now,
+            last_complete_at=now - timedelta(days=18) if partial else now,
+            cached_count=len(items), confirmed_count=sum(item.confirmed for item in items),
+        )
+        previews[kind] = OpenWorkPreview(coverage=coverage, items=items)
+    return previews
+
+
 def build_portfolio(
     mode: PortfolioMode, *, clock: Callable[[], datetime] = utc_now
 ) -> PortfolioResponse:
@@ -67,6 +105,7 @@ def build_portfolio(
                 last_attempt_at=now if checked else None,
                 last_usable_at=last_usable_at if checked else None,
                 last_complete_at=last_complete_at if checked else None,
+                open_work=_open_work(fixture, repository_id, url, now),
             )
             items: list[PortfolioItem] = []
             for number, days in enumerate(fixture.pull_request_days, start=1):
@@ -82,6 +121,7 @@ def build_portfolio(
                         published_at=None,
                         merged_at=merged_at,
                         closed_at=merged_at,
+                        routine=number % 3 == 0,
                     )
                 )
             for number, days in enumerate(fixture.release_days, start=1):

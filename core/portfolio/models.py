@@ -16,11 +16,13 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from clients.github_client import GITHUB_REPOSITORY_SLUG_MAX_LENGTH, is_github_repository_slug
+from clients.github_client import GITHUB_REPOSITORY_SLUG_MAX_LENGTH, GitHubOpenKind, is_github_repository_slug
 
 PortfolioMode = Literal["demo", "sandbox", "production"]
 PortfolioScope = Literal["production", "sandbox"]
 RepositoryStatus = Literal["never_checked", "complete", "partial", "failed"]
+OPEN_WORK_KINDS: tuple[GitHubOpenKind, ...] = ("pull_request", "issue")
+OPEN_WORK_PREVIEW_SIZE = 2
 ProjectName = Annotated[
     str,
     StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$"),
@@ -75,6 +77,48 @@ class PortfolioProjectPatch(BaseModel):
         return self
 
 
+class OpenWorkCoverage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    status: RepositoryStatus = "never_checked"
+    reason_code: str = "never_checked"
+    last_attempt_at: AwareDatetime | None = None
+    last_usable_at: AwareDatetime | None = None
+    last_complete_at: AwareDatetime | None = None
+    retry_at: AwareDatetime | None = None
+    cached_count: int = Field(default=0, ge=0)
+    confirmed_count: int = Field(default=0, ge=0)
+
+
+class OpenWorkItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    repository_id: str
+    kind: GitHubOpenKind
+    number: int
+    title: str
+    url: str | None
+    updated_at: AwareDatetime
+    draft: bool | None
+    confirmed: bool
+
+
+class OpenWorkPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    coverage: OpenWorkCoverage = Field(default_factory=OpenWorkCoverage)
+    items: list[OpenWorkItem] = Field(default_factory=list)
+
+
+class OpenWorkPage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    items: list[OpenWorkItem]
+    coverage: dict[str, OpenWorkCoverage]
+    next_cursor: str | None
+
+
 class PortfolioRepository(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -90,6 +134,9 @@ class PortfolioRepository(BaseModel):
     latest_event_at: AwareDatetime | None = None
     latest_event_title: str | None = None
     latest_event_url: str | None = None
+    open_work: dict[GitHubOpenKind, OpenWorkPreview] = Field(
+        default_factory=lambda: {kind: OpenWorkPreview() for kind in OPEN_WORK_KINDS},
+    )
 
 
 class PortfolioItem(BaseModel):
@@ -105,6 +152,14 @@ class PortfolioItem(BaseModel):
     merged_at: AwareDatetime | None
     closed_at: AwareDatetime | None
     prerelease: bool = False
+    routine: bool | None = None
+
+
+class RoutineMergePage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    items: list[PortfolioItem]
+    next_cursor: str | None
 
 
 class PortfolioPinMarker(BaseModel):

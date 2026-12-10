@@ -113,6 +113,42 @@ describe('Portfolio repository refresh', () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
   })
 
+  it('queues a fresh historical repository once for unchecked open feeds and respects feed cooldown', async () => {
+    const setVisibility = visibility('hidden')
+    const unchecked = {
+      status: 'never_checked', reason_code: 'never_checked', last_attempt_at: null, last_usable_at: null,
+      last_complete_at: null, cached_count: 0, confirmed_count: 0,
+    } as const
+    const due = { coverage: unchecked, items: [] }
+    const fresh = {
+      coverage: { ...unchecked, status: 'complete', reason_code: 'observed', last_usable_at: now },
+      items: [],
+    } as const
+    const waiting = {
+      coverage: { ...unchecked, status: 'failed', reason_code: 'forbidden', retry_at: tomorrow },
+      items: [],
+    } as const
+    const portfolio = productionPortfolio(
+      { last_usable_at: now, open_work: { pull_request: due, issue: due } },
+      { last_usable_at: now, open_work: { pull_request: { ...fresh, items: [] }, issue: { ...waiting, items: [] } } },
+    )
+    const refresh = pendingResponse()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockReturnValueOnce(refresh.response)
+      .mockResolvedValueOnce(Response.json(portfolio))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<PortfolioApp />)
+    await screen.findByRole('article', { name: portfolio.projects[0].name })
+    setVisibility('visible')
+    expect(fetchMock.mock.calls[1][0]).toBe(refreshUrl('repo-a'))
+    await act(async () => refresh.resolve(Response.json(portfolio.projects[0].repositories[0])))
+    setVisibility('hidden')
+    setVisibility('visible')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
+  })
+
   it('keeps cached events and drafts if the refreshed projection fails to load, then retries only the read', async () => {
     const portfolio = productionPortfolio()
     const updated: PortfolioRepository = { ...portfolio.projects[0].repositories[0], status: 'failed', reason_code: 'timeout', last_attempt_at: now }

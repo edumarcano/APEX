@@ -1,4 +1,4 @@
-"""Local Portfolio timeline, enrollment, refresh, and private pins."""
+"""Local Portfolio reads, enrollment, refresh, and private pins."""
 
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -11,9 +11,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from clients.github_client import GitHubOpenKind
 from core.config import DEMO_MODE, is_dev_mode
 from core.portfolio.demo import utc_now
 from core.portfolio.models import (
+    OpenWorkPage,
     PortfolioEnrollment,
     PortfolioMode,
     PortfolioPin,
@@ -25,6 +27,7 @@ from core.portfolio.models import (
     PortfolioRepository,
     PortfolioResponse,
     PortfolioScope,
+    RoutineMergePage,
 )
 from core.portfolio.service import PortfolioRefreshService, RefreshDeferred, RefreshInProgress, RefreshUnavailable
 from core.portfolio.store import (
@@ -34,6 +37,7 @@ from core.portfolio.store import (
     PortfolioProjectNotFoundError,
     PortfolioRepositoryNotFoundError,
     PortfolioStore,
+    PortfolioWorkCursorError,
 )
 from core.settings import get_settings_store
 
@@ -118,6 +122,36 @@ def get_portfolio(
     include_inactive: bool = False,
 ) -> PortfolioResponse:
     return store.read(_partition(mode), mode=mode, now=now, include_inactive=include_inactive)
+
+
+@contextmanager
+def _work_errors() -> Iterator[None]:
+    try:
+        yield
+    except PortfolioProjectNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PortfolioWorkCursorError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/open-work", response_model=OpenWorkPage)
+def list_open_work(
+    project_id: str, kind: GitHubOpenKind, store: Store, mode: WriteMode,
+    cursor: Annotated[str | None, Query(max_length=1024)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> OpenWorkPage:
+    with _work_errors():
+        return store.list_open_work(_partition(mode), project_id, kind, cursor=cursor, limit=limit)
+
+
+@router.get("/projects/{project_id}/routine-merges", response_model=RoutineMergePage)
+def list_routine_merges(
+    project_id: str, store: Store, mode: WriteMode, now: Clock,
+    cursor: Annotated[str | None, Query(max_length=1024)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> RoutineMergePage:
+    with _work_errors():
+        return store.list_routine_merges(_partition(mode), project_id, now=now, cursor=cursor, limit=limit)
 
 
 @router.post("/projects", response_model=PortfolioProject)

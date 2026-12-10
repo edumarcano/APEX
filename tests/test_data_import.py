@@ -25,11 +25,11 @@ from core.conversations.store import ConversationStore
 from core.data_import.engine import ImportEngine, ImportOperationError
 from core.data_import.v2_0_0_config import V2_0_0_CONFIG
 from core.knowledge.store import KnowledgeStore
-from core.portfolio.models import PortfolioEnrollment
 from core.portfolio.store import PortfolioStore
 from core.retrieval.store import RetrievalStore
 from core.runs.store import RunStore
 from core.runtime_paths import RuntimePaths
+from tests.support.portfolio import create_legacy_portfolio
 
 
 class DataImportTests(unittest.TestCase):
@@ -108,26 +108,58 @@ class DataImportTests(unittest.TestCase):
         self.assertFalse((self.source / ".apex-host.lock").exists())
         self.assertFalse((self.destination / ".apex-import-journal.json").exists())
 
-    def test_import_reopens_the_saved_portfolio_with_its_original_identity(self) -> None:
-        store = PortfolioStore(sqlite3.connect(self.database))
-        try:
-            request = PortfolioEnrollment(name="Imported project", repository="sample/atlas")
-            project = store.enroll("production", request)
-            store.enroll("sandbox", request)
-        finally:
-            store.close()
+    def test_import_copies_v4_unchanged_then_startup_migrates_its_anchors_and_receipts(self) -> None:
+        now = datetime.now(UTC)
+        timestamp = now.isoformat()
+        pin_id = str(uuid4())
+        with closing(sqlite3.connect(self.database)) as conn, conn:
+            create_legacy_portfolio(conn, 4)
+            conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Imported project', 0, 1)")
+            conn.execute(
+                """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug, github_id)
+                    VALUES ('production', 'r', 'p', 'sample/atlas', 50)""",
+            )
+            conn.execute(
+                """INSERT INTO portfolio_items(rowid, partition, id, project_id, repository_id, kind, source_id,
+                        title, url, created_at, closed_at)
+                    VALUES (20, 'production', 'local-pr', 'p', 'r', 'pull_request', '205', 'Saved PR',
+                        'https://github.com/sample/atlas/pull/5', ?, ?)""",
+                (timestamp, timestamp),
+            )
+            conn.execute(
+                "INSERT INTO portfolio_pins VALUES ('production', ?, 'p', 'local-pr', 'Saved pin', ?, ?, 2)",
+                (pin_id, timestamp, timestamp),
+            )
+            conn.execute(
+                "INSERT INTO portfolio_pin_receipts VALUES ('production', ?, zeroblob(32)), ('production', 'deleted', NULL)",
+                (pin_id,),
+            )
+        before = self.database.read_bytes()
 
         preview = self.engine.preview(str(self.source))
         self.assertTrue(preview["can_import"], preview["blockers"])
         result = self.engine.import_data(str(self.source), str(preview["preview_id"]))
         self.assertEqual(result["phase"], "ready")
 
-        copied = PortfolioStore(sqlite3.connect(self.destination / self.database.name))
-        try:
-            portfolio = copied.read("production", mode="production", now=datetime.now(UTC))
-        finally:
-            copied.close()
-        self.assertEqual(portfolio.projects, [project])
+        path = self.destination / self.database.name
+        self.assertEqual(self.database.read_bytes(), before)
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            self.assertEqual(PortfolioStore.validate_schema(conn), 4)
+        with closing(PortfolioStore(sqlite3.connect(path))) as copied:
+            (project,) = copied.read("production", mode="production", now=now).projects
+            (item,) = project.items
+            (pin,) = copied.list_pins("production", project.id, cursor=None, limit=25).pins
+            self.assertEqual((project.id, project.repositories[0].id, item.id), ("p", "r", "local-pr"))
+            self.assertEqual((pin.id, pin.item_id, pin.revision, pin.anchor_title), (pin_id, item.id, 2, "Saved PR"))
+            self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            self.assertEqual(PortfolioStore.validate_schema(conn), 5)
+            self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
+            self.assertEqual(
+                dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
+                {pin_id: bytes(32), "deleted": None},
+            )
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_relative_google_credential_is_copied_and_rewritten_without_interpolation(self) -> None:
         (self.source / "credentials.json").write_text('{"private_key":"never-log"}', encoding="utf-8")
