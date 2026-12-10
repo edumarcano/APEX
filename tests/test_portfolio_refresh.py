@@ -154,6 +154,66 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def _assert_fresh_pr_dispute_recovers(
+        self, number: int, history: list[dict], open_pulls: list[dict], *, history_affected: bool = True,
+    ) -> None:
+        name = f"atlas-{number}"
+        slug = f"example/{name}"
+        project = self._enroll(name)
+        path = self.transport.repository(slug, 50 + number)
+        correct = pull_request(slug)
+        correct_open = {**correct, "state": "open", "draft": False, "merged_at": None, "closed_at": None}
+        other_history = {**correct, "id": 213, "number": 13}
+        other_open = {**correct_open, "id": 207, "number": 7}
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [*history, other_history])
+        self.transport.responses[(f"{path}/pulls", "open", 1)] = (200, {}, [*open_pulls, other_open])
+
+        disputed = self._refresh(project).json()
+        with self.subTest(phase="disputed"):
+            expected_history = ("partial", "invalid_response") if history_affected else ("complete", "observed")
+            self.assertEqual((disputed["status"], disputed["reason_code"]), expected_history)
+            open_work = disputed["open_work"]["pull_request"]
+            self.assertEqual((open_work["coverage"]["status"], open_work["coverage"]["reason_code"]),
+                             ("partial", "invalid_response"))
+            self.assertEqual([item["number"] for item in open_work["items"]], [7])
+            row = next(row for row in self._read() if row["id"] == project["id"])
+            self.assertEqual({item["url"] for item in row["items"]}, {
+                f"https://github.com/{slug}/pull/7", f"https://github.com/{slug}/pull/13",
+            })
+
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self._open_profile()
+        self.now += timedelta(minutes=3)
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [correct, other_history])
+        self.transport.responses[(f"{path}/pulls", "open", 1)] = (200, {}, [correct_open, other_open])
+        recovered = self._refresh(project).json()
+        with self.subTest(phase="recovery after restart"):
+            self.assertEqual(recovered["status"], "complete")
+            self.assertEqual(recovered["open_work"]["pull_request"]["coverage"]["status"], "complete")
+            row = next(row for row in self._read() if row["id"] == project["id"])
+            history_items = [item for item in row["items"] if item["url"] == f"https://github.com/{slug}/pull/5"]
+            current_items = [item for item in recovered["open_work"]["pull_request"]["items"] if item["number"] == 5]
+            self.assertEqual(len(history_items), 1)
+            self.assertEqual([item["id"] for item in current_items], [history_items[0]["id"]])
+            self.assertIsNotNone(history_items[0]["closed_at"])
+
+    def test_first_pull_claims_disputed_across_feeds_recover_after_restart(self) -> None:
+        closed = pull_request("example/atlas")
+        opened = {**closed, "state": "open", "draft": False, "merged_at": None, "closed_at": None}
+        for number, wrong in enumerate((
+            {"id": 206}, {"number": 6}, {"created_at": (EVENT - timedelta(days=1)).isoformat()},
+        ), start=1):
+            with self.subTest(wrong=wrong):
+                self._assert_fresh_pr_dispute_recovers(number, [{**closed, **wrong}], [opened])
+
+    def test_first_pull_claims_disputed_within_a_feed_recover_after_restart(self) -> None:
+        closed = pull_request("example/atlas")
+        opened = {**closed, "state": "open", "draft": False, "merged_at": None, "closed_at": None}
+        self._assert_fresh_pr_dispute_recovers(1, [], [{**opened, "id": 206}, opened], history_affected=False)
+        self._assert_fresh_pr_dispute_recovers(2, [{**closed, "number": 6}, closed], [opened])
+        self._assert_fresh_pr_dispute_recovers(3, [closed], [{**opened, "id": 206}, opened])
+
     def test_malformed_mixed_issue_row_cannot_establish_an_empty_snapshot(self) -> None:
         project = self._enroll("atlas")
         path = self.transport.repository("example/atlas", 50)
@@ -222,6 +282,15 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual((current["id"], current["url"]), (anchor["id"], "https://github.com/example/renamed/pull/5"))
         (history,) = self._read()[0]["items"]
         self.assertEqual((history["id"], history["closed_at"]), (anchor["id"], anchor["closed_at"]))
+
+        # Conflicting feeds cannot move the pin or remove the last usable membership.
+        self.transport.responses[f"{renamed}/pulls"] = (200, {}, [closed])
+        self.transport.responses[(f"{renamed}/pulls", "open", 1)] = (200, {}, [{**opened, "id": 206}])
+        result = self._refresh(project).json()["open_work"]["pull_request"]
+        self.assertEqual(result["coverage"]["status"], "failed")
+        self.assertEqual(result["items"], [current])
+        (pin,) = self.http.get(pins).json()["pins"]
+        self.assertEqual(pin["item_id"], anchor["id"])
 
     def test_historical_pull_cannot_reassign_a_number_observed_first_in_open_work(self) -> None:
         project = self._enroll("atlas")

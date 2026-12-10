@@ -303,6 +303,23 @@ class GitHubClientTests(unittest.TestCase):
         self.assertFalse(feed.usable)
         self.assertEqual(feed.items, ())
 
+    def test_overlapping_pull_pages_only_discard_disputed_identities(self):
+        first = _pull(200)
+        unrelated = _pull(203)
+        cases = (
+            ("same identity", {**first, "title": "Renamed pull request"}, ["200", "203"]),
+            ("same number and different ID", {**first, "id": 201}, ["203"]),
+        )
+        for case, overlap, usable_ids in cases:
+            with self.subTest(case=case):
+                client, _, _ = self.client(
+                    (200, [first], {"Link": _NEXT}),
+                    (200, [overlap, unrelated], {}),
+                )
+                feed = self.pulls(client)
+                self.assertEqual(feed.reason_code, "invalid_response")
+                self.assertEqual([item.source_id for item in feed.items], usable_ids)
+
     def test_pr_cap_is_complete_with_proven_out_of_window_tail(self):
         client, _, adapter = self.client(
             (200, [_pull()], {"Link": _NEXT}),

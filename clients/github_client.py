@@ -7,9 +7,10 @@ import re
 import threading
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from socket import socket
@@ -59,6 +60,14 @@ class GitHubRepository:
 
 
 @dataclass(frozen=True, slots=True)
+class GitHubItemIdentity:
+    kind: GitHubItemKind
+    source_id: str
+    url: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class GitHubItem:
     source_id: str
     kind: GitHubItemKind
@@ -70,6 +79,10 @@ class GitHubItem:
     closed_at: datetime | None = None
     prerelease: bool = False
     routine: bool | None = None
+
+    @property
+    def identity(self) -> GitHubItemIdentity:
+        return GitHubItemIdentity(self.kind, self.source_id, self.url, self.created_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,19 +96,50 @@ class GitHubOpenItem:
     def source_id(self) -> str:
         return self.anchor.source_id
 
+    @property
+    def identity(self) -> GitHubItemIdentity:
+        return self.anchor.identity
+
 
 @dataclass(frozen=True, slots=True)
 class _MixedIssuePull:
-    source_id: str
-    number: int
+    # This is an issue-list slot. Pull identity comes from the pulls endpoints.
+    identity: GitHubItemIdentity
+
+
+def disputed_item_identities(identities: Iterable[GitHubItemIdentity]) -> frozenset[GitHubItemIdentity]:
+    """Find every conflicting immutable claim for numbered items in one repository."""
+    by_source: dict[tuple[GitHubItemKind, str], set[GitHubItemIdentity]] = defaultdict(set)
+    by_url: dict[str, set[GitHubItemIdentity]] = defaultdict(set)
+    for identity in identities:
+        if identity.kind == "release":
+            continue  # Several long release tags can share the repository's releases link.
+        by_source[identity.kind, identity.source_id].add(identity)
+        by_url[identity.url].add(identity)
+    return frozenset(
+        identity for groups in (by_source.values(), by_url.values())
+        for group in groups if len(group) > 1 for identity in group
+    )
 
 
 @dataclass(frozen=True, slots=True)
 class GitHubFeed[Item: (GitHubItem, GitHubOpenItem)]:
     items: tuple[Item, ...] = ()
     reason_code: GitHubReason | None = None
-    usable: bool = True
+    usable_empty: bool = False
     retry_at: datetime | None = None
+    disputes: frozenset[GitHubItemIdentity] = frozenset()
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.items) or self.usable_empty
+
+    def without_disputes(self, disputes: frozenset[GitHubItemIdentity]) -> GitHubFeed[Item]:
+        remaining = tuple(item for item in self.items if item.identity not in disputes)
+        if len(remaining) == len(self.items):
+            return self
+        reason = "invalid_response" if self.reason_code in (None, "page_limit") else self.reason_code
+        return replace(self, items=remaining, reason_code=reason)
 
 
 class GitHubError(RuntimeError):
@@ -167,7 +211,8 @@ def _parse_open_item(
     if updated_at < created_at:
         raise ValueError
     if mixed_pull:
-        return _MixedIssuePull(str(source_id), number), updated_at
+        identity = GitHubItemIdentity("issue", str(source_id), f"{_WEB_ROOT}/{full_name}/issues/{number}", created_at)
+        return _MixedIssuePull(identity), updated_at
     segment = "pull" if kind == "pull_request" else "issues"
     anchor = GitHubItem(str(source_id), kind, title, f"{_WEB_ROOT}/{full_name}/{segment}/{number}", created_at)
     return GitHubOpenItem(anchor, number, updated_at, draft), updated_at
@@ -508,13 +553,14 @@ class GitHubClient:
         *, deadline: float, window_start: datetime | None = None, open_snapshot: bool = False,
     ) -> GitHubFeed[Item]:
         if not is_github_repository_slug(repository.full_name) or not _valid_id(repository.github_id):
-            return GitHubFeed(reason_code="invalid_repository", usable=False)
+            return GitHubFeed(reason_code="invalid_repository")
         # The slug can be reassigned between metadata and feed requests.
         path = f"/repositories/{repository.github_id}{feed}"
         items: list[Item] = []
         seen_ids: set[str] = set()
-        numbers: set[int] = set()
-        usable = False
+        seen_urls: set[str] = set()
+        claims: set[GitHubItemIdentity] = set()
+        usable_empty = False
         malformed = False
         ordered = True
         previous_update = None
@@ -529,7 +575,7 @@ class GitHubClient:
                     raise GitHubError("invalid_response")
                 if len(payload) > _PAGE_SIZE:
                     malformed = True
-                usable = usable or not payload
+                usable_empty = usable_empty or not payload
                 for row in payload[:_PAGE_SIZE]:
                     if time.monotonic() >= deadline:
                         raise GitHubError("deadline_exceeded")
@@ -539,18 +585,23 @@ class GitHubClient:
                         malformed = True
                         ordered = False
                         continue
-                    usable = True
-                    if item is not None:
-                        duplicate = item.source_id in seen_ids
-                        seen_ids.add(item.source_id)
-                        if isinstance(item, (GitHubOpenItem, _MixedIssuePull)):
-                            duplicate = duplicate or item.number in numbers
-                            numbers.add(item.number)
+                    if item is None:
+                        usable_empty = True
+                    else:
+                        claim = item.identity
+                        duplicate = claim.source_id in seen_ids
+                        seen_ids.add(claim.source_id)
+                        if claim.kind != "release":
+                            # Keep both claims even when pagination suppresses the second row.
+                            duplicate = duplicate or claim.url in seen_urls
+                            seen_urls.add(claim.url)
+                            claims.add(claim)
                         if duplicate:
                             # Moving entries can create gaps in page-based pagination.
                             malformed = True
-                        elif not isinstance(item, _MixedIssuePull):
-                            # Mixed-list PRs count toward coverage, but never toward issue membership.
+                        if isinstance(item, _MixedIssuePull):
+                            usable_empty = True
+                        elif not duplicate:
                             items.append(item)
                     if open_snapshot and previous_update is not None and updated_at > previous_update:
                         malformed = True
@@ -567,7 +618,15 @@ class GitHubClient:
                     and previous_update is not None and previous_update < window_start
                 ):
                     reason = "invalid_response" if malformed else None
-                    return GitHubFeed(tuple(items), reason, usable)
+                    break
+            else:
+                reason = "invalid_response" if malformed else "page_limit"
         except GitHubError as error:
-            return GitHubFeed(tuple(items), error.reason_code, usable, error.retry_at)
-        return GitHubFeed(tuple(items), "invalid_response" if malformed else "page_limit", usable)
+            reason, retry_at = error.reason_code, error.retry_at
+        else:
+            retry_at = None
+        disputes = disputed_item_identities(claims)
+        return GitHubFeed(
+            items=tuple(items), reason_code=reason, usable_empty=usable_empty,
+            retry_at=retry_at, disputes=disputes,
+        ).without_disputes(disputes)

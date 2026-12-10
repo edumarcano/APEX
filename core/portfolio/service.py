@@ -7,9 +7,18 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from itertools import chain
 from typing import Literal
 
-from clients.github_client import GitHubClient, GitHubError, GitHubFeed, GitHubOpenItem, GitHubOpenKind, GitHubRepository
+from clients.github_client import (
+    GitHubClient,
+    GitHubError,
+    GitHubFeed,
+    GitHubOpenItem,
+    GitHubOpenKind,
+    GitHubRepository,
+    disputed_item_identities,
+)
 from core.portfolio.demo import utc_now
 from core.portfolio.models import OPEN_WORK_KINDS, PortfolioMode, PortfolioRepository, portfolio_window
 from core.portfolio.store import OpenFeedObservation, PortfolioStore, RefreshObservation, RefreshTarget
@@ -126,23 +135,34 @@ class PortfolioRefreshService:
             return self._failure(started, "identity_conflict", open_kinds)
 
         start, _ = portfolio_window(started)
-        feeds = [client.get_releases(identity, window_start=start, deadline=deadline)]
-        if feeds[0].reason_code != "rate_limited":
-            feeds.append(client.get_pull_requests(identity, window_start=start, deadline=deadline))
+        releases = client.get_releases(identity, window_start=start, deadline=deadline)
+        history = None
+        if releases.reason_code != "rate_limited":
+            history = client.get_pull_requests(identity, window_start=start, deadline=deadline)
 
-        items = tuple(item for feed in feeds for item in feed.items)
-        usable_empty_feed = any(feed.usable and not feed.items for feed in feeds)
-        reasons = [feed.reason_code for feed in feeds if feed.reason_code is not None]
         observed = self._clock()
         open_feeds = []
-        if "rate_limited" not in reasons:
+        if history is not None and history.reason_code != "rate_limited":
             for kind in open_kinds:
                 attempt = self._clock()
                 feed = client.get_open_work(identity, kind, deadline=deadline)
+                if kind == "pull_request":
+                    # Reconcile both feeds before either can establish an anchor.
+                    disputes = disputed_item_identities(chain(
+                        (item.identity for item in history.items),
+                        (item.identity for item in feed.items),
+                        history.disputes, feed.disputes,
+                    ))
+                    history = history.without_disputes(disputes)
+                    feed = feed.without_disputes(disputes)
                 open_feeds.append(self._open_observation(kind, feed, attempt))
                 if feed.reason_code == "rate_limited":
                     break
 
+        feeds = (releases,) if history is None else (releases, history)
+        items = tuple(item for feed in feeds for item in feed.items)
+        usable_empty_feed = any(feed.usable and not feed.items for feed in feeds)
+        reasons = [feed.reason_code for feed in feeds if feed.reason_code is not None]
         if not reasons:
             return RefreshObservation(
                 started, observed, "complete", "observed", None, identity, items,
