@@ -27,7 +27,7 @@ Each project has a local `focus` of `active` or `paused`. New enrollments and pr
 
 Enrollment and project edits return the saved project row on `200`. Posting an existing enrollment with its current display name returns the same project and restores it if it is inactive. Its pins and position are preserved. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
 
-The server selects the scope for every request. Clients editing projects, acknowledging shipping, refreshing repositories, or reading project details and pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
+The server selects the scope for every request. Clients editing projects, refreshing repositories, or reading project details and pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
 
 Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage with separate times for the last attempt, usable observation, and complete check. A complete check may return zero events. A partial check can retain both new observations and earlier cached data. A failed check preserves cached items. The repository outcome may include `retry_at`. Read the timeline again for saved items and older activity retained during incomplete coverage or a shared cooldown.
 
@@ -39,9 +39,9 @@ Each repository exposes a persistent `link_revision` starting at zero. It increa
 
 Each cached project includes `has_caught_up`, which is true after its first saved acknowledgement, even when the acknowledged items have aged out of the eight-week window. Timeline items and routine merge details include `acknowledged` for each local item ID. New and upgraded profiles start without acknowledgements.
 
-Send `POST /api/v1/portfolio/projects/{project_id}/catch-up` with `{"item_ids":["local-release-id","local-pr-id"]}`. Submit 1 to 100 local IDs for published releases or merged PRs represented in the displayed view, and send the displayed mode in `X-APEX-Portfolio-Mode`. The response returns `200` with `{"acknowledged_item_ids":["local-release-id","local-pr-id"]}`. Duplicate IDs are returned once in request order.
+Send `POST /api/v1/portfolio/projects/{project_id}/catch-up` with `{"item_ids":["local-release-id","local-pr-id"]}`. Submit 1 to 100 local IDs for published releases or merged PRs represented in the displayed view. The request requires `X-APEX-Portfolio-Mode` set to that view's `mode`. The response returns `200` with `{"acknowledged_item_ids":["local-release-id","local-pr-id"]}`. Duplicate IDs are returned once in request order.
 
-The write is atomic. An unknown, untracked, or out-of-scope project returns `404`. A malformed request or any ineligible ID returns `422` and leaves the batch unsaved. Retrying the same IDs succeeds after they leave the window. A refresh that discovers an older merge leaves it unacknowledged until its ID is submitted. The route uses local storage and returns `Cache-Control: no-store`.
+The write is atomic. A missing or invalid mode header returns `422`, and a mode that differs from the active mode returns `412`. An unknown, untracked, or out-of-scope project returns `404`. A malformed body or any ineligible ID returns `422` and leaves the batch unsaved. Retrying the same IDs succeeds after they leave the window. A refresh that discovers an older merge leaves it unacknowledged until its ID is submitted. The route uses local storage and returns `Cache-Control: no-store`.
 
 ### Cached work details
 

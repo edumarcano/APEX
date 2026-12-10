@@ -117,7 +117,15 @@ def _write_mode(
     return mode
 
 
+def _required_write_mode(
+    mode: Mode,
+    displayed_mode: Annotated[PortfolioMode, Header(alias="X-APEX-Portfolio-Mode")],
+) -> PortfolioMode:
+    return _write_mode(mode, displayed_mode)
+
+
 WriteMode = Annotated[PortfolioMode, Depends(_write_mode)]
+RequiredWriteMode = Annotated[PortfolioMode, Depends(_required_write_mode)]
 Clock = Annotated[datetime, Depends(utc_now)]
 
 
@@ -184,7 +192,7 @@ def update_project(
 
 @_private_router.post("/projects/{project_id}/catch-up", response_model=PortfolioCatchUpResult)
 def catch_up(
-    project_id: str, payload: PortfolioCatchUp, mode: WriteMode, store: Store,
+    project_id: str, payload: PortfolioCatchUp, mode: RequiredWriteMode, store: Store,
 ) -> PortfolioCatchUpResult:
     try:
         accepted = store.acknowledge_shipping(_partition(mode), project_id, payload.item_ids)
