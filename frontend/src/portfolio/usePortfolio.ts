@@ -1,10 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { isProject, isRepository, isStale, parsePortfolio } from './data'
+import { isProject, isRepository, isStale, matchesRepositoryLinks, mergeRepositoryLinks, parsePortfolio, repositoryLink, sameRepositoryLink } from './data'
 import { modeHeaders, requestSignal } from './requests'
 import { openWorkKinds } from './types'
-import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository, ProjectFocus } from './types'
+import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository, ProjectFocus, RepositoryLinks } from './types'
 
 type PortfolioState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; portfolio: Portfolio }
 type InactiveState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; projects: PortfolioProject[] }
@@ -118,9 +118,30 @@ export function usePortfolio() {
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [pending, setPending] = useState<Operation | null>(null)
   const [refreshNotices, setRefreshNotices] = useState<Record<string, RefreshNotice | undefined>>({})
+  const [repositoryLinks, setRepositoryLinks] = useState<RepositoryLinks>({})
+  const linkObservations = useRef<{ mode: Portfolio['mode']; links: RepositoryLinks } | null>(null)
   const operation = useRef<AbortController | null>(null)
   const refreshQueue = useRef<QueuedRefresh[]>([])
   const pinChangesDuringRead = useRef<PinMarkerChange[] | null>(null)
+
+  const recordRepositoryLinks = useCallback((mode: Portfolio['mode'], observed: RepositoryLinks) => {
+    const observation = linkObservations.current
+    const previous = observation?.mode === mode ? observation.links : {}
+    const latest = mergeRepositoryLinks(previous, observed)
+    if (observation?.links !== latest) {
+      linkObservations.current = { mode, links: latest }
+      setRepositoryLinks(latest)
+    }
+    return latest
+  }, [])
+
+  const recordProjectionLinks = useCallback((mode: Portfolio['mode'], repositories: PortfolioRepository[]) => {
+    recordRepositoryLinks(mode, Object.fromEntries(repositories.map((repo) => [repo.id, repositoryLink(repo)])))
+  }, [recordRepositoryLinks])
+
+  function observeOpenWorkLinks(mode: Portfolio['mode'], observed: RepositoryLinks) {
+    return linkObservations.current?.mode === mode && matchesRepositoryLinks(observed, recordRepositoryLinks(mode, observed))
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -131,6 +152,7 @@ export function usePortfolio() {
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
         }
+        recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
         setState({ phase: 'ready', portfolio })
       },
       () => {
@@ -141,7 +163,7 @@ export function usePortfolio() {
       controller.abort()
       operation.current?.abort()
     }
-  }, [])
+  }, [recordProjectionLinks])
 
   // A synchronous lock also covers submissions made before React renders disabled controls.
   async function run(kind: Operation, task: (signal: AbortSignal) => Promise<void>) {
@@ -190,6 +212,7 @@ export function usePortfolio() {
     try {
       const portfolio = await readPortfolio(signal)
       if (expectedMode === undefined || expectedMode === portfolio.mode) {
+        recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
         // Overlay only the pin writes confirmed during this read. The server snapshot owns all other pins.
         setState({ phase: 'ready', portfolio: changes.reduce(withPinMarker, portfolio) })
       }
@@ -214,7 +237,6 @@ export function usePortfolio() {
         }
       }
       setFeedback({ kind: 'status', message: saved ?? 'Projects reloaded.' })
-      return portfolio
     } catch {
       if (signal.aborted) return
       setFeedback({
@@ -224,10 +246,10 @@ export function usePortfolio() {
     }
   }
 
-  function reloadProjects(onLoaded?: () => void) {
-    return run({ kind: 'reload' }, async (signal) => {
+  function reloadProjects() {
+    return run({ kind: 'reload' }, (signal) => {
       refreshQueue.current = []
-      if (await reload(signal)) onLoaded?.()
+      return reload(signal)
     })
   }
 
@@ -281,6 +303,7 @@ export function usePortfolio() {
       }
       if (displayedMode === 'production' && change.kind === 'enroll' && project?.tracked && project.repositories.length > 0 &&
           !state.portfolio.projects.some((current) => current.id === project.id)) {
+        recordProjectionLinks(displayedMode, project.repositories)
         setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
           ...current.portfolio, projects: [...current.portfolio.projects, project].sort((left, right) => left.order - right.order),
         } } : current)
@@ -361,6 +384,7 @@ export function usePortfolio() {
 
       if (updated) {
         const outcome = updated
+        recordProjectionLinks(mode, [outcome])
         if (outcome.reason_code === 'rate_limited' ||
             Object.values(outcome.open_work ?? {}).some(({ coverage }) => coverage.reason_code === 'rate_limited')) {
           stopOpeningPass()
@@ -374,9 +398,9 @@ export function usePortfolio() {
               // Keep saved evidence until the projection returns, but drop stale links.
               latest_event_at: repo.latest_event_at,
               latest_event_title: repo.latest_event_title,
-              latest_event_url: outcome.url === repo.url ? repo.latest_event_url : null,
+              latest_event_url: sameRepositoryLink(repositoryLink(outcome), repositoryLink(repo)) ? repo.latest_event_url : null,
             } : repo),
-            items: outcome.url === repository.url ? project.items : project.items.map((item) =>
+            items: sameRepositoryLink(repositoryLink(outcome), repositoryLink(repository)) ? project.items : project.items.map((item) =>
               item.repository_id === repositoryId ? { ...item, url: null } : item),
           })),
         } } : current)
@@ -413,5 +437,6 @@ export function usePortfolio() {
     return () => document.removeEventListener('visibilitychange', advance)
   })
 
-  return { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker }
+  return { state, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
+    openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker }
 }

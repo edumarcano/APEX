@@ -15,7 +15,7 @@ export function portfolioFixture(): Portfolio {
       id: 'project-a', name: 'Example project', order: 0, tracked: true, focus: 'active',
       pin_count: 1, pin_markers: [{ id: 'pin-a', item_id: 'pr-a', created_at: '2026-11-12T00:00:00Z' }],
       repositories: [{
-        id: 'repo-a', full_name: 'example/project-a', url: 'https://github.com/example/project-a',
+        id: 'repo-a', full_name: 'example/project-a', url: 'https://github.com/example/project-a', link_revision: 0,
         status: 'partial', reason_code: 'page_limit',
         last_attempt_at: '2026-11-26T00:00:00Z', last_usable_at: '2026-11-25T00:00:00Z',
         last_complete_at: null,

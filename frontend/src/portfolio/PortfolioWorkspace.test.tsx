@@ -63,9 +63,83 @@ function issuePages() {
   return { portfolio, first: issues.slice(0, 25), next: issues.slice(25), coverage: feed.coverage }
 }
 
-function openWorkPage(items: OpenWorkItem[], coverage: OpenWorkPreview['coverage'], nextCursor: string | null = null, repositoryUrl: string | null = repoUrl) {
-  return Response.json({ items, coverage: { 'repo-a': coverage }, next_cursor: nextCursor, repository_urls: { 'repo-a': repositoryUrl } })
+function openWorkPage(items: OpenWorkItem[], coverage: OpenWorkPreview['coverage'], nextCursor: string | null = null,
+  url: string | null = repoUrl, revision = 0) {
+  return Response.json({ items, coverage: { 'repo-a': coverage }, next_cursor: nextCursor, repository_links: { 'repo-a': { url, revision } } })
 }
+
+it('honors a second link block with unchanged coverage despite older projection and page replies', async () => {
+  const { portfolio, first, next, coverage } = issuePages()
+  portfolio.mode = 'production'
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(observed))
+  const [project, quiet] = portfolio.projects
+  const repository = project.repositories[0]
+  const recoveredUrl = 'https://github.com/example/recovered'
+  const itemsAt = (items: OpenWorkItem[], url: string | null) => items.map((item) => ({ ...item, url: url && `${url}/issues/${item.number}` }))
+  const repoAt = (url: string | null, revision: number) => ({
+    ...repository, url, link_revision: revision, last_usable_at: observed,
+    open_work: { ...repository.open_work!, issue: { coverage, items: itemsAt(first.slice(0, 2), url) } },
+  })
+  const projectionAt = (url: string | null, revision: number) => ({
+    ...portfolio, projects: [{ ...project, repositories: [repoAt(url, revision)] }, quiet],
+  })
+  const pageAt = (items: OpenWorkItem[], url: string | null, revision: number, nextCursor: string | null = null) =>
+    openWorkPage(itemsAt(items, url), coverage, nextCursor, url, revision)
+  const staleNext = deferredResponse()
+  const confirmedRefresh = deferredResponse()
+  const olderProjection = deferredResponse()
+  const reread = deferredResponse()
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json(projectionAt(null, 1)))
+    .mockResolvedValueOnce(pageAt(first, recoveredUrl, 2, 'recovered-next'))
+    .mockReturnValueOnce(staleNext.promise)
+    .mockReturnValueOnce(confirmedRefresh.promise)
+    .mockReturnValueOnce(olderProjection.promise)
+    .mockReturnValueOnce(reread.promise)
+    .mockResolvedValueOnce(pageAt(first, null, 3, 'blocked-next'))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<PortfolioApp />)
+
+  const opener = await screen.findByRole('button', { name: 'Show more issues' })
+  fireEvent.click(opener)
+  const feed = within(screen.getByRole('group', { name: 'Issues' }))
+  const more = await feed.findByRole('button', { name: 'Load more issues' })
+  expect(feed.getAllByRole('link')).toHaveLength(25)
+  fireEvent.click(more)
+  fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
+  const manage = within(screen.getByRole('dialog', { name: 'Manage projects' }))
+  fireEvent.click(manage.getByRole('button', { name: 'Refresh example/project-a' }))
+  fireEvent.click(manage.getByRole('button', { name: 'Close' }))
+  more.focus()
+
+  await act(async () => confirmedRefresh.resolve(Response.json(repoAt(null, 3))))
+  expect(feed.queryAllByRole('link')).toHaveLength(0)
+  expect(more).toHaveFocus()
+  expect(opener).toHaveAccessibleName('Show fewer issues')
+  expect(fetchMock.mock.calls[2][1].signal.aborted).toBe(true)
+  await act(async () => {
+    olderProjection.resolve(Response.json(projectionAt(recoveredUrl, 2)))
+    staleNext.resolve(pageAt(next, recoveredUrl, 2))
+  })
+  expect(feed.queryAllByRole('link')).toHaveLength(0)
+  expect(feed.queryByText(next[0].title)).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'example/project-a' })).not.toBeInTheDocument()
+
+  // A request made after the block can still receive an old response, without an abort.
+  await act(async () => reread.resolve(pageAt(first, recoveredUrl, 2, 'stale-next')))
+  expect(feed.queryAllByRole('link')).toHaveLength(0)
+  expect(feed.getByRole('button', { name: 'Reload saved issues' })).toBe(more)
+  fireEvent.click(more)
+  expect(await feed.findByText(first[24].title)).toBeVisible()
+  expect(feed.queryAllByRole('link')).toHaveLength(0)
+  expect(more).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace' }))
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    portfolioUrl, issuesUrl, `${issuesUrl}&cursor=recovered-next`, refreshUrl, portfolioUrl, issuesUrl, issuesUrl,
+  ])
+})
 
 it('discards earlier issue pages when a later page blocks links without advancing the feed timestamp', async () => {
   const { portfolio, first, next, coverage } = issuePages()
@@ -74,9 +148,9 @@ it('discards earlier issue pages when a later page blocks links without advancin
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json(portfolio))
     .mockResolvedValueOnce(openWorkPage(first, coverage, 'next'))
-    .mockResolvedValueOnce(openWorkPage(next.map((item) => ({ ...item, url: null })), coverage, null, null))
+    .mockResolvedValueOnce(openWorkPage(next.map((item) => ({ ...item, url: null })), coverage, null, null, 1))
     .mockReturnValueOnce(failed.promise)
-    .mockResolvedValueOnce(openWorkPage(blocked, coverage, 'blocked-next', null))
+    .mockResolvedValueOnce(openWorkPage(blocked, coverage, 'blocked-next', null, 1))
   vi.stubGlobal('fetch', fetchMock)
   render(<PortfolioApp />)
 
@@ -116,7 +190,7 @@ it('uses link status from an empty first page while keeping the project inspecta
   const { portfolio, first, coverage } = issuePages()
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json(portfolio))
-    .mockResolvedValueOnce(openWorkPage([], { ...coverage, cached_count: 0, confirmed_count: 0 }, null, null))
+    .mockResolvedValueOnce(openWorkPage([], { ...coverage, cached_count: 0, confirmed_count: 0 }, null, null, 1))
   vi.stubGlobal('fetch', fetchMock)
   render(<PortfolioApp />)
 
@@ -149,14 +223,14 @@ it('fences a pending pull-request page when the issue feed observes a repository
 
   fireEvent.click(await screen.findByRole('button', { name: 'Show more pull requests' }))
   fireEvent.click(screen.getByRole('button', { name: 'Show more issues' }))
-  await act(async () => issueRead.resolve(openWorkPage([], coverage, null, null)))
+  await act(async () => issueRead.resolve(openWorkPage([], coverage, null, null, 1)))
   const pulls = within(screen.getByRole('group', { name: 'Pull requests' }))
   expect(pulls.getByRole('button', { name: 'Loading pull requests…' })).toBeVisible()
   expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true)
   expect(pulls.queryAllByRole('link')).toHaveLength(0)
   await act(async () => stalePulls.resolve(openWorkPage([{ ...draft, title: 'Obsolete pending result' }], pullCoverage)))
   expect(pulls.queryByText('Obsolete pending result')).not.toBeInTheDocument()
-  await act(async () => recoveredPulls.resolve(openWorkPage([{ ...draft, url: null }], pullCoverage, null, null)))
+  await act(async () => recoveredPulls.resolve(openWorkPage([{ ...draft, url: null }], pullCoverage, null, null, 1)))
   expect(pulls.getByText(draft.title)).toBeVisible()
   expect(pulls.queryAllByRole('link')).toHaveLength(0)
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, workUrl, issuesUrl, workUrl])
@@ -172,7 +246,8 @@ it('trusts verified links in a recovery page and restores shared links through t
   const issueLink = (base: string | null, item: OpenWorkItem) => ({ ...item, url: base && `${base}/issues/${item.number}` })
   const projected = (url: string | null) => ({
     ...portfolio, projects: [{ ...project,
-      repositories: [{ ...repo, url, full_name: url ? url.slice('https://github.com/'.length) : repo.full_name,
+      repositories: [{ ...repo, url, link_revision: url === null ? 1 : 3,
+        full_name: url ? url.slice('https://github.com/'.length) : repo.full_name,
         open_work: {
           pull_request: { ...openWork.pull_request, items: openWork.pull_request.items.map((item) =>
             ({ ...item, url: url && item.url ? item.url.replace(repoUrl, url) : null })) },
@@ -184,7 +259,7 @@ it('trusts verified links in a recovery page and restores shared links through t
   })
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json(projected(null)))
-    .mockResolvedValueOnce(openWorkPage(first.map((item) => issueLink(recoveredUrl, item)), coverage, 'recovered-next', recoveredUrl))
+    .mockResolvedValueOnce(openWorkPage(first.map((item) => issueLink(recoveredUrl, item)), coverage, 'recovered-next', recoveredUrl, 2))
     .mockResolvedValueOnce(Response.json(projected(renamedUrl)))
   vi.stubGlobal('fetch', fetchMock)
   render(<PortfolioApp />)
@@ -267,6 +342,7 @@ it.each([false, true])('keeps the focused paging control on opening refresh (lin
   const updatedRepository = {
     ...repository,
     url: linksBlocked ? null : repository.url,
+    link_revision: linksBlocked ? 1 : repository.link_revision,
     open_work: { ...repository.open_work!, issue: { items: newFirst.slice(0, 2), coverage: newCoverage } },
   }
   const currentPortfolio = { ...portfolio, projects: [{ ...project, repositories: [updatedRepository] }, portfolio.projects[1]] }
@@ -275,7 +351,8 @@ it.each([false, true])('keeps the focused paging control on opening refresh (lin
   fetchMock.mockImplementation((url) => {
     if (url === refreshUrl) return initialRead.promise
     if (url === `${issuesUrl}&cursor=next`) return latePage.promise
-    if (url === `${issuesUrl}&cursor=fresh`) return Promise.resolve(openWorkPage(newestNext, newCoverage, null, updatedRepository.url))
+    if (url === `${issuesUrl}&cursor=fresh`) return Promise.resolve(openWorkPage(newestNext, newCoverage, null,
+      updatedRepository.url, updatedRepository.link_revision))
     const calls = fetchMock.mock.calls.filter(([called]) => called === url).length
     if (url === portfolioUrl) return Promise.resolve(Response.json(calls === 1 ? portfolio : currentPortfolio))
     if (url === issuesUrl) return calls === 1 ? Promise.resolve(openWorkPage(first, coverage, 'next')) : renewedPage.promise
@@ -303,7 +380,7 @@ it.each([false, true])('keeps the focused paging control on opening refresh (lin
   if (linksBlocked) await act(async () => latePage.resolve(openWorkPage(next, coverage)))
   expect(screen.queryByText(next[0].title)).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Loading issues…' })).toHaveFocus()
-  await act(async () => renewedPage.resolve(openWorkPage(newFirst, newCoverage, 'fresh', updatedRepository.url)))
+  await act(async () => renewedPage.resolve(openWorkPage(newFirst, newCoverage, 'fresh', updatedRepository.url, updatedRepository.link_revision)))
   expect(more).toHaveFocus()
   expect(screen.getByRole('button', { name: 'Load more issues' })).toBe(more)
   await userEvent.keyboard('{Enter}')

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { portfolioFixture } from '../test/portfolioFixture'
-import { isOpenWorkPage, projectMarks, timelineGroups, timelineWeeks } from './data'
+import { isOpenWorkPage, mergeRepositoryLinks, projectMarks, timelineGroups, timelineWeeks } from './data'
 
 beforeEach(() => vi.stubEnv('TZ', 'America/New_York'))
 afterEach(() => vi.unstubAllEnvs())
@@ -9,14 +9,28 @@ afterEach(() => vi.unstubAllEnvs())
 const time = (year: number, month: number, day: number, hour = 0) => new Date(year, month - 1, day, hour).toISOString()
 const hour = 60 * 60 * 1000
 
-it('requires safe repository URLs for exactly the repositories covered by an open-work page', () => {
+it('requires revisioned, safe repository links for exactly the repositories covered by an open-work page', () => {
   const [{ repositories: [repo] }] = portfolioFixture().projects
   const repositoryIds = new Set([repo.id])
   const payload = { items: [], next_cursor: null, coverage: { [repo.id]: { ...repo, cached_count: 0, confirmed_count: 0 } } }
-  expect(isOpenWorkPage({ ...payload, repository_urls: { [repo.id]: null } }, 'issue', repositoryIds)).toBe(true)
+  expect(isOpenWorkPage({ ...payload, repository_links: { [repo.id]: { url: null, revision: 0 } } }, 'issue', repositoryIds)).toBe(true)
   expect(isOpenWorkPage(payload, 'issue', repositoryIds)).toBe(false)
-  expect(isOpenWorkPage({ ...payload, repository_urls: { other: null } }, 'issue', repositoryIds)).toBe(false)
-  expect(isOpenWorkPage({ ...payload, repository_urls: { [repo.id]: 'https://github.com.example/project' } }, 'issue', repositoryIds)).toBe(false)
+  expect(isOpenWorkPage({ ...payload, repository_links: { other: { url: null, revision: 0 } } }, 'issue', repositoryIds)).toBe(false)
+  expect(isOpenWorkPage({ ...payload, repository_links: { [repo.id]: { url: repo.url, revision: -1 } } }, 'issue', repositoryIds)).toBe(false)
+  expect(isOpenWorkPage({ ...payload, repository_links: { [repo.id]: { url: 'https://github.com.example/project', revision: 0 } } },
+    'issue', repositoryIds)).toBe(false)
+})
+
+it('resolves link observations per repository and holds an equal-revision conflict until a newer observation', () => {
+  const first = { url: 'https://github.com/example/first', revision: 2 }
+  const second = { url: 'https://github.com/example/second', revision: 4 }
+  const conflicting = { url: 'https://github.com/example/changed', revision: 2 }
+  const latest = { first, second }
+  const disputed = mergeRepositoryLinks(latest, { first: conflicting, second: { url: null, revision: 3 } })
+  expect(disputed).toEqual({ first: { url: null, revision: 2 }, second })
+  expect(mergeRepositoryLinks(disputed, { first })).toBe(disputed)
+  expect(mergeRepositoryLinks(disputed, { first: { ...conflicting, revision: 3 }, second: { url: null, revision: 5 } }))
+    .toEqual({ first: { ...conflicting, revision: 3 }, second: { url: null, revision: 5 } })
 })
 
 function populatedWeeks(start: string, end: string, events: string[]) {

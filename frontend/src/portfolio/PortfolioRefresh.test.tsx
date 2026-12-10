@@ -364,7 +364,7 @@ describe('Portfolio repository refresh', () => {
     const repository = portfolio.projects[0].repositories[0]
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json(portfolio))
-      .mockResolvedValueOnce(Response.json({ ...repository, url: null, status: 'failed', reason_code: 'identity_conflict' }))
+      .mockResolvedValueOnce(Response.json({ ...repository, url: null, link_revision: 1, status: 'failed', reason_code: 'identity_conflict' }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
     vi.stubGlobal('fetch', fetchMock)
 

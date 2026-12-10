@@ -1,5 +1,5 @@
 import { openWorkKinds } from './types'
-import type { OpenWorkCoverage, OpenWorkItem, OpenWorkKind, OpenWorkPage, Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
+import type { OpenWorkCoverage, OpenWorkItem, OpenWorkKind, OpenWorkPage, Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, RepositoryLink, RepositoryLinks, TimelineMark } from './types'
 
 const collectionStaleAge = 24 * 60 * 60 * 1000
 export const feedLabels: Record<OpenWorkKind, string> = { pull_request: 'Pull requests', issue: 'Issues' }
@@ -32,6 +32,10 @@ function isGitHubUrl(value: unknown): value is string {
   } catch {
     return false
   }
+}
+
+function isLinkRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 function isCoverage(value: Record<string, unknown>) {
@@ -69,14 +73,36 @@ export function isOpenWorkPage(value: unknown, kind: OpenWorkKind, repositoryIds
   return isRecord(value) && (value.next_cursor === null || typeof value.next_cursor === 'string') &&
     isRecord(value.coverage) && Object.keys(value.coverage).length === repositoryIds.size &&
     Object.entries(value.coverage).every(([id, coverage]) => repositoryIds.has(id) && isOpenCoverage(coverage)) &&
-    isRecord(value.repository_urls) && Object.keys(value.repository_urls).length === repositoryIds.size &&
-    Object.entries(value.repository_urls).every(([id, url]) => repositoryIds.has(id) && (url === null || isGitHubUrl(url))) &&
+    isRecord(value.repository_links) && Object.keys(value.repository_links).length === repositoryIds.size &&
+    Object.entries(value.repository_links).every(([id, link]) => repositoryIds.has(id) && isRecord(link) &&
+      isLinkRevision(link.revision) && (link.url === null || isGitHubUrl(link.url))) &&
     Array.isArray(value.items) && value.items.every((item: unknown) => isOpenItem(item, kind, repositoryIds))
 }
 
-export function sameRepositoryUrls(left: OpenWorkPage['repository_urls'], right: OpenWorkPage['repository_urls']) {
-  return Object.keys(left).length === Object.keys(right).length &&
-    Object.entries(left).every(([id, url]) => Object.hasOwn(right, id) && right[id] === url)
+export function repositoryLink({ url, link_revision }: PortfolioRepository): RepositoryLink {
+  return { url, revision: link_revision }
+}
+
+export function sameRepositoryLink(left: RepositoryLink | undefined, right: RepositoryLink) {
+  return left?.revision === right.revision && left.url === right.url
+}
+
+export function matchesRepositoryLinks(observed: RepositoryLinks, latest: RepositoryLinks) {
+  return Object.entries(observed).every(([id, link]) => Object.hasOwn(latest, id) && sameRepositoryLink(latest[id], link))
+}
+
+export function mergeRepositoryLinks(latest: RepositoryLinks, observed: RepositoryLinks): RepositoryLinks {
+  let merged = latest
+  for (const [id, link] of Object.entries(observed)) {
+    const previous = Object.hasOwn(latest, id) ? latest[id] : undefined
+    if (!previous || link.revision > previous.revision) {
+      merged = { ...merged, [id]: link }
+    } else if (link.revision === previous.revision && previous.url !== null && previous.url !== link.url) {
+      // A contradiction at this revision can only be cleared by a newer observation.
+      merged = { ...merged, [id]: { url: null, revision: link.revision } }
+    }
+  }
+  return merged
 }
 
 function isOpenWork(value: unknown, repositoryId: string) {
@@ -85,7 +111,7 @@ function isOpenWork(value: unknown, repositoryId: string) {
 
 export function isRepository(value: unknown): value is PortfolioRepository {
   return isRecord(value) && typeof value.id === 'string' && typeof value.full_name === 'string' &&
-    (value.url === null || isGitHubUrl(value.url)) && isCoverage(value) &&
+    (value.url === null || isGitHubUrl(value.url)) && isLinkRevision(value.link_revision) && isCoverage(value) &&
     (value.latest_event_at === undefined || isOptionalDate(value.latest_event_at)) &&
     (value.latest_event_title == null || typeof value.latest_event_title === 'string') &&
     (value.latest_event_url == null || isGitHubUrl(value.latest_event_url)) &&
