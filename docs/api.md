@@ -40,7 +40,9 @@ When GitHub reports a different repository at a saved slug, the repository and i
 
 Both reads use the local cache. Set `limit` from 1 to 100 (default 25) and pass `next_cursor` as `cursor` to continue. Equal source timestamps sort by descending local item ID.
 
-Open pull requests and issues are checked separately under the verified repository identity, up to two pages of 50 records each. Pull requests included in the issue feed use the pull request feed for membership and draft status. Each feed records its last attempt, usable observation, and complete check. A complete check replaces that feed's membership, including an empty result. Under partial coverage, `confirmed_count` counts items seen in the latest usable check and `cached_count` includes older unconfirmed items. After a failure those values describe the dated cache. Zero items under incomplete coverage leaves the provider total unknown.
+Open pull requests and issues are checked separately under the verified repository identity, up to two pages of 50 records each. The pull request feed supplies PR membership and draft status. A refresh skips an open feed until its recorded retry time and can still check the other feeds when the repository and provider cooldowns allow.
+
+Each open feed records its last attempt, usable observation, and complete check. A complete check replaces that feed's membership, including an empty result. Under partial coverage, `confirmed_count` counts items seen in the latest usable check and `cached_count` includes older unconfirmed items. After a failure those values describe the dated cache. Zero items under incomplete coverage leaves the provider total unknown.
 
 ### Private pins
 

@@ -85,6 +85,12 @@ class GitHubOpenItem:
 
 
 @dataclass(frozen=True, slots=True)
+class _MixedIssuePull:
+    source_id: str
+    number: int
+
+
+@dataclass(frozen=True, slots=True)
 class GitHubFeed[Item: (GitHubItem, GitHubOpenItem)]:
     items: tuple[Item, ...] = ()
     reason_code: GitHubReason | None = None
@@ -141,13 +147,12 @@ def _routine(labels: object) -> bool | None:
 
 def _parse_open_item(
     row: object, kind: GitHubOpenKind, full_name: str,
-) -> tuple[GitHubOpenItem | None, datetime | None]:
+) -> tuple[GitHubOpenItem | _MixedIssuePull, datetime]:
     if not isinstance(row, dict):
         raise ValueError
-    if kind == "issue" and "pull_request" in row:
-        if not isinstance(row["pull_request"], dict):
-            raise ValueError
-        return None, None
+    mixed_pull = kind == "issue" and "pull_request" in row
+    if mixed_pull and not isinstance(row["pull_request"], dict):
+        raise ValueError
     source_id, number = row.get("id"), row.get("number")
     title = _title(row.get("title"))
     draft = row.get("draft") if kind == "pull_request" else None
@@ -161,6 +166,8 @@ def _parse_open_item(
     updated_at = _date(row.get("updated_at"))
     if updated_at < created_at:
         raise ValueError
+    if mixed_pull:
+        return _MixedIssuePull(str(source_id), number), updated_at
     segment = "pull" if kind == "pull_request" else "issues"
     anchor = GitHubItem(str(source_id), kind, title, f"{_WEB_ROOT}/{full_name}/{segment}/{number}", created_at)
     return GitHubOpenItem(anchor, number, updated_at, draft), updated_at
@@ -497,14 +504,15 @@ class GitHubClient:
 
     def _feed[Item: (GitHubItem, GitHubOpenItem)](
         self, repository: GitHubRepository, feed: str, params: dict[str, str | int],
-        decode: Callable[[object], tuple[Item | None, datetime | None]],
+        decode: Callable[[object], tuple[Item | _MixedIssuePull | None, datetime | None]],
         *, deadline: float, window_start: datetime | None = None, open_snapshot: bool = False,
     ) -> GitHubFeed[Item]:
         if not is_github_repository_slug(repository.full_name) or not _valid_id(repository.github_id):
             return GitHubFeed(reason_code="invalid_repository", usable=False)
         # The slug can be reassigned between metadata and feed requests.
         path = f"/repositories/{repository.github_id}{feed}"
-        items: dict[str, Item] = {}
+        items: list[Item] = []
+        seen_ids: set[str] = set()
         numbers: set[int] = set()
         usable = False
         malformed = False
@@ -533,18 +541,17 @@ class GitHubClient:
                         continue
                     usable = True
                     if item is not None:
-                        if item.source_id in items:
+                        duplicate = item.source_id in seen_ids
+                        seen_ids.add(item.source_id)
+                        if isinstance(item, (GitHubOpenItem, _MixedIssuePull)):
+                            duplicate = duplicate or item.number in numbers
+                            numbers.add(item.number)
+                        if duplicate:
                             # Moving entries can create gaps in page-based pagination.
                             malformed = True
-                        elif isinstance(item, GitHubOpenItem) and item.number in numbers:
-                            malformed = True
-                        else:
-                            items[item.source_id] = item
-                            if isinstance(item, GitHubOpenItem):
-                                numbers.add(item.number)
-                    elif open_snapshot:
-                        # PRs in GitHub's issue list still consume a page slot.
-                        continue
+                        elif not isinstance(item, _MixedIssuePull):
+                            # Mixed-list PRs count toward coverage, but never toward issue membership.
+                            items.append(item)
                     if open_snapshot and previous_update is not None and updated_at > previous_update:
                         malformed = True
                     if updated_at is None or (previous_update is not None and updated_at > previous_update):
@@ -560,7 +567,7 @@ class GitHubClient:
                     and previous_update is not None and previous_update < window_start
                 ):
                     reason = "invalid_response" if malformed else None
-                    return GitHubFeed(tuple(items.values()), reason, usable)
+                    return GitHubFeed(tuple(items), reason, usable)
         except GitHubError as error:
-            return GitHubFeed(tuple(items.values()), error.reason_code, usable, error.retry_at)
-        return GitHubFeed(tuple(items.values()), "invalid_response" if malformed else "page_limit", usable)
+            return GitHubFeed(tuple(items), error.reason_code, usable, error.retry_at)
+        return GitHubFeed(tuple(items), "invalid_response" if malformed else "page_limit", usable)

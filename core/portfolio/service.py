@@ -82,7 +82,7 @@ class PortfolioRefreshService:
                 return self._store.refresh_target("sandbox", repository_id).repository
             # Confirm scope before waiting for the shared provider. Recheck
             # tracking and cooldown at the point where the fetch can start.
-            self._store.refresh_target("production", repository_id)
+            self._store.refresh_target("production", repository_id, include_open_work=False)
             if not self._provider.acquire(timeout=max(0, deadline - time.monotonic())):
                 raise RefreshUnavailable()
             try:
@@ -114,12 +114,16 @@ class PortfolioRefreshService:
     def _collect(
         self, client: GitHubClient, target: RefreshTarget, started: datetime, deadline: float,
     ) -> RefreshObservation:
+        open_kinds = tuple(
+            kind for kind in OPEN_WORK_KINDS
+            if (feed_retry := target.repository.open_work[kind].coverage.retry_at) is None or feed_retry <= started
+        )
         try:
             identity = self._resolve(client, target, deadline)
         except GitHubError as exc:
-            return self._failure(started, exc.reason_code, exc.retry_at)
+            return self._failure(started, exc.reason_code, open_kinds, exc.retry_at)
         if target.github_id is not None and target.github_id != identity.github_id:
-            return self._failure(started, "identity_conflict")
+            return self._failure(started, "identity_conflict", open_kinds)
 
         start, _ = portfolio_window(started)
         feeds = [client.get_releases(identity, window_start=start, deadline=deadline)]
@@ -132,7 +136,7 @@ class PortfolioRefreshService:
         observed = self._clock()
         open_feeds = []
         if "rate_limited" not in reasons:
-            for kind in OPEN_WORK_KINDS:
+            for kind in open_kinds:
                 attempt = self._clock()
                 feed = client.get_open_work(identity, kind, deadline=deadline)
                 open_feeds.append(self._open_observation(kind, feed, attempt))
@@ -168,14 +172,14 @@ class PortfolioRefreshService:
         )
 
     def _failure(
-        self, started: datetime, reason: str, retry_at: datetime | None = None,
+        self, started: datetime, reason: str, open_kinds: tuple[GitHubOpenKind, ...], retry_at: datetime | None = None,
     ) -> RefreshObservation:
         observed = self._clock()
         retry = self._retry_time(observed, reason, retry_at)
         return RefreshObservation(
             started, observed, "failed", reason, retry,
             open_feeds=tuple(
-                OpenFeedObservation(kind, started, observed, "failed", reason, retry) for kind in OPEN_WORK_KINDS
+                OpenFeedObservation(kind, started, observed, "failed", reason, retry) for kind in open_kinds
             ),
         )
 

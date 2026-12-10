@@ -238,6 +238,11 @@ _OPEN_FIELDS = """
 _OPEN_ANCHOR_JOIN = """
     JOIN portfolio_items i ON (i.partition, i.id) = (w.partition, w.item_id)
 """
+_ANCHOR_URL_CONFLICT = """
+    SELECT 1 FROM portfolio_items
+    WHERE (partition, repository_id, kind, url) = (:scope, :repository_id, :kind, :url)
+      AND source_id != :source_id
+"""
 
 # The three probes use the same indexed event times as the window query.
 _EVENT_TIMES = (
@@ -868,7 +873,9 @@ class PortfolioStore:
             pins=[PortfolioPin.model_validate(dict(row)) for row in rows], next_cursor=next_cursor,
         )
 
-    def refresh_target(self, scope: PortfolioScope, repository_id: str) -> RefreshTarget:
+    def refresh_target(
+        self, scope: PortfolioScope, repository_id: str, *, include_open_work: bool = True,
+    ) -> RefreshTarget:
         with self._transaction() as conn:
             row = conn.execute(
                 f"""SELECT {_REPOSITORY_FIELDS}, r.github_id
@@ -881,6 +888,13 @@ class PortfolioStore:
                 raise PortfolioRepositoryNotFoundError("Tracked Portfolio repository was not found.")
             values = dict(row)
             github_id = values.pop("github_id")
+            if include_open_work:
+                previews = self._open_previews(
+                    conn, "WHERE p.partition = :scope AND r.id = :repository_id",
+                    {"scope": scope, "repository_id": repository_id},
+                )
+                if repository_id in previews:
+                    values["open_work"] = previews[repository_id]
             return RefreshTarget(PortfolioRepository.model_validate(values), github_id)
 
     def rate_limit_until(self, scope: PortfolioScope) -> datetime | None:
@@ -936,11 +950,15 @@ class PortfolioStore:
                             "scope": scope, "repository_id": repository_id,
                         },
                     )
+                # Check the canonical URL after applying any verified repository rename.
                 written = conn.executemany(
-                    """INSERT INTO portfolio_items(
+                    f"""INSERT INTO portfolio_items(
                         partition, id, project_id, repository_id, kind, source_id, title, url,
                         created_at, published_at, merged_at, closed_at, prerelease, routine
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    )
+                    SELECT :scope, :id, :project_id, :repository_id, :kind, :source_id, :title, :url,
+                        :created_at, :published_at, :merged_at, :closed_at, :prerelease, :routine
+                    WHERE :kind != 'pull_request' OR NOT EXISTS ({_ANCHOR_URL_CONFLICT})
                     ON CONFLICT(partition, repository_id, kind, source_id) DO UPDATE SET
                         title = excluded.title, url = excluded.url, created_at = excluded.created_at,
                         published_at = excluded.published_at,
@@ -950,9 +968,13 @@ class PortfolioStore:
                     WHERE portfolio_items.kind != 'pull_request'
                        OR (portfolio_items.created_at = excluded.created_at AND portfolio_items.url = excluded.url)""",
                     (
-                        (scope, str(uuid4()), row["project_id"], repository_id, item.kind, item.source_id,
-                         item.title, item.url, _timestamp(item.created_at), _timestamp(item.published_at),
-                         _timestamp(item.merged_at), _timestamp(item.closed_at), item.prerelease, item.routine)
+                        {
+                            "scope": scope, "id": str(uuid4()), "project_id": row["project_id"],
+                            "repository_id": repository_id, "kind": item.kind, "source_id": item.source_id,
+                            "title": item.title, "url": item.url, "created_at": _timestamp(item.created_at),
+                            "published_at": _timestamp(item.published_at), "merged_at": _timestamp(item.merged_at),
+                            "closed_at": _timestamp(item.closed_at), "prerelease": item.prerelease, "routine": item.routine,
+                        }
                         for item in observation.items
                     ),
                 ).rowcount
@@ -1016,14 +1038,19 @@ class PortfolioStore:
             if match is not None and match["source_id"] != anchor.source_id:
                 continue
             saved = conn.execute(
-                """INSERT INTO portfolio_items(
+                f"""INSERT INTO portfolio_items(
                     partition, id, project_id, repository_id, kind, source_id, title, url, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                )
+                SELECT :scope, :id, :project_id, :repository_id, :kind, :source_id, :title, :url, :created_at
+                WHERE NOT EXISTS ({_ANCHOR_URL_CONFLICT})
                 ON CONFLICT(partition, repository_id, kind, source_id) DO UPDATE SET title = excluded.title
                 WHERE portfolio_items.created_at = excluded.created_at AND portfolio_items.url = excluded.url
                 RETURNING id""",
-                (scope, str(uuid4()), project_id, repository_id, feed.kind, anchor.source_id,
-                 anchor.title, anchor.url, _timestamp(anchor.created_at)),
+                {
+                    "scope": scope, "id": str(uuid4()), "project_id": project_id,
+                    "repository_id": repository_id, "kind": feed.kind, "source_id": anchor.source_id,
+                    "title": anchor.title, "url": anchor.url, "created_at": _timestamp(anchor.created_at),
+                },
             ).fetchone()
             if saved is not None:
                 verified.append((saved["id"], item))

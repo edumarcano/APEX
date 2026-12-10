@@ -154,6 +154,140 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_malformed_mixed_issue_row_cannot_establish_an_empty_snapshot(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        self.transport.responses[f"{path}/issues"] = (200, {}, [open_row(11, age=30, updated=EVENT)])
+        original = self._refresh(project).json()["open_work"]["issue"]
+        self.now += timedelta(minutes=3)
+
+        self.transport.responses[f"{path}/issues"] = (200, {}, [{"pull_request": {}}])
+        result = self._refresh(project).json()["open_work"]["issue"]
+        self.assertEqual((result["coverage"]["status"], result["coverage"]["reason_code"]), ("failed", "invalid_response"))
+        self.assertEqual(result["coverage"]["last_usable_at"], original["coverage"]["last_usable_at"])
+        self.assertEqual(result["items"], original["items"])
+
+        self.now += timedelta(minutes=3)
+        self.transport.responses[f"{path}/issues"] = (200, {}, [open_row(20, age=30, updated=EVENT, pull_request={})])
+        result = self._refresh(project).json()["open_work"]["issue"]
+        self.assertEqual((result["coverage"]["status"], result["items"]), ("complete", []))
+
+    def test_synthetic_refresh_returns_the_cached_open_work(self) -> None:
+        sandbox_store = app.state.portfolio_store
+        with closing(PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))) as demo_store:
+            demo_service = PortfolioRefreshService(demo_store, None)
+            self.addCleanup(demo_service.close, timeout=2)
+            for mode, store, service in (
+                ("sandbox", sandbox_store, app.state.portfolio_refresh),
+                ("demo", demo_store, demo_service),
+            ):
+                with self.subTest(mode=mode), patch.object(app.state, "portfolio_store", store), patch.object(
+                    app.state, "portfolio_refresh", service,
+                ):
+                    self.mode = mode
+                    store.seed_synthetic(self.now)
+                    project = next(
+                        row for row in self._read()
+                        if any(item["draft"] for item in row["repositories"][0]["open_work"]["pull_request"]["items"])
+                    )
+                    repository = project["repositories"][0]
+                    self.assertEqual(self._refresh(project).json()["open_work"], repository["open_work"])
+                    self.http.patch(f"{ROOT}/projects/{project['id']}", json={"tracked": False}).raise_for_status()
+                    self._refresh(project, expected=404)
+        self.assertEqual(self.transport.calls, [])
+
+    def test_open_pull_cannot_reassign_a_retained_pr_number_after_rename(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        closed = pull_request("example/atlas")
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [closed])
+        self._refresh(project)
+        (anchor,) = self._read()[0]["items"]
+        pins = f"{ROOT}/projects/{project['id']}/pins"
+        self.http.post(pins, json={"id": str(uuid4()), "item_id": anchor["id"], "text": "Keep this anchor"}).raise_for_status()
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
+        renamed = self.transport.repository("example/renamed", 50)
+        opened = {**closed, "state": "open", "draft": False, "merged_at": None, "closed_at": None}
+        self.transport.responses[(f"{renamed}/pulls", "open", 1)] = (200, {}, [{**opened, "id": 206}])
+
+        result = self._refresh(project).json()["open_work"]["pull_request"]
+        self.assertEqual((result["coverage"]["status"], result["coverage"]["reason_code"]), ("failed", "invalid_response"))
+        self.assertEqual(result["items"], [])
+        (pin,) = self.http.get(pins).json()["pins"]
+        self.assertEqual(pin["item_id"], anchor["id"])
+
+        self.now += timedelta(minutes=3)
+        self.transport.responses[(f"{renamed}/pulls", "open", 1)] = (200, {}, [opened])
+        (current,) = self._refresh(project).json()["open_work"]["pull_request"]["items"]
+        self.assertEqual((current["id"], current["url"]), (anchor["id"], "https://github.com/example/renamed/pull/5"))
+        (history,) = self._read()[0]["items"]
+        self.assertEqual((history["id"], history["closed_at"]), (anchor["id"], anchor["closed_at"]))
+
+    def test_historical_pull_cannot_reassign_a_number_observed_first_in_open_work(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        closed = pull_request("example/atlas")
+        opened = {**closed, "state": "open", "draft": False, "merged_at": None, "closed_at": None}
+        self.transport.responses[(f"{path}/pulls", "open", 1)] = (200, {}, [opened])
+        (anchor,) = self._refresh(project).json()["open_work"]["pull_request"]["items"]
+        self.transport.responses[(f"{path}/pulls", "open", 1)] = (200, {}, [])
+        self._refresh(project)
+
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [{**closed, "id": 206}])
+        result = self._refresh(project).json()
+        self.assertEqual((result["status"], result["reason_code"]), ("partial", "invalid_response"))
+        (item,) = self._read()[0]["items"]
+        self.assertEqual(item["id"], anchor["id"])
+        self.assertIsNone(item["closed_at"])
+
+        self.now += timedelta(minutes=3)
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [closed])
+        self._refresh(project)
+        (item,) = self._read()[0]["items"]
+        self.assertEqual(item["id"], anchor["id"])
+        self.assertIsNotNone(item["closed_at"])
+
+    def test_open_feed_retry_is_preserved_while_other_feeds_refresh_after_restart(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        self.transport.responses[(f"{path}/pulls", "open", 1)] = (503, {"Retry-After": "600"}, {})
+        with patch("clients.github_client.time.time", return_value=self.now.timestamp()):
+            original = self._refresh(project).json()["open_work"]["pull_request"]
+        self.assertEqual(datetime.fromisoformat(original["coverage"]["retry_at"]), NOW + timedelta(minutes=10))
+
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self._open_profile()
+        self.now += timedelta(minutes=3)
+        self.transport.responses[f"{path}/releases"] = (200, {}, [release("Preview", "example/atlas")])
+        self.transport.responses[f"{path}/issues"] = (200, {}, [open_row(11, age=30, updated=EVENT)])
+
+        request_count = len(self.transport.sent_requests)
+        with patch("clients.github_client.time.time", return_value=self.now.timestamp()):
+            updated = self._refresh(project).json()
+        pulls = [
+            parse_qs(urlsplit(request.url).query)["state"][0]
+            for request in self.transport.sent_requests[request_count:]
+            if urlsplit(request.url).path == f"{path}/pulls"
+        ]
+        self.assertEqual(pulls, ["all"])
+        self.assertEqual(updated["open_work"]["pull_request"], original)
+        self.assertEqual([item["number"] for item in updated["open_work"]["issue"]["items"]], [11])
+        self.assertTrue(any(item["kind"] == "release" for item in self._read()[0]["items"]))
+
+        self.now += timedelta(minutes=3)
+        self.transport.responses["/repos/example/atlas"] = (503, {}, {})
+        failed = self._refresh(project).json()
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["open_work"]["pull_request"], original)
+
+        self.now = datetime.fromisoformat(original["coverage"]["retry_at"])
+        self.transport.responses["/repos/example/atlas"] = (200, {}, {"id": 50, "full_name": "example/atlas"})
+        self.transport.responses[(f"{path}/pulls", "open", 1)] = (200, {}, [open_row(6, age=100, updated=EVENT, draft=True)])
+        resumed = self._refresh(project).json()["open_work"]["pull_request"]
+        self.assertEqual([item["number"] for item in resumed["items"]], [6])
+        self.assertIsNone(resumed["coverage"]["retry_at"])
+
     def test_current_work_reuses_historical_anchors_and_survives_an_offline_restart(self) -> None:
         project = self._enroll("atlas")
         path = self.transport.repository("example/atlas", 50)
@@ -231,13 +365,13 @@ class PortfolioRefreshTests(unittest.TestCase):
         original = self._work(project, "issue")["items"][0]
 
         self.now += timedelta(days=1)
-        excluded = [open_row(n, age=30, updated=EVENT, pull_request={}) for n in range(50, 100)]
+        excluded = [open_row(n, age=30, updated=EVENT, pull_request={}) for n in range(50, 149)]
         self.transport.responses[f"{path}/issues"] = (
             200, {"Link": '<https://irrelevant.invalid/next>; rel="next"'},
             [open_row(12, age=10, updated=NOW), *excluded[:49]],
         )
         self.transport.responses[(f"{path}/issues", "open", 2)] = (
-            200, {"Link": '<https://irrelevant.invalid/next>; rel="next"'}, excluded,
+            200, {"Link": '<https://irrelevant.invalid/next>; rel="next"'}, excluded[49:],
         )
         refreshed = self._refresh(project).json()
         page = self._work(project, "issue")

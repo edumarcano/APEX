@@ -181,7 +181,7 @@ class GitHubClientTests(unittest.TestCase):
         issue = {"id": 150, "number": 9, "title": "Old issue", "state": "open", "created_at": _OLD, "updated_at": _OLD}
         link = {'Link': '<https://elsewhere.invalid/incorrect?page=29>; rel="next"'}
         client, _, adapter = self.client(
-            (200, [issue, *[{"pull_request": {}} for _ in range(49)]], link),
+            (200, [issue, *[_pull(i, updated_at=_OLD, pull_request={}) for i in range(300, 349)]], link),
             (200, [{**issue, "id": 151, "number": 10}], {}),
         )
         feed = client.get_open_work(_REPOSITORY, "issue", deadline=time.monotonic() + 10)
@@ -196,6 +196,22 @@ class GitHubClientTests(unittest.TestCase):
             self.assertEqual(parse_qs(url.query), {
                 "state": ["open"], "sort": ["updated"], "direction": ["desc"], "per_page": ["50"], "page": [str(page)],
             })
+
+    def test_excluded_pr_rows_still_prove_order_and_uniqueness_in_the_issue_list(self):
+        mixed = _pull(300, pull_request={}, updated_at=_OLD)
+        issue = _pull(301)
+        cases = (
+            ("duplicate ID", [mixed, {**mixed, "number": 110}], []),
+            ("duplicate number", [mixed, {**issue, "number": mixed["number"], "updated_at": _OLD}], []),
+            ("out of order", [mixed, issue], [issue["number"]]),
+        )
+        for case, rows, issue_numbers in cases:
+            with self.subTest(case=case):
+                client, _, _ = self.client((200, rows, {}))
+                feed = client.get_open_work(_REPOSITORY, "issue", deadline=time.monotonic() + 10)
+                self.assertTrue(feed.usable)
+                self.assertEqual(feed.reason_code, "invalid_response")
+                self.assertEqual([item.number for item in feed.items], issue_numbers)
 
     def test_open_pull_snapshot_requires_valid_draft_number_and_dates(self):
         client, _, _ = self.client((200, [
