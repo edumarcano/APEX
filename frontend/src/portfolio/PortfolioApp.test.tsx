@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
+import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import { parsePortfolio, projectMarks } from './data'
 import PortfolioApp from './PortfolioApp'
 
@@ -26,7 +26,7 @@ function enroll(name: string, repository: string) {
 
 describe('Portfolio', () => {
   it('shows partial coverage, retains quiet rows, and expands grouped source events', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(portfolioFixture()))))
+    stubPortfolioFetch(vi.fn(async () => new Response(JSON.stringify(portfolioFixture()))))
     render(<PortfolioApp />)
     const project = await screen.findByRole('article', { name: 'Example project' })
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
@@ -51,7 +51,7 @@ describe('Portfolio', () => {
       latest_event_at: '2026-09-10T00:00:00Z', latest_event_title: 'Earlier release',
       latest_event_url: 'https://github.com/example/project-b/releases/tag/v1',
     }]
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolio)))
+    stubPortfolioFetch(vi.fn(async () => Response.json(portfolio)))
     render(<PortfolioApp />)
 
     const row = await screen.findByRole('article', { name: active.name })
@@ -92,7 +92,7 @@ describe('Portfolio', () => {
     const portfolio = portfolioFixture()
     const release = portfolio.projects[0].items[1]
     release.published_at = release.created_at
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolio)))
+    stubPortfolioFetch(vi.fn(async () => Response.json(portfolio)))
     render(<PortfolioApp />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Timeline' }))
@@ -102,7 +102,7 @@ describe('Portfolio', () => {
   })
 
   it('distinguishes an empty production portfolio from a failed request and supports retry', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('offline'))
+    stubPortfolioFetch(vi.fn().mockRejectedValueOnce(new TypeError('offline'))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ...portfolioFixture(), mode: 'production', projects: [] }))))
     render(<PortfolioApp />)
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
@@ -111,7 +111,7 @@ describe('Portfolio', () => {
   })
 
   it('opens management at the affected repository and returns focus without losing an enrollment draft', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolioFixture())))
+    stubPortfolioFetch(vi.fn(async () => Response.json(portfolioFixture())))
     render(<PortfolioApp />)
     const coverage = await screen.findByRole('button', { name: /partial coverage for example\/project-a/i })
     expect(screen.queryByRole('region', { name: 'Enroll a project' })).not.toBeInTheDocument()
@@ -139,7 +139,7 @@ describe('Portfolio', () => {
       .mockReturnValueOnce(write)
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [project] }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     await screen.findByRole('heading', { name: 'Your portfolio is empty' })
@@ -178,7 +178,7 @@ describe('Portfolio', () => {
       .mockResolvedValueOnce(Response.json(renamed))
       .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [renamed, portfolio.projects[1]] }))
       .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [renamed, portfolio.projects[1]] }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
@@ -213,7 +213,7 @@ describe('Portfolio', () => {
       .mockResolvedValueOnce(Response.json(emptyPortfolio))
       .mockResolvedValueOnce(Response.json(inactive))
       .mockResolvedValueOnce(Response.json(emptyPortfolio))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     await screen.findByRole('heading', { name: 'Your portfolio is empty' })
@@ -230,7 +230,7 @@ describe('Portfolio', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json(emptyPortfolio))
       .mockResolvedValueOnce(new Response(null, { status }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     await screen.findByRole('heading', { name: 'Your portfolio is empty' })
@@ -248,7 +248,7 @@ describe('Portfolio', () => {
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(Response.json({ ...emptyPortfolio, mode: 'sandbox' }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
@@ -267,7 +267,7 @@ describe('Portfolio', () => {
       .mockResolvedValueOnce(Response.json({ ...emptyPortfolio, mode: 'sandbox' }))
       .mockResolvedValueOnce(new Response(null, { status: 412 }))
       .mockResolvedValueOnce(Response.json({ ...emptyPortfolio, mode: 'production' }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     await screen.findByText('Sandbox data')
@@ -290,7 +290,7 @@ describe('Portfolio', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json(emptyPortfolio))
       .mockReturnValueOnce(write)
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     const view = render(<PortfolioApp />)
     await screen.findByRole('heading', { name: 'Your portfolio is empty' })

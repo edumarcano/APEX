@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
+import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import PortfolioApp from './PortfolioApp'
 import type { Portfolio, PortfolioRepository } from './types'
 
@@ -71,7 +71,7 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockReturnValueOnce(second.response)
       .mockResolvedValueOnce(Response.json(portfolio))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     expect(await screen.findByRole('article', { name: 'Example project' })).toHaveTextContent('Improve the editor')
@@ -105,12 +105,12 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockReturnValueOnce(refresh.response)
       .mockResolvedValueOnce(Response.json(portfolio))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('article', { name: portfolio.projects[0].name })).toHaveTextContent('Improve the editor')
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, portfolioUrl, refreshUrl('repo-a')])
+    await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, portfolioUrl, refreshUrl('repo-a')]))
     await act(async () => refresh.resolve(Response.json(portfolio.projects[0].repositories[0])))
     setVisibility('hidden')
     setVisibility('visible')
@@ -141,7 +141,7 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockReturnValueOnce(refresh.response)
       .mockResolvedValueOnce(Response.json(portfolio))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     await screen.findByRole('article', { name: portfolio.projects[0].name })
@@ -164,7 +164,7 @@ describe('Portfolio repository refresh', () => {
       .mockReturnValueOnce(refresh.response)
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(Response.json(reread))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const row = await screen.findByRole('article', { name: 'Example project' })
@@ -204,7 +204,7 @@ describe('Portfolio repository refresh', () => {
         result === 'provider cooldown' ? { scope: 'provider' } : {}, { status: 429, headers: { 'Retry-After': '60' } },
       ))
       .mockResolvedValueOnce(Response.json(productionPortfolio(limited, { last_usable_at: null })))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const management = await openManagement()
@@ -224,7 +224,7 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json(current))
       .mockResolvedValueOnce(Response.json(healthy))
       .mockResolvedValueOnce(Response.json(productionPortfolio(current.projects[0].repositories[0], healthy)))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const row = await screen.findByRole('article', { name: portfolio.projects[1].name })
@@ -245,7 +245,7 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [] }))
       .mockReturnValueOnce(enrollment.response)
       .mockReturnValueOnce(refresh.response)
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     fireEvent.click(await screen.findByRole('button', { name: 'Enroll a project' }))
@@ -277,7 +277,7 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [{ ...project, tracked: false }] }))
       .mockResolvedValueOnce(Response.json(project))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const management = await openManagement()
@@ -301,7 +301,7 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockResolvedValueOnce(new Response(null, { status: 412 }))
       .mockResolvedValueOnce(Response.json({ ...portfolio, mode: 'sandbox' }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const management = await openManagement()
@@ -323,7 +323,7 @@ describe('Portfolio repository refresh', () => {
     })
     portfolio.projects[0].items = []
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ ...portfolio, mode: 'demo' }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const row = within(await screen.findByRole('article', { name: 'Example project' }))
@@ -347,7 +347,7 @@ describe('Portfolio repository refresh', () => {
         latest_event_at: null, latest_event_title: null, latest_event_url: null,
       }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const management = await openManagement()
@@ -366,7 +366,7 @@ describe('Portfolio repository refresh', () => {
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockResolvedValueOnce(Response.json({ ...repository, url: null, link_revision: 1, status: 'failed', reason_code: 'identity_conflict' }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    vi.stubGlobal('fetch', fetchMock)
+    stubPortfolioFetch(fetchMock)
 
     render(<PortfolioApp />)
     const row = await screen.findByRole('article', { name: 'Example project' })

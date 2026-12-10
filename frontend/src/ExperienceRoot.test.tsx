@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import ExperienceRoot from './ExperienceRoot'
 import { API_ENDPOINTS } from './lib/api'
+import { portfolioResumeUrl } from './portfolio/requests'
 import { portfolioFixture } from './test/portfolioFixture'
 
 vi.mock('./App', () => ({ default: ({ bootConfig }: { bootConfig: unknown }) =>
@@ -11,9 +12,10 @@ vi.mock('./App', () => ({ default: ({ bootConfig }: { bootConfig: unknown }) =>
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function useBoot(body: unknown) {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
     if (String(input) === API_ENDPOINTS.config) return new Response(JSON.stringify(body))
     if (String(input) === API_ENDPOINTS.portfolio) return new Response(JSON.stringify(portfolioFixture()))
+    if (String(input) === portfolioResumeUrl) return Response.json({ projects: [] })
     throw new Error(`Unexpected request ${input}`)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -21,13 +23,14 @@ function useBoot(body: unknown) {
 }
 
 describe('experience selection', () => {
-  it('renders the real Portfolio with only boot and portfolio requests', async () => {
+  it('opens Portfolio with its mode-scoped Resume read and skips Classic requests', async () => {
     const fetchMock = useBoot({ ui_experience: 'portfolio', demo_mode_active: true })
     render(<ExperienceRoot />)
     expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Quiet project' })).toBeInTheDocument()
     expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
-    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, API_ENDPOINTS.portfolio])
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, API_ENDPOINTS.portfolio, portfolioResumeUrl])
+    expect(fetchMock.mock.calls[2][1]?.headers).toEqual({ 'X-APEX-Portfolio-Mode': 'demo' })
   })
 
   it('passes boot preferences to Classic and accepts an older config response', async () => {

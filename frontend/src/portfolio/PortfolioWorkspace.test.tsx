@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
+import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import PortfolioApp from './PortfolioApp'
 import type { OpenWorkItem, OpenWorkPreview, PortfolioPin } from './types'
 
@@ -98,7 +98,7 @@ it('honors a second link block with unchanged coverage despite older projection 
     .mockReturnValueOnce(olderProjection.promise)
     .mockReturnValueOnce(reread.promise)
     .mockResolvedValueOnce(pageAt(first, null, 3, 'blocked-next'))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   const opener = await screen.findByRole('button', { name: 'Show more issues' })
@@ -151,7 +151,7 @@ it('discards earlier issue pages when a later page blocks links without advancin
     .mockResolvedValueOnce(openWorkPage(next.map((item) => ({ ...item, url: null })), coverage, null, null, 1))
     .mockReturnValueOnce(failed.promise)
     .mockResolvedValueOnce(openWorkPage(blocked, coverage, 'blocked-next', null, 1))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   const opener = await screen.findByRole('button', { name: 'Show more issues' })
@@ -191,7 +191,7 @@ it('uses link status from an empty first page while keeping the project inspecta
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json(portfolio))
     .mockResolvedValueOnce(openWorkPage([], { ...coverage, cached_count: 0, confirmed_count: 0 }, null, null, 1))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   const opener = await screen.findByRole('button', { name: 'Show more issues' })
@@ -218,7 +218,7 @@ it('fences a pending pull-request page when the issue feed observes a repository
     .mockReturnValueOnce(stalePulls.promise)
     .mockReturnValueOnce(issueRead.promise)
     .mockReturnValueOnce(recoveredPulls.promise)
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   fireEvent.click(await screen.findByRole('button', { name: 'Show more pull requests' }))
@@ -261,7 +261,7 @@ it('trusts verified links in a recovery page and restores shared links through t
     .mockResolvedValueOnce(Response.json(projected(null)))
     .mockResolvedValueOnce(openWorkPage(first.map((item) => issueLink(recoveredUrl, item)), coverage, 'recovered-next', recoveredUrl, 2))
     .mockResolvedValueOnce(Response.json(projected(renamedUrl)))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   fireEvent.click(await screen.findByRole('button', { name: 'Show more issues' }))
@@ -291,7 +291,7 @@ it('collapses a paged list after a failed read and during a retry, keeping the s
     .mockReturnValueOnce(failed.promise)
     .mockReturnValueOnce(late.promise)
     .mockResolvedValueOnce(openWorkPage(next, coverage))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   const opener = await screen.findByRole('button', { name: 'Show more issues' })
@@ -358,7 +358,7 @@ it.each([false, true])('keeps the focused paging control on opening refresh (lin
     if (url === issuesUrl) return calls === 1 ? Promise.resolve(openWorkPage(first, coverage, 'next')) : renewedPage.promise
     throw new Error(`Unexpected fixture request ${url}`)
   })
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   await userEvent.click(await screen.findByRole('button', { name: 'Show more issues' }))
@@ -414,7 +414,7 @@ it('opens Workspace with old drafts and separate feed coverage, and paginates sa
     .mockResolvedValueOnce(Response.json(portfolio))
     .mockResolvedValueOnce(openWorkPage([newer, draft, third], partial, 'more+/='))
     .mockResolvedValueOnce(openWorkPage([fourth], partial))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
 
   expect(await screen.findByRole('button', { name: 'Workspace' })).toHaveAttribute('aria-pressed', 'true')
@@ -462,7 +462,7 @@ it('rejects an unsafe later source link and keeps the safe cached preview availa
     .mockResolvedValueOnce(Response.json(portfolio))
     .mockResolvedValueOnce(openWorkPage([{ ...draft, title: 'Disputed link', url: 'https://evil.example/pull/14' }], coverage))
     .mockResolvedValueOnce(openWorkPage([draft], coverage))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
   fireEvent.click(await screen.findByRole('button', { name: 'Show more pull requests' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Saved pull requests could not be loaded')
@@ -479,7 +479,7 @@ it('shows the latest release and individual merges by source date ahead of expan
   const latest = { ...release, id: 'latest', title: 'Editor beta release', published_at: '2026-11-16T14:00:00Z', prerelease: true }
   const routine = { ...merge, id: 'routine', title: 'Update dependencies', created_at: '2026-11-11T06:00:00Z', merged_at: '2026-11-14T15:00:00Z', routine: true }
   project.items.push(latest, routine, { ...release, id: 'older', title: 'Out of window release', published_at: '2026-09-30T23:59:59Z' })
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolio)))
+  stubPortfolioFetch(vi.fn(async () => Response.json(portfolio)))
   render(<PortfolioApp />)
   const row = within(await screen.findByRole('article', { name: project.name }))
   const shipped = within(row.getByRole('region', { name: 'Shipped' }))
@@ -516,7 +516,7 @@ it('keeps a pending pause and management draft across views, then restores the s
     .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [paused, quiet] }))
     .mockResolvedValueOnce(Response.json(active))
     .mockResolvedValueOnce(Response.json(portfolio))
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
   const manage = await screen.findByRole('button', { name: 'Manage projects' })
   fireEvent.click(manage)
@@ -563,23 +563,29 @@ it('keeps an issue pin write and its selection alive while switching to Timeline
     .mockResolvedValueOnce(Response.json(openWorkFixture()))
     .mockResolvedValueOnce(Response.json({ pins: [], next_cursor: null }))
     .mockReturnValueOnce(write)
-  vi.stubGlobal('fetch', fetchMock)
+  stubPortfolioFetch(fetchMock)
   render(<PortfolioApp />)
   fireEvent.click(await screen.findByRole('button', { name: `Add pin for ${issue.title} (Issue #15)` }))
   const pinsHeading = `Private pins for Example project`
   const panel = within(screen.getByRole('region', { name: pinsHeading }))
   const text = 'Private example draft'
   fireEvent.change(panel.getByRole('textbox', { name: 'Pin text' }), { target: { value: text } })
-  fireEvent.click(await panel.findByRole('button', { name: 'Save pin' }))
+  const status = panel.getByRole('combobox', { name: 'Pin status' })
+  await waitFor(() => expect(status).toBeEnabled())
+  fireEvent.change(status, { target: { value: 'next_up' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save pin' }))
   expect(await panel.findByText('Saving pin…')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
   expect(panel.getByRole('textbox')).toHaveValue(text)
   expect(panel.getByRole('textbox')).toHaveAttribute('readonly')
   const [, , [url, init]] = fetchMock.mock.calls
   const body = JSON.parse(init.body)
-  expect(body).toMatchObject({ item_id: issue.id, text })
+  expect(body).toMatchObject({ item_id: issue.id, text, status: 'next_up' })
   expect(init.signal.aborted).toBe(false)
-  const saved: PortfolioPin = { ...body, project_id: 'project-a', anchor_title: issue.title, created_at: observed, updated_at: observed, revision: 1 }
+  const saved: PortfolioPin = {
+    ...body, project_id: 'project-a', anchor_title: issue.title, created_at: observed, updated_at: observed,
+    revision: 1, status: 'next_up', source_url: issue.url,
+  }
   await act(async () => resolvePin(Response.json(saved)))
   expect(panel.getByText(text)).toBeVisible()
   expect(panel.getByRole('heading', { name: pinsHeading })).toHaveFocus()

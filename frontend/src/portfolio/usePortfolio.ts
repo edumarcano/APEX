@@ -114,6 +114,7 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
 
 export function usePortfolio() {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
+  const [projectionRevision, setProjectionRevision] = useState(0)
   const [inactive, setInactive] = useState<InactiveState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [pending, setPending] = useState<Operation | null>(null)
@@ -215,6 +216,7 @@ export function usePortfolio() {
         recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
         // Overlay only the pin writes confirmed during this read. The server snapshot owns all other pins.
         setState({ phase: 'ready', portfolio: changes.reduce(withPinMarker, portfolio) })
+        setProjectionRevision((value) => value + 1)
       }
       return portfolio
     } finally {
@@ -437,6 +439,6 @@ export function usePortfolio() {
     return () => document.removeEventListener('visibilitychange', advance)
   })
 
-  return { state, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
+  return { state, projectionRevision, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
     openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker }
 }
