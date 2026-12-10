@@ -17,10 +17,12 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 `GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. Each repository includes up to two cached open pull requests and two open issues, regardless of their age. Pin text is available through the dedicated pin routes. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
 
+Each project has a local `focus` of `active` or `paused`. New enrollments and projects upgraded from an older profile default to `active`. Tracked paused projects stay visible to the API and can still refresh. Untracking and restoring a project preserve its saved focus and pins.
+
 | Operation | Behavior |
 | --- | --- |
 | `POST /api/v1/portfolio/projects` | Enrolls a project and one repository using `{"name":"Atlas","repository":"sample/atlas"}`. Repository slugs are case insensitive. Use an `owner/repo` slug of up to 39 characters for the owner and 100 for the repo. Display names are trimmed and limited to 100 characters. |
-| `PATCH /api/v1/portfolio/projects/{project_id}` | Updates the display name or `tracked` state. Untracking hides the row while preserving its ID and position. Set `tracked` to `true` to restore it. Unknown or out-of-scope projects return `404`. |
+| `PATCH /api/v1/portfolio/projects/{project_id}` | Updates `name`, `tracked`, or `focus`. Supply at least one field. Null and invalid values return `422`. Untracking hides the row while preserving its ID and position. Set `tracked` to `true` to restore it. Unknown or out-of-scope projects return `404`. |
 | `POST /api/v1/portfolio/repositories/{repository_id}/refresh` | Refreshes one tracked repository. Returns the saved coverage on `200`, including an upstream failure. Returns `404` for an unknown, untracked, or out-of-scope repository, `409` during a duplicate refresh, and `429` with `Retry-After` in seconds during cooldown. A `429` body includes `scope`, either `repository` for this repository or `provider` for a shared GitHub limit. |
 
 Enrollment and project edits return the saved project row on `200`. Posting an existing enrollment with its current display name returns the same project and restores it if it is inactive. Its pins and position are preserved. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
@@ -69,7 +71,7 @@ Pin text is trimmed, must contain at least one character, and is limited to 2,00
 | GET | `/api/v1/config` | Interface boot configuration, including `ui_experience` |
 | GET | `/api/v1/portfolio` | Project timeline projection for the active data scope |
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
-| PATCH | `/api/v1/portfolio/projects/{project_id}` | Rename, untrack, or restore a saved project |
+| PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |
 | GET | `/api/v1/portfolio/projects/{project_id}/routine-merges` | List cached routine merges in the timeline window |

@@ -248,7 +248,7 @@ class PortfolioRefreshTests(unittest.TestCase):
         result = self._refresh(project).json()["open_work"]["issue"]
         self.assertEqual((result["coverage"]["status"], result["items"]), ("complete", []))
 
-    def test_synthetic_refresh_returns_the_cached_open_work(self) -> None:
+    def test_paused_synthetic_project_stays_readable_and_refreshable_until_untracked(self) -> None:
         sandbox_store = app.state.portfolio_store
         with closing(PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))) as demo_store:
             demo_service = PortfolioRefreshService(demo_store, None)
@@ -267,8 +267,17 @@ class PortfolioRefreshTests(unittest.TestCase):
                         if any(item["draft"] for item in row["repositories"][0]["open_work"]["pull_request"]["items"])
                     )
                     repository = project["repositories"][0]
+                    path = f"{ROOT}/projects/{project['id']}"
+                    paused = self.http.patch(path, json={"focus": "paused"})
+                    paused.raise_for_status()
+                    self.assertTrue(paused.json()["tracked"])
+                    self.assertEqual(
+                        self._work(project, "pull_request")["items"],
+                        repository["open_work"]["pull_request"]["items"],
+                    )
+                    self.assertTrue(self.http.get(f"{path}/routine-merges").raise_for_status().json()["items"])
                     self.assertEqual(self._refresh(project).json()["open_work"], repository["open_work"])
-                    self.http.patch(f"{ROOT}/projects/{project['id']}", json={"tracked": False}).raise_for_status()
+                    self.http.patch(path, json={"tracked": False}).raise_for_status()
                     self._refresh(project, expected=404)
         self.assertEqual(self.transport.calls, [])
 

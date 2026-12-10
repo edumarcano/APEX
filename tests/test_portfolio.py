@@ -164,14 +164,20 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(conflict.status_code, 409)
             self.assertEqual(first["repositories"][0]["full_name"], "sample/atlas")
             self.assertEqual(first["repositories"][0]["status"], "never_checked")
+            self.assertEqual(first["focus"], "active")
 
             path = f"{root}/projects/{first['id']}"
+            for invalid in ({}, {"name": "Discarded", "focus": None}, {"focus": "later"}):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(self.client.patch(path, json=invalid).status_code, 422)
+            self.assertEqual(self.client.get(root).json()["projects"], [first, other.json()])
             pin = self.client.post(f"{path}/pins", json={
                 "id": "f16788eb-0f60-4b1f-bd26-eb9a3e6820cc", "text": "Keep this project note",
             })
             self.assertEqual(pin.status_code, 200, pin.text)
-            updated = self.client.patch(path, json={"name": "Atlas renamed", "tracked": False})
+            updated = self.client.patch(path, json={"name": "Atlas renamed", "tracked": False, "focus": "paused"})
             self.assertEqual(updated.status_code, 200, updated.text)
+            self.assertEqual(updated.json()["focus"], "paused")
             self.assertEqual([p["id"] for p in self.client.get(root).json()["projects"]], [other.json()["id"]])
             all_rows = self.client.get(root, params={"include_inactive": "true"}).json()["projects"]
             self.assertEqual([p["name"] for p in all_rows], ["Atlas renamed", "Beacon"])
@@ -203,14 +209,14 @@ class PortfolioRouteTests(unittest.TestCase):
             path = f"{root}/projects/{production['id']}"
             self.assertEqual(self.client.patch(path, json={"scope": "sandbox"}).status_code, 422)
         with self._use_mode(dev=True):
-            self.assertEqual(self.client.patch(path, json={"tracked": False}).status_code, 404)
+            self.assertEqual(self.client.patch(path, json={"focus": "paused"}).status_code, 404)
             sandbox = self.client.post(f"{root}/projects", json=enrollment).json()
             self.assertNotEqual(production["id"], sandbox["id"])
             self.assertNotIn(production["id"], {p["id"] for p in self.client.get(root).json()["projects"]})
         with self._use_mode(demo=True, dev=True):
             self.assertEqual(self.client.patch(path, json={"tracked": False}).status_code, 404)
             sandbox_path = f"{root}/projects/{sandbox['id']}"
-            self.assertEqual(self.client.patch(sandbox_path, json={"tracked": False}).status_code, 404)
+            self.assertEqual(self.client.patch(sandbox_path, json={"focus": "paused"}).status_code, 404)
         with self._use_mode():
             self.assertEqual(self.client.get(root).json()["projects"], [production])
 
@@ -420,6 +426,11 @@ class PortfolioRouteTests(unittest.TestCase):
                 ["content"]["application/json"]["schema"]["$ref"],
             "#/components/schemas/PortfolioResponse",
         )
+        contracts = schema.json()["components"]["schemas"]
+        self.assertIn("focus", contracts["PortfolioProject"]["required"])
+        focus = contracts["PortfolioProjectPatch"]["properties"]["focus"]
+        self.assertEqual((focus["type"], set(focus["enum"])), ("string", {"active", "paused"}))
+        self.assertNotIn("focus", contracts["PortfolioProjectPatch"].get("required", []))
 
 
 if __name__ == "__main__":

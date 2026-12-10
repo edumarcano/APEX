@@ -20,6 +20,7 @@ from clients.github_client import GITHUB_REPOSITORY_SLUG_MAX_LENGTH, GitHubOpenK
 
 PortfolioMode = Literal["demo", "sandbox", "production"]
 PortfolioScope = Literal["production", "sandbox"]
+ProjectFocus = Literal["active", "paused"]
 RepositoryStatus = Literal["never_checked", "complete", "partial", "failed"]
 OPEN_WORK_KINDS: tuple[GitHubOpenKind, ...] = ("pull_request", "issue")
 OPEN_WORK_PREVIEW_SIZE = 2
@@ -62,8 +63,9 @@ class PortfolioProjectPatch(BaseModel):
 
     name: ProjectName | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     tracked: StrictBool | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    focus: ProjectFocus | SkipJsonSchema[None] = Field(default_factory=lambda: None)
 
-    @field_validator("name", "tracked")
+    @field_validator("name", "tracked", "focus")
     @classmethod
     def _reject_null(cls, value: str | bool | None) -> str | bool:
         if value is None:
@@ -73,7 +75,7 @@ class PortfolioProjectPatch(BaseModel):
     @model_validator(mode="after")
     def _require_changes(self) -> Self:
         if not self.model_fields_set:
-            raise ValueError("Provide a project name or tracked state")
+            raise ValueError("Provide a project name, tracked state, or focus")
         return self
 
 
@@ -211,6 +213,7 @@ class PortfolioProject(BaseModel):
     id: str
     name: str
     order: int
+    focus: ProjectFocus
     repositories: list[PortfolioRepository]
     items: list[PortfolioItem]
     tracked: bool = True
