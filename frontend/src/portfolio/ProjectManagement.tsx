@@ -1,7 +1,10 @@
 import type { RefObject, SubmitEvent } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
-import type { CoverageStatus, Portfolio, PortfolioProject, PortfolioRepository } from './types'
+import { isStale } from './data'
+import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
+import { LocalTime } from './PortfolioTime'
+import { openWorkKinds, type CoverageStatus, type Portfolio, type PortfolioProject, type PortfolioRepository } from './types'
 import type { RefreshNotice, usePortfolio } from './usePortfolio'
 
 const coverageLabels: Record<CoverageStatus, string> = {
@@ -22,7 +25,6 @@ const coverageReasons = new Map([
   ['forbidden', 'GitHub denied access to this repository.'],
   ['upstream_error', 'GitHub was unavailable.'],
 ])
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 type ManagementActions = Pick<ReturnType<typeof usePortfolio>,
   'inactive' | 'feedback' | 'pending' | 'refreshNotices' | 'openInactive' | 'closeInactive' | 'reloadProjects' | 'save' | 'refresh'>
@@ -44,11 +46,12 @@ export function ProjectFeedback({ feedback, pending, reloadProjects }: FeedbackP
   </div>
 }
 
-export function ProjectManagement({ dialogRef, open, onClose, mode, projects, actions }: {
+export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projects, actions }: {
   dialogRef: RefObject<HTMLDialogElement | null>
   open: boolean
   onClose: () => void
   mode: Portfolio['mode']
+  asOf: number
   projects: PortfolioProject[]
   actions: ManagementActions
 }) {
@@ -88,7 +91,7 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, projects, ac
       {projects.length > 0 && <section aria-labelledby="tracked-projects">
         <h3 id="tracked-projects">Tracked projects</h3>
         {projects.map((project) => <section key={`${mode}:${project.id}`} aria-label={project.name} className="portfolio-managed-project">
-          <h4>{project.name}</h4>
+          <h4>{project.name} <span className="portfolio-focus-label">{project.focus === 'paused' ? 'Paused' : 'Active'}</span></h4>
           <form key={project.name} onSubmit={(event) => {
             event.preventDefault()
             const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
@@ -97,12 +100,15 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, projects, ac
             <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
               <label>Display name<input name="name" required defaultValue={project.name} /></label>
               <button disabled={blocked}>Save name</button>
+              <button type="button" disabled={blocked} onClick={() => void save({
+                kind: 'focus', id: project.id, focus: project.focus === 'paused' ? 'active' : 'paused',
+              })}>{project.focus === 'paused' ? 'Set active' : 'Pause'}</button>
               <button type="button" disabled={blocked}
                 onClick={() => void save({ kind: 'tracking', id: project.id, tracked: false })}>Untrack</button>
             </fieldset>
           </form>
           {project.repositories.map((repository) => <RepositoryManagement key={repository.id} repository={repository}
-            blocked={blocked} refreshing={pending?.kind === 'refresh' && pending.repositoryId === repository.id}
+            asOf={asOf} blocked={blocked} refreshing={pending?.kind === 'refresh' && pending.repositoryId === repository.id}
             notice={refreshNotices[repository.id]} onRefresh={mode === 'production' ? () => void refresh(repository) : undefined} />)}
         </section>)}
       </section>}
@@ -130,21 +136,26 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, projects, ac
   </dialog>
 }
 
-export function RepositoryCoverage({ repository, windowHasActivity, notice, onManage }: {
+export function RepositoryCoverage({ repository, windowHasActivity, asOf, notice, onManage }: {
   repository: PortfolioRepository
   windowHasActivity: boolean
+  asOf: number
   notice?: RefreshNotice
   onManage: (trigger: HTMLButtonElement, focusId: string) => void
 }) {
   const { status, latest_event_at, latest_event_title, latest_event_url } = repository
-  const label = status === 'complete' && notice ? 'Refresh needs attention' : coverageLabels[status]
+  const stale = status === 'complete' && repository.last_usable_at && isStale(repository.last_usable_at, asOf)
+  const openWorkNeedsAttention = repository.open_work && Object.values(repository.open_work).some(({ coverage }) =>
+    coverage.status !== 'complete' || (coverage.last_usable_at && isStale(coverage.last_usable_at, asOf)))
+  const label = status !== 'complete' ? coverageLabels[status] : notice ? 'Refresh needs attention'
+    : stale ? 'Saved coverage is stale' : openWorkNeedsAttention ? 'Open work coverage' : null
   return <div className="portfolio-row-coverage">
     <div className="portfolio-coverage-summary">
       <ExternalAnchor href={repository.url ?? undefined} target="_blank" rel="noreferrer">{repository.full_name}</ExternalAnchor>
-      {status === 'complete' && !notice ? <span>Collected</span> :
+      {label ?
         <button type="button" aria-haspopup="dialog" data-status={status} className="portfolio-coverage-action"
           aria-label={`${label} for ${repository.full_name}. View coverage`}
-          onClick={(event) => onManage(event.currentTarget, repositoryCoverageId(repository.id))}>{label}</button>}
+          onClick={(event) => onManage(event.currentTarget, repositoryCoverageId(repository.id))}>{label}</button> : <span>Collected</span>}
     </div>
     {status === 'failed' && windowHasActivity && <span>Showing saved activity.</span>}
     {!windowHasActivity && latest_event_at && <div>
@@ -155,8 +166,9 @@ export function RepositoryCoverage({ repository, windowHasActivity, notice, onMa
   </div>
 }
 
-function RepositoryManagement({ repository, blocked, refreshing, notice, onRefresh }: {
+function RepositoryManagement({ repository, asOf, blocked, refreshing, notice, onRefresh }: {
   repository: PortfolioRepository
+  asOf: number
   blocked: boolean
   refreshing: boolean
   notice?: RefreshNotice
@@ -171,6 +183,8 @@ function RepositoryManagement({ repository, blocked, refreshing, notice, onRefre
     <span data-status={status}>{coverageLabels[status]}</span>
     {(status === 'partial' || status === 'failed') && <p>{reason ??
       (status === 'partial' ? 'Some source activity may be missing.' : 'GitHub activity could not be refreshed.')}</p>}
+    <ul className="portfolio-feed-notes">{openWorkKinds.map((kind) => <OpenWorkCoverageNote key={kind}
+      kind={kind} coverage={repository.open_work?.[kind].coverage} asOf={asOf} showComplete />)}</ul>
     {(last_attempt_at || last_usable_at || last_complete_at) && <details>
       <summary>Collection times</summary>
       {last_attempt_at && <p>Last attempt <LocalTime value={last_attempt_at} /></p>}
@@ -182,8 +196,4 @@ function RepositoryManagement({ repository, blocked, refreshing, notice, onRefre
     {onRefresh && <button type="button" disabled={blocked} aria-label={`Refresh ${repository.full_name}`}
       onClick={onRefresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>}
   </div>
-}
-
-export function LocalTime({ value }: { value: string }) {
-  return <time dateTime={value}>{dateTimeFormat.format(new Date(value))}</time>
 }

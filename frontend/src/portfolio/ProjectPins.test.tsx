@@ -162,6 +162,7 @@ describe('Portfolio private pins', () => {
     await act(async () => fireEvent.click(refresh))
     fireEvent.click(management.getByRole('button', { name: 'Close' }))
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, `${portfolioUrl}/repositories/repo-a/refresh`, portfolioUrl])
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
     const row = screen.getByRole('article', { name: 'Example project' })
     const week = within(row).getByLabelText(/1 pin$/)
     fireEvent.click(week)

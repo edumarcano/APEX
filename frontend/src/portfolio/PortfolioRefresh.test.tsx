@@ -62,6 +62,7 @@ describe('Portfolio repository refresh', () => {
     portfolio.projects.push({ ...portfolio.projects[1], id: 'inactive', tracked: false, repositories: [{
       ...portfolio.projects[1].repositories[0], id: 'untracked',
     }] })
+    portfolio.projects[1].focus = 'paused'
     const first = pendingResponse()
     const second = pendingResponse()
     const fetchMock = vi.fn()
@@ -79,6 +80,9 @@ describe('Portfolio repository refresh', () => {
     expect(fetchMock.mock.calls[1]).toEqual([refreshUrl('repo-a'), expect.objectContaining({
       method: 'POST', headers: { 'X-APEX-Portfolio-Mode': 'production' },
     })])
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+    expect(screen.getByRole('button', { name: 'Expand paused project Quiet project' })).toHaveAttribute('aria-expanded', 'false')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     setVisibility('hidden')
     await act(async () => first.resolve(Response.json(portfolio.projects[0].repositories[0])))
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
@@ -175,7 +179,7 @@ describe('Portfolio repository refresh', () => {
 
     fireEvent.click(management.getByRole('button', { name: 'Close' }))
     await act(async () => refresh.resolve(Response.json(updated)))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/saved.*timeline could not be reloaded/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/saved.*portfolio could not be reloaded/i)
     expect(row).toHaveTextContent('Check failed')
     expect(row).toHaveTextContent('Improve the editor')
     const coverage = within(row).getByRole('button', { name: /check failed.*view coverage/i })
@@ -348,7 +352,7 @@ describe('Portfolio repository refresh', () => {
     render(<PortfolioApp />)
     const management = await openManagement()
     fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/timeline could not be reloaded/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/portfolio could not be reloaded/i)
     expect(screen.getByRole('link', { name: 'Earlier release' })).toHaveAttribute('href', repository.latest_event_url)
   })
 
@@ -368,7 +372,7 @@ describe('Portfolio repository refresh', () => {
     const row = await screen.findByRole('article', { name: 'Example project' })
     const management = await openManagement()
     fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/timeline could not be reloaded/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/portfolio could not be reloaded/i)
     expect(row).toHaveTextContent('example/project-a')
     expect(row).toHaveTextContent('Improve the editor')
     expect(row.querySelector('a[href^="https://github.com/example/project-a"]')).toBeNull()

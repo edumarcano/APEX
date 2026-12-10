@@ -1,0 +1,238 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { API_ENDPOINTS } from '../lib/api'
+import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
+import PortfolioApp from './PortfolioApp'
+import type { OpenWorkItem, OpenWorkPreview, PortfolioPin } from './types'
+
+const portfolioUrl = API_ENDPOINTS.portfolio
+const workUrl = `${portfolioUrl}/projects/project-a/open-work?kind=pull_request`
+const modeHeaders = { 'X-APEX-Portfolio-Mode': 'demo' }
+const observed = '2026-11-26T00:00:00Z'
+
+beforeEach(installDialogStub)
+afterEach(() => vi.unstubAllGlobals())
+
+function preview(items: OpenWorkItem[], overrides: Partial<OpenWorkPreview['coverage']> = {}): OpenWorkPreview {
+  return { items, coverage: {
+    status: 'complete', reason_code: 'observed', last_attempt_at: observed, last_usable_at: observed,
+    last_complete_at: observed, cached_count: items.length, confirmed_count: items.length, ...overrides,
+  } }
+}
+
+const draft: OpenWorkItem = {
+  id: 'old-draft', repository_id: 'repo-a', kind: 'pull_request', number: 14,
+  title: 'Resume editing after a connection drops', url: 'https://github.com/example/project-a/pull/14',
+  updated_at: '2026-08-28T13:00:00Z', draft: true, confirmed: false,
+}
+const newer = { ...draft, id: 'newer', number: 15, title: 'Add keyboard shortcuts', url: null, updated_at: '2026-11-24T12:00:00Z', draft: false, confirmed: true }
+const issue: OpenWorkItem = { ...newer, id: 'issue-a', kind: 'issue', title: 'Record export feedback', draft: null,
+  url: 'https://github.com/example/project-a/issues/15' }
+
+function openWorkFixture() {
+  const portfolio = portfolioFixture()
+  portfolio.projects[0].repositories[0].open_work = {
+    pull_request: preview([newer, draft], { status: 'partial', cached_count: 4, confirmed_count: 1, last_complete_at: null }),
+    issue: preview([issue]),
+  }
+  return portfolio
+}
+
+it('opens Workspace with old drafts and separate feed coverage, and paginates saved work without switching reads', async () => {
+  const portfolio = openWorkFixture()
+  const [active, quiet] = portfolio.projects
+  const activeRepo = active.repositories[0]
+  const partial = activeRepo.open_work!.pull_request.coverage
+  quiet.focus = 'paused'
+  quiet.repositories = [{ ...activeRepo, id: 'repo-b', full_name: 'example/project-b', url: null, status: 'complete', open_work: {
+    pull_request: preview([]),
+    issue: preview([], { status: 'failed', reason_code: 'forbidden', last_usable_at: null, last_complete_at: null }),
+  } }]
+  portfolio.projects.push({ ...quiet, id: 'project-c', name: 'Stale cache', order: 2, focus: 'active', repositories: [{
+    ...quiet.repositories[0], id: 'repo-c', full_name: 'example/project-c', open_work: {
+      pull_request: preview([], { last_usable_at: '2026-11-20T00:00:00Z' }),
+      issue: preview([], { status: 'never_checked', last_attempt_at: null, last_complete_at: null, last_usable_at: null }),
+    },
+  }] })
+  const third = { ...draft, id: 'third', number: 13, title: 'Third cached PR', url: null }
+  const fourth = { ...draft, id: 'fourth', number: 12, title: 'Fourth cached PR', url: null }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json(portfolio))
+    .mockResolvedValueOnce(Response.json({ items: [newer, draft, third], coverage: { 'repo-a': partial }, next_cursor: 'more+/=' }))
+    .mockResolvedValueOnce(Response.json({ items: [fourth], coverage: { 'repo-a': partial }, next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<PortfolioApp />)
+
+  expect(await screen.findByRole('button', { name: 'Workspace' })).toHaveAttribute('aria-pressed', 'true')
+  const rows = screen.getAllByRole('article')
+  expect(rows.map((row) => within(row).getByRole('heading', { level: 2 }).textContent))
+    .toEqual([active.name, 'Stale cache', quiet.name])
+  const flight = within(within(rows[0]).getByRole('region', { name: 'In flight' }))
+  expect(flight.getByRole('link', { name: draft.title })).toHaveAttribute('href', draft.url)
+  expect(flight.getByText('Draft PR #14').closest('li')).toHaveTextContent('Previously seen')
+  expect(flight.getByText(/1 confirmed, 3 previously seen/i)).toBeInTheDocument()
+  expect(flight.getByRole('link', { name: issue.title })).toHaveAttribute('href', issue.url)
+  expect(flight.queryByRole('link', { name: newer.title })).not.toBeInTheDocument()
+  expect(rows[1]).toHaveTextContent('Stale check found no open items')
+  expect(rows[1]).toHaveTextContent('Never checked. Open work is unknown.')
+  expect(rows[2]).toHaveTextContent('Confirmed no open items.')
+  expect(rows[2]).toHaveTextContent('Check failed. Open work is unknown.')
+  expect(within(rows[2]).queryByRole('region', { name: 'In flight' })).not.toBeInTheDocument()
+  const paused = within(rows[2]).getByRole('button', { name: `Expand paused project ${quiet.name}` })
+  paused.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(paused).toHaveAttribute('aria-expanded', 'true')
+  expect(paused).toHaveFocus()
+  expect(within(rows[2]).getByRole('region', { name: 'In flight' })).toBeVisible()
+  expect(rows[2]).toHaveTextContent('No observed releases or merges')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(flight.getByRole('button', { name: 'Show more pull requests' }))
+  expect(await flight.findByText(third.title)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace' }))
+  expect(flight.getByText(third.title)).toBeVisible()
+  fireEvent.click(flight.getByRole('button', { name: 'Load more pull requests' }))
+  expect(await flight.findByText(fourth.title)).toBeVisible()
+  await userEvent.click(flight.getByRole('button', { name: 'Show fewer pull requests' }))
+  expect(flight.queryByText(third.title)).not.toBeInTheDocument()
+  expect(flight.getByRole('button', { name: 'Show more pull requests' })).toHaveFocus()
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, workUrl, `${workUrl}&cursor=more%2B%2F%3D`])
+  expect(fetchMock.mock.calls[2][1].headers).toEqual(modeHeaders)
+})
+
+it('rejects an unsafe later source link and keeps the safe cached preview available for retry', async () => {
+  const portfolio = openWorkFixture()
+  const coverage = { 'repo-a': portfolio.projects[0].repositories[0].open_work!.pull_request.coverage }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json(portfolio))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...draft, title: 'Disputed link', url: 'https://evil.example/pull/14' }], coverage, next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [draft], coverage, next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Show more pull requests' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Saved pull requests could not be loaded')
+  expect(screen.queryByText('Disputed link')).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: draft.title })).toHaveAttribute('href', draft.url)
+  fireEvent.click(screen.getByRole('button', { name: 'Retry pull requests' }))
+  expect(await screen.findByRole('button', { name: 'Show fewer pull requests' })).toBeEnabled()
+})
+
+it('shows the latest release and individual merges by source date ahead of expandable routine merges', async () => {
+  const portfolio = portfolioFixture()
+  const project = portfolio.projects[0]
+  const [merge, release] = project.items
+  const latest = { ...release, id: 'latest', title: 'Editor beta release', published_at: '2026-11-16T14:00:00Z', prerelease: true }
+  const routine = { ...merge, id: 'routine', title: 'Update dependencies', created_at: '2026-11-11T06:00:00Z', merged_at: '2026-11-14T15:00:00Z', routine: true }
+  project.items.push(latest, routine, { ...release, id: 'older', title: 'Out of window release', published_at: '2026-09-30T23:59:59Z' })
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolio)))
+  render(<PortfolioApp />)
+  const row = within(await screen.findByRole('article', { name: project.name }))
+  const shipped = within(row.getByRole('region', { name: 'Shipped' }))
+  const latestLine = shipped.getByRole('link', { name: latest.title }).closest('li')!
+  expect(latestLine).toHaveTextContent('Prerelease')
+  expect(latestLine.querySelector('time')).toHaveAttribute('datetime', latest.published_at)
+  const mergeLine = shipped.getByRole('link', { name: merge.title }).closest('li')!
+  expect(mergeLine.querySelector('time')).toHaveAttribute('datetime', merge.merged_at)
+  const group = shipped.getByText('1 maintenance merge')
+  expect(mergeLine.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(shipped.queryByText('Out of window release')).not.toBeInTheDocument()
+  expect(group.parentElement).not.toHaveAttribute('open')
+  fireEvent.click(group)
+  expect(within(group.parentElement!).getByRole('link', { name: routine.title }).closest('li')!.querySelector('time'))
+    .toHaveAttribute('datetime', routine.merged_at)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+  const week = row.getByLabelText(/week of .*Editor release/)
+  fireEvent.click(week)
+  const timelineGroup = within(week.parentElement!).getByText('1 maintenance merge')
+  fireEvent.click(timelineGroup)
+  expect(within(timelineGroup.parentElement!).getAllByRole('link', { name: routine.title })).toHaveLength(2)
+})
+
+it('keeps a pending pause and management draft across views, then restores the same project to active', async () => {
+  const portfolio = openWorkFixture()
+  const [active, quiet] = portfolio.projects
+  const paused = { ...active, focus: 'paused' as const }
+  let resolvePause!: (response: Response) => void
+  const pauseWrite = new Promise<Response>((resolve) => { resolvePause = resolve })
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json(portfolio))
+    .mockReturnValueOnce(pauseWrite)
+    .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [paused, quiet] }))
+    .mockResolvedValueOnce(Response.json(active))
+    .mockResolvedValueOnce(Response.json(portfolio))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<PortfolioApp />)
+  const manage = await screen.findByRole('button', { name: 'Manage projects' })
+  fireEvent.click(manage)
+  const dialog = () => within(screen.getByRole('dialog', { name: 'Manage projects' }))
+  const enrollment = () => within(dialog().getByRole('region', { name: 'Enroll a project' }))
+  fireEvent.change(enrollment().getByLabelText('Display name'), { target: { value: 'Unsaved enrollment' } })
+  const activeControls = within(dialog().getByRole('region', { name: active.name }))
+  fireEvent.click(activeControls.getByRole('button', { name: 'Pause' }))
+  fireEvent.click(dialog().getByRole('button', { name: 'Close' }))
+  expect(manage).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+  fireEvent.click(manage)
+  expect(enrollment().getByLabelText('Display name')).toHaveValue('Unsaved enrollment')
+  expect(dialog().getByText('Saving project…')).toBeInTheDocument()
+  expect((fetchMock.mock.calls[1][1].signal as AbortSignal).aborted).toBe(false)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  await act(async () => resolvePause(Response.json(paused)))
+  expect(await dialog().findByText('Project paused.')).toBeInTheDocument()
+  fireEvent.click(dialog().getByRole('button', { name: 'Close' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace' }))
+  const row = screen.getByRole('article', { name: active.name })
+  expect(within(row).queryByRole('region', { name: 'In flight' })).not.toBeInTheDocument()
+  expect(row).toHaveTextContent('Partial coverage')
+  expect(screen.getAllByRole('article')[1]).toBe(row)
+
+  fireEvent.click(manage)
+  fireEvent.click(within(dialog().getByRole('region', { name: active.name })).getByRole('button', { name: 'Set active' }))
+  expect(await dialog().findByText('Project set to active.')).toBeInTheDocument()
+  fireEvent.click(dialog().getByRole('button', { name: 'Close' }))
+  expect(screen.getAllByRole('article')[0]).toBe(row)
+  expect(within(row).getByRole('link', { name: draft.title })).toBeVisible()
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    portfolioUrl, `${portfolioUrl}/projects/${active.id}`, portfolioUrl, `${portfolioUrl}/projects/${active.id}`, portfolioUrl,
+  ])
+  for (const [call, focus] of [[1, 'paused'], [3, 'active']] as const) {
+    expect(fetchMock.mock.calls[call][1]).toMatchObject({ method: 'PATCH', headers: modeHeaders, body: JSON.stringify({ focus }) })
+  }
+})
+
+it('keeps an issue pin write and its selection alive while switching to Timeline', async () => {
+  let resolvePin!: (response: Response) => void
+  const write = new Promise<Response>((resolve) => { resolvePin = resolve })
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json(openWorkFixture()))
+    .mockResolvedValueOnce(Response.json({ pins: [], next_cursor: null }))
+    .mockReturnValueOnce(write)
+  vi.stubGlobal('fetch', fetchMock)
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: `Add pin for ${issue.title} (Issue #15)` }))
+  const pinsHeading = `Private pins for Example project`
+  const panel = within(screen.getByRole('region', { name: pinsHeading }))
+  const text = 'Private example draft'
+  fireEvent.change(panel.getByRole('textbox', { name: 'Pin text' }), { target: { value: text } })
+  fireEvent.click(await panel.findByRole('button', { name: 'Save pin' }))
+  expect(await panel.findByText('Saving pin…')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+  expect(panel.getByRole('textbox')).toHaveValue(text)
+  expect(panel.getByRole('textbox')).toHaveAttribute('readonly')
+  const [, , [url, init]] = fetchMock.mock.calls
+  const body = JSON.parse(init.body)
+  expect(body).toMatchObject({ item_id: issue.id, text })
+  expect(init.signal.aborted).toBe(false)
+  const saved: PortfolioPin = { ...body, project_id: 'project-a', anchor_title: issue.title, created_at: observed, updated_at: observed, revision: 1 }
+  await act(async () => resolvePin(Response.json(saved)))
+  expect(panel.getByText(text)).toBeVisible()
+  expect(panel.getByRole('heading', { name: pinsHeading })).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace' }))
+  expect(screen.getByRole('button', { name: 'Private pins (2)' })).toBeVisible()
+  expect(fetchMock.mock.calls.map(([requestUrl]) => requestUrl)).toEqual([portfolioUrl, url, url])
+  expect(url).toBe(`${portfolioUrl}/projects/project-a/pins`)
+})

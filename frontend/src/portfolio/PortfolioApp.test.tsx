@@ -29,6 +29,7 @@ describe('Portfolio', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(portfolioFixture()))))
     render(<PortfolioApp />)
     const project = await screen.findByRole('article', { name: 'Example project' })
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
     expect(within(project).getByText('Partial coverage')).toBeInTheDocument()
     expect(screen.getByRole('article', { name: 'Quiet project' })).toHaveTextContent('No observed activity')
     const summary = within(project).getByLabelText(/week of .*Editor release/)
@@ -54,6 +55,7 @@ describe('Portfolio', () => {
     render(<PortfolioApp />)
 
     const row = await screen.findByRole('article', { name: active.name })
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
     const summary = within(row).getByLabelText(/Example project, week of/)
     fireEvent.click(summary)
     const week = within(summary.parentElement!)
@@ -93,6 +95,7 @@ describe('Portfolio', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolio)))
     render(<PortfolioApp />)
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Timeline' }))
     const summary = await screen.findByLabelText(/Example project, week of .*, 1 release · 2 PR events/)
     expect(summary).toHaveTextContent('1 release · 2 PR events')
     expect(summary.parentElement).not.toHaveAttribute('open')

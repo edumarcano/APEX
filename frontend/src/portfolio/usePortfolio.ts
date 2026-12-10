@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { isProject, isRepository, parsePortfolio } from './data'
+import { isProject, isRepository, isStale, parsePortfolio } from './data'
 import { modeHeaders, requestSignal } from './requests'
 import { openWorkKinds } from './types'
-import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository } from './types'
+import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository, ProjectFocus } from './types'
 
 type PortfolioState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; portfolio: Portfolio }
 type InactiveState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; projects: PortfolioProject[] }
@@ -20,15 +20,14 @@ type Change =
   | { kind: 'enroll'; name: string; repository: string }
   | { kind: 'rename'; id: string; name: string }
   | { kind: 'tracking'; id: string; tracked: boolean }
-
-const staleAge = 24 * 60 * 60 * 1000
+  | { kind: 'focus'; id: string; focus: ProjectFocus }
 
 function repositoryRetryTime(repository: PortfolioRepository, notice?: RefreshNotice) {
   return Math.max(Date.parse(repository.retry_at ?? '') || 0, Date.parse(notice?.retryAt ?? '') || 0)
 }
 
 function feedDue(coverage: CollectionCoverage, now: number) {
-  return (!coverage.last_usable_at || Date.parse(coverage.last_usable_at) < now - staleAge) &&
+  return (!coverage.last_usable_at || isStale(coverage.last_usable_at, now)) &&
     (Date.parse(coverage.retry_at ?? '') || 0) <= now
 }
 
@@ -77,10 +76,9 @@ function rejectedChange(change: Change, status: number): Feedback {
     return { kind: 'reload', message: 'This project is no longer available. Reload projects to see the current portfolio.' }
   }
   if (status === 422) {
-    const message = change.kind === 'enroll' ? `${nameHelp} ${repositoryHelp}`
-      : change.kind === 'rename' ? nameHelp
-        : 'APEX rejected the tracking change. Reload projects before retrying.'
-    return { kind: change.kind === 'tracking' ? 'reload' : 'error', message }
+    if (change.kind === 'enroll') return { kind: 'error', message: `${nameHelp} ${repositoryHelp}` }
+    if (change.kind === 'rename') return { kind: 'error', message: nameHelp }
+    return { kind: 'reload', message: 'APEX rejected the project change. Reload projects before retrying.' }
   }
   return {
     kind: 'reload',
@@ -95,6 +93,7 @@ function savedMessage(change: Change, project: PortfolioProject | null) {
       : 'Project enrollment saved.'
   }
   if (change.kind === 'rename') return 'Project name saved.'
+  if (change.kind === 'focus') return change.focus === 'paused' ? 'Project paused.' : 'Project set to active.'
   return change.tracked ? 'Project restored.' : 'Project untracked.'
 }
 
@@ -234,7 +233,7 @@ export function usePortfolio() {
   function save(change: Change, onSaved?: () => void) {
     if (state.phase !== 'ready' || feedback?.kind === 'reload') return
     if (operation.current) return
-    if (change.kind !== 'tracking' && (!change.name || [...change.name].length > 100)) {
+    if ('name' in change && (!change.name || [...change.name].length > 100)) {
       setFeedback({ kind: 'error', message: nameHelp })
       return
     }
@@ -248,7 +247,8 @@ export function usePortfolio() {
       const endpoint = `${API_ENDPOINTS.portfolio}/projects`
       const url = change.kind === 'enroll' ? endpoint : `${endpoint}/${encodeURIComponent(change.id)}`
       const body = change.kind === 'enroll' ? { name: change.name, repository: change.repository }
-        : change.kind === 'rename' ? { name: change.name } : { tracked: change.tracked }
+        : change.kind === 'rename' ? { name: change.name }
+          : change.kind === 'focus' ? { focus: change.focus } : { tracked: change.tracked }
       let response: Response
       try {
         response = await fetch(url, {
@@ -292,6 +292,12 @@ export function usePortfolio() {
       if (change.kind === 'tracking' && !change.tracked) {
         setState((current) => current.phase === 'ready' ? {
           ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.filter((project) => project.id !== change.id) },
+        } : current)
+      }
+      if (change.kind === 'focus' && project?.id === change.id && project.focus === change.focus) {
+        setState((current) => current.phase === 'ready' ? {
+          ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.map((entry) =>
+            entry.id === project.id ? { ...entry, focus: project.focus } : entry) },
         } : current)
       }
       await reload(signal, message)
@@ -380,7 +386,7 @@ export function usePortfolio() {
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
         }
       } catch {
-        if (!signal.aborted && updated) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The timeline could not be reloaded.' })
+        if (!signal.aborted && updated) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The portfolio could not be reloaded.' })
       }
     })
   }

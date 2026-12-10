@@ -1,4 +1,5 @@
 export type CoverageStatus = 'never_checked' | 'complete' | 'partial' | 'failed'
+export type ProjectFocus = 'active' | 'paused'
 export const openWorkKinds = ['pull_request', 'issue'] as const
 export type OpenWorkKind = typeof openWorkKinds[number]
 
@@ -31,6 +32,12 @@ export interface OpenWorkItem {
 export interface OpenWorkPreview {
   coverage: OpenWorkCoverage
   items: OpenWorkItem[]
+}
+
+export interface OpenWorkPage {
+  coverage: Record<string, OpenWorkCoverage>
+  items: OpenWorkItem[]
+  next_cursor: string | null
 }
 
 export interface PortfolioRepository extends CollectionCoverage {
@@ -81,6 +88,7 @@ export interface PortfolioProject {
   name: string
   order: number
   tracked: boolean
+  focus: ProjectFocus
   repositories: PortfolioRepository[]
   items: PortfolioItem[]
   pin_count: number

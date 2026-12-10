@@ -163,9 +163,11 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 
 ### Portfolio
 
-Use the same local calendar weeks for the desktop grid and compact activity list. Label the observed date range separately so the partial first and last weeks have clear cutoffs. Keep release titles visible and disclose grouped pull request events with their source dates.
+Open on Workspace. Show active projects first and collapse paused projects while keeping their coverage visible. Put **In flight** before **Shipped** in reading order. Use adjacent columns when space allows, then stack them at narrow widths. Show the latest release by name and keep individual merges above counted maintenance groups. Disclose the group's items with their source dates.
 
-Keep coverage on the project row. Open **Manage projects** from the header or a coverage warning for enrollment, tracking, refresh, and collection details. Return focus to the opening control when the dialog closes.
+Use the same local calendar weeks for the Timeline grid and compact activity list. Label the observed date range separately so the partial first and last weeks have clear cutoffs. Keep release names visible and maintenance merges expandable within their weeks.
+
+Put coverage next to the work it describes. **Manage projects** is available from either view for enrollment, project focus, tracking, refresh, and collection details. Return focus to the opening control when the dialog closes.
 
 ## Domain-Specific Color
 
