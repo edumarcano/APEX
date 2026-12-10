@@ -83,7 +83,9 @@ Device location has a separate opt-in in Runtime Settings > Desktop and an expli
 
 ## State ownership
 
-Keep state with the owner that manages its lifecycle. `App.tsx` coordinates those owners without duplicating their state machines. `useApexData` accepts the admitted boot settings and handles reminders inside Classic. Its standalone component/test path can still fetch boot configuration. `usePortfolio` loads the timeline, reads inactive projects on demand, and refreshes repository coverage. Project rows load private pin text on demand through the pin API. The desktop timeline and compact activity list use the same pin controls.
+Keep state with the owner that manages its lifecycle. `App.tsx` coordinates those owners without duplicating their state machines. `useApexData` accepts the admitted boot settings and handles reminders inside Classic. Its standalone component/test path can still fetch boot configuration.
+
+`usePortfolio` owns the cached projection, inactive projects, and refresh queue for Workspace and Timeline. `PortfolioApp` keeps the management dialog and the project rows mounted across view changes so drafts and writes keep their owners. Each row loads private pin text on demand through the pin API. Workspace uses the open-work previews from the projection and requests cached pages when the user expands a feed.
 
 | Area | Owners and responsibilities |
 |---|---|

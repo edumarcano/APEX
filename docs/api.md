@@ -17,10 +17,12 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 `GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. Each repository includes up to two cached open pull requests and two open issues, regardless of their age. Pin text is available through the dedicated pin routes. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
 
+Each project has a local `focus` of `active` or `paused`. New enrollments and projects upgraded from an older profile default to `active`. Tracked paused projects stay visible to the API and can still refresh. Untracking and restoring a project preserve its saved focus and pins.
+
 | Operation | Behavior |
 | --- | --- |
 | `POST /api/v1/portfolio/projects` | Enrolls a project and one repository using `{"name":"Atlas","repository":"sample/atlas"}`. Repository slugs are case insensitive. Use an `owner/repo` slug of up to 39 characters for the owner and 100 for the repo. Display names are trimmed and limited to 100 characters. |
-| `PATCH /api/v1/portfolio/projects/{project_id}` | Updates the display name or `tracked` state. Untracking hides the row while preserving its ID and position. Set `tracked` to `true` to restore it. Unknown or out-of-scope projects return `404`. |
+| `PATCH /api/v1/portfolio/projects/{project_id}` | Updates `name`, `tracked`, or `focus`. Supply at least one field. Null and invalid values return `422`. Untracking hides the row while preserving its ID and position. Set `tracked` to `true` to restore it. Unknown or out-of-scope projects return `404`. |
 | `POST /api/v1/portfolio/repositories/{repository_id}/refresh` | Refreshes one tracked repository. Returns the saved coverage on `200`, including an upstream failure. Returns `404` for an unknown, untracked, or out-of-scope repository, `409` during a duplicate refresh, and `429` with `Retry-After` in seconds during cooldown. A `429` body includes `scope`, either `repository` for this repository or `provider` for a shared GitHub limit. |
 
 Enrollment and project edits return the saved project row on `200`. Posting an existing enrollment with its current display name returns the same project and restores it if it is inactive. Its pins and position are preserved. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
@@ -31,14 +33,18 @@ Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage wit
 
 When GitHub reports a different repository at a saved slug, the repository and its activity stay in the timeline and their link URLs are null until APEX verifies the saved identity again. Pins keep their original anchors.
 
+Each repository exposes a persistent `link_revision` starting at zero. It increases whenever the effective repository URL changes, including when APEX blocks or restores the link or verifies a different canonical slug. Refreshes that preserve the URL keep the same revision.
+
 ### Cached work details
 
 | Operation | Behavior |
 | --- | --- |
-| `GET /api/v1/portfolio/projects/{project_id}/open-work?kind=pull_request` | Lists cached open work by source update time, newest first. Use `kind=issue` for issues. Coverage is keyed by repository ID. |
+| `GET /api/v1/portfolio/projects/{project_id}/open-work?kind=pull_request` | Lists cached open work by source update time, newest first. Use `kind=issue` for issues. |
 | `GET /api/v1/portfolio/projects/{project_id}/routine-merges` | Lists in-window merges labeled `dependencies` or `maintenance` in the historical pull request feed, matched case-insensitively. Pinned merges and merges with unknown classification remain individual timeline items. |
 
 Both reads use the local cache. Set `limit` from 1 to 100 (default 25) and pass `next_cursor` as `cursor` to continue. Equal source timestamps sort by descending local item ID.
+
+Every open-work page includes `coverage` and `repository_links` keyed by all project repository IDs, even when the page is empty. Each link contains the repository's `url` and its `link_revision` as `revision`. Both maps and the items reflect the same cache snapshot. The revision can advance between pages even when the URL returns to an earlier value or the feed's last attempt stays the same.
 
 Open pull requests and issues are checked separately under the verified repository identity, up to two pages of 50 records each. The pull request feed supplies PR membership and draft status. A refresh skips an open feed until its recorded retry time and can still check the other feeds when the repository and provider cooldowns allow.
 
@@ -69,7 +75,7 @@ Pin text is trimmed, must contain at least one character, and is limited to 2,00
 | GET | `/api/v1/config` | Interface boot configuration, including `ui_experience` |
 | GET | `/api/v1/portfolio` | Project timeline projection for the active data scope |
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
-| PATCH | `/api/v1/portfolio/projects/{project_id}` | Rename, untrack, or restore a saved project |
+| PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |
 | GET | `/api/v1/portfolio/projects/{project_id}/routine-merges` | List cached routine merges in the timeline window |

@@ -14,6 +14,7 @@ from core.portfolio.models import (
     PortfolioProject,
     PortfolioRepository,
     PortfolioResponse,
+    ProjectFocus,
     RepositoryStatus,
     portfolio_window,
 )
@@ -27,6 +28,7 @@ class _ProjectFixture:
     reason_code: str
     pull_request_days: tuple[float, ...] = ()
     release_days: tuple[float, ...] = ()
+    focus: ProjectFocus = "active"
 
 
 # All names label synthetic examples, never activity from the owner's repositories.
@@ -40,7 +42,7 @@ DEMO_PROJECTS = (
     _ProjectFixture("Remora", "remora", "partial", "page_limit", (4, 9, 20, 35), (21,)),
     _ProjectFixture("Interests", "interests", "never_checked", "never_checked"),
     _ProjectFixture("Mimus", "mimus", "failed", "request_failed", (18, 40), (32,)),
-    _ProjectFixture("Tyto", "tyto", "complete", "complete"),
+    _ProjectFixture("Tyto", "tyto", "complete", "complete", focus="paused"),
 )
 
 
@@ -100,6 +102,7 @@ def build_portfolio(
                 id=repository_id,
                 full_name=f"example/{fixture.slug}",
                 url=url,
+                link_revision=0,
                 status=fixture.status,
                 reason_code=fixture.reason_code,
                 last_attempt_at=now if checked else None,
@@ -148,6 +151,7 @@ def build_portfolio(
                     id=f"synthetic-project-{fixture.slug}",
                     name=fixture.name,
                     order=order,
+                    focus=fixture.focus,
                     repositories=[repository],
                     items=items,
                 )

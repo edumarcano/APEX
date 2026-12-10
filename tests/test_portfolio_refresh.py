@@ -248,7 +248,7 @@ class PortfolioRefreshTests(unittest.TestCase):
         result = self._refresh(project).json()["open_work"]["issue"]
         self.assertEqual((result["coverage"]["status"], result["items"]), ("complete", []))
 
-    def test_synthetic_refresh_returns_the_cached_open_work(self) -> None:
+    def test_paused_synthetic_project_stays_readable_and_refreshable_until_untracked(self) -> None:
         sandbox_store = app.state.portfolio_store
         with closing(PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))) as demo_store:
             demo_service = PortfolioRefreshService(demo_store, None)
@@ -267,8 +267,17 @@ class PortfolioRefreshTests(unittest.TestCase):
                         if any(item["draft"] for item in row["repositories"][0]["open_work"]["pull_request"]["items"])
                     )
                     repository = project["repositories"][0]
+                    path = f"{ROOT}/projects/{project['id']}"
+                    paused = self.http.patch(path, json={"focus": "paused"})
+                    paused.raise_for_status()
+                    self.assertTrue(paused.json()["tracked"])
+                    self.assertEqual(
+                        self._work(project, "pull_request")["items"],
+                        repository["open_work"]["pull_request"]["items"],
+                    )
+                    self.assertTrue(self.http.get(f"{path}/routine-merges").raise_for_status().json()["items"])
                     self.assertEqual(self._refresh(project).json()["open_work"], repository["open_work"])
-                    self.http.patch(f"{ROOT}/projects/{project['id']}", json={"tracked": False}).raise_for_status()
+                    self.http.patch(path, json={"tracked": False}).raise_for_status()
                     self._refresh(project, expected=404)
         self.assertEqual(self.transport.calls, [])
 
@@ -372,6 +381,52 @@ class PortfolioRefreshTests(unittest.TestCase):
         resumed = self._refresh(project).json()["open_work"]["pull_request"]
         self.assertEqual([item["number"] for item in resumed["items"]], [6])
         self.assertIsNone(resumed["coverage"]["retry_at"])
+
+    def test_open_work_pages_distinguish_repeated_link_states_during_feed_cooldown(self) -> None:
+        project = self._enroll("atlas")
+        repo_id = project["repositories"][0]["id"]
+        path = self.transport.repository("example/atlas", 50)
+        pulls = (f"{path}/pulls", "open", 1)
+        self.transport.responses[pulls] = (200, {}, [open_row(6, age=100, updated=EVENT, draft=True)])
+        self._refresh(project)
+
+        self.now += timedelta(minutes=1)
+        unavailable = (503, {"Retry-After": "3600"}, {})
+        self.transport.responses[pulls] = self.transport.responses[f"{path}/issues"] = unavailable
+        with patch("clients.github_client.time.time", return_value=self.now.timestamp()):
+            original = self._refresh(project).json()
+        before = {kind: self._work(project, kind) for kind in ("pull_request", "issue")}
+        url = "https://github.com/example/atlas"
+        observations = [(0, url, original, before)]
+
+        for step, (github_id, revision, expected_url) in enumerate((
+            (51, 1, None), (51, 1, None), (50, 2, url), (51, 3, None), (50, 4, url),
+        )):
+            self.now += timedelta(minutes=3)
+            self.transport.responses["/repos/example/atlas"] = (
+                200, {}, {"id": github_id, "full_name": "example/atlas"},
+            )
+            repository = self._refresh(project).json()
+            if step == 0:
+                app.state.portfolio_refresh.close(timeout=2)
+                app.state.portfolio_store.close()
+                self._open_profile()
+            pages = {kind: self._work(project, kind) for kind in before}
+            observations.append((revision, expected_url, repository, pages))
+
+        for revision, url, repository, pages in observations:
+            (pull,) = pages["pull_request"]["items"]
+            self.assertEqual(repository["url"], url)
+            self.assertEqual(pull["url"], f"{url}/pull/6" if url is not None else None)
+            self.assertEqual(pages["issue"]["items"], [])
+            with self.subTest(revision=revision, response="refresh"):
+                self.assertEqual(repository.get("link_revision"), revision)
+            for kind, page in pages.items():
+                with self.subTest(revision=revision, kind=kind, url=url):
+                    self.assertEqual(page["coverage"], before[kind]["coverage"])
+                    self.assertGreater(datetime.fromisoformat(page["coverage"][repo_id]["retry_at"]), self.now)
+                    self.assertEqual(page.get("repository_links"), {repo_id: {"url": url, "revision": revision}})
+        self.assertEqual(self._read()[0]["repositories"][0]["link_revision"], 4)
 
     def test_current_work_reuses_historical_anchors_and_survives_an_offline_restart(self) -> None:
         project = self._enroll("atlas")
@@ -567,7 +622,8 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.now += timedelta(days=1)
         self.transport.responses["/repos/example/atlas"] = (404, {}, {})
         renamed = self.transport.repository("example/renamed", 50)
-        self.assertEqual(self._refresh(project).json()["full_name"], "example/renamed")
+        renamed_repository = self._refresh(project).json()
+        self.assertEqual((renamed_repository["full_name"], renamed_repository["link_revision"]), ("example/renamed", 1))
         (after_empty_feed,) = self._read()
         self.assertEqual({item["kind"]: item["id"] for item in after_empty_feed["items"]}, ids)
         self.assertTrue(all(
@@ -578,6 +634,7 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(self._refresh(project).json()["full_name"], "example/renamed")
         self._refresh(project)
         (after,) = self._read()
+        self.assertEqual(after["repositories"][0]["link_revision"], 1)
         self.assertEqual({item["kind"]: item["id"] for item in after["items"]}, ids)
         self.assertEqual(after["pin_count"], 2)
         self.assertEqual(
@@ -603,6 +660,7 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.transport.responses["/repos/example/renamed"] = unreachable
         failure = self._refresh(project).json()
         self.assertEqual(failure["status"], "failed")
+        self.assertEqual(failure["link_revision"], 1)
         self.assertEqual(failure["last_usable_at"], after["repositories"][0]["last_usable_at"])
         (cached,) = self._read()
         self.assertEqual(cached["items"], [])

@@ -64,13 +64,15 @@ Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily 
 
 The default Classic experience opens on Launch. Use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. To return to Classic, select `classic` in the same profile and reload. Demo starts with six synthetic project rows. Demo enrollments and pins reset when the demo backend restarts.
 
-In production, open **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the row locally and then checks GitHub for published releases and pull request openings, merges, and closures. The timeline shows the latest eight weeks with the cutoff date and groups events into Monday–Sunday weeks in your local time zone.
+In production, open **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
-Portfolio opens the saved view first and checks tracked repositories whose last usable check is over 24 hours old or missing. Each repository shows its coverage. Select a coverage warning to see the collection details in **Manage projects**, where you can also use **Refresh** to check a repository directly. Saved activity remains visible when GitHub is unreachable.
+Portfolio opens on **Workspace**. **In flight** previews open pull requests and issues, including older drafts. Use **Show more** to inspect the rest of the saved items. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Switch to **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
 
-Use **Manage projects** to rename or untrack a project. To restore a project, select **Restore** under **Inactive projects** or enroll it again with the same display name and repository. Demo and the development sandbox use synthetic activity. For private repositories, see [Portfolio GitHub access](configuration.md#portfolio-github-access).
+Portfolio shows the saved activity first and checks tracked repositories when a feed's last usable check is over 24 hours old or missing. Coverage appears separately for history, open pull requests, and open issues. Use **Manage projects** for collection details or to **Refresh** a repository directly. Saved activity remains visible when GitHub is unreachable.
 
-Add a private pin to a project, release, or pull request. Open the project's pin list to edit or remove pins and find annotations on items outside the eight-week timeline. You can read and edit saved pins while GitHub is unreachable as long as the local APEX backend is running. Development sandbox pins stay in the sandbox partition of the selected profile.
+In **Manage projects**, use **Pause** to collapse a project while keeping it tracked. Expand its row to see the work, or choose **Set active** to return it to the active list. Untracking hides the project and stops collection. Use **Restore** under **Inactive projects** or enroll the same display name and repository again to restore tracking. Demo and the development sandbox use synthetic activity. For private repositories, see [Portfolio GitHub access](configuration.md#portfolio-github-access).
+
+Add a private pin to a project, release, pull request, or issue. Open the project's pin list to edit or remove pins and find annotations on items outside the eight-week timeline. You can read and edit saved pins while GitHub is unreachable as long as the local APEX backend is running. Development sandbox pins stay in the sandbox partition of the selected profile.
 
 ## Run the full local system
 

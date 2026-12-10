@@ -1,5 +1,16 @@
 import { openWorkKinds } from './types'
-import type { OpenWorkKind, Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
+import type { OpenWorkCoverage, OpenWorkItem, OpenWorkKind, OpenWorkPage, Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, RepositoryLink, RepositoryLinks, TimelineMark } from './types'
+
+const collectionStaleAge = 24 * 60 * 60 * 1000
+export const feedLabels: Record<OpenWorkKind, string> = { pull_request: 'Pull requests', issue: 'Issues' }
+
+export function pinCountLabel(count: number) {
+  return `${count} ${count === 1 ? 'pin' : 'pins'}`
+}
+
+export function isStale(lastUsableAt: string, now: number) {
+  return Date.parse(lastUsableAt) < now - collectionStaleAge
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -23,6 +34,10 @@ function isGitHubUrl(value: unknown): value is string {
   }
 }
 
+function isLinkRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
 function isCoverage(value: Record<string, unknown>) {
   return typeof value.status === 'string' && ['never_checked', 'complete', 'partial', 'failed'].includes(value.status) &&
     typeof value.reason_code === 'string' && isOptionalDate(value.last_attempt_at) &&
@@ -30,19 +45,64 @@ function isCoverage(value: Record<string, unknown>) {
     (value.retry_at === undefined || isOptionalDate(value.retry_at))
 }
 
-function isOpenPreview(value: unknown, repositoryId: string, kind: OpenWorkKind) {
-  if (!isRecord(value) || !isRecord(value.coverage) || !isCoverage(value.coverage)) return false
-  const { cached_count, confirmed_count } = value.coverage
+function isOpenCoverage(value: unknown): value is OpenWorkCoverage {
+  if (!isRecord(value) || !isCoverage(value)) return false
+  const { cached_count, confirmed_count } = value
   return typeof cached_count === 'number' && Number.isSafeInteger(cached_count) && cached_count >= 0 &&
     typeof confirmed_count === 'number' && Number.isSafeInteger(confirmed_count) &&
-    confirmed_count >= 0 && confirmed_count <= cached_count &&
-    Array.isArray(value.items) && value.items.length <= cached_count &&
-    value.items.every((item: unknown) => isRecord(item) && typeof item.id === 'string' &&
-      item.repository_id === repositoryId && item.kind === kind && typeof item.number === 'number' &&
-      Number.isSafeInteger(item.number) && item.number > 0 && typeof item.title === 'string' &&
-      (item.url === null || isGitHubUrl(item.url)) && isDate(item.updated_at) &&
-      (kind === 'pull_request' ? typeof item.draft === 'boolean' : item.draft === null) &&
-      typeof item.confirmed === 'boolean')
+    confirmed_count >= 0 && confirmed_count <= cached_count
+}
+
+function isOpenItem(item: unknown, kind: OpenWorkKind, repositoryIds: ReadonlySet<string>): item is OpenWorkItem {
+  return isRecord(item) && typeof item.id === 'string' && typeof item.repository_id === 'string' &&
+    repositoryIds.has(item.repository_id) && item.kind === kind && typeof item.number === 'number' &&
+    Number.isSafeInteger(item.number) && item.number > 0 && typeof item.title === 'string' &&
+    (item.url === null || isGitHubUrl(item.url)) && isDate(item.updated_at) &&
+    (kind === 'pull_request' ? typeof item.draft === 'boolean' : item.draft === null) &&
+    typeof item.confirmed === 'boolean'
+}
+
+function isOpenPreview(value: unknown, repositoryId: string, kind: OpenWorkKind) {
+  const repositoryIds = new Set([repositoryId])
+  return isRecord(value) && isOpenCoverage(value.coverage) &&
+    Array.isArray(value.items) && value.items.length <= value.coverage.cached_count &&
+    value.items.every((item: unknown) => isOpenItem(item, kind, repositoryIds))
+}
+
+export function isOpenWorkPage(value: unknown, kind: OpenWorkKind, repositoryIds: ReadonlySet<string>): value is OpenWorkPage {
+  return isRecord(value) && (value.next_cursor === null || typeof value.next_cursor === 'string') &&
+    isRecord(value.coverage) && Object.keys(value.coverage).length === repositoryIds.size &&
+    Object.entries(value.coverage).every(([id, coverage]) => repositoryIds.has(id) && isOpenCoverage(coverage)) &&
+    isRecord(value.repository_links) && Object.keys(value.repository_links).length === repositoryIds.size &&
+    Object.entries(value.repository_links).every(([id, link]) => repositoryIds.has(id) && isRecord(link) &&
+      isLinkRevision(link.revision) && (link.url === null || isGitHubUrl(link.url))) &&
+    Array.isArray(value.items) && value.items.every((item: unknown) => isOpenItem(item, kind, repositoryIds))
+}
+
+export function repositoryLink({ url, link_revision }: PortfolioRepository): RepositoryLink {
+  return { url, revision: link_revision }
+}
+
+export function sameRepositoryLink(left: RepositoryLink | undefined, right: RepositoryLink) {
+  return left?.revision === right.revision && left.url === right.url
+}
+
+export function matchesRepositoryLinks(observed: RepositoryLinks, latest: RepositoryLinks) {
+  return Object.entries(observed).every(([id, link]) => Object.hasOwn(latest, id) && sameRepositoryLink(latest[id], link))
+}
+
+export function mergeRepositoryLinks(latest: RepositoryLinks, observed: RepositoryLinks): RepositoryLinks {
+  let merged = latest
+  for (const [id, link] of Object.entries(observed)) {
+    const previous = Object.hasOwn(latest, id) ? latest[id] : undefined
+    if (!previous || link.revision > previous.revision) {
+      merged = { ...merged, [id]: link }
+    } else if (link.revision === previous.revision && previous.url !== null && previous.url !== link.url) {
+      // A contradiction at this revision can only be cleared by a newer observation.
+      merged = { ...merged, [id]: { url: null, revision: link.revision } }
+    }
+  }
+  return merged
 }
 
 function isOpenWork(value: unknown, repositoryId: string) {
@@ -51,7 +111,7 @@ function isOpenWork(value: unknown, repositoryId: string) {
 
 export function isRepository(value: unknown): value is PortfolioRepository {
   return isRecord(value) && typeof value.id === 'string' && typeof value.full_name === 'string' &&
-    (value.url === null || isGitHubUrl(value.url)) && isCoverage(value) &&
+    (value.url === null || isGitHubUrl(value.url)) && isLinkRevision(value.link_revision) && isCoverage(value) &&
     (value.latest_event_at === undefined || isOptionalDate(value.latest_event_at)) &&
     (value.latest_event_title == null || typeof value.latest_event_title === 'string') &&
     (value.latest_event_url == null || isGitHubUrl(value.latest_event_url)) &&
@@ -85,6 +145,7 @@ export function isPinPage(value: unknown, projectId: string): value is Portfolio
 
 export function isProject(value: unknown): value is PortfolioProject {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string' ||
+      (value.focus !== 'active' && value.focus !== 'paused') ||
       typeof value.tracked !== 'boolean' || !Array.isArray(value.pin_markers) || !value.pin_markers.every(isPinMarker) ||
       !Number.isInteger(value.order) || !Number.isInteger(value.pin_count) || Number(value.pin_count) < 0 ||
       !Array.isArray(value.repositories) || !value.repositories.every(isRepository) ||

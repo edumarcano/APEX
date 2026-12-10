@@ -44,10 +44,12 @@ class PortfolioRequestTests(unittest.TestCase):
     def test_patch_requires_a_valid_change(self) -> None:
         self.assertEqual(PortfolioProjectPatch.model_validate_json('{"name":"  New name  "}').name, "New name")
         self.assertIs(PortfolioProjectPatch.model_validate_json('{"tracked":false}').tracked, False)
+        self.assertEqual(PortfolioProjectPatch.model_validate_json('{"focus":"paused"}').focus, "paused")
         for invalid in (
             {}, {"name": None}, {"tracked": None}, {"name": "   "}, {"name": "a" * 101},
             {"name": "\0hidden"}, {"tracked": "false"}, {"tracked": 0}, {"repository": "owner/repo"},
-            {"name": "Library", "tracked": None},
+            {"name": "Library", "tracked": None}, {"name": "Library", "focus": None},
+            {"focus": ""}, {"focus": "Paused"}, {"focus": " paused "}, {"focus": True}, {"focus": []},
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
                 PortfolioProjectPatch.model_validate(invalid)
@@ -72,7 +74,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 5)],
+                    [("classic_example", 7), ("portfolio", 6)],
                 )
             connection.close()
 
@@ -84,7 +86,10 @@ class PortfolioSchemaTests(unittest.TestCase):
             "DROP TABLE portfolio_open_work",
             "DROP TABLE portfolio_open_feeds",
             "DROP INDEX idx_portfolio_open_project",
-            "UPDATE schema_versions SET version = 6 WHERE domain = 'portfolio'",
+            "ALTER TABLE portfolio_projects DROP COLUMN focus",
+            "ALTER TABLE portfolio_repositories DROP COLUMN link_revision",
+            "UPDATE schema_versions SET version = 7 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 5 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 4 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 2 WHERE domain = 'portfolio'",
@@ -142,7 +147,44 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(repository.retry_at)
                 self.assertFalse(item.prerelease)
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
-                self.assertEqual(PortfolioStore.validate_schema(read_only), 5)
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 6)
+
+    def test_version_five_migration_adds_active_focus_and_preserves_open_work(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            with closing(sqlite3.connect(path)) as conn, conn:
+                create_legacy_portfolio(conn, 5)
+                conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Atlas', 4, 0)")
+                conn.execute(
+                    """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug)
+                        VALUES ('production', 'r', 'p', 'example/atlas')""",
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_items(partition, id, project_id, repository_id, kind, source_id,
+                            title, url, created_at)
+                        VALUES ('production', 'i', 'p', 'r', 'issue', '1', 'Saved issue',
+                            'https://github.com/example/atlas/issues/1', ?)""",
+                    (NOW.isoformat(),),
+                )
+                conn.execute(
+                    "INSERT INTO portfolio_open_work VALUES ('production', 'p', 'r', 'issue', 'i', 1, ?, NULL, 1)",
+                    (NOW.isoformat(),),
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_open_feeds(partition, repository_id, kind, status, reason_code, last_attempt_at)
+                        VALUES ('production', 'r', 'issue', 'partial', 'page_limit', ?)""",
+                    (NOW.isoformat(),),
+                )
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+                self.assertEqual(PortfolioStore.validate_schema(conn), 5)
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                (project,) = store.read("production", mode="production", now=NOW, include_inactive=True).projects
+                self.assertEqual((project.id, project.order, project.tracked, project.focus), ("p", 4, False, "active"))
+                repository, = project.repositories
+                self.assertEqual(repository.link_revision, 0)
+                preview = repository.open_work["issue"]
+                self.assertEqual([item.id for item in preview.items], ["i"])
+                self.assertEqual(preview.coverage.status, "partial")
 
     def test_version_three_migration_blocks_already_disputed_repository_links(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -231,12 +273,17 @@ class PortfolioStoreTests(unittest.TestCase):
         self.assertEqual(first.name, "Project A")
         self.assertEqual(first.repositories[0].full_name, "owner/repo-a")
         self.assertEqual(first.repositories[0].status, "never_checked")
+        self.assertEqual(first.repositories[0].link_revision, 0)
         self.assertEqual(first.items, [])
         second = self.store.enroll("production", PortfolioEnrollment(name="Project B", repository="owner/repo-b"))
         self.assertEqual(self.store.enroll("production", request), first)
         with self.assertRaises(PortfolioConflictError):
             self.store.enroll("production", PortfolioEnrollment(name="project A", repository="owner/repo-a"))
 
+        self.assertEqual(first.focus, "active")
+        paused = self.store.update("production", first.id, PortfolioProjectPatch(focus="paused"))
+        self.assertEqual(paused, first.model_copy(update={"focus": "paused"}))
+        self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [paused, second])
         inactive = self.store.update("production", first.id, PortfolioProjectPatch(tracked=False))
         self.assertFalse(inactive.tracked)
         self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [second])
@@ -252,7 +299,7 @@ class PortfolioStoreTests(unittest.TestCase):
             [inactive, second],
         )
         renamed = reopened.update("production", first.id, PortfolioProjectPatch(name="  Renamed  ", tracked=True))
-        self.assertEqual(renamed, first.model_copy(update={"name": "Renamed"}))
+        self.assertEqual(renamed, paused.model_copy(update={"name": "Renamed"}))
         self.assertEqual(reopened.read("production", mode="production", now=NOW).projects, [renamed, second])
 
     def test_failed_repository_insert_leaves_no_project_and_can_retry(self) -> None:
@@ -391,14 +438,20 @@ class PortfolioStoreTests(unittest.TestCase):
         demo = self.store.read("sandbox", mode="demo", now=NOW)
         self.assertEqual(demo, build_portfolio("demo", clock=lambda: NOW))
         self.assertEqual(self.store.read("production", mode="production", now=NOW).projects, [])
-        original = demo.projects[0]
-        updated = self.store.update("sandbox", original.id, PortfolioProjectPatch(name="Edited", tracked=False))
+        (original,) = (project for project in demo.projects if project.focus == "paused")
+        self.assertEqual(original.name, "Tyto")
+        updated = self.store.update(
+            "sandbox", original.id, PortfolioProjectPatch(name="Edited", tracked=False, focus="active"),
+        )
         reopened = PortfolioStore(sqlite3.connect(self.path, check_same_thread=False))
         self.addCleanup(reopened.close)
         reopened.seed_synthetic(NOW + timedelta(days=1))
         self.assertEqual(
             reopened.read("sandbox", mode="demo", now=NOW, include_inactive=True).projects,
-            [updated.model_copy(update={"items": original.items}), *demo.projects[1:]],
+            [
+                updated.model_copy(update={"items": original.items}) if row.id == original.id else row
+                for row in demo.projects
+            ],
         )
         self.assertNotIn(original.id, {p.id for p in reopened.read("sandbox", mode="sandbox", now=NOW).projects})
 

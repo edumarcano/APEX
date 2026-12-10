@@ -19,6 +19,7 @@ from clients.github_client import GitHubOpenKind, is_github_repository_slug
 from core.persistence_schema import validate_versioned_schema
 from core.portfolio.demo import build_portfolio
 from core.portfolio.models import (
+    MAX_LINK_REVISION,
     OPEN_WORK_KINDS,
     OPEN_WORK_PREVIEW_SIZE,
     OpenWorkCoverage,
@@ -38,6 +39,8 @@ from core.portfolio.models import (
     PortfolioRepository,
     PortfolioResponse,
     PortfolioScope,
+    ProjectFocus,
+    RepositoryLink,
     RoutineMergePage,
     portfolio_window,
 )
@@ -45,7 +48,7 @@ from core.portfolio.models import (
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -199,10 +202,17 @@ _V5_OPEN_SCHEMA = {
     "idx_portfolio_pins_anchor": """CREATE INDEX idx_portfolio_pins_anchor
         ON portfolio_pins(partition, project_id, item_id) WHERE item_id IS NOT NULL""",
 }
+_V6_FOCUS_COLUMN = "focus TEXT NOT NULL DEFAULT 'active' CHECK(focus IN ('active', 'paused'))"
+_V6_LINK_REVISION_COLUMN = (
+    "link_revision INTEGER NOT NULL DEFAULT 0 "
+    f"CHECK(typeof(link_revision) = 'integer' AND link_revision BETWEEN 0 AND {MAX_LINK_REVISION})"
+)
 
-_REPOSITORY_FIELDS = """
+_REPOSITORY_LINK_SLUG = "CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END"
+_REPOSITORY_URL = f"'https://github.com/' || ({_REPOSITORY_LINK_SLUG})"
+_REPOSITORY_FIELDS = f"""
     r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
-    CASE WHEN NOT r.links_blocked THEN 'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) END AS url,
+    {_REPOSITORY_URL} AS url, r.link_revision,
     r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at, r.retry_at
 """
 
@@ -230,9 +240,9 @@ _ITEM_FIELDS = """
     CASE WHEN NOT r.links_blocked THEN i.url END AS url,
     i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease
 """
-_OPEN_FIELDS = """
+_OPEN_FIELDS = f"""
     w.item_id AS id, w.repository_id, w.kind, w.number, i.title,
-           CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END AS slug,
+           {_REPOSITORY_LINK_SLUG} AS slug,
            w.updated_at, w.draft, w.confirmed
 """
 _OPEN_ANCHOR_JOIN = """
@@ -420,8 +430,12 @@ class PortfolioStore:
                 if version in (None, 1, 2, 3):
                     conn.execute(f"ALTER TABLE portfolio_repositories ADD COLUMN {_LINK_BLOCK_COLUMN}")
                     conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE reason_code = 'identity_conflict'")
-                if version != _SCHEMA_VERSION:
+                if version in (None, 1, 2, 3, 4):
                     self._migrate_open_work(conn)
+                if version is None or version < 6:
+                    conn.execute(f"ALTER TABLE portfolio_projects ADD COLUMN {_V6_FOCUS_COLUMN}")
+                    conn.execute(f"ALTER TABLE portfolio_repositories ADD COLUMN {_V6_LINK_REVISION_COLUMN}")
+                if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
                             ON CONFLICT(domain) DO UPDATE SET version = excluded.version""",
@@ -439,7 +453,7 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4}),
+            legacy_versions=frozenset({1, 2, 3, 4, 5}),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
@@ -448,11 +462,25 @@ class PortfolioStore:
             error_type=PortfolioStoreError,
         )
         expected_schema = dict(_OWNED_SCHEMA)
-        if version in (3, 4, 5):
+        if version is not None and version >= 3:
             expected_schema["portfolio_pin_receipts"] = _PIN_RECEIPT_SCHEMA
-        if version == 5:
+        if version is not None and version >= 5:
             expected_schema.update(_V5_OPEN_SCHEMA)
             expected_schema["portfolio_items"] = _V5_ITEMS
+        # SQLite inserts added columns after the original columns and before table constraints.
+        if version == 6:
+            expected_schema["portfolio_projects"] = expected_schema["portfolio_projects"].replace(
+                "        PRIMARY KEY", f"        {_V6_FOCUS_COLUMN}, PRIMARY KEY", 1,
+            )
+        if version is not None and version >= 2:
+            for table, (column, before) in _REFRESH_COLUMNS.items():
+                if version >= 5 and table == "portfolio_items":
+                    continue
+                if version >= 4 and table == "portfolio_repositories":
+                    column = f"{column}, {_LINK_BLOCK_COLUMN}"
+                    if version == 6:
+                        column = f"{column}, {_V6_LINK_REVISION_COLUMN}"
+                expected_schema[table] = expected_schema[table].replace(f"        {before}", f"        {column}, {before}", 1)
         owned_names = (*_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA)
         placeholders = ", ".join("?" for _ in owned_names)
         objects = {
@@ -465,13 +493,7 @@ class PortfolioStore:
             return version
         if objects.keys() != expected_schema.keys():
             raise PortfolioStoreError("Unsupported portfolio persistence schema: incomplete or unexpected objects.")
-        # SQLite writes added columns at the end of the column list, before table constraints.
         for name, expected in expected_schema.items():
-            if version in (2, 3, 4, 5) and name in _REFRESH_COLUMNS and not (version == 5 and name == "portfolio_items"):
-                column, before = _REFRESH_COLUMNS[name]
-                if version in (4, 5) and name == "portfolio_repositories":
-                    column = f"{column}, {_LINK_BLOCK_COLUMN}"
-                expected = expected.replace(f"        {before}", f"        {column}, {before}", 1)
             if objects[name].split() != expected.split():
                 raise PortfolioStoreError(f"Unsupported portfolio persistence schema: invalid definition for {name!r}.")
         return version
@@ -598,11 +620,13 @@ class PortfolioStore:
         return [
             PortfolioProject(
                 id=row["id"], name=row["name"], order=row["sort_order"], tracked=bool(row["tracked"]),
+                focus=row["focus"],
                 repositories=repos[row["id"]], items=items.get(row["id"], []) if items is not None else [],
                 pin_count=len(pins[row["id"]]), pin_markers=pins[row["id"]],
             )
             for row in conn.execute(
-                f"SELECT p.id, p.name, p.sort_order, p.tracked FROM portfolio_projects p {where} ORDER BY p.sort_order",
+                f"""SELECT p.id, p.name, p.sort_order, p.tracked, p.focus
+                    FROM portfolio_projects p {where} ORDER BY p.sort_order""",
                 parameters,
             )
         ]
@@ -684,11 +708,16 @@ class PortfolioStore:
                 {"scope": scope, "project_id": project_id, "kind": kind},
             )
             repositories = conn.execute(
-                "SELECT id FROM portfolio_repositories WHERE partition = ? AND project_id = ?", (scope, project_id),
+                f"""SELECT r.id, {_REPOSITORY_URL} AS url, r.link_revision
+                    FROM portfolio_repositories r WHERE r.partition = ? AND r.project_id = ?""",
+                (scope, project_id),
             ).fetchall()
         return OpenWorkPage(
             items=[_open_item(row) for row in rows[:limit]],
             coverage={repo["id"]: coverage.get(repo["id"], {}).get(kind, OpenWorkCoverage()) for repo in repositories},
+            repository_links={
+                repo["id"]: RepositoryLink(url=repo["url"], revision=repo["link_revision"]) for repo in repositories
+            },
             next_cursor=_next_work_cursor(rows, limit, "updated_at"),
         )
 
@@ -714,12 +743,14 @@ class PortfolioStore:
         )
 
     @staticmethod
-    def _insert_project(conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, name: str) -> None:
+    def _insert_project(
+        conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, name: str, *, focus: ProjectFocus = "active",
+    ) -> None:
         conn.execute(
-            """INSERT INTO portfolio_projects(partition, id, name, sort_order)
-                SELECT ?, ?, ?, COALESCE(MAX(sort_order) + 1, 0)
+            """INSERT INTO portfolio_projects(partition, id, name, sort_order, focus)
+                SELECT ?, ?, ?, COALESCE(MAX(sort_order) + 1, 0), ?
                 FROM portfolio_projects WHERE partition = ?""",
-            (scope, project_id, name, scope),
+            (scope, project_id, name, focus, scope),
         )
 
     def enroll(self, scope: PortfolioScope, request: PortfolioEnrollment) -> PortfolioProject:
@@ -752,9 +783,10 @@ class PortfolioStore:
     def update(self, scope: PortfolioScope, project_id: str, request: PortfolioProjectPatch) -> PortfolioProject:
         with self._transaction(write=True) as conn:
             cursor = conn.execute(
-                """UPDATE portfolio_projects SET name = COALESCE(?, name), tracked = COALESCE(?, tracked)
+                """UPDATE portfolio_projects
+                    SET name = COALESCE(?, name), tracked = COALESCE(?, tracked), focus = COALESCE(?, focus)
                     WHERE partition = ? AND id = ?""",
-                (request.name, request.tracked, scope, project_id),
+                (request.name, request.tracked, request.focus, scope, project_id),
             )
             if cursor.rowcount != 1:
                 raise PortfolioProjectNotFoundError("Portfolio project was not found.")
@@ -986,18 +1018,30 @@ class PortfolioStore:
                         retry_at = observation.observed_at + timedelta(minutes=2)
 
             observed_at = _timestamp(observation.observed_at)
+            # A skipped open feed can retain its attempt time while the repository's effective slug changes.
             conn.execute(
-                """UPDATE portfolio_repositories SET
-                    github_id = COALESCE(?, github_id), canonical_slug = COALESCE(?, canonical_slug),
-                    links_blocked = COALESCE(?, links_blocked),
-                    status = ?, reason_code = ?, retry_at = ?, last_attempt_at = ?,
-                    last_usable_at = COALESCE(?, last_usable_at),
-                    last_complete_at = COALESCE(?, last_complete_at)
-                WHERE partition = ? AND id = ?""",
-                (identity.github_id if identity else None, identity.full_name if identity else None,
-                 links_blocked, status, reason, _timestamp(retry_at), _timestamp(observation.attempted_at),
-                 observed_at if status != "failed" else None, observed_at if status == "complete" else None,
-                 scope, repository_id),
+                f"""UPDATE portfolio_repositories AS r SET
+                    link_revision = link_revision + (({_REPOSITORY_LINK_SLUG}) IS NOT (
+                        CASE WHEN NOT COALESCE(:links_blocked, r.links_blocked)
+                            THEN COALESCE(:canonical_slug, r.canonical_slug, r.enrollment_slug) END
+                    )),
+                    github_id = COALESCE(:github_id, github_id),
+                    canonical_slug = COALESCE(:canonical_slug, canonical_slug),
+                    links_blocked = COALESCE(:links_blocked, links_blocked),
+                    status = :status, reason_code = :reason, retry_at = :retry_at, last_attempt_at = :attempted_at,
+                    last_usable_at = COALESCE(:usable_at, last_usable_at),
+                    last_complete_at = COALESCE(:complete_at, last_complete_at)
+                WHERE partition = :scope AND id = :repository_id""",
+                {
+                    "github_id": identity.github_id if identity else None,
+                    "canonical_slug": identity.full_name if identity else None,
+                    "links_blocked": links_blocked,
+                    "status": status, "reason": reason, "retry_at": _timestamp(retry_at),
+                    "attempted_at": _timestamp(observation.attempted_at),
+                    "usable_at": observed_at if status != "failed" else None,
+                    "complete_at": observed_at if status == "complete" else None,
+                    "scope": scope, "repository_id": repository_id,
+                },
             )
             for feed in observation.open_feeds:
                 if identity is None:
@@ -1120,7 +1164,7 @@ class PortfolioStore:
                     if (existing["id"], existing["project_id"]) == (repo.id, project.id):
                         self._seed_open_work(conn, project.id, repo)
                     continue
-                self._insert_project(conn, "sandbox", project.id, project.name)
+                self._insert_project(conn, "sandbox", project.id, project.name, focus=project.focus)
                 conn.execute(
                     """INSERT INTO portfolio_repositories(
                         partition, id, project_id, enrollment_slug, status, reason_code,

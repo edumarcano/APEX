@@ -1,10 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { isProject, isRepository, parsePortfolio } from './data'
+import { isProject, isRepository, isStale, matchesRepositoryLinks, mergeRepositoryLinks, parsePortfolio, repositoryLink, sameRepositoryLink } from './data'
 import { modeHeaders, requestSignal } from './requests'
 import { openWorkKinds } from './types'
-import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository } from './types'
+import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository, ProjectFocus, RepositoryLinks } from './types'
 
 type PortfolioState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; portfolio: Portfolio }
 type InactiveState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; projects: PortfolioProject[] }
@@ -20,15 +20,14 @@ type Change =
   | { kind: 'enroll'; name: string; repository: string }
   | { kind: 'rename'; id: string; name: string }
   | { kind: 'tracking'; id: string; tracked: boolean }
-
-const staleAge = 24 * 60 * 60 * 1000
+  | { kind: 'focus'; id: string; focus: ProjectFocus }
 
 function repositoryRetryTime(repository: PortfolioRepository, notice?: RefreshNotice) {
   return Math.max(Date.parse(repository.retry_at ?? '') || 0, Date.parse(notice?.retryAt ?? '') || 0)
 }
 
 function feedDue(coverage: CollectionCoverage, now: number) {
-  return (!coverage.last_usable_at || Date.parse(coverage.last_usable_at) < now - staleAge) &&
+  return (!coverage.last_usable_at || isStale(coverage.last_usable_at, now)) &&
     (Date.parse(coverage.retry_at ?? '') || 0) <= now
 }
 
@@ -77,10 +76,9 @@ function rejectedChange(change: Change, status: number): Feedback {
     return { kind: 'reload', message: 'This project is no longer available. Reload projects to see the current portfolio.' }
   }
   if (status === 422) {
-    const message = change.kind === 'enroll' ? `${nameHelp} ${repositoryHelp}`
-      : change.kind === 'rename' ? nameHelp
-        : 'APEX rejected the tracking change. Reload projects before retrying.'
-    return { kind: change.kind === 'tracking' ? 'reload' : 'error', message }
+    if (change.kind === 'enroll') return { kind: 'error', message: `${nameHelp} ${repositoryHelp}` }
+    if (change.kind === 'rename') return { kind: 'error', message: nameHelp }
+    return { kind: 'reload', message: 'APEX rejected the project change. Reload projects before retrying.' }
   }
   return {
     kind: 'reload',
@@ -95,6 +93,7 @@ function savedMessage(change: Change, project: PortfolioProject | null) {
       : 'Project enrollment saved.'
   }
   if (change.kind === 'rename') return 'Project name saved.'
+  if (change.kind === 'focus') return change.focus === 'paused' ? 'Project paused.' : 'Project set to active.'
   return change.tracked ? 'Project restored.' : 'Project untracked.'
 }
 
@@ -119,9 +118,30 @@ export function usePortfolio() {
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [pending, setPending] = useState<Operation | null>(null)
   const [refreshNotices, setRefreshNotices] = useState<Record<string, RefreshNotice | undefined>>({})
+  const [repositoryLinks, setRepositoryLinks] = useState<RepositoryLinks>({})
+  const linkObservations = useRef<{ mode: Portfolio['mode']; links: RepositoryLinks } | null>(null)
   const operation = useRef<AbortController | null>(null)
   const refreshQueue = useRef<QueuedRefresh[]>([])
   const pinChangesDuringRead = useRef<PinMarkerChange[] | null>(null)
+
+  const recordRepositoryLinks = useCallback((mode: Portfolio['mode'], observed: RepositoryLinks) => {
+    const observation = linkObservations.current
+    const previous = observation?.mode === mode ? observation.links : {}
+    const latest = mergeRepositoryLinks(previous, observed)
+    if (observation?.links !== latest) {
+      linkObservations.current = { mode, links: latest }
+      setRepositoryLinks(latest)
+    }
+    return latest
+  }, [])
+
+  const recordProjectionLinks = useCallback((mode: Portfolio['mode'], repositories: PortfolioRepository[]) => {
+    recordRepositoryLinks(mode, Object.fromEntries(repositories.map((repo) => [repo.id, repositoryLink(repo)])))
+  }, [recordRepositoryLinks])
+
+  function observeOpenWorkLinks(mode: Portfolio['mode'], observed: RepositoryLinks) {
+    return linkObservations.current?.mode === mode && matchesRepositoryLinks(observed, recordRepositoryLinks(mode, observed))
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -132,6 +152,7 @@ export function usePortfolio() {
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
         }
+        recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
         setState({ phase: 'ready', portfolio })
       },
       () => {
@@ -142,7 +163,7 @@ export function usePortfolio() {
       controller.abort()
       operation.current?.abort()
     }
-  }, [])
+  }, [recordProjectionLinks])
 
   // A synchronous lock also covers submissions made before React renders disabled controls.
   async function run(kind: Operation, task: (signal: AbortSignal) => Promise<void>) {
@@ -191,6 +212,7 @@ export function usePortfolio() {
     try {
       const portfolio = await readPortfolio(signal)
       if (expectedMode === undefined || expectedMode === portfolio.mode) {
+        recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
         // Overlay only the pin writes confirmed during this read. The server snapshot owns all other pins.
         setState({ phase: 'ready', portfolio: changes.reduce(withPinMarker, portfolio) })
       }
@@ -234,7 +256,7 @@ export function usePortfolio() {
   function save(change: Change, onSaved?: () => void) {
     if (state.phase !== 'ready' || feedback?.kind === 'reload') return
     if (operation.current) return
-    if (change.kind !== 'tracking' && (!change.name || [...change.name].length > 100)) {
+    if ('name' in change && (!change.name || [...change.name].length > 100)) {
       setFeedback({ kind: 'error', message: nameHelp })
       return
     }
@@ -248,7 +270,8 @@ export function usePortfolio() {
       const endpoint = `${API_ENDPOINTS.portfolio}/projects`
       const url = change.kind === 'enroll' ? endpoint : `${endpoint}/${encodeURIComponent(change.id)}`
       const body = change.kind === 'enroll' ? { name: change.name, repository: change.repository }
-        : change.kind === 'rename' ? { name: change.name } : { tracked: change.tracked }
+        : change.kind === 'rename' ? { name: change.name }
+          : change.kind === 'focus' ? { focus: change.focus } : { tracked: change.tracked }
       let response: Response
       try {
         response = await fetch(url, {
@@ -280,6 +303,7 @@ export function usePortfolio() {
       }
       if (displayedMode === 'production' && change.kind === 'enroll' && project?.tracked && project.repositories.length > 0 &&
           !state.portfolio.projects.some((current) => current.id === project.id)) {
+        recordProjectionLinks(displayedMode, project.repositories)
         setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
           ...current.portfolio, projects: [...current.portfolio.projects, project].sort((left, right) => left.order - right.order),
         } } : current)
@@ -292,6 +316,12 @@ export function usePortfolio() {
       if (change.kind === 'tracking' && !change.tracked) {
         setState((current) => current.phase === 'ready' ? {
           ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.filter((project) => project.id !== change.id) },
+        } : current)
+      }
+      if (change.kind === 'focus' && project?.id === change.id && project.focus === change.focus) {
+        setState((current) => current.phase === 'ready' ? {
+          ...current, portfolio: { ...current.portfolio, projects: current.portfolio.projects.map((entry) =>
+            entry.id === project.id ? { ...entry, focus: project.focus } : entry) },
         } : current)
       }
       await reload(signal, message)
@@ -354,6 +384,7 @@ export function usePortfolio() {
 
       if (updated) {
         const outcome = updated
+        recordProjectionLinks(mode, [outcome])
         if (outcome.reason_code === 'rate_limited' ||
             Object.values(outcome.open_work ?? {}).some(({ coverage }) => coverage.reason_code === 'rate_limited')) {
           stopOpeningPass()
@@ -367,9 +398,9 @@ export function usePortfolio() {
               // Keep saved evidence until the projection returns, but drop stale links.
               latest_event_at: repo.latest_event_at,
               latest_event_title: repo.latest_event_title,
-              latest_event_url: outcome.url === repo.url ? repo.latest_event_url : null,
+              latest_event_url: sameRepositoryLink(repositoryLink(outcome), repositoryLink(repo)) ? repo.latest_event_url : null,
             } : repo),
-            items: outcome.url === repository.url ? project.items : project.items.map((item) =>
+            items: sameRepositoryLink(repositoryLink(outcome), repositoryLink(repository)) ? project.items : project.items.map((item) =>
               item.repository_id === repositoryId ? { ...item, url: null } : item),
           })),
         } } : current)
@@ -380,7 +411,7 @@ export function usePortfolio() {
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
         }
       } catch {
-        if (!signal.aborted && updated) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The timeline could not be reloaded.' })
+        if (!signal.aborted && updated) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The portfolio could not be reloaded.' })
       }
     })
   }
@@ -406,5 +437,6 @@ export function usePortfolio() {
     return () => document.removeEventListener('visibilitychange', advance)
   })
 
-  return { state, inactive, feedback, pending, refreshNotices, openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker }
+  return { state, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
+    openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker }
 }

@@ -20,9 +20,12 @@ from clients.github_client import GITHUB_REPOSITORY_SLUG_MAX_LENGTH, GitHubOpenK
 
 PortfolioMode = Literal["demo", "sandbox", "production"]
 PortfolioScope = Literal["production", "sandbox"]
+ProjectFocus = Literal["active", "paused"]
 RepositoryStatus = Literal["never_checked", "complete", "partial", "failed"]
 OPEN_WORK_KINDS: tuple[GitHubOpenKind, ...] = ("pull_request", "issue")
 OPEN_WORK_PREVIEW_SIZE = 2
+MAX_LINK_REVISION = (1 << 53) - 1
+LinkRevision = Annotated[int, Field(strict=True, ge=0, le=MAX_LINK_REVISION)]
 ProjectName = Annotated[
     str,
     StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$"),
@@ -62,8 +65,9 @@ class PortfolioProjectPatch(BaseModel):
 
     name: ProjectName | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     tracked: StrictBool | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    focus: ProjectFocus | SkipJsonSchema[None] = Field(default_factory=lambda: None)
 
-    @field_validator("name", "tracked")
+    @field_validator("name", "tracked", "focus")
     @classmethod
     def _reject_null(cls, value: str | bool | None) -> str | bool:
         if value is None:
@@ -73,7 +77,7 @@ class PortfolioProjectPatch(BaseModel):
     @model_validator(mode="after")
     def _require_changes(self) -> Self:
         if not self.model_fields_set:
-            raise ValueError("Provide a project name or tracked state")
+            raise ValueError("Provide a project name, tracked state, or focus")
         return self
 
 
@@ -111,11 +115,19 @@ class OpenWorkPreview(BaseModel):
     items: list[OpenWorkItem] = Field(default_factory=list)
 
 
+class RepositoryLink(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    url: str | None
+    revision: LinkRevision
+
+
 class OpenWorkPage(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     items: list[OpenWorkItem]
     coverage: dict[str, OpenWorkCoverage]
+    repository_links: dict[str, RepositoryLink]
     next_cursor: str | None
 
 
@@ -125,6 +137,7 @@ class PortfolioRepository(BaseModel):
     id: str
     full_name: str
     url: str | None
+    link_revision: LinkRevision
     status: RepositoryStatus
     reason_code: str
     last_attempt_at: AwareDatetime | None
@@ -211,6 +224,7 @@ class PortfolioProject(BaseModel):
     id: str
     name: str
     order: int
+    focus: ProjectFocus
     repositories: list[PortfolioRepository]
     items: list[PortfolioItem]
     tracked: bool = True
