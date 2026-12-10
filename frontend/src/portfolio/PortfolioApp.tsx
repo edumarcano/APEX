@@ -9,7 +9,7 @@ import { ProjectPins, type PinEditorTarget } from './ProjectPins'
 import { PortfolioTimeline } from './PortfolioTimeline'
 import { LocalTime } from './PortfolioTime'
 import { PortfolioWorkspace } from './PortfolioWorkspace'
-import { openWorkKinds, type Portfolio, type PortfolioProject, type PortfolioResumeEntry, type RepositoryLinks } from './types'
+import { openWorkKinds, type Portfolio, type PortfolioPin, type PortfolioProject, type PortfolioResumeEntry, type RepositoryLinks } from './types'
 import { usePortfolio } from './usePortfolio'
 import { usePortfolioResume } from './usePortfolioResume'
 import { useProjectPins } from './useProjectPins'
@@ -21,7 +21,7 @@ export default function PortfolioApp() {
 }
 
 type View = 'workspace' | 'timeline'
-type ProjectPinNavigation = { open: (pinId: string) => void }
+type ProjectPinNavigation = { open: (pin: PortfolioPin) => void }
 type ProjectActions = {
   refreshNotices: ReturnType<typeof usePortfolio>['refreshNotices']
   onManage: (trigger: HTMLButtonElement, focusId: string) => void
@@ -127,7 +127,7 @@ function PortfolioViews({ portfolio, projects, ...actions }: { portfolio: Portfo
       </>}
       {resume.entries.length > 0 && <ul>{resume.entries.map((entry) => <li key={entry.project_id}>
         <button className="portfolio-resume-item" type="button"
-          onClick={() => projectNavigation.current.get(entry.project_id)?.open(entry.pin.id)}>
+          onClick={() => projectNavigation.current.get(entry.project_id)?.open(entry.pin)}>
           <span className="portfolio-resume-meta">
             <strong>{projectNames.get(entry.project_id)}</strong>{' '}
             <span>{entry.total} next up</span>
@@ -146,17 +146,19 @@ function PortfolioViews({ portfolio, projects, ...actions }: { portfolio: Portfo
           if (handle) projectNavigation.current.set(project.id, handle)
           else projectNavigation.current.delete(project.id)
         }}
-        nextStep={nextSteps.get(project.id)} onResumeChanged={() => resume.reload(project.id)} />)}</div>
+        nextStep={nextSteps.get(project.id)} onResumeChanged={() => resume.reload(project.id)}
+        onPinObserved={(pinId, pin, previous) => resume.observePin(project.id, pinId, pin, previous)} />)}</div>
     </section>
   </>
 }
 
 function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, onManage, onMarker, onReloadProjects, reloadingProjects,
-  repositoryLinks, observeOpenWorkLinks, projectionRevision, ref, nextStep, onResumeChanged }:
+  repositoryLinks, observeOpenWorkLinks, projectionRevision, ref, nextStep, onResumeChanged, onPinObserved }:
   {
     project: PortfolioProject; view: View; start: string; end: string; weeks: TimelineWeek[]; mode: Portfolio['mode']
     ref: Ref<ProjectPinNavigation>; nextStep: PortfolioResumeEntry | undefined
     onResumeChanged: () => void
+    onPinObserved: (pinId: string, pin: PortfolioPin | null, previous?: PortfolioPin) => void
   } & ProjectActions) {
   const [pinsOpen, setPinsOpen] = useState(false)
   const [pinEditor, setPinEditor] = useState<PinEditorTarget | null>(null)
@@ -173,7 +175,7 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
   const suppressedRepositories = new Set([...unconfirmedLinks, ...project.repositories.filter(({ url }) => url === null)].map(({ id }) => id))
   const pins = useProjectPins({
     mode, projectId: project.id, readVersion: JSON.stringify([projectionRevision, projectLinks]), visible: pinsOpen && !collapsed,
-    onMarker: (marker, change) => onMarker(mode, project.id, marker, change), onResumeChanged,
+    onMarker: (marker, change) => onMarker(mode, project.id, marker, change), onResumeChanged, onPinObserved,
   })
   const marks = projectMarks(project, start, end).map((mark) => suppressedRepositories.has(mark.item.repository_id)
     ? { ...mark, item: { ...mark.item, url: null } } : mark)
@@ -188,15 +190,15 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
     if (!pinsOpen || pins.focused || pins.list.filter !== 'all') void pins.load('all')
   }
 
-  function openFocusedPin(pinId: string) {
+  function openFocusedPin(pin: PortfolioPin) {
     if (pinEditor || (pins.pending && pins.pending !== 'list' && pins.pending !== 'focus')) {
       document.getElementById(`${pinsId}-heading`)?.focus()
       return
     }
     if (collapsed) setDisclosure({ focus: project.focus, open: true })
     setPinsOpen(true)
-    void pins.focusPin(pinId)
-    const alreadySelected = pins.focused?.id === pinId && pins.focused.phase === 'ready'
+    void pins.focusPin(pin.id, pin)
+    const alreadySelected = pins.focused?.id === pin.id && pins.focused.phase === 'ready'
     document.getElementById(`${pinsId}-${alreadySelected ? 'selected' : 'heading'}`)?.focus()
   }
   useImperativeHandle(ref, () => ({ open: openFocusedPin }))
@@ -221,7 +223,7 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
   return <article className="portfolio-row" aria-labelledby={headingId} data-collapsed={collapsed}>
     <div className="portfolio-project-label">
       <h2 id={headingId} tabIndex={-1}>{project.name}</h2>
-      {view === 'workspace' && nextStep && <button className="portfolio-project-next" type="button" onClick={() => openFocusedPin(nextStep.pin.id)}>
+      {view === 'workspace' && nextStep && <button className="portfolio-project-next" type="button" onClick={() => openFocusedPin(nextStep.pin)}>
         <span className="portfolio-resume-meta">Next up</span>{' '}
         <span className="portfolio-pin-preview">{nextStep.pin.text}</span>
       </button>}

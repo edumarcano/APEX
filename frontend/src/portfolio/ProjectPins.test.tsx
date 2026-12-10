@@ -34,6 +34,105 @@ async function openPins() {
 }
 
 describe('Portfolio private pins', () => {
+  it('replaces a cached Resume leader after an exact read observes completion in another tab', async () => {
+    const leader = { ...pin, status: 'next_up' as const, text: 'Finish the editor' }
+    const done = { ...leader, status: 'done' as const, revision: 2 }
+    const successor = { ...leader, id: 'peer-pin', text: 'Check the release' }
+    let finishResume!: (response: Response) => void
+    const updatedResume = new Promise<Response>((resolve) => { finishResume = resolve })
+    const resumeMock = vi.fn()
+      .mockResolvedValueOnce(resumePage(leader, 2))
+      .mockReturnValueOnce(updatedResume)
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolioFixture()))
+      .mockResolvedValueOnce(Response.json(done))
+      .mockResolvedValueOnce(Response.json(successor))
+    stubPortfolioFetch(fetchMock, resumeMock)
+
+    render(<PortfolioApp />)
+    const resume = within(await screen.findByRole('region', { name: 'Resume' }))
+    fireEvent.click(resume.getByRole('button', { name: /2 next up Finish the editor/ }))
+    const row = within(screen.getByRole('article', { name: 'Example project' }))
+    const panel = within(row.getByRole('region', { name: 'Private pins for Example project' }))
+    expect(await panel.findByText('Done', { selector: 'span' })).toBeVisible()
+    expect(panel.getByRole('heading', { name: 'Selected pin' })).toHaveFocus()
+    expect(resumeMock).toHaveBeenCalledTimes(2)
+    expect(row.queryByRole('button', { name: /Next up Finish the editor/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Resume' })).not.toBeInTheDocument()
+
+    fireEvent.click(panel.getByRole('button', { name: 'Edit pin' }))
+    const draft = panel.getByRole('textbox', { name: 'Pin text' })
+    fireEvent.change(draft, { target: { value: 'Follow-up draft' } })
+    await act(async () => finishResume(resumePage(successor, 1)))
+    expect(await screen.findByRole('button', { name: /1 next up Check the release/ })).toBeVisible()
+    expect(row.getByRole('button', { name: /Next up Check the release/ })).toBeVisible()
+    expect(draft).toHaveValue('Follow-up draft')
+    expect(draft).toHaveFocus()
+    fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
+    expect(panel.getByText(leader.text)).toBeVisible()
+    expect(panel.getByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+
+    fireEvent.click(row.getByRole('button', { name: /Next up Check the release/ }))
+    expect(await panel.findByText(successor.text)).toBeVisible()
+    expect(panel.getByRole('heading', { name: 'Selected pin' })).toHaveFocus()
+    expect(resumeMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['Pin history', 'Load older pins', ''],
+    ['Next up', 'Load more Next up pins', 'status=next_up'],
+  ])('preserves pending pagination and keyboard focus across refresh and retry in %s', async (view, moreLabel, filter) => {
+    installDialogStub()
+    const portfolio = { ...portfolioFixture(), mode: 'production' as const }
+    portfolio.projects[0].repositories[0].last_usable_at = new Date().toISOString()
+    const first = { ...pin, status: 'next_up' as const }
+    const second = { ...first, id: 'second-page', text: 'Pin from the refreshed second page' }
+    const stale = { ...first, id: 'stale-page', text: 'Pin from an interrupted request' }
+    const list = filter ? `${listUrl}?${filter}` : listUrl
+    const cursorUrl = (cursor: string) => `${list}${filter ? '&' : '?'}cursor=${cursor}`
+    let finishProjection!: (response: Response) => void
+    let finishStalePage!: (response: Response) => void
+    const projection = new Promise<Response>((resolve) => { finishProjection = resolve })
+    const stalePage = new Promise<Response>((resolve) => { finishStalePage = resolve })
+    const observations = { portfolio: 0, first: 0, second: 0 }
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (url === portfolioUrl) return ++observations.portfolio === 1 ? Response.json(portfolio) : projection
+      if (url === `${portfolioUrl}/repositories/repo-a/refresh`) return Response.json(portfolio.projects[0].repositories[0])
+      if (url === list) return page([first], ++observations.first === 1 ? 'before' : 'after')
+      if (url === cursorUrl('before')) return stalePage
+      if (url === cursorUrl('after')) return ++observations.second === 1
+        ? new Response(null, { status: 503 }) : page([second])
+      if (url === listUrl) return page([first])
+      throw new Error('Unexpected request')
+    })
+    stubPortfolioFetch(fetchMock)
+
+    render(<PortfolioApp />)
+    const panel = await openPins()
+    if (filter) fireEvent.click(panel.getByRole('button', { name: view }))
+    const more = await panel.findByRole('button', { name: moreLabel })
+    fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
+    const management = within(screen.getByRole('dialog', { name: 'Manage projects' }))
+    fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
+    await waitFor(() => expect(observations.portfolio).toBe(2))
+    fireEvent.click(management.getByRole('button', { name: 'Close' }))
+
+    more.focus()
+    fireEvent.click(more)
+    const interrupted = fetchMock.mock.calls.find(([url]) => url === cursorUrl('before'))?.[1]?.signal
+    expect(interrupted?.aborted).toBe(false)
+    await act(async () => finishProjection(Response.json(portfolio)))
+    expect(interrupted?.aborted).toBe(true)
+    const retry = await panel.findByRole('button', { name: 'Retry pin list' })
+    expect(retry).toHaveFocus()
+    expect(panel.getByText(first.text)).toBeVisible()
+    fireEvent.click(retry)
+    expect(await panel.findByText(second.text)).toBeVisible()
+    expect(panel.getByRole('button', { name: 'All pins shown' })).toHaveFocus()
+    await act(async () => finishStalePage(page([stale])))
+    expect(panel.queryByText(stale.text)).not.toBeInTheDocument()
+  })
+
   it('opens an aged pin by ID with cached source context and retains it after completion and reopening', async () => {
     const user = userEvent.setup()
     const portfolio = portfolioFixture()

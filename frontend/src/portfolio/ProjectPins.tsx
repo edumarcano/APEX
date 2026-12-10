@@ -35,7 +35,8 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, sourc
   reloadingProjects: boolean
 }) {
   const { list, focused, pending, modeChanged, load, focusPin } = pins
-  const { filter, page, failure } = list
+  const { filter, page, failure, requestedDepth } = list
+  const nextCursor = page?.next_cursor ?? null
   const heading = useRef<HTMLHeadingElement>(null)
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const focusedId = focused?.id
@@ -101,7 +102,8 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, sourc
         ? 'Copy your draft before reloading projects.' : 'Reload projects before editing pins.'}</p>
       <div className="portfolio-pin-actions">
         <button type="button" disabled={reloadingProjects} onClick={onReloadProjects}>Reload projects</button>
-        <button type="button" disabled={pending !== null} onClick={() => focused ? void focusPin(focused.id) : void load(filter)}>Retry private pins</button>
+        <button type="button" disabled={pending !== null}
+          onClick={() => focused ? void focusPin(focused.id) : void load(filter, null, requestedDepth)}>Retry private pins</button>
       </div>
     </>}
     {target ? <PinEditor target={target} pins={pins} onFinish={finish} /> : !modeChanged && <>
@@ -130,14 +132,14 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, sourc
         {page && page.pins.length > 0 && <ul className="portfolio-pin-list">{page.pins.map((pin) => <li key={pin.id}>
           {pinContent(pin)}
         </li>)}</ul>}
-        {failure && <>
-          <p role="alert">{failure.cursor === null ? 'Private pins could not be loaded.' : 'More pins could not be loaded.'}</p>
-          <button type="button" disabled={blocked} onClick={() => void load(filter, failure.cursor, failure.depth)}>Retry pin list</button>
-        </>}
-        {!failure && page && (page.next_cursor !== null || list.depth > 1) &&
-          <button type="button" aria-disabled={blocked || page.next_cursor === null} onClick={() => {
-            if (!blocked && page.next_cursor !== null) void load(filter, page.next_cursor)
-          }}>{page.next_cursor === null ? 'All pins shown' : filter === 'next_up' ? 'Load more Next up pins' : 'Load older pins'}</button>}
+        {failure && <p role="alert">{failure.cursor === null ? 'Private pins could not be loaded.' : 'More pins could not be loaded.'}</p>}
+        {(failure || nextCursor !== null || requestedDepth > 1) &&
+          <button type="button" aria-disabled={blocked || (!failure && nextCursor === null)} onClick={() => {
+            if (blocked) return
+            if (failure) void load(filter, failure.cursor, failure.depth)
+            else if (nextCursor !== null) void load(filter, nextCursor)
+          }}>{failure ? 'Retry pin list' : nextCursor === null ? 'All pins shown'
+            : filter === 'next_up' ? 'Load more Next up pins' : 'Load older pins'}</button>}
       </>}
     </>}
   </section>
