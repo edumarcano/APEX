@@ -13,7 +13,7 @@ Invoke-RestMethod -Method Patch -Uri 'http://127.0.0.1:8000/api/v1/settings' `
   -ContentType 'application/json' -Body '{"ui":{"experience":"portfolio"}}'
 ```
 
-Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Portfolio projects and pins stay in that profile when you switch. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
+Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Portfolio projects, pins, and shipping acknowledgements stay in that profile when you switch. Development sandbox data stays separate from production data, and Demo uses a separate in-memory store. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
 
 ### Portfolio GitHub access
 
