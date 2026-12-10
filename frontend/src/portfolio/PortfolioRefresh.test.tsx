@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { portfolioFixture } from '../test/portfolioFixture'
+import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
 import PortfolioApp from './PortfolioApp'
 import type { Portfolio, PortfolioRepository } from './types'
 
@@ -12,7 +12,10 @@ const refreshUrl = (id: string) => `${portfolioUrl}/repositories/${encodeURIComp
 const now = '2026-11-26T00:00:00.000Z'
 const tomorrow = '2026-11-27T00:00:00.000Z'
 
-beforeEach(() => vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now)))
+beforeEach(() => {
+  installDialogStub()
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now))
+})
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -40,6 +43,11 @@ function visibility(initial: DocumentVisibilityState) {
     visible.mockReturnValue(next)
     document.dispatchEvent(new Event('visibilitychange'))
   })
+}
+
+async function openManagement() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
+  return within(screen.getByRole('dialog', { name: 'Manage projects' }))
 }
 
 describe('Portfolio repository refresh', () => {
@@ -120,20 +128,24 @@ describe('Portfolio repository refresh', () => {
 
     render(<PortfolioApp />)
     const row = await screen.findByRole('article', { name: 'Example project' })
-    fireEvent.click(within(row).getByLabelText('Manage project Example project'))
-    const rename = within(row).getByLabelText('Display name')
+    const management = await openManagement()
+    const projectControls = within(management.getByRole('region', { name: 'Example project' }))
+    const rename = projectControls.getByLabelText('Display name')
     fireEvent.change(rename, { target: { value: 'Editor draft' } })
-    fireEvent.click(within(row).getByRole('button', { name: 'Refresh example/project-a' }))
+    fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
     expect(rename).toBeEnabled()
-    fireEvent.submit(within(row).getByRole('button', { name: 'Save name' }).closest('form')!)
+    fireEvent.submit(projectControls.getByRole('button', { name: 'Save name' }).closest('form')!)
     expect(fetchMock).toHaveBeenCalledTimes(2)
 
+    fireEvent.click(management.getByRole('button', { name: 'Close' }))
     await act(async () => refresh.resolve(Response.json(updated)))
     expect(await screen.findByRole('alert')).toHaveTextContent(/saved.*timeline could not be reloaded/i)
     expect(row).toHaveTextContent('Check failed')
-    expect(row).toHaveTextContent('GitHub check timed out')
     expect(row).toHaveTextContent('Improve the editor')
-    fireEvent.click(screen.getByRole('button', { name: 'Reload projects' }))
+    const coverage = within(row).getByRole('button', { name: /check failed.*view coverage/i })
+    fireEvent.click(coverage)
+    expect(management.getByText('The GitHub check timed out.')).toBeVisible()
+    fireEvent.click(management.getByRole('button', { name: 'Reload projects' }))
     expect(await screen.findByText('Projects reloaded.')).toBeInTheDocument()
     expect(rename).toHaveValue('Editor draft')
     expect(within(row).getAllByText('Prerelease', { exact: true }).length).toBeGreaterThan(0)
@@ -155,8 +167,9 @@ describe('Portfolio repository refresh', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    expect((await screen.findByText('Retry after')).querySelector('time')).toHaveAttribute('dateTime', retry)
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh example/project-a' }))
+    const management = await openManagement()
+    expect((await management.findByText('Retry after')).querySelector('time')).toHaveAttribute('dateTime', retry)
+    fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl('repo-a'), portfolioUrl])
   })
 
@@ -195,7 +208,8 @@ describe('Portfolio repository refresh', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    const form = within(await screen.findByRole('region', { name: 'Enroll a project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Enroll a project' }))
+    const form = within(screen.getByRole('region', { name: 'Enroll a project' }))
     fireEvent.change(form.getByLabelText('Display name'), { target: { value: project.name } })
     fireEvent.change(form.getByLabelText('GitHub repository'), { target: { value: repo.full_name } })
     fireEvent.submit(form.getByRole('button', { name: 'Enroll project' }).closest('form')!)
@@ -208,7 +222,7 @@ describe('Portfolio repository refresh', () => {
 
     await act(async () => refresh.resolve(new Response(null, { status: 503 })))
     expect(row).toHaveTextContent('Never checked')
-    expect(within(row).getByRole('status')).toHaveTextContent(/backend is available/i)
+    expect(screen.getByRole('dialog')).toHaveTextContent(/backend is available/i)
     expect(screen.getByText('Project enrollment saved.')).toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, projectsUrl, refreshUrl('new/repo')])
   })
@@ -226,7 +240,8 @@ describe('Portfolio repository refresh', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Inactive projects' }))
+    const management = await openManagement()
+    fireEvent.click(management.getByRole('button', { name: 'Inactive projects' }))
     expect(await screen.findByRole('button', { name: `Restore ${project.name}` })).toBeInTheDocument()
     const form = within(screen.getByRole('region', { name: 'Enroll a project' }))
     fireEvent.change(form.getByLabelText('Display name'), { target: { value: project.name } })
@@ -235,7 +250,7 @@ describe('Portfolio repository refresh', () => {
 
     const row = await screen.findByRole('article', { name: project.name })
     expect(row).toHaveTextContent('Improve the editor')
-    expect(await within(row).findByText(/could not confirm the refresh/i)).toBeInTheDocument()
+    expect(await management.findByText(/could not confirm the refresh/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: `Restore ${project.name}` })).not.toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, inactiveUrl, projectsUrl, refreshUrl(repository.id)])
   })
@@ -249,7 +264,8 @@ describe('Portfolio repository refresh', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh example/project-a' }))
+    const management = await openManagement()
+    fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/mode changed.*reload projects/i)
     expect(screen.getByRole('button', { name: 'Enroll project' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Reload projects' }))
@@ -294,7 +310,8 @@ describe('Portfolio repository refresh', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh example/project-a' }))
+    const management = await openManagement()
+    fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/timeline could not be reloaded/i)
     expect(screen.getByRole('link', { name: 'Earlier release' })).toHaveAttribute('href', repository.latest_event_url)
   })
@@ -313,7 +330,8 @@ describe('Portfolio repository refresh', () => {
 
     render(<PortfolioApp />)
     const row = await screen.findByRole('article', { name: 'Example project' })
-    fireEvent.click(within(row).getByRole('button', { name: 'Refresh example/project-a' }))
+    const management = await openManagement()
+    fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/timeline could not be reloaded/i)
     expect(row).toHaveTextContent('example/project-a')
     expect(row).toHaveTextContent('Improve the editor')

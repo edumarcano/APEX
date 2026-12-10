@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { portfolioFixture } from '../test/portfolioFixture'
+import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
 import { parsePortfolio, projectMarks } from './data'
 import PortfolioApp from './PortfolioApp'
 
+beforeEach(installDialogStub)
 afterEach(() => vi.unstubAllGlobals())
 
 const portfolioUrl = API_ENDPOINTS.portfolio
@@ -14,9 +15,11 @@ const inactiveUrl = `${portfolioUrl}?include_inactive=true`
 const emptyPortfolio = { ...portfolioFixture(), projects: [] }
 
 function enroll(name: string, repository: string) {
-  fireEvent.change(screen.getByLabelText('Display name'), { target: { value: name } })
-  fireEvent.change(screen.getByLabelText('GitHub repository'), { target: { value: repository } })
-  const form = screen.getByRole('button', { name: 'Enroll project' }).closest('form')!
+  fireEvent.click(screen.getByRole('button', { name: 'Enroll a project' }))
+  const enrollment = within(screen.getByRole('region', { name: 'Enroll a project' }))
+  fireEvent.change(enrollment.getByLabelText('Display name'), { target: { value: name } })
+  fireEvent.change(enrollment.getByLabelText('GitHub repository'), { target: { value: repository } })
+  const form = enrollment.getByRole('button', { name: 'Enroll project' }).closest('form')!
   fireEvent.submit(form)
   return form
 }
@@ -28,14 +31,13 @@ describe('Portfolio', () => {
     const project = await screen.findByRole('article', { name: 'Example project' })
     expect(within(project).getByText('Partial coverage')).toBeInTheDocument()
     expect(screen.getByRole('article', { name: 'Quiet project' })).toHaveTextContent('No observed activity')
-    const summary = project.querySelector('.portfolio-week summary')!
+    const summary = within(project).getByLabelText(/week of .*Editor release/)
     fireEvent.click(summary)
     expect(summary.parentElement).toHaveAttribute('open')
-    expect(within(summary.parentElement as HTMLElement).getByRole('list')).toHaveTextContent('Improve the editor')
-    const releaseDetails = [...project.querySelectorAll<HTMLDetailsElement>('.portfolio-week details')].find((detail) => detail.textContent?.includes('Editor release'))!
-    fireEvent.click(releaseDetails.querySelector('summary')!)
-    expect(within(releaseDetails).getByRole('link', { name: 'Editor release' })).toHaveAttribute('href', 'https://github.com/example/project-a/releases/tag/v1')
-    expect(within(summary.parentElement as HTMLElement).getByText('PR merged')).toBeInTheDocument()
+    const detail = within(summary.parentElement!)
+    expect(detail.getByRole('list')).toHaveTextContent('Improve the editor')
+    expect(detail.getByRole('link', { name: 'Editor release' })).toHaveAttribute('href', 'https://github.com/example/project-a/releases/tag/v1')
+    expect(detail.getByText('PR merged')).toBeInTheDocument()
   })
 
   it.each([false, true])('opens all three source links through the appropriate path (native: %s)', async (native) => {
@@ -105,6 +107,25 @@ describe('Portfolio', () => {
     expect(screen.queryByText('Synthetic demo data')).not.toBeInTheDocument()
   })
 
+  it('opens management at the affected repository and returns focus without losing an enrollment draft', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(portfolioFixture())))
+    render(<PortfolioApp />)
+    const coverage = await screen.findByRole('button', { name: /partial coverage for example\/project-a/i })
+    expect(screen.queryByRole('region', { name: 'Enroll a project' })).not.toBeInTheDocument()
+    fireEvent.click(coverage)
+
+    const dialog = screen.getByRole('dialog', { name: 'Manage projects' })
+    expect(within(dialog).getByRole('heading', { name: 'example/project-a' })).toHaveFocus()
+    const enrollment = within(screen.getByRole('region', { name: 'Enroll a project' }))
+    fireEvent.change(enrollment.getByLabelText('Display name'), { target: { value: 'Draft project' } })
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(coverage).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
+    expect(enrollment.getByLabelText('Display name')).toHaveValue('Draft project')
+  })
+
   it('sends a single trimmed enrollment and retries only the read after a confirmed save', async () => {
     const portfolio = portfolioFixture()
     const project = portfolio.projects[0]
@@ -131,9 +152,11 @@ describe('Portfolio', () => {
 
     await act(async () => resolveWrite(Response.json(project)))
     expect(await screen.findByRole('alert')).toHaveTextContent(/saved.*could not be fully reloaded/i)
-    expect(screen.getByLabelText('Display name')).toHaveValue('')
+    expect(within(screen.getByRole('region', { name: 'Enroll a project' })).getByLabelText('Display name')).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: 'Reload projects' }))
     expect(await screen.findByRole('article', { name: project.name })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('button', { name: 'Manage projects' })).toHaveFocus()
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, projectsUrl, portfolioUrl, portfolioUrl])
   })
 
@@ -155,13 +178,13 @@ describe('Portfolio', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    const row = await screen.findByRole('article', { name: project.name })
-    fireEvent.click(within(row).getByLabelText(`Manage project ${project.name}`))
-    fireEvent.change(within(row).getByLabelText('Display name'), { target: { value: ' Editor ' } })
-    fireEvent.submit(within(row).getByRole('button', { name: 'Save name' }).closest('form')!)
-    const renamedRow = await screen.findByRole('article', { name: renamed.name })
-    expect(within(renamedRow).getByLabelText('Display name')).toHaveValue('Editor')
-    fireEvent.click(within(renamedRow).getByRole('button', { name: 'Untrack' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
+    const projectControls = within(screen.getByRole('region', { name: project.name }))
+    fireEvent.change(projectControls.getByLabelText('Display name'), { target: { value: ' Editor ' } })
+    fireEvent.submit(projectControls.getByRole('button', { name: 'Save name' }).closest('form')!)
+    const renamedControls = within(await screen.findByRole('region', { name: renamed.name }))
+    expect(renamedControls.getByLabelText('Display name')).toHaveValue('Editor')
+    fireEvent.click(renamedControls.getByRole('button', { name: 'Untrack' }))
     await screen.findByText('Project untracked.')
     expect(screen.queryByRole('article', { name: renamed.name })).not.toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain(inactiveUrl)
@@ -225,9 +248,8 @@ describe('Portfolio', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    const row = await screen.findByRole('article', { name: portfolio.projects[0].name })
-    fireEvent.click(within(row).getByLabelText(`Manage project ${portfolio.projects[0].name}`))
-    fireEvent.click(within(row).getByRole('button', { name: 'Untrack' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
+    fireEvent.click(within(screen.getByRole('region', { name: portfolio.projects[0].name })).getByRole('button', { name: 'Untrack' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/no longer available.*reload projects/i)
     fireEvent.click(screen.getByRole('button', { name: 'Reload projects' }))
     expect(await screen.findByText('Sandbox data')).toBeInTheDocument()

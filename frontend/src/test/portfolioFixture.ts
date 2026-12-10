@@ -1,5 +1,11 @@
 import type { Portfolio } from '../portfolio/types'
 
+export function installDialogStub() {
+  // jsdom exposes the dialog element without its native open and close methods.
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
+  HTMLDialogElement.prototype.close ??= function () { this.open = false }
+}
+
 export function portfolioFixture(): Portfolio {
   return {
     mode: 'demo',

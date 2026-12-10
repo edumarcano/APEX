@@ -81,6 +81,8 @@ export function parsePortfolio(value: unknown): Portfolio | null {
 }
 
 export function projectMarks(project: PortfolioProject, start: string, end: string): TimelineMark[] {
+  const windowStart = Date.parse(start)
+  const windowEnd = Date.parse(end)
   const marks: TimelineMark[] = []
   for (const item of project.items) {
     if (item.kind === 'release') {
@@ -91,16 +93,44 @@ export function projectMarks(project: PortfolioProject, start: string, end: stri
       if (terminal) marks.push({ id: `${item.id}:terminal`, item, at: terminal, label: item.merged_at ? 'PR merged' : 'PR closed' })
     }
   }
-  return marks.filter((mark) => Date.parse(mark.at) >= Date.parse(start) && Date.parse(mark.at) <= Date.parse(end))
+  return marks.filter((mark) => {
+    const time = Date.parse(mark.at)
+    return time >= windowStart && time <= windowEnd
+  })
     .sort((left, right) => Date.parse(left.at) - Date.parse(right.at) || left.id.localeCompare(right.id))
 }
 
-export function timelineGroups(marks: TimelineMark[], start: string, end: string): TimelineMark[][] {
-  const buckets: TimelineMark[][] = Array.from({ length: 8 }, () => [])
-  const duration = Date.parse(end) - Date.parse(start)
-  for (const mark of marks) {
-    const index = Math.min(7, Math.floor((Date.parse(mark.at) - Date.parse(start)) / duration * 8))
-    buckets[index].push(mark)
+export type TimelineWeek = { start: number; end: number; label: string }
+
+function localMidnight(date: Date, days: number) {
+  const boundary = new Date(date)
+  boundary.setDate(boundary.getDate() + days)
+  boundary.setHours(0, 0, 0, 0)
+  return boundary
+}
+
+export function timelineWeeks(start: string, end: string): TimelineWeek[] {
+  const firstDay = new Date(start)
+  const lastInstant = Date.parse(end)
+  const monday = localMidnight(firstDay, -((firstDay.getDay() + 6) % 7))
+  const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+  const fullDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  const weeks: TimelineWeek[] = []
+  for (let week = monday; week.getTime() <= lastInstant;) {
+    const sunday = localMidnight(week, 6)
+    const next = localMidnight(week, 7)
+    const formatter = week.getFullYear() === sunday.getFullYear() ? shortDate : fullDate
+    weeks.push({ start: week.getTime(), end: next.getTime(), label: formatter.formatRange(week, sunday) })
+    week = next
   }
-  return buckets
+  return weeks
+}
+
+export function timelineGroups(marks: TimelineMark[], weeks: TimelineWeek[]) {
+  const groups = weeks.map((week) => ({ ...week, marks: [] as TimelineMark[] }))
+  for (const mark of marks) {
+    const time = Date.parse(mark.at)
+    groups.find((week) => time >= week.start && time < week.end)?.marks.push(mark)
+  }
+  return groups
 }

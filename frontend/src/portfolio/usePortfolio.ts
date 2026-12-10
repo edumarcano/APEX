@@ -59,7 +59,7 @@ function rejectedChange(change: Change, status: number): Feedback {
   if (status === 409 && change.kind === 'enroll') {
     return {
       kind: 'error',
-      message: 'This repository is already enrolled under another name. Find it in the timeline or under Inactive projects.',
+      message: 'This repository is already enrolled under another name. Find it under Tracked projects or Inactive projects.',
     }
   }
   if (status === 404 && change.kind !== 'enroll') {
