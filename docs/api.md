@@ -37,10 +37,12 @@ When GitHub reports a different repository at a saved slug, the repository and i
 
 | Operation | Behavior |
 | --- | --- |
-| `GET /api/v1/portfolio/projects/{project_id}/open-work?kind=pull_request` | Lists cached open work by source update time, newest first. Use `kind=issue` for issues. Coverage is keyed by repository ID. |
+| `GET /api/v1/portfolio/projects/{project_id}/open-work?kind=pull_request` | Lists cached open work by source update time, newest first. Use `kind=issue` for issues. |
 | `GET /api/v1/portfolio/projects/{project_id}/routine-merges` | Lists in-window merges labeled `dependencies` or `maintenance` in the historical pull request feed, matched case-insensitively. Pinned merges and merges with unknown classification remain individual timeline items. |
 
 Both reads use the local cache. Set `limit` from 1 to 100 (default 25) and pass `next_cursor` as `cursor` to continue. Equal source timestamps sort by descending local item ID.
+
+Every open-work page includes `coverage` and `repository_urls` keyed by all project repository IDs, even when the page is empty. Both maps and the items reflect the same cache snapshot. The URLs follow the timeline's repository link policy and can change between pages while a feed's last attempt stays the same.
 
 Open pull requests and issues are checked separately under the verified repository identity, up to two pages of 50 records each. The pull request feed supplies PR membership and draft status. A refresh skips an open feed until its recorded retry time and can still check the other feeds when the repository and provider cooldowns allow.
 

@@ -382,6 +382,47 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual([item["number"] for item in resumed["items"]], [6])
         self.assertIsNone(resumed["coverage"]["retry_at"])
 
+    def test_open_work_pages_report_repository_links_during_feed_cooldown(self) -> None:
+        project = self._enroll("atlas")
+        repo_id = project["repositories"][0]["id"]
+        path = self.transport.repository("example/atlas", 50)
+        pulls = (f"{path}/pulls", "open", 1)
+        self.transport.responses[pulls] = (200, {}, [open_row(6, age=100, updated=EVENT, draft=True)])
+        self._refresh(project)
+
+        self.now += timedelta(minutes=1)
+        unavailable = (503, {"Retry-After": "600"}, {})
+        self.transport.responses[pulls] = self.transport.responses[f"{path}/issues"] = unavailable
+        with patch("clients.github_client.time.time", return_value=self.now.timestamp()):
+            original = self._refresh(project).json()
+        self.assertEqual(original["url"], "https://github.com/example/atlas")
+        before = {kind: self._work(project, kind) for kind in ("pull_request", "issue")}
+
+        self.now += timedelta(minutes=3)
+        self.transport.responses["/repos/example/atlas"] = (200, {}, {"id": 51, "full_name": "example/atlas"})
+        disputed = self._refresh(project).json()
+        self.assertEqual(disputed["reason_code"], "identity_conflict")
+        self.assertIsNone(disputed["url"])
+        blocked = {kind: self._work(project, kind) for kind in before}
+
+        self.now += timedelta(minutes=3)
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
+        self.transport.repository("example/renamed", 50)
+        recovered = self._refresh(project).json()
+        self.assertEqual(recovered["url"], "https://github.com/example/renamed")
+        after = {kind: self._work(project, kind) for kind in before}
+
+        for repository, pages in ((original, before), (disputed, blocked), (recovered, after)):
+            (pull,) = pages["pull_request"]["items"]
+            url = repository["url"]
+            self.assertEqual(pull["url"], f"{url}/pull/6" if url is not None else None)
+            self.assertEqual(pages["issue"]["items"], [])
+            for kind, page in pages.items():
+                with self.subTest(kind=kind, url=url):
+                    self.assertEqual(page["coverage"], before[kind]["coverage"])
+                    self.assertGreater(datetime.fromisoformat(page["coverage"][repo_id]["retry_at"]), self.now)
+                    self.assertEqual(page.get("repository_urls"), {repo_id: url})
+
     def test_current_work_reuses_historical_anchors_and_survives_an_offline_restart(self) -> None:
         project = self._enroll("atlas")
         path = self.transport.repository("example/atlas", 50)

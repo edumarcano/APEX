@@ -118,6 +118,7 @@ class OpenWorkPage(BaseModel):
 
     items: list[OpenWorkItem]
     coverage: dict[str, OpenWorkCoverage]
+    repository_urls: dict[str, str | None]
     next_cursor: str | None
 
 

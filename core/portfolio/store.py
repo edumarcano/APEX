@@ -202,9 +202,12 @@ _V5_OPEN_SCHEMA = {
 }
 _V6_FOCUS_COLUMN = "focus TEXT NOT NULL DEFAULT 'active' CHECK(focus IN ('active', 'paused'))"
 
-_REPOSITORY_FIELDS = """
+_REPOSITORY_URL = (
+    "CASE WHEN NOT r.links_blocked THEN 'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) END"
+)
+_REPOSITORY_FIELDS = f"""
     r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
-    CASE WHEN NOT r.links_blocked THEN 'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) END AS url,
+    {_REPOSITORY_URL} AS url,
     r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at, r.retry_at
 """
 
@@ -697,11 +700,14 @@ class PortfolioStore:
                 {"scope": scope, "project_id": project_id, "kind": kind},
             )
             repositories = conn.execute(
-                "SELECT id FROM portfolio_repositories WHERE partition = ? AND project_id = ?", (scope, project_id),
+                f"""SELECT r.id, {_REPOSITORY_URL} AS url
+                    FROM portfolio_repositories r WHERE r.partition = ? AND r.project_id = ?""",
+                (scope, project_id),
             ).fetchall()
         return OpenWorkPage(
             items=[_open_item(row) for row in rows[:limit]],
             coverage={repo["id"]: coverage.get(repo["id"], {}).get(kind, OpenWorkCoverage()) for repo in repositories},
+            repository_urls={repo["id"]: repo["url"] for repo in repositories},
             next_cursor=_next_work_cursor(rows, limit, "updated_at"),
         )
 
