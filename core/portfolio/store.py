@@ -19,6 +19,7 @@ from clients.github_client import GitHubOpenKind, is_github_repository_slug
 from core.persistence_schema import validate_versioned_schema
 from core.portfolio.demo import build_portfolio
 from core.portfolio.models import (
+    MAX_LINK_REVISION,
     OPEN_WORK_KINDS,
     OPEN_WORK_PREVIEW_SIZE,
     OpenWorkCoverage,
@@ -39,6 +40,7 @@ from core.portfolio.models import (
     PortfolioResponse,
     PortfolioScope,
     ProjectFocus,
+    RepositoryLink,
     RoutineMergePage,
     portfolio_window,
 )
@@ -201,13 +203,16 @@ _V5_OPEN_SCHEMA = {
         ON portfolio_pins(partition, project_id, item_id) WHERE item_id IS NOT NULL""",
 }
 _V6_FOCUS_COLUMN = "focus TEXT NOT NULL DEFAULT 'active' CHECK(focus IN ('active', 'paused'))"
-
-_REPOSITORY_URL = (
-    "CASE WHEN NOT r.links_blocked THEN 'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) END"
+_V6_LINK_REVISION_COLUMN = (
+    "link_revision INTEGER NOT NULL DEFAULT 0 "
+    f"CHECK(typeof(link_revision) = 'integer' AND link_revision BETWEEN 0 AND {MAX_LINK_REVISION})"
 )
+
+_REPOSITORY_LINK_SLUG = "CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END"
+_REPOSITORY_URL = f"'https://github.com/' || ({_REPOSITORY_LINK_SLUG})"
 _REPOSITORY_FIELDS = f"""
     r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
-    {_REPOSITORY_URL} AS url,
+    {_REPOSITORY_URL} AS url, r.link_revision,
     r.status, r.reason_code, r.last_attempt_at, r.last_usable_at, r.last_complete_at, r.retry_at
 """
 
@@ -235,9 +240,9 @@ _ITEM_FIELDS = """
     CASE WHEN NOT r.links_blocked THEN i.url END AS url,
     i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease
 """
-_OPEN_FIELDS = """
+_OPEN_FIELDS = f"""
     w.item_id AS id, w.repository_id, w.kind, w.number, i.title,
-           CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END AS slug,
+           {_REPOSITORY_LINK_SLUG} AS slug,
            w.updated_at, w.draft, w.confirmed
 """
 _OPEN_ANCHOR_JOIN = """
@@ -429,6 +434,7 @@ class PortfolioStore:
                     self._migrate_open_work(conn)
                 if version is None or version < 6:
                     conn.execute(f"ALTER TABLE portfolio_projects ADD COLUMN {_V6_FOCUS_COLUMN}")
+                    conn.execute(f"ALTER TABLE portfolio_repositories ADD COLUMN {_V6_LINK_REVISION_COLUMN}")
                 if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
@@ -472,6 +478,8 @@ class PortfolioStore:
                     continue
                 if version >= 4 and table == "portfolio_repositories":
                     column = f"{column}, {_LINK_BLOCK_COLUMN}"
+                    if version == 6:
+                        column = f"{column}, {_V6_LINK_REVISION_COLUMN}"
                 expected_schema[table] = expected_schema[table].replace(f"        {before}", f"        {column}, {before}", 1)
         owned_names = (*_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA)
         placeholders = ", ".join("?" for _ in owned_names)
@@ -700,14 +708,16 @@ class PortfolioStore:
                 {"scope": scope, "project_id": project_id, "kind": kind},
             )
             repositories = conn.execute(
-                f"""SELECT r.id, {_REPOSITORY_URL} AS url
+                f"""SELECT r.id, {_REPOSITORY_URL} AS url, r.link_revision
                     FROM portfolio_repositories r WHERE r.partition = ? AND r.project_id = ?""",
                 (scope, project_id),
             ).fetchall()
         return OpenWorkPage(
             items=[_open_item(row) for row in rows[:limit]],
             coverage={repo["id"]: coverage.get(repo["id"], {}).get(kind, OpenWorkCoverage()) for repo in repositories},
-            repository_urls={repo["id"]: repo["url"] for repo in repositories},
+            repository_links={
+                repo["id"]: RepositoryLink(url=repo["url"], revision=repo["link_revision"]) for repo in repositories
+            },
             next_cursor=_next_work_cursor(rows, limit, "updated_at"),
         )
 
@@ -1008,18 +1018,30 @@ class PortfolioStore:
                         retry_at = observation.observed_at + timedelta(minutes=2)
 
             observed_at = _timestamp(observation.observed_at)
+            # A skipped open feed can retain its attempt time while the repository's effective slug changes.
             conn.execute(
-                """UPDATE portfolio_repositories SET
-                    github_id = COALESCE(?, github_id), canonical_slug = COALESCE(?, canonical_slug),
-                    links_blocked = COALESCE(?, links_blocked),
-                    status = ?, reason_code = ?, retry_at = ?, last_attempt_at = ?,
-                    last_usable_at = COALESCE(?, last_usable_at),
-                    last_complete_at = COALESCE(?, last_complete_at)
-                WHERE partition = ? AND id = ?""",
-                (identity.github_id if identity else None, identity.full_name if identity else None,
-                 links_blocked, status, reason, _timestamp(retry_at), _timestamp(observation.attempted_at),
-                 observed_at if status != "failed" else None, observed_at if status == "complete" else None,
-                 scope, repository_id),
+                f"""UPDATE portfolio_repositories AS r SET
+                    link_revision = link_revision + (({_REPOSITORY_LINK_SLUG}) IS NOT (
+                        CASE WHEN NOT COALESCE(:links_blocked, r.links_blocked)
+                            THEN COALESCE(:canonical_slug, r.canonical_slug, r.enrollment_slug) END
+                    )),
+                    github_id = COALESCE(:github_id, github_id),
+                    canonical_slug = COALESCE(:canonical_slug, canonical_slug),
+                    links_blocked = COALESCE(:links_blocked, links_blocked),
+                    status = :status, reason_code = :reason, retry_at = :retry_at, last_attempt_at = :attempted_at,
+                    last_usable_at = COALESCE(:usable_at, last_usable_at),
+                    last_complete_at = COALESCE(:complete_at, last_complete_at)
+                WHERE partition = :scope AND id = :repository_id""",
+                {
+                    "github_id": identity.github_id if identity else None,
+                    "canonical_slug": identity.full_name if identity else None,
+                    "links_blocked": links_blocked,
+                    "status": status, "reason": reason, "retry_at": _timestamp(retry_at),
+                    "attempted_at": _timestamp(observation.attempted_at),
+                    "usable_at": observed_at if status != "failed" else None,
+                    "complete_at": observed_at if status == "complete" else None,
+                    "scope": scope, "repository_id": repository_id,
+                },
             )
             for feed in observation.open_feeds:
                 if identity is None:

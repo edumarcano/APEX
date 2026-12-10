@@ -87,6 +87,7 @@ class PortfolioSchemaTests(unittest.TestCase):
             "DROP TABLE portfolio_open_feeds",
             "DROP INDEX idx_portfolio_open_project",
             "ALTER TABLE portfolio_projects DROP COLUMN focus",
+            "ALTER TABLE portfolio_repositories DROP COLUMN link_revision",
             "UPDATE schema_versions SET version = 7 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 5 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 4 WHERE domain = 'portfolio'",
@@ -179,7 +180,9 @@ class PortfolioSchemaTests(unittest.TestCase):
             with closing(PortfolioStore(sqlite3.connect(path))) as store:
                 (project,) = store.read("production", mode="production", now=NOW, include_inactive=True).projects
                 self.assertEqual((project.id, project.order, project.tracked, project.focus), ("p", 4, False, "active"))
-                preview = project.repositories[0].open_work["issue"]
+                repository, = project.repositories
+                self.assertEqual(repository.link_revision, 0)
+                preview = repository.open_work["issue"]
                 self.assertEqual([item.id for item in preview.items], ["i"])
                 self.assertEqual(preview.coverage.status, "partial")
 
@@ -270,6 +273,7 @@ class PortfolioStoreTests(unittest.TestCase):
         self.assertEqual(first.name, "Project A")
         self.assertEqual(first.repositories[0].full_name, "owner/repo-a")
         self.assertEqual(first.repositories[0].status, "never_checked")
+        self.assertEqual(first.repositories[0].link_revision, 0)
         self.assertEqual(first.items, [])
         second = self.store.enroll("production", PortfolioEnrollment(name="Project B", repository="owner/repo-b"))
         self.assertEqual(self.store.enroll("production", request), first)

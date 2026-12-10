@@ -102,6 +102,7 @@ def build_portfolio(
                 id=repository_id,
                 full_name=f"example/{fixture.slug}",
                 url=url,
+                link_revision=0,
                 status=fixture.status,
                 reason_code=fixture.reason_code,
                 last_attempt_at=now if checked else None,

@@ -33,6 +33,8 @@ Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage wit
 
 When GitHub reports a different repository at a saved slug, the repository and its activity stay in the timeline and their link URLs are null until APEX verifies the saved identity again. Pins keep their original anchors.
 
+Each repository exposes a persistent `link_revision` starting at zero. It increases whenever the effective repository URL changes, including when APEX blocks or restores the link or verifies a different canonical slug. Refreshes that preserve the URL keep the same revision.
+
 ### Cached work details
 
 | Operation | Behavior |
@@ -42,7 +44,7 @@ When GitHub reports a different repository at a saved slug, the repository and i
 
 Both reads use the local cache. Set `limit` from 1 to 100 (default 25) and pass `next_cursor` as `cursor` to continue. Equal source timestamps sort by descending local item ID.
 
-Every open-work page includes `coverage` and `repository_urls` keyed by all project repository IDs, even when the page is empty. Both maps and the items reflect the same cache snapshot. The URLs follow the timeline's repository link policy and can change between pages while a feed's last attempt stays the same.
+Every open-work page includes `coverage` and `repository_links` keyed by all project repository IDs, even when the page is empty. Each link contains the repository's `url` and its `link_revision` as `revision`. Both maps and the items reflect the same cache snapshot. The revision can advance between pages even when the URL returns to an earlier value or the feed's last attempt stays the same.
 
 Open pull requests and issues are checked separately under the verified repository identity, up to two pages of 50 records each. The pull request feed supplies PR membership and draft status. A refresh skips an open feed until its recorded retry time and can still check the other feeds when the repository and provider cooldowns allow.
 
