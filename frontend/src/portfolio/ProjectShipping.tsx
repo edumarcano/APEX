@@ -5,16 +5,17 @@ import { acknowledgeShipping, catchUpBatchSize } from './requests'
 import type { Portfolio, PortfolioProject, TimelineMark } from './types'
 
 type CatchUp = { phase: 'saving' } | {
-  phase: 'finished' | 'mode-changed'; saved: number; remaining: ReadonlySet<string>; revision: number
+  phase: 'finished'; total: number; remaining: ReadonlySet<string>; rejectedAtReload: number | null
 }
 
 function itemCount(count: number) {
   return `${count} ${count === 1 ? 'item' : 'items'}`
 }
 
-export function ProjectShipping({ project, mode, marks, onAcknowledged, projectionRevision,
+export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloadAttempt, lastSuccessfulReload,
   onReloadProjects, reloadingProjects, ...actions }: {
-    project: PortfolioProject; mode: Portfolio['mode']; marks: TimelineMark[]; projectionRevision: number
+    project: PortfolioProject; mode: Portfolio['mode']; marks: TimelineMark[]
+    getReloadAttempt: () => number; lastSuccessfulReload: number
     onAcknowledged: (ids: ReadonlySet<string>) => boolean
     onReloadProjects: (focusManagement: boolean) => void; reloadingProjects: boolean
   } & PinActions) {
@@ -24,7 +25,6 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, projecti
   const heading = useRef<HTMLHeadingElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const lastFocus = useRef<HTMLElement | null>(null)
-  const latestRevision = useRef(projectionRevision)
 
   const shipped = marks.filter((mark) => mark.item.kind === 'release' || mark.label === 'PR merged').reverse()
   const latestRelease = shipped.find((mark) => mark.item.kind === 'release')
@@ -37,16 +37,26 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, projecti
   const earlier = shipped.filter((mark) => mark !== latestRelease && mark.item.acknowledged)
   // The named entries and the two visible count summaries represent this entire set.
   const shown = [...new Set([...named, ...more, ...maintenance].filter((mark) => !mark.item.acknowledged).map(({ item }) => item.id))]
-  const result = catchUp?.phase !== 'saving' ? catchUp : null
-  const needsReload = result?.phase === 'mode-changed' && result.revision === projectionRevision
+  const result = catchUp?.phase === 'finished' ? catchUp : null
+  if (result?.remaining.size) {
+    // Keep positive evidence even after an acknowledged item leaves the projection.
+    const confirmed = project.items.filter(({ id, acknowledged }) => acknowledged && result.remaining.has(id))
+    if (confirmed.length) {
+      const remaining = new Set(result.remaining)
+      for (const { id } of confirmed) remaining.delete(id)
+      setCatchUp({ ...result, remaining })
+    }
+  }
+  const needsReload = result !== null && result.rejectedAtReload !== null && lastSuccessfulReload <= result.rejectedAtReload
   const retryIds = shown.filter((id) => result?.remaining.has(id))
   const itemIds = retryIds.length ? retryIds : shown
   const buttonVisible = itemIds.length > 0 || catchUp !== null
   const disabled = needsReload ? reloadingProjects : catchUp?.phase === 'saving' || itemIds.length === 0
+  const problem = needsReload ? 'The portfolio mode changed. Reload projects before catching up.'
+    : result?.remaining.size ? retryIds.length ? 'APEX could not confirm the rest.' : 'Unconfirmed items are no longer shown.' : null
 
   useLayoutEffect(() => () => inFlight.current?.abort(), [])
   useLayoutEffect(() => {
-    latestRevision.current = projectionRevision
     // A refresh or receipt can move a focused entry into a closed history group.
     if (lastFocus.current && !lastFocus.current.isConnected && document.activeElement === document.body &&
         !section.current?.closest('[hidden]')) {
@@ -61,13 +71,14 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, projecti
     inFlight.current = controller
     setCatchUp({ phase: 'saving' })
     const remaining = new Set(ids)
-    let phase: 'finished' | 'mode-changed' = 'finished'
+    let rejectedAtReload: number | null = null
     try {
       for (let start = 0; start < ids.length; start += catchUpBatchSize) {
         const receipt = await acknowledgeShipping(project.id, mode, ids.slice(start, start + catchUpBatchSize), signal)
         if (signal.aborted) return
         if (receipt.kind === 'mode-changed') {
-          phase = receipt.kind
+          // A reload already underway can still report the old mode.
+          rejectedAtReload = getReloadAttempt()
           break
         }
         if (!onAcknowledged(receipt.ids)) return
@@ -77,7 +88,7 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, projecti
       // Keep confirmed batches. The unresolved IDs can be submitted again explicitly.
     } finally {
       inFlight.current = null
-      if (!signal.aborted) setCatchUp({ phase, saved: ids.length - remaining.size, remaining, revision: latestRevision.current })
+      if (!signal.aborted) setCatchUp({ phase: 'finished', total: ids.length, remaining, rejectedAtReload })
     }
   }
 
@@ -105,9 +116,9 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, projecti
       else void saveCatchUp(itemIds)
     }}>{needsReload ? 'Reload projects' : catchUp?.phase === 'saving' ? 'Saving catch-up…' : itemIds.length > 0
       ? `${retryIds.length ? 'Retry catch-up' : 'Catch up'} on ${itemCount(itemIds.length)}` : 'Catch up'}</button>
-    {result && (result.remaining.size > 0
-      ? <p role="alert">{result.saved} of {itemCount(result.saved + result.remaining.size)} acknowledged.{' '}
-        {needsReload ? 'The portfolio mode changed. Reload projects before catching up.' : 'APEX could not confirm the rest.'}</p>
-      : <p role="status">{itemCount(result.saved)} acknowledged.</p>)}
+    {result && <p role={problem ? 'alert' : 'status'}>
+      {result.remaining.size > 0 ? `${result.total - result.remaining.size} of ` : ''}{itemCount(result.total)} acknowledged.
+      {problem && ` ${problem}`}
+    </p>}
   </section>
 }

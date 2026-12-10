@@ -22,7 +22,7 @@ export default function PortfolioApp() {
 
 type View = 'workspace' | 'timeline'
 type ProjectPinNavigation = { open: (pin: PortfolioPin) => void }
-type ProjectActions = {
+type ProjectActions = Pick<ReturnType<typeof usePortfolio>, 'getReloadAttempt' | 'lastSuccessfulReload'> & {
   refreshNotices: ReturnType<typeof usePortfolio>['refreshNotices']
   onManage: (trigger: HTMLButtonElement, focusId: string) => void
   onMarker: ReturnType<typeof usePortfolio>['applyPinMarker']
@@ -87,6 +87,7 @@ function PortfolioAttempt({ onRetry }: { onRetry: () => void }) {
           if (focusManagement) manageButton.current?.focus()
           void reloadProjects()
         }} reloadingProjects={pending !== null}
+        getReloadAttempt={portfolio.getReloadAttempt} lastSuccessfulReload={portfolio.lastSuccessfulReload}
         repositoryLinks={repositoryLinks} observeOpenWorkLinks={observeOpenWorkLinks} projectionRevision={projectionRevision}
       />}
       <ProjectManagement dialogRef={dialog} open={managementOpen} onClose={closeManagement} mode={state.portfolio.mode}
@@ -157,7 +158,7 @@ function PortfolioViews({ portfolio, projects, ...actions }: { portfolio: Portfo
 }
 
 function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, onManage, onMarker, onAcknowledged, onReloadProjects, reloadingProjects,
-  repositoryLinks, observeOpenWorkLinks, projectionRevision, ref, nextStep, onResumeChanged, onPinObserved }:
+  getReloadAttempt, lastSuccessfulReload, repositoryLinks, observeOpenWorkLinks, projectionRevision, ref, nextStep, onResumeChanged, onPinObserved }:
   {
     project: PortfolioProject; view: View; start: string; end: string; weeks: TimelineWeek[]; mode: Portfolio['mode']
     ref: Ref<ProjectPinNavigation>; nextStep: PortfolioResumeEntry | undefined
@@ -253,7 +254,8 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
     <div id={bodyId} className="portfolio-project-body" hidden={collapsed}>
       <PortfolioWorkspace hidden={view !== 'workspace'} project={project} mode={mode} asOf={asOf} marks={marks}
         repositoryLinks={projectLinks} observeRepositoryLinks={(links) => observeOpenWorkLinks(mode, links)}
-        onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} projectionRevision={projectionRevision}
+        onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects}
+        getReloadAttempt={getReloadAttempt} lastSuccessfulReload={lastSuccessfulReload}
         onAcknowledged={(ids) => onAcknowledged(mode, project.id, ids)} {...markActions} />
       {weeks.length > 0 && <PortfolioTimeline hidden={view !== 'timeline'} projectName={project.name} headingId={headingId}
         marks={marks} weeks={weeks} {...markActions} />}

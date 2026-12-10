@@ -200,6 +200,108 @@ describe('Portfolio shipping catch-up', () => {
     expect(fetchMock.mock.calls[3][1].headers).toMatchObject({ 'X-APEX-Portfolio-Mode': 'sandbox' })
   })
 
+  it.each(['refresh', 'reload'])('requires a fresh reload when a pre-rejection %s returns the old production projection', async (operation) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const portfolio = { ...portfolioFixture(), mode: 'production' as const }
+    const staleRead = delayedResponse()
+    const recoveredMode = operation === 'refresh' ? 'sandbox' : 'production'
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockResolvedValueOnce(operation === 'refresh' ? Response.json(portfolio.projects[0].repositories[0]) : new Response(null, { status: 412 }))
+      .mockReturnValueOnce(staleRead.response)
+      .mockResolvedValueOnce(new Response(null, { status: 412 }))
+      .mockResolvedValueOnce(Response.json({ ...portfolio, mode: recoveredMode }))
+    stubPortfolioFetch(fetchMock)
+    const user = userEvent.setup()
+    render(<PortfolioApp />)
+
+    const shipped = await shipping()
+    await withRefreshPending()
+    if (operation === 'reload') fireEvent.click(await screen.findByRole('button', { name: 'Reload projects' }))
+    await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl, portfolioUrl]))
+    const button = shipped.getByRole('button', { name: 'Catch up on 2 items' })
+    button.focus()
+    await user.keyboard('{Enter}')
+    expect(await shipped.findByRole('alert')).toHaveTextContent('The portfolio mode changed.')
+    expect(button).toHaveAccessibleName('Reload projects')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+
+    await act(async () => staleRead.resolve(Response.json(portfolio)))
+    expect(button).toHaveAccessibleName('Reload projects')
+    expect(button).toHaveAttribute('aria-disabled', 'false')
+    expect(button).toHaveFocus()
+    expect(fetchMock.mock.calls).toHaveLength(4)
+    await user.keyboard('{Enter}')
+    if (recoveredMode === 'sandbox') expect(await screen.findByText('Sandbox data')).toBeVisible()
+    else expect(await shipped.findByRole('button', { name: 'Retry catch-up on 2 items' })).toBeVisible()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, refreshUrl, portfolioUrl, catchUpUrl, portfolioUrl])
+  })
+
+  it('replaces an unconfirmed write alert when a projection confirms every submitted item', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const portfolio = { ...portfolioFixture(), mode: 'production' as const }
+    const project = portfolio.projects[0]
+    const confirmed = { ...project, has_caught_up: true, items: project.items.map((item) => ({ ...item, acknowledged: true })) }
+    const read = delayedResponse()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockRejectedValueOnce(new TypeError('Connection lost'))
+      .mockResolvedValueOnce(Response.json(project.repositories[0]))
+      .mockReturnValueOnce(read.response)
+    stubPortfolioFetch(fetchMock)
+    const user = userEvent.setup()
+    render(<PortfolioApp />)
+
+    const shipped = await shipping()
+    const button = shipped.getByRole('button', { name: 'Catch up on 2 items' })
+    fireEvent.click(button)
+    expect(await shipped.findByRole('alert')).toHaveTextContent('0 of 2 items acknowledged.')
+    await withRefreshPending()
+    await waitFor(() => expect(fetchMock.mock.calls).toHaveLength(4))
+    button.focus()
+    await act(async () => read.resolve(Response.json({ ...portfolio, projects: [confirmed] })))
+
+    expect(shipped.getByRole('status')).toHaveTextContent('2 items acknowledged.')
+    expect(shipped.queryByRole('alert')).not.toBeInTheDocument()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, catchUpUrl, refreshUrl, portfolioUrl])
+  })
+
+  it('keeps projection-confirmed progress after it ages out without counting an absent item as saved', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const portfolio = { ...portfolioFixture(), mode: 'production' as const }
+    const project = portfolio.projects[0]
+    const [merge, release] = project.items
+    const late = { ...merge, id: 'late', title: 'New editor shortcut', merged_at: '2026-11-27T19:00:00Z' }
+    const refreshed = { ...project, has_caught_up: true, items: [merge, { ...release, acknowledged: true }] }
+    const later = { ...portfolio, window_start: '2026-11-13T00:00:00Z', window_end: '2027-01-08T00:00:00Z',
+      projects: [{ ...refreshed, items: [late] }] }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockRejectedValueOnce(new TypeError('Connection lost'))
+      .mockResolvedValueOnce(Response.json(project.repositories[0]))
+      .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [refreshed] }))
+      .mockResolvedValueOnce(Response.json(project.repositories[0]))
+      .mockResolvedValueOnce(Response.json(later))
+    stubPortfolioFetch(fetchMock)
+    render(<PortfolioApp />)
+
+    const shipped = await shipping()
+    fireEvent.click(shipped.getByRole('button', { name: 'Catch up on 2 items' }))
+    expect(await shipped.findByRole('alert')).toHaveTextContent('0 of 2 items acknowledged.')
+    await withRefreshPending()
+    expect(await shipped.findByRole('button', { name: 'Retry catch-up on 1 item' })).toBeVisible()
+    await withRefreshPending()
+    expect(await shipped.findByRole('link', { name: late.title })).toBeVisible()
+    expect(shipped.getByText('New').closest('li')).toHaveTextContent(late.title)
+    expect(shipped.getByRole('alert')).toHaveTextContent('1 of 2 items acknowledged.')
+    expect(shipped.getByRole('alert')).toHaveTextContent(/unconfirmed items are no longer shown/i)
+    expect(shipped.getByRole('button', { name: 'Catch up on 1 item' })).toBeVisible()
+    expect(fetchMock.mock.calls.filter(([url]) => url === catchUpUrl)).toHaveLength(1)
+  })
+
   it('uses the cached cutoff and labels stale coverage on a long return', async () => {
     const portfolio = portfolioFixture()
     const project = portfolio.projects[0]

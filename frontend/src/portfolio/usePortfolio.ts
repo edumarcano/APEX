@@ -116,6 +116,7 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
 export function usePortfolio() {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [projectionRevision, setProjectionRevision] = useState(0)
+  const [lastSuccessfulReload, setLastSuccessfulReload] = useState(0)
   const [inactive, setInactive] = useState<InactiveState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [pending, setPending] = useState<Operation | null>(null)
@@ -123,6 +124,7 @@ export function usePortfolio() {
   const [repositoryLinks, setRepositoryLinks] = useState<RepositoryLinks>({})
   const linkObservations = useRef<{ mode: Portfolio['mode']; links: RepositoryLinks } | null>(null)
   const operation = useRef<AbortController | null>(null)
+  const reloadAttempt = useRef(0)
   const refreshQueue = useRef<QueuedRefresh[]>([])
   const changesDuringRead = useRef<ProjectionChange[] | null>(null)
 
@@ -238,6 +240,7 @@ export function usePortfolio() {
   }
 
   async function reload(signal: AbortSignal, saved?: string) {
+    const attempt = ++reloadAttempt.current
     try {
       const portfolio = await readAndPublishPortfolio(signal)
       const modeChanged = state.phase === 'ready' && portfolio.mode !== state.portfolio.mode
@@ -251,6 +254,7 @@ export function usePortfolio() {
           if (!projects) throw new Error('Portfolio mode changed')
         }
       }
+      setLastSuccessfulReload(attempt)
       setFeedback({ kind: 'status', message: saved ?? 'Projects reloaded.' })
     } catch {
       if (signal.aborted) return
@@ -259,6 +263,10 @@ export function usePortfolio() {
         message: saved ? `${saved} The portfolio could not be fully reloaded.` : 'The portfolio could not be reloaded. Check that the APEX backend is available.',
       })
     }
+  }
+
+  function getReloadAttempt() {
+    return reloadAttempt.current
   }
 
   function reloadProjects() {
@@ -453,5 +461,5 @@ export function usePortfolio() {
   })
 
   return { state, projectionRevision, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
-    openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker, applyAcknowledgements }
+    openInactive, closeInactive, reloadProjects, getReloadAttempt, lastSuccessfulReload, save, refresh, applyPinMarker, applyAcknowledgements }
 }

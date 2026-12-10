@@ -16,10 +16,11 @@ type LinkObservations = {
 }
 
 export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, repositoryLinks, observeRepositoryLinks,
-  onReloadProjects, reloadingProjects, onAcknowledged, projectionRevision, ...actions }: {
+  onReloadProjects, reloadingProjects, onAcknowledged, getReloadAttempt, lastSuccessfulReload, ...actions }: {
   project: PortfolioProject; mode: Portfolio['mode']; asOf: number; marks: TimelineMark[]; hidden: boolean
   onReloadProjects: (focusManagement?: boolean) => void; reloadingProjects: boolean
-  onAcknowledged: (ids: ReadonlySet<string>) => boolean; projectionRevision: number
+  onAcknowledged: (ids: ReadonlySet<string>) => boolean
+  getReloadAttempt: () => number; lastSuccessfulReload: number
 } & PinActions & LinkObservations) {
   return <div className="portfolio-workspace-content" hidden={hidden}>
     <section aria-label="In flight" className="portfolio-workspace-column">
@@ -30,7 +31,8 @@ export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, reposit
         repositoryLinks={repositoryLinks} observeRepositoryLinks={observeRepositoryLinks}
         onReloadProjects={() => onReloadProjects()} reloadingProjects={reloadingProjects} {...actions} />)}
     </section>
-    <ProjectShipping project={project} mode={mode} marks={marks} onAcknowledged={onAcknowledged} projectionRevision={projectionRevision}
+    <ProjectShipping project={project} mode={mode} marks={marks} onAcknowledged={onAcknowledged}
+      getReloadAttempt={getReloadAttempt} lastSuccessfulReload={lastSuccessfulReload}
       onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} {...actions} />
   </div>
 }
