@@ -34,6 +34,105 @@ async function openPins() {
 }
 
 describe('Portfolio private pins', () => {
+  it.each(['an eligible peer', 'no eligible projects'])('forgets the last preview on pause with %s', async (scenario) => {
+    installDialogStub()
+    const keepPeer = scenario === 'an eligible peer'
+    const portfolio = { ...portfolioFixture(), mode: 'production' as const }
+    const [project, peer] = portfolio.projects
+    project.repositories[0].last_usable_at = new Date().toISOString()
+    if (!keepPeer) peer.focus = 'paused'
+    const leader = { ...pin, status: 'next_up' as const, text: 'Completed while paused' }
+    const done = { ...leader, status: 'done' as const, revision: 2 }
+    const successor = { ...leader, id: 'successor', text: 'New next step after reactivation' }
+    const peerPin = { ...leader, id: 'peer', project_id: peer.id, item_id: null, anchor_title: null, text: 'Still active' }
+    const peers = keepPeer ? [peerPin] : []
+    const paused = { ...portfolio, projects: [{ ...project, focus: 'paused' as const }, peer] }
+    const queue = (...pins: PortfolioPin[]) => Response.json({
+      projects: pins.map((pin) => ({ project_id: pin.project_id, pin, total: 1 })),
+    })
+    let finishOldResume!: (response: Response) => void
+    let finishPausedResume!: (response: Response) => void
+    let finishFreshResume!: (response: Response) => void
+    let finishExact!: (response: Response) => void
+    const oldResume = new Promise<Response>((resolve) => { finishOldResume = resolve })
+    const pausedResume = new Promise<Response>((resolve) => { finishPausedResume = resolve })
+    const freshResume = new Promise<Response>((resolve) => { finishFreshResume = resolve })
+    const pendingExact = new Promise<Response>((resolve) => { finishExact = resolve })
+    const resumeMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(queue(leader, ...peers)).mockReturnValueOnce(oldResume)
+    if (keepPeer) resumeMock.mockReturnValueOnce(pausedResume)
+    resumeMock.mockReturnValueOnce(freshResume)
+    const snapshots = [portfolio, portfolio, paused, portfolio]
+    let projectionReads = 0
+    let exactReads = 0
+    stubPortfolioFetch(async (url) => {
+      if (url === portfolioUrl) return Response.json(snapshots[projectionReads++])
+      if (url === `${portfolioUrl}/repositories/repo-a/refresh`) return Response.json(project.repositories[0])
+      if (url === pinUrl) {
+        exactReads += 1
+        if (exactReads === 1) return Response.json(leader)
+        return exactReads === 2 ? pendingExact : Response.json(done)
+      }
+      throw new Error('Unexpected request')
+    }, resumeMock)
+
+    render(<PortfolioApp />)
+    fireEvent.click(await screen.findByRole('button', { name: /1 next up Completed while paused/ }))
+    const row = within(screen.getByRole('article', { name: project.name }))
+    const panel = within(row.getByRole('region', { name: 'Private pins for Example project' }))
+    expect(await panel.findByRole('button', { name: 'Mark done' })).toBeVisible()
+    expect(resumeMock).toHaveBeenCalledTimes(1)
+
+    const manage = screen.getByRole('button', { name: 'Manage projects' })
+    fireEvent.click(manage)
+    const management = within(screen.getByRole('dialog', { name: 'Manage projects' }))
+    const refresh = management.getByRole('button', { name: 'Refresh example/project-a' })
+    fireEvent.click(refresh)
+    await waitFor(() => expect(exactReads).toBe(2))
+    await waitFor(() => expect(refresh).toBeEnabled())
+    expect(resumeMock).toHaveBeenCalledTimes(2)
+    fireEvent.click(refresh)
+    const expand = await row.findByRole('button', { name: 'Expand paused project Example project' })
+    const readsWhilePaused = keepPeer ? 3 : 2
+    expect(resumeMock).toHaveBeenCalledTimes(readsWhilePaused)
+    expect(resumeMock.mock.calls[1][1]?.signal?.aborted).toBe(true)
+    if (keepPeer) expect(screen.getByRole('button', { name: /1 next up Still active/ })).toBeVisible()
+    else expect(screen.queryByRole('region', { name: 'Resume' })).not.toBeInTheDocument()
+
+    await act(async () => finishExact(Response.json(done)))
+    expect(resumeMock).toHaveBeenCalledTimes(readsWhilePaused)
+    fireEvent.click(management.getByRole('button', { name: 'Close' }))
+    fireEvent.click(expand)
+    expect(await panel.findByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+    fireEvent.click(panel.getByRole('button', { name: 'Edit pin' }))
+    const draft = panel.getByRole('textbox', { name: 'Pin text' })
+    fireEvent.change(draft, { target: { value: 'Draft kept after reactivation' } })
+    fireEvent.click(manage)
+    fireEvent.click(refresh)
+    await waitFor(() => expect(resumeMock).toHaveBeenCalledTimes(readsWhilePaused + 1))
+    fireEvent.click(management.getByRole('button', { name: 'Close' }))
+    draft.focus()
+
+    expect(row.queryByRole('button', { name: /Next up Completed while paused/ })).not.toBeInTheDocument()
+    await act(async () => {
+      finishOldResume(queue(leader, ...peers))
+      if (keepPeer) finishPausedResume(queue(...peers))
+    })
+    expect(screen.queryByRole('button', { name: /next up Completed while paused/i })).not.toBeInTheDocument()
+    if (keepPeer) expect(screen.getByRole('button', { name: /1 next up Still active/ })).toBeVisible()
+    else expect(screen.queryByRole('region', { name: 'Resume' })).not.toBeInTheDocument()
+    expect(draft).toHaveValue('Draft kept after reactivation')
+    expect(draft).toHaveFocus()
+
+    await act(async () => finishFreshResume(queue(successor, ...peers)))
+    expect(row.getByRole('button', { name: /Next up New next step after reactivation/ })).toBeVisible()
+    expect(draft).toHaveFocus()
+    fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
+    expect(panel.getByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+    expect(row.getByRole('button', { name: 'Private pins (1)' })).toBeVisible()
+    expect(resumeMock).toHaveBeenCalledTimes(readsWhilePaused + 1)
+  })
+
   it.each(['same eligibility', 'changed eligibility'])('keeps a newer exact pin ahead of a pending Resume response with %s', async (scenario) => {
     installDialogStub()
     const portfolio = { ...portfolioFixture(), mode: 'production' as const }
