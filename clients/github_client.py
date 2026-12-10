@@ -128,7 +128,8 @@ class GitHubFeed[Item: (GitHubItem, GitHubOpenItem)]:
     reason_code: GitHubReason | None = None
     usable_empty: bool = False
     retry_at: datetime | None = None
-    disputes: frozenset[GitHubItemIdentity] = frozenset()
+    # Includes numbered rows rejected during content validation or suppressed during pagination.
+    identity_claims: frozenset[GitHubItemIdentity] = frozenset()
 
     @property
     def usable(self) -> bool:
@@ -189,73 +190,81 @@ def _routine(labels: object) -> bool | None:
     return any(name in {"dependencies", "maintenance"} for name in names)
 
 
-def _parse_open_item(
-    row: object, kind: GitHubOpenKind, full_name: str,
-) -> tuple[GitHubOpenItem | _MixedIssuePull, datetime]:
-    if not isinstance(row, dict):
+def _numbered_item_identity(
+    row: dict, kind: GitHubOpenKind, full_name: str, *, open_snapshot: bool = False,
+) -> GitHubItemIdentity:
+    source_id, number = row.get("id"), row.get("number")
+    if not _valid_id(source_id) or not _valid_id(number) or (open_snapshot and number >= 2**53):
         raise ValueError
+    segment = "pull" if kind == "pull_request" else "issues"
+    return GitHubItemIdentity(
+        kind, str(source_id), f"{_WEB_ROOT}/{full_name}/{segment}/{number}", _date(row.get("created_at")),
+    )
+
+
+def _parse_open_item(
+    row: dict, kind: GitHubOpenKind, full_name: str, record_identity: Callable[[GitHubItemIdentity], None],
+) -> tuple[GitHubOpenItem | _MixedIssuePull, datetime]:
+    identity = _numbered_item_identity(row, kind, full_name, open_snapshot=True)
+    record_identity(identity)
     mixed_pull = kind == "issue" and "pull_request" in row
     if mixed_pull and not isinstance(row["pull_request"], dict):
         raise ValueError
-    source_id, number = row.get("id"), row.get("number")
     title = _title(row.get("title"))
     draft = row.get("draft") if kind == "pull_request" else None
     if (
-        not _valid_id(source_id) or not _valid_id(number) or number >= 2**53
-        or not title or row.get("state") != "open"
+        not title or row.get("state") != "open"
         or (kind == "pull_request" and type(draft) is not bool)
     ):
         raise ValueError
-    created_at = _date(row.get("created_at"))
     updated_at = _date(row.get("updated_at"))
-    if updated_at < created_at:
+    if updated_at < identity.created_at:
         raise ValueError
     if mixed_pull:
-        identity = GitHubItemIdentity("issue", str(source_id), f"{_WEB_ROOT}/{full_name}/issues/{number}", created_at)
         return _MixedIssuePull(identity), updated_at
-    segment = "pull" if kind == "pull_request" else "issues"
-    anchor = GitHubItem(str(source_id), kind, title, f"{_WEB_ROOT}/{full_name}/{segment}/{number}", created_at)
-    return GitHubOpenItem(anchor, number, updated_at, draft), updated_at
+    anchor = GitHubItem(identity.source_id, kind, title, identity.url, identity.created_at)
+    return GitHubOpenItem(anchor, row["number"], updated_at, draft), updated_at
 
 
-def _parse_item(
-    row: object, kind: GitHubItemKind, full_name: str,
-) -> tuple[GitHubItem | None, datetime | None]:
-    if not isinstance(row, dict):
-        raise ValueError
-    if kind == "release" and row.get("draft") is True:
+def _parse_release(row: dict, full_name: str) -> tuple[GitHubItem | None, None]:
+    if row.get("draft") is True:
         return None, None
     source_id = row.get("id")
     if not _valid_id(source_id):
         raise ValueError
     created_at = _date(row.get("created_at"))
     base_url = f"{_WEB_ROOT}/{full_name}"
-    if kind == "release":
-        tag = row.get("tag_name")
-        prerelease = row.get("prerelease")
-        if (
-            row.get("draft") is not False or type(prerelease) is not bool
-            or not isinstance(tag, str) or not 1 <= len(tag) <= 512 or ".." in tag
-            or any(not part or part.startswith(".") for part in tag.split("/"))
-            or _INVALID_TAG_CHAR.search(tag)
-            or any(unicodedata.category(char) in {"Cc", "Cs"} for char in tag)
-        ):
-            raise ValueError
-        url = f"{base_url}/releases/tag/{quote(tag, safe='')}"
-        title = _title(row.get("name")) or _title(tag)
-        if not title:
-            raise ValueError
-        if len(url) > 2048:
-            url = f"{base_url}/releases"
-        return GitHubItem(
-            str(source_id), kind, title, url, created_at,
-            published_at=_date(row.get("published_at")), prerelease=prerelease,
-        ), None
+    tag = row.get("tag_name")
+    prerelease = row.get("prerelease")
+    if (
+        row.get("draft") is not False or type(prerelease) is not bool
+        or not isinstance(tag, str) or not 1 <= len(tag) <= 512 or ".." in tag
+        or any(not part or part.startswith(".") for part in tag.split("/"))
+        or _INVALID_TAG_CHAR.search(tag)
+        or any(unicodedata.category(char) in {"Cc", "Cs"} for char in tag)
+    ):
+        raise ValueError
+    url = f"{base_url}/releases/tag/{quote(tag, safe='')}"
+    title = _title(row.get("name")) or _title(tag)
+    if not title:
+        raise ValueError
+    if len(url) > 2048:
+        url = f"{base_url}/releases"
+    return GitHubItem(
+        str(source_id), "release", title, url, created_at,
+        published_at=_date(row.get("published_at")), prerelease=prerelease,
+    ), None
 
+
+def _parse_historical_pull(
+    row: dict, full_name: str, record_identity: Callable[[GitHubItemIdentity], None],
+) -> tuple[GitHubItem, datetime | None]:
+    identity = _numbered_item_identity(row, "pull_request", full_name)
+    record_identity(identity)
+    created_at = identity.created_at
     title = _title(row.get("title"))
-    number = row.get("number")
     state = row.get("state")
-    if not title or not _valid_id(number) or state not in ("open", "closed"):
+    if not title or state not in ("open", "closed"):
         raise ValueError
     merged = row["merged_at"]
     closed = row["closed_at"]
@@ -267,6 +276,7 @@ def _parse_item(
         raise ValueError
     if merged_at is not None and closed_at is not None and closed_at < merged_at:
         raise ValueError
+    # Historical update time only establishes pagination order. Events have their own timestamps.
     updated_at = None
     try:
         updated_at = _date(row.get("updated_at"))
@@ -277,7 +287,7 @@ def _parse_item(
     ):
         updated_at = None
     return GitHubItem(
-        str(source_id), kind, title, f"{base_url}/pull/{number}", created_at,
+        identity.source_id, identity.kind, title, identity.url, created_at,
         merged_at=merged_at, closed_at=closed_at, routine=_routine(row.get("labels")),
     ), updated_at
 
@@ -525,7 +535,7 @@ class GitHubClient:
     ) -> GitHubFeed[GitHubItem]:
         return self._feed(
             repository, "/releases", {},
-            lambda row: _parse_item(row, "release", repository.full_name), deadline=deadline,
+            lambda row, _record: _parse_release(row, repository.full_name), deadline=deadline,
         )
 
     def get_pull_requests(
@@ -533,7 +543,7 @@ class GitHubClient:
     ) -> GitHubFeed[GitHubItem]:
         return self._feed(
             repository, "/pulls", {"state": "all", "sort": "updated", "direction": "desc"},
-            lambda row: _parse_item(row, "pull_request", repository.full_name),
+            lambda row, record: _parse_historical_pull(row, repository.full_name, record),
             deadline=deadline, window_start=window_start,
         )
 
@@ -543,13 +553,13 @@ class GitHubClient:
         return self._feed(
             repository, "/pulls" if kind == "pull_request" else "/issues",
             {"state": "open", "sort": "updated", "direction": "desc"},
-            lambda row: _parse_open_item(row, kind, repository.full_name),
+            lambda row, record: _parse_open_item(row, kind, repository.full_name, record),
             deadline=deadline, open_snapshot=True,
         )
 
     def _feed[Item: (GitHubItem, GitHubOpenItem)](
         self, repository: GitHubRepository, feed: str, params: dict[str, str | int],
-        decode: Callable[[object], tuple[Item | _MixedIssuePull | None, datetime | None]],
+        decode: Callable[[dict, Callable[[GitHubItemIdentity], None]], tuple[Item | _MixedIssuePull | None, datetime | None]],
         *, deadline: float, window_start: datetime | None = None, open_snapshot: bool = False,
     ) -> GitHubFeed[Item]:
         if not is_github_repository_slug(repository.full_name) or not _valid_id(repository.github_id):
@@ -580,7 +590,9 @@ class GitHubClient:
                     if time.monotonic() >= deadline:
                         raise GitHubError("deadline_exceeded")
                     try:
-                        item, updated_at = decode(row)
+                        if not isinstance(row, dict):
+                            raise ValueError
+                        item, updated_at = decode(row, claims.add)
                     except (ValueError, KeyError, OverflowError):
                         malformed = True
                         ordered = False
@@ -592,10 +604,8 @@ class GitHubClient:
                         duplicate = claim.source_id in seen_ids
                         seen_ids.add(claim.source_id)
                         if claim.kind != "release":
-                            # Keep both claims even when pagination suppresses the second row.
                             duplicate = duplicate or claim.url in seen_urls
                             seen_urls.add(claim.url)
-                            claims.add(claim)
                         if duplicate:
                             # Moving entries can create gaps in page-based pagination.
                             malformed = True
@@ -625,8 +635,7 @@ class GitHubClient:
             reason, retry_at = error.reason_code, error.retry_at
         else:
             retry_at = None
-        disputes = disputed_item_identities(claims)
         return GitHubFeed(
             items=tuple(items), reason_code=reason, usable_empty=usable_empty,
-            retry_at=retry_at, disputes=disputes,
-        ).without_disputes(disputes)
+            retry_at=retry_at, identity_claims=frozenset(claims),
+        ).without_disputes(disputed_item_identities(claims))

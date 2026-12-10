@@ -214,6 +214,22 @@ class PortfolioRefreshTests(unittest.TestCase):
         self._assert_fresh_pr_dispute_recovers(2, [{**closed, "number": 6}, closed], [opened])
         self._assert_fresh_pr_dispute_recovers(3, [closed], [{**opened, "id": 206}, opened])
 
+    def test_invalid_pull_content_leaves_conflicting_identity_unbound_until_clean_refresh(self) -> None:
+        closed = pull_request("example/atlas")
+        opened = {**closed, "state": "open", "draft": False, "merged_at": None, "closed_at": None}
+        cases = (
+            ("open draft", {**closed, "id": 206}, {**opened, "draft": "true"}),
+            ("open title", {**closed, "id": 206}, {**opened, "title": None}),
+            ("open state", {**closed, "id": 206}, {**opened, "state": "closed"}),
+            ("open update time", {**closed, "id": 206}, {**opened, "updated_at": "invalid"}),
+            ("historical title", {**closed, "title": None}, {**opened, "id": 206}),
+            ("historical state", {**closed, "state": "invalid"}, {**opened, "id": 206}),
+            ("historical event", {**closed, "closed_at": "invalid"}, {**opened, "id": 206}),
+        )
+        for number, (field, historical, current) in enumerate(cases, start=1):
+            with self.subTest(field=field):
+                self._assert_fresh_pr_dispute_recovers(number, [historical], [current])
+
     def test_malformed_mixed_issue_row_cannot_establish_an_empty_snapshot(self) -> None:
         project = self._enroll("atlas")
         path = self.transport.repository("example/atlas", 50)

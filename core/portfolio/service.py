@@ -7,7 +7,6 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from itertools import chain
 from typing import Literal
 
 from clients.github_client import (
@@ -148,11 +147,7 @@ class PortfolioRefreshService:
                 feed = client.get_open_work(identity, kind, deadline=deadline)
                 if kind == "pull_request":
                     # Reconcile both feeds before either can establish an anchor.
-                    disputes = disputed_item_identities(chain(
-                        (item.identity for item in history.items),
-                        (item.identity for item in feed.items),
-                        history.disputes, feed.disputes,
-                    ))
+                    disputes = disputed_item_identities(history.identity_claims | feed.identity_claims)
                     history = history.without_disputes(disputes)
                     feed = feed.without_disputes(disputes)
                 open_feeds.append(self._open_observation(kind, feed, attempt))

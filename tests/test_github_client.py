@@ -224,6 +224,24 @@ class GitHubClientTests(unittest.TestCase):
         (item,) = feed.items
         self.assertIs(item.draft, True)
 
+    def test_invalid_open_pull_content_contributes_only_a_valid_identity(self):
+        good = _pull(200, draft=False)
+        invalid = {**good, "id": 201, "draft": "true"}
+        unrelated = _pull(203, draft=True)
+        cases = (
+            ("conflicting identity", invalid, ["203"]),
+            ("missing source ID", {**invalid, "id": None}, ["200", "203"]),
+            ("missing creation time", {**invalid, "created_at": None}, ["200", "203"]),
+            ("invalid number", {**invalid, "number": True}, ["200", "203"]),
+            ("same identity", {**invalid, "id": 200}, ["200", "203"]),
+        )
+        for case, rejected, usable_ids in cases:
+            with self.subTest(case=case):
+                client, _, _ = self.client((200, [rejected, good, unrelated], {}))
+                feed = client.get_open_work(_REPOSITORY, "pull_request", deadline=time.monotonic() + 10)
+                self.assertEqual(feed.reason_code, "invalid_response")
+                self.assertEqual([item.source_id for item in feed.items], usable_ids)
+
     def test_release_collection_preserves_valid_records_and_reconstructs_links(self):
         client, _, _ = self.client((200, [
             _release(draft=True, published_at=None),
