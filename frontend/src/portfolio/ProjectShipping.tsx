@@ -4,8 +4,14 @@ import { MaintenanceMerges, MarkList, type PinActions } from './ProjectActivity'
 import { acknowledgeShipping, catchUpBatchSize } from './requests'
 import type { Portfolio, PortfolioProject, TimelineMark } from './types'
 
-type CatchUp = { phase: 'saving' } | {
-  phase: 'finished'; total: number; remaining: ReadonlySet<string>; rejectedAtReload: number | null
+type CatchUp = { total: number; remaining: ReadonlySet<string> } & (
+  { phase: 'saving' } | { phase: 'finished'; rejectedAtReload: number | null }
+)
+
+function recordConfirmations(attempt: CatchUp, ids: Iterable<string>): CatchUp {
+  const remaining = new Set(attempt.remaining)
+  for (const id of ids) remaining.delete(id)
+  return remaining.size === attempt.remaining.size ? attempt : { ...attempt, remaining }
 }
 
 function itemCount(count: number) {
@@ -37,16 +43,12 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloa
   const earlier = shipped.filter((mark) => mark !== latestRelease && mark.item.acknowledged)
   // The named entries and the two visible count summaries represent this entire set.
   const shown = [...new Set([...named, ...more, ...maintenance].filter((mark) => !mark.item.acknowledged).map(({ item }) => item.id))]
-  const result = catchUp?.phase === 'finished' ? catchUp : null
-  if (result?.remaining.size) {
-    // Keep positive evidence even after an acknowledged item leaves the projection.
-    const confirmed = project.items.filter(({ id, acknowledged }) => acknowledged && result.remaining.has(id))
-    if (confirmed.length) {
-      const remaining = new Set(result.remaining)
-      for (const { id } of confirmed) remaining.delete(id)
-      setCatchUp({ ...result, remaining })
-    }
+  if (catchUp?.remaining.size) {
+    // Keep confirmations seen while saving, even if an item leaves the window before the receipt arrives.
+    const confirmedIds = project.items.filter(({ id, acknowledged }) => acknowledged && catchUp.remaining.has(id)).map(({ id }) => id)
+    if (confirmedIds.length) setCatchUp(recordConfirmations(catchUp, confirmedIds))
   }
+  const result = catchUp?.phase === 'finished' ? catchUp : null
   const needsReload = result !== null && result.rejectedAtReload !== null && lastSuccessfulReload <= result.rejectedAtReload
   const retryIds = shown.filter((id) => result?.remaining.has(id))
   const itemIds = retryIds.length ? retryIds : shown
@@ -69,8 +71,7 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloa
     const controller = new AbortController()
     const { signal } = controller
     inFlight.current = controller
-    setCatchUp({ phase: 'saving' })
-    const remaining = new Set(ids)
+    setCatchUp({ phase: 'saving', total: ids.length, remaining: new Set(ids) })
     let rejectedAtReload: number | null = null
     try {
       for (let start = 0; start < ids.length; start += catchUpBatchSize) {
@@ -82,13 +83,13 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloa
           break
         }
         if (!onAcknowledged(receipt.ids)) return
-        for (const id of receipt.ids) remaining.delete(id)
+        if (receipt.ids.size) setCatchUp((attempt) => attempt?.phase === 'saving' ? recordConfirmations(attempt, receipt.ids) : attempt)
       }
     } catch {
       // Keep confirmed batches. The unresolved IDs can be submitted again explicitly.
     } finally {
       inFlight.current = null
-      if (!signal.aborted) setCatchUp({ phase: 'finished', total: ids.length, remaining, rejectedAtReload })
+      if (!signal.aborted) setCatchUp((attempt) => attempt?.phase === 'saving' ? { ...attempt, phase: 'finished', rejectedAtReload } : attempt)
     }
   }
 

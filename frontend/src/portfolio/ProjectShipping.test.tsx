@@ -18,8 +18,9 @@ const catchUpUrl = `${portfolioUrl}/projects/project-a/catch-up`
 
 function delayedResponse() {
   let resolve!: (response: Response) => void
-  const response = new Promise<Response>((complete) => { resolve = complete })
-  return { response, resolve }
+  let reject!: (error: Error) => void
+  const response = new Promise<Response>((complete, fail) => { resolve = complete; reject = fail })
+  return { response, resolve, reject }
 }
 
 function receipt(ids: string[]) {
@@ -299,6 +300,62 @@ describe('Portfolio shipping catch-up', () => {
     expect(shipped.getByRole('alert')).toHaveTextContent('1 of 2 items acknowledged.')
     expect(shipped.getByRole('alert')).toHaveTextContent(/unconfirmed items are no longer shown/i)
     expect(shipped.getByRole('button', { name: 'Catch up on 1 item' })).toBeVisible()
+    expect(fetchMock.mock.calls.filter(([url]) => url === catchUpUrl)).toHaveLength(1)
+  })
+
+  it.each([
+    { outcome: 'a lost response', confirmRelease: true, confirmMerge: true, status: 0, acknowledged: 2 },
+    { outcome: 'a partial receipt', confirmRelease: true, confirmMerge: false, status: 200, acknowledged: 2 },
+    { outcome: 'a partial receipt with an absent item', confirmRelease: false, confirmMerge: false, status: 200, acknowledged: 1 },
+    { outcome: 'a rejected mode', confirmRelease: true, confirmMerge: true, status: 412, acknowledged: 2 },
+  ])('keeps evidence published while saving after $outcome', async ({ confirmRelease, confirmMerge, status, acknowledged }) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const portfolio = { ...portfolioFixture(), mode: 'production' as const }
+    const project = portfolio.projects[0]
+    const [merge, release] = project.items
+    release.published_at = '2026-10-01T00:00:01Z'
+    const late = { ...merge, id: 'late', title: 'New editor keyboard command' }
+    const observed = { ...project, has_caught_up: confirmRelease || confirmMerge,
+      items: [{ ...merge, acknowledged: confirmMerge }, { ...release, acknowledged: confirmRelease }, late] }
+    const aged = { ...portfolio, window_start: '2026-10-01T00:00:02Z', window_end: '2026-11-26T00:00:02Z',
+      projects: [{ ...observed, items: observed.items.filter(({ id }) => id !== release.id) }] }
+    const write = delayedResponse()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockReturnValueOnce(write.response)
+      .mockResolvedValueOnce(Response.json(project.repositories[0]))
+      .mockResolvedValueOnce(Response.json({ ...portfolio, projects: [observed] }))
+      .mockResolvedValueOnce(Response.json(project.repositories[0]))
+      .mockResolvedValueOnce(Response.json(aged))
+    stubPortfolioFetch(fetchMock)
+    render(<PortfolioApp />)
+
+    const shipped = await shipping()
+    const button = shipped.getByRole('button', { name: 'Catch up on 2 items' })
+    fireEvent.click(button)
+    expect(new Set(submitted(fetchMock.mock.calls[1][1]))).toEqual(new Set([release.id, merge.id]))
+    await withRefreshPending()
+    expect(await shipped.findByRole('link', { name: late.title })).toBeVisible()
+    expect(shipped.getByRole('link', { name: release.title })).toBeVisible()
+    expect(button).toHaveAccessibleName(/Saving catch-up/)
+    await withRefreshPending()
+    await waitFor(() => expect(shipped.queryByRole('link', { name: release.title })).not.toBeInTheDocument())
+    expect(button).toHaveAccessibleName(/Saving catch-up/)
+    button.focus()
+
+    await act(async () => {
+      if (status === 0) write.reject(new TypeError('Connection lost'))
+      else write.resolve(status === 412 ? new Response(null, { status }) : receipt([merge.id]))
+    })
+
+    const requiresAttention = status === 412 || acknowledged === 1
+    const report = shipped.getByRole(requiresAttention ? 'alert' : 'status')
+    expect(report).toHaveTextContent(acknowledged === 2 ? /^2 items acknowledged\./ : /^1 of 2 items acknowledged\./)
+    if (acknowledged === 1) expect(report).toHaveTextContent('Unconfirmed items are no longer shown.')
+    if (status === 412) expect(report).toHaveTextContent('The portfolio mode changed.')
+    expect(button).toHaveAccessibleName(status === 412 ? 'Reload projects' : 'Catch up on 1 item')
+    expect(button).toHaveFocus()
+    expect(shipped.getByText('New').closest('li')).toHaveTextContent(late.title)
     expect(fetchMock.mock.calls.filter(([url]) => url === catchUpUrl)).toHaveLength(1)
   })
 
