@@ -35,6 +35,7 @@ PinText = Annotated[
     str,
     StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$"),
 ]
+PortfolioItemId = Annotated[str, StringConstraints(strict=True, pattern=r"^[^\x00]+$")]
 WINDOW_DAYS = 56
 
 
@@ -167,6 +168,19 @@ class PortfolioItem(BaseModel):
     closed_at: AwareDatetime | None
     prerelease: bool = False
     routine: bool | None = None
+    acknowledged: bool
+
+
+class PortfolioCatchUp(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    item_ids: list[PortfolioItemId] = Field(min_length=1, max_length=100)
+
+
+class PortfolioCatchUpResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    acknowledged_item_ids: list[str]
 
 
 class RoutineMergePage(BaseModel):
@@ -260,6 +274,7 @@ class PortfolioProject(BaseModel):
     repositories: list[PortfolioRepository]
     items: list[PortfolioItem]
     tracked: bool = True
+    has_caught_up: bool
     pin_count: int = Field(default=0, ge=0)
     pin_markers: list[PortfolioPinMarker] = Field(default_factory=list)
 

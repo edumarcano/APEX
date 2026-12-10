@@ -76,7 +76,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 7)],
+                    [("classic_example", 7), ("portfolio", 8)],
                 )
             connection.close()
 
@@ -91,7 +91,10 @@ class PortfolioSchemaTests(unittest.TestCase):
             "ALTER TABLE portfolio_projects DROP COLUMN focus",
             "ALTER TABLE portfolio_repositories DROP COLUMN link_revision",
             "DROP INDEX idx_portfolio_pins_next_up",
-            "UPDATE schema_versions SET version = 8 WHERE domain = 'portfolio'",
+            "DROP TABLE portfolio_acknowledgements",
+            "ALTER TABLE portfolio_acknowledgements RENAME COLUMN item_id TO bad_id",
+            "UPDATE schema_versions SET version = 9 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 7 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 6 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 5 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 4 WHERE domain = 'portfolio'",
@@ -151,7 +154,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(repository.retry_at)
                 self.assertFalse(item.prerelease)
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
-                self.assertEqual(PortfolioStore.validate_schema(read_only), 7)
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 8)
 
     def test_version_five_migration_adds_active_focus_and_preserves_open_work(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -254,10 +257,39 @@ class PortfolioSchemaTests(unittest.TestCase):
                 with self.assertRaises(PortfolioConflictError):
                     store.create_pin("production", "p", PortfolioPinCreate(id=retired, text="Retry"), now=NOW)
             with closing(sqlite3.connect(path)) as conn:
-                self.assertEqual(PortfolioStore.validate_schema(conn), 7)
+                self.assertEqual(PortfolioStore.validate_schema(conn), 8)
                 self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
                 self.assertEqual(dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
                                  {pin_id: digest, retired: None})
+
+    def test_version_seven_migration_keeps_shipping_and_starts_uncaught_up(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            with closing(sqlite3.connect(path)) as conn, conn:
+                create_legacy_portfolio(conn, 7)
+                conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Atlas', 0, 1, 'paused')")
+                conn.execute(
+                    """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug)
+                        VALUES ('production', 'r', 'p', 'example/atlas')""",
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_items(partition, id, project_id, repository_id, kind, source_id,
+                               title, url, created_at, published_at)
+                        VALUES ('production', 'i', 'p', 'r', 'release', '66', 'Saved release',
+                                'https://github.com/example/atlas/releases/tag/v1', ?, ?)""",
+                    (NOW.isoformat(), NOW.isoformat()),
+                )
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 7)
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                (project,) = store.read("production", mode="production", now=NOW).projects
+                (item,) = project.items
+                self.assertEqual((project.id, project.focus, item.id), ("p", "paused", "i"))
+                self.assertFalse(project.has_caught_up)
+                self.assertFalse(item.acknowledged)
+            with closing(sqlite3.connect(path)) as conn:
+                self.assertEqual(PortfolioStore.validate_schema(conn), 8)
+                self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_version_two_pin_replay_survives_edit_and_removal_across_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -293,12 +325,12 @@ class PortfolioSchemaTests(unittest.TestCase):
             connection = sqlite3.connect(path, check_same_thread=False)
             connection.execute("CREATE TABLE existing(id TEXT)")
 
-            def fail_final_index(action, name, *_args):
-                if action == sqlite3.SQLITE_CREATE_INDEX and name == "idx_portfolio_pins_next_up":
+            def fail_acknowledgement_table(action, name, *_args):
+                if action == sqlite3.SQLITE_CREATE_TABLE and name == "portfolio_acknowledgements":
                     return sqlite3.SQLITE_DENY
                 return sqlite3.SQLITE_OK
 
-            connection.set_authorizer(fail_final_index)
+            connection.set_authorizer(fail_acknowledgement_table)
             with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
                 PortfolioStore(connection)
             with sqlite3.connect(path) as check:
@@ -436,6 +468,12 @@ class PortfolioStoreTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 self._item("sandbox", sandbox.id, prod_repo, "sandbox-item")
             self._pin("production", prod.id, "anchored", "original")
+            for partition, project in (("production", second), ("sandbox", sandbox)):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.connection.execute(
+                        "INSERT INTO portfolio_acknowledgements VALUES (?, ?, 'release')",
+                        (partition, project.id),
+                    )
             with self.assertRaises(sqlite3.IntegrityError):
                 self._pin("production", second.id, "mismatched-pin", "original")
             with self.assertRaises(sqlite3.IntegrityError):

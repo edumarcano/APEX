@@ -157,7 +157,7 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 7)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 8)
             self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
             self.assertEqual(
                 dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
@@ -165,13 +165,19 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
-    def test_import_preserves_saved_portfolio_focus_and_pin_status(self) -> None:
+    def test_import_preserves_saved_portfolio_focus_pin_status_and_catch_up(self) -> None:
         now = datetime.now(UTC)
         request = PortfolioPinCreate(id=uuid4(), text="Follow up", status="next_up")
         with closing(PortfolioStore(sqlite3.connect(self.database))) as store:
             project = store.enroll("production", PortfolioEnrollment(name="Atlas", repository="example/atlas"))
             pin = store.create_pin("production", project.id, request, now=now)
             paused = store.update("production", project.id, PortfolioProjectPatch(focus="paused"))
+            store.seed_synthetic(now)
+            sandbox = next(
+                project for project in store.read("sandbox", mode="sandbox", now=now).projects if project.items
+            )
+            shipped = sandbox.items[0]
+            store.acknowledge_shipping("sandbox", sandbox.id, [shipped.id])
 
         before = self.database.read_bytes()
         preview = self.engine.preview(str(self.source))
@@ -184,6 +190,11 @@ class DataImportTests(unittest.TestCase):
             self.assertEqual(store.get_pin("production", pin.id), pin)
             self.assertEqual(store.create_pin("production", project.id, request, now=now), pin)
             self.assertEqual(store.resume("production").projects, [])
+            imported = next(
+                project for project in store.read("sandbox", mode="sandbox", now=now).projects if project.id == sandbox.id
+            )
+            self.assertTrue(imported.has_caught_up)
+            self.assertEqual([item.id for item in imported.items if item.acknowledged], [shipped.id])
         self.assertEqual(self.database.read_bytes(), before)
 
     def test_relative_google_credential_is_copied_and_rewritten_without_interpolation(self) -> None:

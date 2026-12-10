@@ -582,6 +582,103 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertFalse(next(item["routine"] for item in self._read()[0]["items"] if item["id"] == items["10"]["id"]))
         self.assertEqual(len(self.transport.calls), calls)
 
+    def test_catch_up_saves_the_displayed_shipping_while_a_refresh_is_in_flight(self) -> None:
+        project, other = self._enroll("atlas"), self._enroll("other")
+        project_url = f"{ROOT}/projects/{project['id']}"
+        slug = "example/atlas"
+        path = self.transport.repository(slug, 50)
+        other_path = self.transport.repository("example/other", 51)
+        initial_release = release("Synthetic release", slug)
+        merged = {**pull_request(slug), "labels": [{"name": "maintenance"}]}
+        closed = {**merged, "id": 211, "number": 11, "title": "Closed without a merge", "merged_at": None}
+        draft = open_row(7, age=90, updated=EVENT, draft=True)
+        self.transport.responses[f"{path}/releases"] = (200, {}, [initial_release])
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [merged, closed])
+        self.transport.responses[(f"{path}/pulls", "open", 1)] = (200, {}, [draft])
+        self.transport.responses[f"{path}/issues"] = (200, {}, [open_row(8, age=10, updated=NOW)])
+        self.transport.responses[f"{other_path}/releases"] = (200, {}, [release("Other release", "example/other")])
+        self._refresh(project)
+        self._refresh(other)
+        original, other_row = self._read()
+        shown = [item["id"] for item in original["items"] if item["published_at"] or item["merged_at"]]
+        self.assertEqual(len(shown), 2)
+        self.assertFalse(original["has_caught_up"])
+        self.assertTrue(all(not item["acknowledged"] for item in original["items"]))
+        (draft_item,) = self._work(project, "pull_request")["items"]
+        (issue_item,) = self._work(project, "issue")["items"]
+        pin_response = self.http.post(f"{project_url}/pins", json={
+            "id": str(uuid4()), "item_id": draft_item["id"], "text": "Inspect synthetic draft", "status": "next_up",
+        })
+        pin_response.raise_for_status()
+
+        self.now += timedelta(days=1)
+        older_created, older_merged = NOW - timedelta(days=30), NOW - timedelta(days=29)
+        late = {
+            **merged, "id": 210, "number": 10, "title": "Late-discovered merge",
+            "created_at": older_created.isoformat(), "updated_at": older_merged.isoformat(),
+            "merged_at": older_merged.isoformat(), "closed_at": older_merged.isoformat(),
+        }
+        entered, finish = threading.Event(), threading.Event()
+
+        def delayed_history():
+            entered.set()
+            if not finish.wait(5):
+                raise AssertionError("test did not release transport")
+            return 200, {}, [merged, closed, late]
+
+        self.transport.responses[f"{path}/pulls"] = delayed_history
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        batch = {"item_ids": shown}
+        saved_ids = {"acknowledged_item_ids": shown}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            refresh = pool.submit(self._refresh, project)
+            try:
+                self.assertTrue(entered.wait(3))
+                calls = len(self.transport.calls)
+                saved = self.http.post(f"{project_url}/catch-up", json=batch, headers=headers)
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(saved.json(), saved_ids)
+                self.assertEqual(len(self.transport.calls), calls)
+            finally:
+                finish.set()
+            refresh.result(timeout=5)
+
+        updated = self._read()[0]
+        self.assertTrue(updated["has_caught_up"])
+        self.assertEqual({item["id"] for item in updated["items"] if item["acknowledged"]}, set(shown))
+        older_item = next(item for item in updated["items"] if item["title"] == late["title"])
+        closed_item = next(item for item in updated["items"] if item["title"] == closed["title"])
+        self.assertFalse(older_item["acknowledged"])
+        details = self.http.get(f"{project_url}/routine-merges").json()["items"]
+        self.assertEqual({item["id"]: item["acknowledged"] for item in details}, {
+            older_item["id"]: False, next(item["id"] for item in updated["items"] if item["title"] == merged["title"]): True,
+        })
+        for invalid in (closed_item, draft_item, issue_item, other_row["items"][0], {"id": "unknown"}):
+            with self.subTest(invalid=invalid["id"]):
+                rejected = self.http.post(f"{project_url}/catch-up", json={
+                    "item_ids": [older_item["id"], invalid["id"]],
+                }, headers=headers)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(rejected.headers["Cache-Control"], "no-store")
+                self.assertEqual(self._read()[0], updated)
+        self.assertEqual(self.http.post(f"{project_url}/catch-up", json=batch, headers=headers).json(), saved_ids)
+
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self.transport.responses.clear()
+        self._open_profile()
+        calls = len(self.transport.calls)
+        self.assertEqual(self._read()[0], updated)
+        self.now += timedelta(weeks=10)
+        expired = self.http.get(ROOT).json()
+        self.assertEqual(datetime.fromisoformat(expired["window_start"]), self.now - timedelta(days=56))
+        self.assertEqual(expired["projects"][0]["items"], [])
+        self.assertTrue(expired["projects"][0]["has_caught_up"])
+        self.assertEqual(self._work(project, "pull_request")["items"], [draft_item])
+        self.assertEqual(self.http.get(f"{ROOT}/resume").json()["projects"][0]["pin"], pin_response.json())
+        self.assertEqual(self.http.post(f"{project_url}/catch-up", json=batch, headers=headers).json(), saved_ids)
+        self.assertEqual(len(self.transport.calls), calls)
+
     def test_open_feed_rate_limit_is_shared_and_persists_across_restart(self) -> None:
         first, second = self._enroll("first"), self._enroll("second")
         path = self.transport.repository("example/first", 50)

@@ -27,13 +27,21 @@ Each project has a local `focus` of `active` or `paused`. New enrollments and pr
 
 Enrollment and project edits return the saved project row on `200`. Posting an existing enrollment with its current display name returns the same project and restores it if it is inactive. Its pins and position are preserved. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
 
-The server selects the scope for every request. Clients editing projects, refreshing repositories, or reading project details and pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
+The server selects the scope for every request. Clients editing projects, acknowledging shipping, refreshing repositories, or reading project details and pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
 
 Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage with separate times for the last attempt, usable observation, and complete check. A complete check may return zero events. A partial check can retain both new observations and earlier cached data. A failed check preserves cached items. The repository outcome may include `retry_at`. Read the timeline again for saved items and older activity retained during incomplete coverage or a shared cooldown.
 
 When GitHub reports a different repository at a saved slug, the repository and its activity stay in the timeline and their link URLs are null until APEX verifies the saved identity again. Pins keep their original anchors.
 
 Each repository exposes a persistent `link_revision` starting at zero. It increases whenever the effective repository URL changes, including when APEX blocks or restores the link or verifies a different canonical slug. Refreshes that preserve the URL keep the same revision.
+
+### Catch up on shipping
+
+Each cached project includes `has_caught_up`, which is true after its first saved acknowledgement, even when the acknowledged items have aged out of the eight-week window. Timeline items and routine merge details include `acknowledged` for each local item ID. New and upgraded profiles start without acknowledgements.
+
+Send `POST /api/v1/portfolio/projects/{project_id}/catch-up` with `{"item_ids":["local-release-id","local-pr-id"]}`. Submit 1 to 100 local IDs for published releases or merged PRs represented in the displayed view, and send the displayed mode in `X-APEX-Portfolio-Mode`. The response returns `200` with `{"acknowledged_item_ids":["local-release-id","local-pr-id"]}`. Duplicate IDs are returned once in request order.
+
+The write is atomic. An unknown, untracked, or out-of-scope project returns `404`. A malformed request or any ineligible ID returns `422` and leaves the batch unsaved. Retrying the same IDs succeeds after they leave the window. A refresh that discovers an older merge leaves it unacknowledged until its ID is submitted. The route uses local storage and returns `Cache-Control: no-store`.
 
 ### Cached work details
 
@@ -80,6 +88,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | GET | `/api/v1/portfolio` | Project timeline projection for the active data scope |
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
+| POST | `/api/v1/portfolio/projects/{project_id}/catch-up` | Acknowledge a batch of local shipped item IDs |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |
 | GET | `/api/v1/portfolio/projects/{project_id}/routine-merges` | List cached routine merges in the timeline window |

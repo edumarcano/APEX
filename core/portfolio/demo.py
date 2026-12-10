@@ -125,6 +125,7 @@ def build_portfolio(
                         merged_at=merged_at,
                         closed_at=merged_at,
                         routine=number % 3 == 0,
+                        acknowledged=False,
                     )
                 )
             for number, days in enumerate(fixture.release_days, start=1):
@@ -140,6 +141,7 @@ def build_portfolio(
                         published_at=published_at,
                         merged_at=None,
                         closed_at=None,
+                        acknowledged=False,
                     )
                 )
             items.sort(
@@ -154,6 +156,7 @@ def build_portfolio(
                     focus=fixture.focus,
                     repositories=[repository],
                     items=items,
+                    has_caught_up=False,
                 )
             )
     return PortfolioResponse(
