@@ -4,7 +4,7 @@ Use Runtime Settings for everyday preferences and `.env` for credentials and env
 
 ## Frontend experience
 
-`ui.experience` selects `classic` (the default) or `portfolio` in both the browser and Windows desktop app. Classic opens on Launch with Overview, Briefing, Cortex, and Reports. Portfolio opens a project timeline with local repository enrollment and private pins. See [Try Portfolio](getting-started.md#try-portfolio) for setup and demo behavior.
+`ui.experience` selects `classic` (the default) or `portfolio` in both the browser and Windows desktop app. Classic opens on Launch with Overview, Briefing, Cortex, and Reports. Portfolio opens Workspace for open work and recent shipping, with Timeline one action away. See [Try Portfolio](getting-started.md#try-portfolio) for setup and demo behavior.
 
 With the backend running, select Portfolio through the settings API, then reload the frontend:
 
