@@ -3,7 +3,8 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef,
 import { API_ENDPOINTS } from '../lib/api'
 import { feedLabels, isOpenWorkPage, matchesRepositoryLinks, repositoryLink, sameRepositoryLink } from './data'
 import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
-import { ActivityLine, MaintenanceMerges, MarkList, type PinActions } from './ProjectActivity'
+import { ActivityLine, type PinActions } from './ProjectActivity'
+import { ProjectShipping } from './ProjectShipping'
 import { modeHeaders, requestSignal } from './requests'
 import { openWorkKinds, type OpenWorkKind, type OpenWorkPage, type Portfolio, type PortfolioProject, type RepositoryLinks, type TimelineMark } from './types'
 
@@ -14,17 +15,13 @@ type LinkObservations = {
   observeRepositoryLinks: (received: RepositoryLinks) => boolean
 }
 
-export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, repositoryLinks, observeRepositoryLinks, onReloadProjects, reloadingProjects, ...actions }: {
+export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, repositoryLinks, observeRepositoryLinks,
+  onReloadProjects, reloadingProjects, onAcknowledged, getReloadAttempt, lastSuccessfulReload, ...actions }: {
   project: PortfolioProject; mode: Portfolio['mode']; asOf: number; marks: TimelineMark[]; hidden: boolean
-  onReloadProjects: () => void; reloadingProjects: boolean
+  onReloadProjects: (focusManagement?: boolean) => void; reloadingProjects: boolean
+  onAcknowledged: (ids: ReadonlySet<string>) => boolean
+  getReloadAttempt: () => number; lastSuccessfulReload: number
 } & PinActions & LinkObservations) {
-  const shipped = marks.filter((mark) => mark.item.kind === 'release' || mark.label === 'PR merged').reverse()
-  const releases = shipped.filter((mark) => mark.item.kind === 'release')
-  const merges = shipped.filter((mark) => mark.label === 'PR merged')
-  const isRoutine = (mark: TimelineMark) => mark.item.routine === true && !actions.pinCounts.has(mark.item.id)
-  const individuals = merges.filter((mark) => !isRoutine(mark))
-  const additional = [...releases.slice(1), ...individuals.slice(previewSize)]
-
   return <div className="portfolio-workspace-content" hidden={hidden}>
     <section aria-label="In flight" className="portfolio-workspace-column">
       <h3>In flight</h3>
@@ -32,18 +29,11 @@ export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, reposit
       {project.repositories.length > 0 && openWorkKinds.map((kind) => <OpenWorkFeed
         key={kind} project={project} kind={kind} mode={mode} asOf={asOf}
         repositoryLinks={repositoryLinks} observeRepositoryLinks={observeRepositoryLinks}
-        onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} {...actions} />)}
+        onReloadProjects={() => onReloadProjects()} reloadingProjects={reloadingProjects} {...actions} />)}
     </section>
-    <section aria-label="Shipped" className="portfolio-workspace-column">
-      <h3>Shipped</h3>
-      {shipped.length === 0 && <p className="portfolio-workspace-muted">No observed releases or merges in this window.</p>}
-      <MarkList marks={[...releases.slice(0, 1), ...individuals.slice(0, previewSize)]} compact {...actions} />
-      {additional.length > 0 && <details>
-        <summary>More releases and merges ({additional.length})</summary>
-        <MarkList marks={additional} compact {...actions} />
-      </details>}
-      <MaintenanceMerges marks={merges.filter(isRoutine)} compact {...actions} />
-    </section>
+    <ProjectShipping project={project} mode={mode} marks={marks} onAcknowledged={onAcknowledged}
+      getReloadAttempt={getReloadAttempt} lastSuccessfulReload={lastSuccessfulReload}
+      onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} {...actions} />
   </div>
 }
 

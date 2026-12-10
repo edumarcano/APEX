@@ -16,12 +16,13 @@ type Activity = {
   context?: string
 }
 
-export function ActivityLine({ item, label, at, context, pinCounts, blocked, onPin, compact = false }: Activity & PinActions & {
-  compact?: boolean
+export function ActivityLine({ item, label, at, context, pinCounts, blocked, onPin, compact = false, unseen = false }: Activity & PinActions & {
+  compact?: boolean; unseen?: boolean
 }) {
   const count = pinCounts.get(item.id) ?? 0
   return <li>
     <span className="portfolio-event-kind">{label}</span>
+    {unseen && <span className="portfolio-unseen">New</span>}
     <span className="portfolio-item-title">
       <ExternalAnchor href={item.url ?? undefined} target="_blank" rel="noreferrer">{item.title}</ExternalAnchor>
     </span>
@@ -37,17 +38,21 @@ export function ActivityLine({ item, label, at, context, pinCounts, blocked, onP
   </li>
 }
 
-export function MarkList({ marks, compact, ...actions }: { marks: TimelineMark[]; compact?: boolean } & PinActions) {
+export function MarkList({ marks, compact, highlightUnseen, ...actions }: {
+  marks: TimelineMark[]; compact?: boolean; highlightUnseen?: boolean
+} & PinActions) {
   if (marks.length === 0) return null
   return <ol className={compact ? 'portfolio-activity-list' : 'portfolio-marks'}>{marks.map((mark) =>
-    <ActivityLine key={mark.id} {...mark} {...actions} compact={compact} />)}</ol>
+    <ActivityLine key={mark.id} {...mark} {...actions} compact={compact} unseen={highlightUnseen && !mark.item.acknowledged} />)}</ol>
 }
 
-export function MaintenanceMerges({ marks, compact, ...actions }: { marks: TimelineMark[]; compact?: boolean } & PinActions) {
+export function MaintenanceMerges({ marks, compact, highlightUnseen, ...actions }: {
+  marks: TimelineMark[]; compact?: boolean; highlightUnseen?: boolean
+} & PinActions) {
   if (marks.length === 0) return null
   const count = marks.filter((mark) => mark.label === 'PR merged').length
   return <details className="portfolio-maintenance">
-    <summary>{count} maintenance {count === 1 ? 'merge' : 'merges'}</summary>
-    <MarkList marks={marks} compact={compact} {...actions} />
+    <summary>{highlightUnseen ? <span className="portfolio-unseen">{count} new</span> : count}{' '}maintenance {count === 1 ? 'merge' : 'merges'}</summary>
+    <MarkList marks={marks} compact={compact} highlightUnseen={highlightUnseen} {...actions} />
   </details>
 }

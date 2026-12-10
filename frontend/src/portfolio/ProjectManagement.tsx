@@ -144,7 +144,7 @@ export function RepositoryCoverage({ repository, windowHasActivity, asOf, notice
   onManage: (trigger: HTMLButtonElement, focusId: string) => void
 }) {
   const { status, latest_event_at, latest_event_title, latest_event_url } = repository
-  const stale = status === 'complete' && repository.last_usable_at && isStale(repository.last_usable_at, asOf)
+  const stale = repository.last_usable_at && isStale(repository.last_usable_at, asOf)
   const openWorkNeedsAttention = repository.open_work && Object.values(repository.open_work).some(({ coverage }) =>
     coverage.status !== 'complete' || (coverage.last_usable_at && isStale(coverage.last_usable_at, asOf)))
   const label = status !== 'complete' ? coverageLabels[status] : notice ? 'Refresh needs attention'
@@ -153,10 +153,11 @@ export function RepositoryCoverage({ repository, windowHasActivity, asOf, notice
     <div className="portfolio-coverage-summary">
       <ExternalAnchor href={repository.url ?? undefined} target="_blank" rel="noreferrer">{repository.full_name}</ExternalAnchor>
       {label ?
-        <button type="button" aria-haspopup="dialog" data-status={status} className="portfolio-coverage-action"
+        <button type="button" aria-haspopup="dialog" data-status={stale && status === 'complete' ? 'stale' : status} className="portfolio-coverage-action"
           aria-label={`${label} for ${repository.full_name}. View coverage`}
           onClick={(event) => onManage(event.currentTarget, repositoryCoverageId(repository.id))}>{label}</button> : <span>Collected</span>}
     </div>
+    {stale && label !== 'Saved coverage is stale' && <span data-status="stale">Saved coverage is stale.</span>}
     {status === 'failed' && windowHasActivity && <span>Showing saved activity.</span>}
     {!windowHasActivity && latest_event_at && <div>
       <span>Last known activity </span>

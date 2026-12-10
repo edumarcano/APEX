@@ -35,6 +35,14 @@ When GitHub reports a different repository at a saved slug, the repository and i
 
 Each repository exposes a persistent `link_revision` starting at zero. It increases whenever the effective repository URL changes, including when APEX blocks or restores the link or verifies a different canonical slug. Refreshes that preserve the URL keep the same revision.
 
+### Catch up on shipping
+
+Each cached project includes `has_caught_up`, which is true after its first saved acknowledgement, even when the acknowledged items have aged out of the eight-week window. Timeline items and routine merge details include `acknowledged` for each local item ID. New and upgraded profiles start without acknowledgements.
+
+Send `POST /api/v1/portfolio/projects/{project_id}/catch-up` with `{"item_ids":["local-release-id","local-pr-id"]}`. Submit 1 to 100 local IDs for published releases or merged PRs represented in the displayed view. The request requires `X-APEX-Portfolio-Mode` set to that view's `mode`. The response returns `200` with `{"acknowledged_item_ids":["local-release-id","local-pr-id"]}`. Duplicate IDs are returned once in request order.
+
+The write is atomic. A missing or invalid mode header returns `422`, and a mode that differs from the active mode returns `412`. An unknown, untracked, or out-of-scope project returns `404`. A malformed body or any ineligible ID returns `422` and leaves the batch unsaved. Retrying the same IDs succeeds after they leave the window. A refresh that discovers an older merge leaves it unacknowledged until its ID is submitted. The route uses local storage and returns `Cache-Control: no-store`.
+
 ### Cached work details
 
 | Operation | Behavior |
@@ -80,6 +88,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | GET | `/api/v1/portfolio` | Project timeline projection for the active data scope |
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
+| POST | `/api/v1/portfolio/projects/{project_id}/catch-up` | Acknowledge a batch of local shipped item IDs |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |
 | GET | `/api/v1/portfolio/projects/{project_id}/routine-merges` | List cached routine merges in the timeline window |

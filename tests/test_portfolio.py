@@ -248,6 +248,73 @@ class PortfolioRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return f"{ROOT}/projects/{response.json()['id']}/pins"
 
+    def test_catch_up_requires_displayed_mode_across_sandbox_demo_and_production(self) -> None:
+        def read_project() -> dict:
+            return next(row for row in self.client.get(ROOT).json()["projects"] if row["items"])
+
+        with self._use_mode(dev=True):
+            project = read_project()
+            path = f"{ROOT}/projects/{project['id']}/catch-up"
+            item_id = project["items"][0]["id"]
+            body = {"item_ids": [item_id]}
+            sandbox_headers = {"X-APEX-Portfolio-Mode": "sandbox"}
+            saved = self.client.post(path, json=body, headers=sandbox_headers)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json(), {"acknowledged_item_ids": [item_id]})
+            self.assertEqual(saved.headers["Cache-Control"], "no-store")
+            self.assertTrue(read_project()["has_caught_up"])
+        with self._use_mode():
+            stale = self.client.post(path, json=body, headers=sandbox_headers)
+            self.assertEqual(stale.status_code, 412)
+            self.assertEqual(stale.headers["Cache-Control"], "no-store")
+            missing_project = self.client.post(path, json=body, headers={"X-APEX-Portfolio-Mode": "production"})
+            self.assertEqual(missing_project.status_code, 404)
+        with self._use_mode(demo=True, dev=True):
+            self.assertEqual(read_project(), project)
+            missing_mode = self.client.post(path, json=body)
+            self.assertEqual(missing_mode.status_code, 422, missing_mode.text)
+            self.assertEqual(missing_mode.headers["Cache-Control"], "no-store")
+            self.assertEqual(read_project(), project)
+            rejected = self.client.post(path, json=body, headers=sandbox_headers)
+            self.assertEqual(rejected.status_code, 412)
+            self.assertEqual(rejected.headers["Cache-Control"], "no-store")
+            self.assertEqual(read_project(), project)
+            saved = self.client.post(path, json=body, headers={"X-APEX-Portfolio-Mode": "demo"})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json(), {"acknowledged_item_ids": [item_id]})
+            self.assertTrue(read_project()["has_caught_up"])
+
+    def test_catch_up_validates_batch_shape_and_keeps_acknowledgements_on_untracking(self) -> None:
+        with self._use_mode(dev=True):
+            row = next(row for row in self.client.get(ROOT).json()["projects"] if row["items"])
+            project_path = f"{ROOT}/projects/{row['id']}"
+            path = f"{project_path}/catch-up"
+            item_id = row["items"][0]["id"]
+            headers = {"X-APEX-Portfolio-Mode": "sandbox"}
+            for malformed in (
+                {}, {"item_ids": []}, {"item_ids": [item_id] * 101}, {"item_ids": [1]},
+                {"item_ids": [None]}, {"item_ids": item_id}, {"item_ids": [item_id], "unexpected": True},
+                {"item_ids": ["\ud800"]},
+            ):
+                with self.subTest(malformed=malformed):
+                    # Escape the lone surrogate to exercise JSON validation at the server boundary.
+                    rejected = self.client.post(path, content=json.dumps(malformed),
+                                                headers={**headers, "Content-Type": "application/json"})
+                    self.assertEqual(rejected.status_code, 422, rejected.text)
+                    self.assertEqual(rejected.headers["Cache-Control"], "no-store")
+                    self.assertNotIn(item_id, rejected.text)
+            self.client.patch(project_path, json={"focus": "paused"}).raise_for_status()
+            saved = self.client.post(path, json={"item_ids": [item_id] * 100}, headers=headers)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json(), {"acknowledged_item_ids": [item_id]})
+            self.client.patch(project_path, json={"tracked": False}).raise_for_status()
+            untracked = self.client.post(path, json={"item_ids": [item_id]}, headers=headers)
+            self.assertEqual(untracked.status_code, 404)
+            self.assertEqual(untracked.headers["Cache-Control"], "no-store")
+            restored = self.client.patch(project_path, json={"tracked": True})
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertTrue(restored.json()["has_caught_up"])
+
     def test_pin_creation_replays_current_row_and_conflicting_ids_leave_it_intact(self) -> None:
         with self._use_mode(dev=True):
             project = next(project for project in self.client.get(ROOT).json()["projects"] if project["items"])

@@ -15,6 +15,7 @@ export type RefreshNotice = { message: string; retryAt?: string }
 type PinMarkerChange = {
   mode: Portfolio['mode']; projectId: string; marker: PortfolioPinMarker; kind: 'add' | 'remove'
 }
+type ProjectionChange = (portfolio: Portfolio) => Portfolio
 
 type Change =
   | { kind: 'enroll'; name: string; repository: string }
@@ -115,6 +116,7 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
 export function usePortfolio() {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [projectionRevision, setProjectionRevision] = useState(0)
+  const [lastSuccessfulReload, setLastSuccessfulReload] = useState(0)
   const [inactive, setInactive] = useState<InactiveState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [pending, setPending] = useState<Operation | null>(null)
@@ -122,8 +124,9 @@ export function usePortfolio() {
   const [repositoryLinks, setRepositoryLinks] = useState<RepositoryLinks>({})
   const linkObservations = useRef<{ mode: Portfolio['mode']; links: RepositoryLinks } | null>(null)
   const operation = useRef<AbortController | null>(null)
+  const reloadAttempt = useRef(0)
   const refreshQueue = useRef<QueuedRefresh[]>([])
-  const pinChangesDuringRead = useRef<PinMarkerChange[] | null>(null)
+  const changesDuringRead = useRef<ProjectionChange[] | null>(null)
 
   const recordRepositoryLinks = useCallback((mode: Portfolio['mode'], observed: RepositoryLinks) => {
     const observation = linkObservations.current
@@ -199,32 +202,45 @@ export function usePortfolio() {
     if (!operation.current) setInactive(null)
   }
 
+  function applyProjectionChange(change: ProjectionChange) {
+    changesDuringRead.current?.push(change)
+    setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: change(current.portfolio) } : current)
+  }
+
   function applyPinMarker(mode: Portfolio['mode'], projectId: string, marker: PortfolioPinMarker, kind: PinMarkerChange['kind']) {
-    const change = { mode, projectId, marker, kind }
-    pinChangesDuringRead.current?.push(change)
-    setState((current) => current.phase === 'ready'
-      ? { phase: 'ready', portfolio: withPinMarker(current.portfolio, change) }
-      : current)
+    applyProjectionChange((portfolio) => withPinMarker(portfolio, { mode, projectId, marker, kind }))
+  }
+
+  function applyAcknowledgements(mode: Portfolio['mode'], projectId: string, ids: ReadonlySet<string>) {
+    if (linkObservations.current?.mode !== mode) return false
+    if (ids.size) applyProjectionChange((portfolio) => portfolio.mode !== mode ? portfolio : {
+      ...portfolio, projects: portfolio.projects.map((project) => project.id !== projectId ? project : {
+        ...project, has_caught_up: true,
+        items: project.items.map((item) => ids.has(item.id) && !item.acknowledged ? { ...item, acknowledged: true } : item),
+      }),
+    })
+    return true
   }
 
   async function readAndPublishPortfolio(signal: AbortSignal, expectedMode?: Portfolio['mode']) {
-    const changes: PinMarkerChange[] = []
-    pinChangesDuringRead.current = changes
+    const changes: ProjectionChange[] = []
+    changesDuringRead.current = changes
     try {
       const portfolio = await readPortfolio(signal)
       if (expectedMode === undefined || expectedMode === portfolio.mode) {
         recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
-        // Overlay only the pin writes confirmed during this read. The server snapshot owns all other pins.
-        setState({ phase: 'ready', portfolio: changes.reduce(withPinMarker, portfolio) })
+        // A read can return a snapshot taken before a concurrent local write was confirmed.
+        setState({ phase: 'ready', portfolio: changes.reduce((current, change) => change(current), portfolio) })
         setProjectionRevision((value) => value + 1)
       }
       return portfolio
     } finally {
-      pinChangesDuringRead.current = null
+      changesDuringRead.current = null
     }
   }
 
   async function reload(signal: AbortSignal, saved?: string) {
+    const attempt = ++reloadAttempt.current
     try {
       const portfolio = await readAndPublishPortfolio(signal)
       const modeChanged = state.phase === 'ready' && portfolio.mode !== state.portfolio.mode
@@ -238,6 +254,7 @@ export function usePortfolio() {
           if (!projects) throw new Error('Portfolio mode changed')
         }
       }
+      setLastSuccessfulReload(attempt)
       setFeedback({ kind: 'status', message: saved ?? 'Projects reloaded.' })
     } catch {
       if (signal.aborted) return
@@ -246,6 +263,10 @@ export function usePortfolio() {
         message: saved ? `${saved} The portfolio could not be fully reloaded.` : 'The portfolio could not be reloaded. Check that the APEX backend is available.',
       })
     }
+  }
+
+  function getReloadAttempt() {
+    return reloadAttempt.current
   }
 
   function reloadProjects() {
@@ -440,5 +461,5 @@ export function usePortfolio() {
   })
 
   return { state, projectionRevision, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
-    openInactive, closeInactive, reloadProjects, save, refresh, applyPinMarker }
+    openInactive, closeInactive, reloadProjects, getReloadAttempt, lastSuccessfulReload, save, refresh, applyPinMarker, applyAcknowledgements }
 }

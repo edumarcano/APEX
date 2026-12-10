@@ -11,6 +11,8 @@ from core.portfolio.store import (
     _V5_OPEN_SCHEMA,
     _V6_FOCUS_COLUMN,
     _V6_LINK_REVISION_COLUMN,
+    _V7_NEXT_UP_INDEX,
+    _V7_PIN_STATUS_COLUMN,
 )
 
 
@@ -32,4 +34,7 @@ def create_legacy_portfolio(conn: sqlite3.Connection, version: int) -> None:
     if version >= 6:
         conn.execute(f"ALTER TABLE portfolio_projects ADD COLUMN {_V6_FOCUS_COLUMN}")
         conn.execute(f"ALTER TABLE portfolio_repositories ADD COLUMN {_V6_LINK_REVISION_COLUMN}")
+    if version >= 7:
+        conn.execute(f"ALTER TABLE portfolio_pins ADD COLUMN {_V7_PIN_STATUS_COLUMN}")
+        conn.execute(_V7_NEXT_UP_INDEX)
     conn.execute("INSERT INTO schema_versions VALUES ('portfolio', ?)", (version,))

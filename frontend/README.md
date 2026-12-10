@@ -87,6 +87,8 @@ Keep state with the owner that manages its lifecycle. `App.tsx` coordinates thos
 
 `usePortfolio` owns the cached projection, inactive projects, and refresh queue for Workspace and Timeline. `PortfolioApp` keeps the management dialog and the project rows mounted across view changes so drafts and writes keep their owners. Each row loads private pin text on demand through the pin API. Workspace uses the open-work previews from the projection and requests cached pages when the user expands a feed.
 
+Workspace shows Recent shipping until the first catch-up. It then highlights unseen releases and merges in the displayed eight-week window, keeps the latest release named, and puts earlier acknowledged work in a disclosure. The project’s catch-up control submits the IDs represented by its named entries and counted groups in batches of up to 100. A retry submits the unconfirmed IDs from the previous attempt that still appear in the window. `usePortfolio` applies confirmed IDs to the displayed cache and preserves them across overlapping refresh reads.
+
 | Area | Owners and responsibilities |
 |---|---|
 | Telemetry | `useTelemetryCollectionState` tracks whether collection has started in the app session. `useTelemetrySnapshot` owns snapshots and refresh requests; usable data is separate from the collection latch. `useMarketData` reloads cached Market data when a collection revision changes. |

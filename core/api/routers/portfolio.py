@@ -1,4 +1,4 @@
-"""Local Portfolio reads, enrollment, refresh, and private pins."""
+"""Local Portfolio reads, enrollment, refresh, catch-up, and private pins."""
 
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -16,6 +16,8 @@ from core.config import DEMO_MODE, is_dev_mode
 from core.portfolio.demo import utc_now
 from core.portfolio.models import (
     OpenWorkPage,
+    PortfolioCatchUp,
+    PortfolioCatchUpResult,
     PortfolioEnrollment,
     PortfolioMode,
     PortfolioPin,
@@ -32,6 +34,7 @@ from core.portfolio.models import (
 )
 from core.portfolio.service import PortfolioRefreshService, RefreshDeferred, RefreshInProgress, RefreshUnavailable
 from core.portfolio.store import (
+    PortfolioAcknowledgementError,
     PortfolioConflictError,
     PortfolioPinCursorError,
     PortfolioPinNotFoundError,
@@ -45,7 +48,7 @@ from core.settings import get_settings_store
 router = APIRouter(prefix="/api/v1/portfolio", tags=["portfolio"])
 
 
-class _PrivatePinRoute(APIRoute):
+class _PrivatePortfolioRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
 
@@ -53,8 +56,8 @@ class _PrivatePinRoute(APIRoute):
             try:
                 response = await handler(request)
             except RequestValidationError:
-                # FastAPI's default handler can echo the input, including the entire pin body.
-                error = {"loc": ["request"], "msg": "Invalid Portfolio pin request.", "type": "value_error"}
+                # FastAPI's default handler can echo the entire request body.
+                error = {"loc": ["request"], "msg": "Invalid Portfolio request.", "type": "value_error"}
                 response = JSONResponse(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     content={"detail": [error]},
@@ -68,7 +71,7 @@ class _PrivatePinRoute(APIRoute):
         return handle
 
 
-_pin_router = APIRouter(route_class=_PrivatePinRoute)
+_private_router = APIRouter(route_class=_PrivatePortfolioRoute)
 
 
 def _portfolio_mode() -> PortfolioMode:
@@ -114,7 +117,15 @@ def _write_mode(
     return mode
 
 
+def _required_write_mode(
+    mode: Mode,
+    displayed_mode: Annotated[PortfolioMode, Header(alias="X-APEX-Portfolio-Mode")],
+) -> PortfolioMode:
+    return _write_mode(mode, displayed_mode)
+
+
 WriteMode = Annotated[PortfolioMode, Depends(_write_mode)]
+RequiredWriteMode = Annotated[PortfolioMode, Depends(_required_write_mode)]
 Clock = Annotated[datetime, Depends(utc_now)]
 
 
@@ -179,6 +190,19 @@ def update_project(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Portfolio project not found.") from exc
 
 
+@_private_router.post("/projects/{project_id}/catch-up", response_model=PortfolioCatchUpResult)
+def catch_up(
+    project_id: str, payload: PortfolioCatchUp, mode: RequiredWriteMode, store: Store,
+) -> PortfolioCatchUpResult:
+    try:
+        accepted = store.acknowledge_shipping(_partition(mode), project_id, payload.item_ids)
+    except PortfolioProjectNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PortfolioAcknowledgementError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    return PortfolioCatchUpResult(acknowledged_item_ids=accepted)
+
+
 @router.post("/repositories/{repository_id}/refresh", response_model=PortfolioRepository)
 def refresh_repository(
     repository_id: str,
@@ -214,7 +238,7 @@ def _pin_errors() -> Iterator[None]:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
-@_pin_router.get("/projects/{project_id}/pins", response_model=PortfolioPinPage)
+@_private_router.get("/projects/{project_id}/pins", response_model=PortfolioPinPage)
 def list_pins(
     project_id: str,
     mode: WriteMode,
@@ -227,18 +251,18 @@ def list_pins(
         return store.list_pins(_partition(mode), project_id, cursor=cursor, limit=limit, status=status)
 
 
-@_pin_router.get("/resume", response_model=PortfolioResume)
+@_private_router.get("/resume", response_model=PortfolioResume)
 def get_resume(mode: WriteMode, store: Store) -> PortfolioResume:
     return store.resume(_partition(mode))
 
 
-@_pin_router.get("/pins/{pin_id}", response_model=PortfolioPin)
+@_private_router.get("/pins/{pin_id}", response_model=PortfolioPin)
 def get_pin(pin_id: str, mode: WriteMode, store: Store) -> PortfolioPin:
     with _pin_errors():
         return store.get_pin(_partition(mode), pin_id)
 
 
-@_pin_router.post("/projects/{project_id}/pins", response_model=PortfolioPin)
+@_private_router.post("/projects/{project_id}/pins", response_model=PortfolioPin)
 def create_pin(
     project_id: str, payload: PortfolioPinCreate, mode: WriteMode, store: Store, now: Clock,
 ) -> PortfolioPin:
@@ -246,13 +270,13 @@ def create_pin(
         return store.create_pin(_partition(mode), project_id, payload, now=now)
 
 
-@_pin_router.patch("/pins/{pin_id}", response_model=PortfolioPin)
+@_private_router.patch("/pins/{pin_id}", response_model=PortfolioPin)
 def update_pin(pin_id: str, payload: PortfolioPinPatch, mode: WriteMode, store: Store, now: Clock) -> PortfolioPin:
     with _pin_errors():
         return store.update_pin(_partition(mode), pin_id, payload, now=now)
 
 
-@_pin_router.delete("/pins/{pin_id}", status_code=status.HTTP_204_NO_CONTENT)
+@_private_router.delete("/pins/{pin_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_pin(
     pin_id: str, expected_revision: Annotated[int, Query(gt=0)], mode: WriteMode, store: Store,
 ) -> Response:
@@ -261,4 +285,4 @@ def delete_pin(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-router.include_router(_pin_router)
+router.include_router(_private_router)

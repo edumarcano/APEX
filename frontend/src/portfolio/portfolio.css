@@ -129,10 +129,13 @@
 .portfolio-activity-list .portfolio-pin-actions { margin-inline-start: auto; }
 .portfolio-activity-list .portfolio-pin-actions button { padding: 0.13rem 0.4rem; border-color: #475569; color: #cbd5e1; font-size: 0.75rem; }
 .portfolio-maintenance { margin-top: 0.2rem; }
+.portfolio .portfolio-unseen { color: #bfdbfe; font-size: 0.8rem; font-weight: 600; }
+.portfolio-shipping > button { margin-top: 0.6rem; font-size: 0.8rem; }
+.portfolio-shipping > p[role='alert'] { color: #fca5a5; }
 .portfolio-row-coverage { font-size: 0.8rem; color: #94a3b8; overflow-wrap: anywhere; }
 .portfolio-coverage-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.65rem; }
 .portfolio .portfolio-coverage-action { color: #cbd5e1; border: 0; padding: 0.25rem 0; text-decoration: underline; text-underline-offset: 0.2em; }
-.portfolio [data-status='partial'] { color: #fcd34d; }
+.portfolio [data-status='partial'], .portfolio [data-status='stale'] { color: #fcd34d; }
 .portfolio [data-status='failed'] { color: #fca5a5; }
 .portfolio-track { grid-column: 2 / -1; min-width: 0; }
 .portfolio-weeks { display: grid; grid-template-columns: repeat(var(--portfolio-week-count), minmax(0, 1fr)); height: 100%; }

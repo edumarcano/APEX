@@ -69,6 +69,7 @@ export interface PortfolioItem {
   published_at: string | null
   merged_at: string | null
   closed_at: string | null
+  acknowledged: boolean
   prerelease?: boolean
   routine?: boolean | null
 }
@@ -111,6 +112,7 @@ export interface PortfolioProject {
   focus: ProjectFocus
   repositories: PortfolioRepository[]
   items: PortfolioItem[]
+  has_caught_up: boolean
   pin_count: number
   pin_markers: PortfolioPinMarker[]
 }

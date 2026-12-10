@@ -51,7 +51,7 @@ from core.portfolio.models import (
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -213,6 +213,13 @@ _V6_LINK_REVISION_COLUMN = (
 _V7_PIN_STATUS_COLUMN = "status TEXT NOT NULL DEFAULT 'note' CHECK(status IN ('note', 'next_up', 'done'))"
 _V7_NEXT_UP_INDEX = """CREATE INDEX idx_portfolio_pins_next_up
         ON portfolio_pins(partition, project_id, updated_at DESC, id DESC) WHERE status = 'next_up'"""
+_V8_ACKNOWLEDGEMENTS = """CREATE TABLE portfolio_acknowledgements (
+    partition TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    PRIMARY KEY (partition, project_id, item_id),
+    FOREIGN KEY (partition, project_id, item_id) REFERENCES portfolio_items(partition, project_id, id)
+)"""
 
 _REPOSITORY_LINK_SLUG = "CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END"
 _REPOSITORY_URL = f"'https://github.com/' || ({_REPOSITORY_LINK_SLUG})"
@@ -249,7 +256,11 @@ _IS_PINNED = """EXISTS (
 _ITEM_FIELDS = """
     i.id, i.repository_id, i.kind, i.title,
     CASE WHEN NOT r.links_blocked THEN i.url END AS url,
-    i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease
+    i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease,
+    EXISTS (
+        SELECT 1 FROM portfolio_acknowledgements a
+        WHERE (a.partition, a.project_id, a.item_id) = (i.partition, i.project_id, i.id)
+    ) AS acknowledged
 """
 _OPEN_FIELDS = f"""
     w.item_id AS id, w.repository_id, w.kind, w.number, i.title,
@@ -339,6 +350,10 @@ class PortfolioPinCursorError(PortfolioStoreError):
 
 class PortfolioWorkCursorError(PortfolioStoreError):
     """The cached work cursor is malformed."""
+
+
+class PortfolioAcknowledgementError(PortfolioStoreError):
+    """The batch includes an item that the project cannot acknowledge."""
 
 
 @dataclass(frozen=True)
@@ -459,6 +474,8 @@ class PortfolioStore:
                 if version is None or version < 7:
                     conn.execute(f"ALTER TABLE portfolio_pins ADD COLUMN {_V7_PIN_STATUS_COLUMN}")
                     conn.execute(_V7_NEXT_UP_INDEX)
+                if version is None or version < 8:
+                    conn.execute(_V8_ACKNOWLEDGEMENTS)
                 if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
@@ -477,11 +494,12 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4, 5, 6}),
+            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7}),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
                 **{name: () for name, sql in _V5_OPEN_SCHEMA.items() if sql.startswith("CREATE TABLE")},
+                "portfolio_acknowledgements": (),
             },
             error_type=PortfolioStoreError,
         )
@@ -501,6 +519,8 @@ class PortfolioStore:
                 "        PRIMARY KEY", f"        {_V7_PIN_STATUS_COLUMN}, PRIMARY KEY", 1,
             )
             expected_schema["idx_portfolio_pins_next_up"] = _V7_NEXT_UP_INDEX
+        if version is not None and version >= 8:
+            expected_schema["portfolio_acknowledgements"] = _V8_ACKNOWLEDGEMENTS
         if version is not None and version >= 2:
             for table, (column, before) in _REFRESH_COLUMNS.items():
                 if version >= 5 and table == "portfolio_items":
@@ -510,7 +530,10 @@ class PortfolioStore:
                     if version >= 6:
                         column = f"{column}, {_V6_LINK_REVISION_COLUMN}"
                 expected_schema[table] = expected_schema[table].replace(f"        {before}", f"        {column}, {before}", 1)
-        owned_names = (*_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA, "idx_portfolio_pins_next_up")
+        owned_names = (
+            *_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA,
+            "idx_portfolio_pins_next_up", "portfolio_acknowledgements",
+        )
         placeholders = ", ".join("?" for _ in owned_names)
         objects = {
             row[0]: row[1] for row in connection.execute(
@@ -649,12 +672,16 @@ class PortfolioStore:
         return [
             PortfolioProject(
                 id=row["id"], name=row["name"], order=row["sort_order"], tracked=bool(row["tracked"]),
-                focus=row["focus"],
+                focus=row["focus"], has_caught_up=bool(row["has_caught_up"]),
                 repositories=repos[row["id"]], items=items.get(row["id"], []) if items is not None else [],
                 pin_count=len(pins[row["id"]]), pin_markers=pins[row["id"]],
             )
             for row in conn.execute(
-                f"""SELECT p.id, p.name, p.sort_order, p.tracked, p.focus
+                f"""SELECT p.id, p.name, p.sort_order, p.tracked, p.focus,
+                        EXISTS (
+                            SELECT 1 FROM portfolio_acknowledgements a
+                            WHERE (a.partition, a.project_id) = (p.partition, p.id)
+                        ) AS has_caught_up
                     FROM portfolio_projects p {where} ORDER BY p.sort_order""",
                 parameters,
             )
@@ -821,10 +848,35 @@ class PortfolioStore:
                 raise PortfolioProjectNotFoundError("Portfolio project was not found.")
             return self._read_projects(conn, scope, include_inactive=True, project_id=project_id)[0]
 
+    def acknowledge_shipping(self, scope: PortfolioScope, project_id: str, item_ids: list[str]) -> list[str]:
+        accepted = list(dict.fromkeys(item_ids))
+        placeholders = ", ".join("?" for _ in accepted)
+        with self._transaction(write=True) as conn:
+            self._require_project(conn, scope, project_id, tracked=True)
+            # Validate saved shipping independently of the read window so delayed retries still work.
+            count = conn.execute(
+                f"""SELECT COUNT(*) FROM portfolio_items
+                    WHERE partition = ? AND project_id = ? AND id IN ({placeholders})
+                      AND ((kind = 'release' AND published_at IS NOT NULL)
+                        OR (kind = 'pull_request' AND merged_at IS NOT NULL))""",
+                (scope, project_id, *accepted),
+            ).fetchone()[0]
+            if count != len(accepted):
+                raise PortfolioAcknowledgementError("Every item must be a published release or merged PR in this project.")
+            conn.executemany(
+                """INSERT INTO portfolio_acknowledgements(partition, project_id, item_id) VALUES (?, ?, ?)
+                    ON CONFLICT(partition, project_id, item_id) DO NOTHING""",
+                ((scope, project_id, item_id) for item_id in accepted),
+            )
+        return accepted
+
     @staticmethod
-    def _require_project(conn: sqlite3.Connection, scope: PortfolioScope, project_id: str) -> None:
+    def _require_project(
+        conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, *, tracked: bool = False,
+    ) -> None:
         if conn.execute(
-            "SELECT 1 FROM portfolio_projects WHERE partition = ? AND id = ?", (scope, project_id),
+            "SELECT 1 FROM portfolio_projects WHERE partition = ? AND id = ? AND (NOT ? OR tracked)",
+            (scope, project_id, tracked),
         ).fetchone() is None:
             raise PortfolioProjectNotFoundError("Portfolio project not found.")
 
