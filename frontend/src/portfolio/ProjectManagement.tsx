@@ -1,0 +1,189 @@
+import type { RefObject, SubmitEvent } from 'react'
+
+import { ExternalAnchor } from '../components/ExternalAnchor'
+import type { CoverageStatus, Portfolio, PortfolioProject, PortfolioRepository } from './types'
+import type { RefreshNotice, usePortfolio } from './usePortfolio'
+
+const coverageLabels: Record<CoverageStatus, string> = {
+  never_checked: 'Never checked', complete: 'Collected', partial: 'Partial coverage', failed: 'Check failed',
+}
+const coverageReasons = new Map([
+  ['page_limit', 'The check reached the activity page limit.'],
+  ['invalid_response', 'GitHub returned activity APEX could not read.'],
+  ['network_error', 'APEX could not reach GitHub.'],
+  ['request_failed', 'The request to GitHub failed.'],
+  ['timeout', 'The GitHub check timed out.'],
+  ['deadline_exceeded', 'The GitHub check ran out of time.'],
+  ['rate_limited', 'GitHub limited activity requests.'],
+  ['not_found', 'GitHub could not find this repository.'],
+  ['identity_conflict', 'GitHub reported a repository identity conflict.'],
+  ['identity_mismatch', 'GitHub reported a repository identity conflict.'],
+  ['unauthorized', 'GitHub rejected the credentials for this check.'],
+  ['forbidden', 'GitHub denied access to this repository.'],
+  ['upstream_error', 'GitHub was unavailable.'],
+])
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+type ManagementActions = Pick<ReturnType<typeof usePortfolio>,
+  'inactive' | 'feedback' | 'pending' | 'refreshNotices' | 'openInactive' | 'closeInactive' | 'reloadProjects' | 'save' | 'refresh'>
+type FeedbackProps = Pick<ManagementActions, 'feedback' | 'pending' | 'reloadProjects'>
+
+export const enrollmentInputId = 'portfolio-enrollment-name'
+function repositoryCoverageId(id: string) {
+  return `portfolio-repository-${id}`
+}
+
+export function ProjectFeedback({ feedback, pending, reloadProjects }: FeedbackProps) {
+  return <div className="portfolio-feedback">
+    <p role="status">{pending?.kind === 'save' ? 'Saving project…' : pending?.kind === 'reload' ? 'Reloading projects…'
+      : feedback?.kind === 'status' ? feedback.message : ''}</p>
+    {feedback && feedback.kind !== 'status' && <div>
+      <p role="alert">{feedback.message}</p>
+      {feedback.kind === 'reload' && <button type="button" disabled={pending !== null} onClick={() => void reloadProjects()}>Reload projects</button>}
+    </div>}
+  </div>
+}
+
+export function ProjectManagement({ dialogRef, open, onClose, mode, projects, actions }: {
+  dialogRef: RefObject<HTMLDialogElement | null>
+  open: boolean
+  onClose: () => void
+  mode: Portfolio['mode']
+  projects: PortfolioProject[]
+  actions: ManagementActions
+}) {
+  const { inactive, feedback, pending, refreshNotices, openInactive, closeInactive, save, refresh } = actions
+  const blocked = pending !== null || feedback?.kind === 'reload'
+  const fieldsDisabled = blocked && pending?.kind !== 'refresh'
+
+  function enroll(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    const name = String(fields.get('name') ?? '').trim()
+    const repository = String(fields.get('repository') ?? '').trim()
+    void save({ kind: 'enroll', name, repository }, () => form.reset())
+  }
+
+  return <dialog ref={dialogRef} aria-labelledby="portfolio-manage-heading" className="portfolio-management"
+    onCancel={(event) => { event.preventDefault(); onClose() }}>
+    <header className="portfolio-management-header">
+      <div className="portfolio-heading-actions">
+        <h2 id="portfolio-manage-heading">Manage projects</h2>
+        <button type="button" onClick={onClose}>Close</button>
+      </div>
+      {open && <ProjectFeedback {...actions} />}
+    </header>
+    <div className="portfolio-management-body">
+      <section aria-labelledby="enroll-project" className="portfolio-enrollment">
+        <h3 id="enroll-project">Enroll a project</h3>
+        <form onSubmit={enroll}>
+          <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
+            <label>Display name<input id={enrollmentInputId} name="name" required /></label>
+            <label>GitHub repository<input name="repository" required placeholder="owner/repo" spellCheck={false} autoCapitalize="none" /></label>
+            <button disabled={blocked}>Enroll project</button>
+          </fieldset>
+        </form>
+      </section>
+      {projects.length > 0 && <section aria-labelledby="tracked-projects">
+        <h3 id="tracked-projects">Tracked projects</h3>
+        {projects.map((project) => <section key={`${mode}:${project.id}`} aria-label={project.name} className="portfolio-managed-project">
+          <h4>{project.name}</h4>
+          <form key={project.name} onSubmit={(event) => {
+            event.preventDefault()
+            const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
+            if (name !== project.name) void save({ kind: 'rename', id: project.id, name })
+          }}>
+            <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
+              <label>Display name<input name="name" required defaultValue={project.name} /></label>
+              <button disabled={blocked}>Save name</button>
+              <button type="button" disabled={blocked}
+                onClick={() => void save({ kind: 'tracking', id: project.id, tracked: false })}>Untrack</button>
+            </fieldset>
+          </form>
+          {project.repositories.map((repository) => <RepositoryManagement key={repository.id} repository={repository}
+            blocked={blocked} refreshing={pending?.kind === 'refresh' && pending.repositoryId === repository.id}
+            notice={refreshNotices[repository.id]} onRefresh={mode === 'production' ? () => void refresh(repository) : undefined} />)}
+        </section>)}
+      </section>}
+      <div className="portfolio-inactive">
+        <button type="button" aria-expanded={inactive !== null} aria-controls="inactive-projects" disabled={pending !== null}
+          onClick={() => inactive ? closeInactive() : void openInactive(mode)}>
+          Inactive projects
+        </button>
+        <div id="inactive-projects" hidden={!inactive}>
+          {inactive?.phase === 'loading' && <p role="status">Loading inactive projects…</p>}
+          {inactive?.phase === 'failed' && <>
+            <p role="alert">Inactive projects could not be loaded. Check that the APEX backend is available.</p>
+            <button type="button" disabled={pending !== null} onClick={() => void openInactive(mode)}>Retry inactive projects</button>
+          </>}
+          {inactive?.phase === 'ready' && (inactive.projects.length === 0
+            ? <p>No inactive projects.</p>
+            : <ul>{inactive.projects.map((project) => <li key={project.id}>
+              <span>{project.name} {project.repositories.map((repository) => repository.full_name).join(', ')}</span>
+              <button type="button" aria-label={`Restore ${project.name}`} disabled={blocked}
+                onClick={() => void save({ kind: 'tracking', id: project.id, tracked: true })}>Restore</button>
+            </li>)}</ul>)}
+        </div>
+      </div>
+    </div>
+  </dialog>
+}
+
+export function RepositoryCoverage({ repository, windowHasActivity, notice, onManage }: {
+  repository: PortfolioRepository
+  windowHasActivity: boolean
+  notice?: RefreshNotice
+  onManage: (trigger: HTMLButtonElement, focusId: string) => void
+}) {
+  const { status, latest_event_at, latest_event_title, latest_event_url } = repository
+  const label = status === 'complete' && notice ? 'Refresh needs attention' : coverageLabels[status]
+  return <div className="portfolio-row-coverage">
+    <div className="portfolio-coverage-summary">
+      <ExternalAnchor href={repository.url ?? undefined} target="_blank" rel="noreferrer">{repository.full_name}</ExternalAnchor>
+      {status === 'complete' && !notice ? <span>Collected</span> :
+        <button type="button" aria-haspopup="dialog" data-status={status} className="portfolio-coverage-action"
+          aria-label={`${label} for ${repository.full_name}. View coverage`}
+          onClick={(event) => onManage(event.currentTarget, repositoryCoverageId(repository.id))}>{label}</button>}
+    </div>
+    {status === 'failed' && windowHasActivity && <span>Showing saved activity.</span>}
+    {!windowHasActivity && latest_event_at && <div>
+      <span>Last known activity </span>
+      {latest_event_title && <ExternalAnchor href={latest_event_url ?? undefined} target="_blank" rel="noreferrer">{latest_event_title}</ExternalAnchor>}
+      <div><LocalTime value={latest_event_at} /></div>
+    </div>}
+  </div>
+}
+
+function RepositoryManagement({ repository, blocked, refreshing, notice, onRefresh }: {
+  repository: PortfolioRepository
+  blocked: boolean
+  refreshing: boolean
+  notice?: RefreshNotice
+  onRefresh?: () => void
+}) {
+  const { status, reason_code, last_attempt_at, last_usable_at, last_complete_at } = repository
+  const reason = coverageReasons.get(reason_code)
+  const retryAt = notice?.retryAt ?? repository.retry_at
+
+  return <div className="portfolio-repository-management">
+    <h5 id={repositoryCoverageId(repository.id)} tabIndex={-1}>{repository.full_name}</h5>
+    <span data-status={status}>{coverageLabels[status]}</span>
+    {(status === 'partial' || status === 'failed') && <p>{reason ??
+      (status === 'partial' ? 'Some source activity may be missing.' : 'GitHub activity could not be refreshed.')}</p>}
+    {(last_attempt_at || last_usable_at || last_complete_at) && <details>
+      <summary>Collection times</summary>
+      {last_attempt_at && <p>Last attempt <LocalTime value={last_attempt_at} /></p>}
+      {last_usable_at && <p>Last usable check <LocalTime value={last_usable_at} /></p>}
+      {last_complete_at && <p>Last complete check <LocalTime value={last_complete_at} /></p>}
+    </details>}
+    {notice && <p role="status">{notice.message}</p>}
+    {retryAt && <p>Retry after <LocalTime value={retryAt} /></p>}
+    {onRefresh && <button type="button" disabled={blocked} aria-label={`Refresh ${repository.full_name}`}
+      onClick={onRefresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>}
+  </div>
+}
+
+export function LocalTime({ value }: { value: string }) {
+  return <time dateTime={value}>{dateTimeFormat.format(new Date(value))}</time>
+}

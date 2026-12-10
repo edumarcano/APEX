@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
-import { portfolioFixture } from '../test/portfolioFixture'
+import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
 import PortfolioApp from './PortfolioApp'
 import type { PortfolioPin } from './types'
 
@@ -136,6 +136,7 @@ describe('Portfolio private pins', () => {
   })
 
   it('combines a confirmed item pin with other pins returned by an overlapping refresh', async () => {
+    installDialogStub()
     const portfolio = { ...portfolioFixture(), mode: 'production' as const }
     portfolio.projects[0].repositories[0].last_usable_at = new Date().toISOString()
     const refreshed = { ...portfolio.projects[0].repositories[0], status: 'failed', reason_code: 'network_error' }
@@ -155,8 +156,11 @@ describe('Portfolio private pins', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<PortfolioApp />)
-    const refresh = await screen.findByRole('button', { name: 'Refresh example/project-a' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
+    const management = within(screen.getByRole('dialog', { name: 'Manage projects' }))
+    const refresh = management.getByRole('button', { name: 'Refresh example/project-a' })
     await act(async () => fireEvent.click(refresh))
+    fireEvent.click(management.getByRole('button', { name: 'Close' }))
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([portfolioUrl, `${portfolioUrl}/repositories/repo-a/refresh`, portfolioUrl])
     const row = screen.getByRole('article', { name: 'Example project' })
     const week = within(row).getByLabelText(/1 pin$/)
