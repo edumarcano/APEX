@@ -83,6 +83,7 @@
 .portfolio .portfolio-paused-toggle { margin-top: 0.5rem; margin-inline-end: 0.5rem; padding: 0.25rem 0.55rem; font-size: 0.8rem; }
 .portfolio-paused-coverage { grid-column: 2 / -1; align-self: center; padding-inline: 0.85rem; }
 .portfolio-open-feed + .portfolio-open-feed { margin-top: 0.35rem; }
+.portfolio-feed-actions { display: flex; flex-wrap: wrap; gap: 0 0.75rem; }
 .portfolio .portfolio-more { border: 0; padding: 0.25rem 0; color: #bfdbfe; text-decoration: underline; font-size: 0.8rem; }
 .portfolio-more[aria-disabled='true'] { opacity: 0.65; cursor: default; }
 .portfolio-activity-list { list-style: none; margin: 0; padding: 0; }

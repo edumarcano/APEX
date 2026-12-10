@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
 import { feedLabels, isOpenWorkPage } from './data'
@@ -24,10 +24,8 @@ export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, onReloa
     <section aria-label="In flight" className="portfolio-workspace-column">
       <h3>In flight</h3>
       {project.repositories.length === 0 && <p className="portfolio-workspace-muted">No repository linked.</p>}
-      {/* Reset pages when the projection changes this feed or invalidates its repository links. */}
       {project.repositories.length > 0 && openWorkKinds.map((kind) => <OpenWorkFeed
-        key={JSON.stringify([kind, project.repositories.map((repo) => [repo.id, repo.url, repo.open_work?.[kind]])])}
-        project={project} kind={kind} mode={mode} asOf={asOf}
+        key={kind} project={project} kind={kind} mode={mode} asOf={asOf}
         onReloadProjects={onReloadProjects} reloadingProjects={reloadingProjects} {...actions} />)}
     </section>
     <section aria-label="Shipped" className="portfolio-workspace-column">
@@ -43,15 +41,41 @@ export function PortfolioWorkspace({ project, mode, asOf, marks, hidden, onReloa
   </div>
 }
 
+type FeedRead = {
+  revision: string
+  page: OpenWorkPage | null
+  phase: 'ready' | 'loading' | 'failed' | 'cache-changed' | 'mode-changed'
+}
+
 function OpenWorkFeed({ project, mode, kind, asOf, onReloadProjects, reloadingProjects, ...actions }: {
   project: PortfolioProject; mode: Portfolio['mode']; kind: OpenWorkKind; asOf: number
   onReloadProjects: () => void; reloadingProjects: boolean
 } & PinActions) {
-  const [page, setPage] = useState<OpenWorkPage | null>(null)
-  const [expanded, setExpanded] = useState(false)
-  const [request, setRequest] = useState<'idle' | 'loading' | 'failed' | 'cache-changed' | 'mode-changed'>('idle')
-  const controller = useRef<AbortController | null>(null)
-  useEffect(() => () => controller.current?.abort(), [])
+  const [read, setRead] = useState<FeedRead | null>(null)
+  const [disclosure, setDisclosure] = useState<'initial' | 'expanded' | 'collapsed'>('initial')
+  const inFlight = useRef<AbortController | null>(null)
+  const listId = useId()
+  const expanded = disclosure === 'expanded'
+  const revision = JSON.stringify([mode, project.id, kind, project.repositories.map((repo) => {
+    const preview = repo.open_work?.[kind]
+    return [repo.id, repo.url, preview?.coverage, preview?.items.map(({ id, url }) => [id, url])]
+  })])
+  // Use the projection immediately when its coverage or verified links change.
+  const current = read?.revision === revision ? read : null
+  if (read && !current) setRead(null)
+  const page = current?.page ?? null
+
+  const cancelRead = useCallback(() => {
+    inFlight.current?.abort()
+    inFlight.current = null
+  }, [])
+  useLayoutEffect(() => cancelRead, [cancelRead, revision])
+  const ensureFirstPage = useEffectEvent(() => {
+    if (!page) void loadMore()
+  })
+  useEffect(() => {
+    if (expanded) ensureFirstPage()
+  }, [expanded, revision])
 
   const label = feedLabels[kind].toLowerCase()
   const previews = project.repositories.flatMap((repo) => repo.open_work?.[kind].items ?? [])
@@ -60,65 +84,84 @@ function OpenWorkFeed({ project, mode, kind, asOf, onReloadProjects, reloadingPr
   const items = expanded ? cachedItems : cachedItems.slice(0, previewSize)
   const coverageFor = (repo: PortfolioProject['repositories'][number]) => page ? page.coverage[repo.id] : repo.open_work?.[kind].coverage
   const cachedCount = project.repositories.reduce((sum, repo) => sum + (coverageFor(repo)?.cached_count ?? 0), 0)
+  const canExpand = cachedCount > previewSize || Boolean(page?.next_cursor)
+  const blockedRepositories = new Set(project.repositories.filter(({ url }) => url === null).map(({ id }) => id))
 
   async function loadMore() {
-    if (controller.current) return
-    if (page && request === 'idle' && (!expanded || page.next_cursor === null)) {
-      setExpanded(!expanded)
-      return
-    }
-    const current = new AbortController()
-    controller.current = current
-    setRequest('loading')
+    if (inFlight.current || page?.next_cursor === null) return
+    const controller = new AbortController()
+    inFlight.current = controller
+    const ownsRead = () => inFlight.current === controller && !controller.signal.aborted
+    setRead({ revision, page, phase: 'loading' })
     try {
       const params = new URLSearchParams({ kind })
       if (page?.next_cursor) params.set('cursor', page.next_cursor)
       const response = await fetch(`${API_ENDPOINTS.portfolio}/projects/${encodeURIComponent(project.id)}/open-work?${params}`, {
-        headers: modeHeaders(mode), signal: requestSignal(current.signal),
+        headers: modeHeaders(mode), signal: requestSignal(controller.signal),
       })
+      if (!ownsRead()) return
       if (response.status === 412) {
-        if (!current.signal.aborted) setRequest('mode-changed')
+        setRead({ revision, page, phase: 'mode-changed' })
         return
       }
       if (!response.ok) throw new Error('Open work unavailable')
       const value: unknown = await response.json()
-      if (current.signal.aborted) return
+      if (!ownsRead()) return
       const repositoryIds = new Set(project.repositories.map(({ id }) => id))
       if (!isOpenWorkPage(value, kind, repositoryIds)) throw new Error('Invalid open work')
       if (page && project.repositories.some(({ id }) => value.coverage[id].last_attempt_at !== page.coverage[id].last_attempt_at)) {
-        setPage(null)
-        setExpanded(false)
-        setRequest('cache-changed')
+        setRead({ revision, page: null, phase: 'cache-changed' })
         return
       }
       const merged = new Map(page?.items.map((item) => [item.id, item]))
       for (const item of value.items) merged.set(item.id, item)
-      setPage({ ...value, items: [...merged.values()] })
-      setExpanded(true)
-      setRequest('idle')
+      setRead({ revision, page: { ...value, items: [...merged.values()] }, phase: 'ready' })
     } catch {
-      if (!current.signal.aborted) setRequest('failed')
+      if (ownsRead()) setRead({ revision, page, phase: 'failed' })
     } finally {
-      controller.current = null
+      if (inFlight.current === controller) inFlight.current = null
     }
   }
 
-  const moreLabel = request === 'loading' ? `Loading ${label}…` : request === 'failed' || request === 'mode-changed' ? `Retry ${label}`
-    : !expanded ? `Show more ${label}` : page?.next_cursor ? `Load more ${label}` : `Show fewer ${label}`
+  const phase = current?.phase ?? 'loading'
+  const moreDisabled = phase === 'loading' || page?.next_cursor === null
+  const moreLabel = {
+    loading: `Loading ${label}…`,
+    ready: page?.next_cursor === null ? `All saved ${label} shown` : `Load more ${label}`,
+    failed: `Retry ${label}`,
+    'cache-changed': `Reload saved ${label}`,
+    'mode-changed': `Retry ${label}`,
+  }[phase]
 
   return <div className="portfolio-open-feed" role="group" aria-label={feedLabels[kind]}>
-    {items.length > 0 && <ul className="portfolio-activity-list">{items.map((item) => <ActivityLine key={item.id}
-      item={item} label={`${kind === 'issue' ? 'Issue' : item.draft ? 'Draft PR' : 'Open PR'} #${item.number}`}
-      context={item.confirmed ? undefined : 'Previously seen'} compact {...actions} />)}</ul>}
+    <ul id={listId} className="portfolio-activity-list" hidden={items.length === 0}>{items.map((item) => <ActivityLine key={item.id}
+      item={blockedRepositories.has(item.repository_id) ? { ...item, url: null } : item}
+      label={`${kind === 'issue' ? 'Issue' : item.draft ? 'Draft PR' : 'Open PR'} #${item.number}`}
+      context={item.confirmed ? undefined : 'Previously seen'} compact {...actions} />)}</ul>
     <ul className="portfolio-feed-notes">{project.repositories.map((repo) => <OpenWorkCoverageNote key={repo.id}
       kind={kind} coverage={coverageFor(repo)} asOf={asOf} repository={project.repositories.length > 1 ? repo.full_name : undefined} />)}</ul>
-    {request === 'failed' && <p role="alert">Saved {label} could not be loaded.</p>}
-    {request === 'cache-changed' && <p role="status">Saved {label} changed. Open the list again to see the latest results.</p>}
-    {request === 'mode-changed' && <>
+    {expanded && phase === 'failed' && <p role="alert">Saved {label} could not be loaded.</p>}
+    {expanded && phase === 'cache-changed' && <p role="status">Saved {label} changed. Reload the list to see the latest results.</p>}
+    {expanded && phase === 'mode-changed' && <>
       <p role="alert">The portfolio mode changed. Reload projects to inspect open work.</p>
       <button type="button" disabled={reloadingProjects} onClick={onReloadProjects}>Reload projects</button>
     </>}
-    {(page || cachedCount > previewSize) && <button className="portfolio-more" type="button"
-      aria-disabled={request === 'loading'} onClick={() => void loadMore()}>{moreLabel}</button>}
+    <div className="portfolio-feed-actions">
+      <button className="portfolio-more" type="button" hidden={disclosure === 'initial' && !canExpand}
+        aria-expanded={expanded} aria-controls={listId} aria-disabled={!expanded && !canExpand}
+        onFocus={() => { if (disclosure === 'initial') setDisclosure('collapsed') }}
+        onClick={(event) => {
+          if (expanded) {
+            cancelRead()
+            setRead(page ? { revision, page, phase: 'ready' } : null)
+            setDisclosure('collapsed')
+            event.currentTarget.focus()
+          } else if (canExpand) {
+            setDisclosure('expanded')
+          }
+        }}>{expanded ? `Show fewer ${label}` : `Show more ${label}`}</button>
+      <button className="portfolio-more" type="button" hidden={!expanded}
+        aria-disabled={moreDisabled} onClick={() => { if (!moreDisabled) void loadMore() }}>{moreLabel}</button>
+    </div>
   </div>
 }
