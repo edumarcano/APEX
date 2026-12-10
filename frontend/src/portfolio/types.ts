@@ -79,17 +79,28 @@ export interface PortfolioPinMarker {
   created_at: string
 }
 
+export const pinStatuses = ['note', 'next_up', 'done'] as const
+export type PinStatus = typeof pinStatuses[number]
+
 export interface PortfolioPin extends PortfolioPinMarker {
   project_id: string
   anchor_title: string | null
   text: string
   updated_at: string
   revision: number
+  status: PinStatus
+  source_url: string | null
 }
 
 export interface PortfolioPinPage {
   pins: PortfolioPin[]
   next_cursor: string | null
+}
+
+export interface PortfolioResumeEntry {
+  project_id: string
+  pin: PortfolioPin
+  total: number
 }
 
 export interface PortfolioProject {

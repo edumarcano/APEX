@@ -21,6 +21,7 @@ from clients.github_client import GITHUB_REPOSITORY_SLUG_MAX_LENGTH, GitHubOpenK
 PortfolioMode = Literal["demo", "sandbox", "production"]
 PortfolioScope = Literal["production", "sandbox"]
 ProjectFocus = Literal["active", "paused"]
+PinStatus = Literal["note", "next_up", "done"]
 RepositoryStatus = Literal["never_checked", "complete", "partial", "failed"]
 OPEN_WORK_KINDS: tuple[GitHubOpenKind, ...] = ("pull_request", "issue")
 OPEN_WORK_PREVIEW_SIZE = 2
@@ -189,13 +190,28 @@ class PortfolioPinCreate(BaseModel):
     id: UUID
     text: PinText
     item_id: str | None = None
+    status: PinStatus = "note"
 
 
 class PortfolioPinPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, json_schema_extra={"minProperties": 2})
 
-    text: PinText
     expected_revision: Annotated[int, Field(strict=True, gt=0)]
+    text: PinText | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    status: PinStatus | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+
+    @field_validator("text", "status")
+    @classmethod
+    def _reject_null(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("Portfolio pin patch values cannot be null")
+        return value
+
+    @model_validator(mode="after")
+    def _require_changes(self) -> Self:
+        if self.text is None and self.status is None:
+            raise ValueError("Provide pin text or status")
+        return self
 
 
 class PortfolioPin(BaseModel):
@@ -205,7 +221,9 @@ class PortfolioPin(BaseModel):
     project_id: str
     item_id: str | None
     anchor_title: str | None
+    source_url: str | None
     text: str
+    status: PinStatus
     created_at: AwareDatetime
     updated_at: AwareDatetime
     revision: int
@@ -216,6 +234,20 @@ class PortfolioPinPage(BaseModel):
 
     pins: list[PortfolioPin]
     next_cursor: str | None
+
+
+class PortfolioResumeProject(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    pin: PortfolioPin
+    total: int = Field(ge=1)
+
+
+class PortfolioResume(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    projects: list[PortfolioResumeProject]
 
 
 class PortfolioProject(BaseModel):

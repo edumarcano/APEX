@@ -1,16 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { isPin, isPinPage } from './data'
 import { modeHeaders, pinUrl, projectPinsUrl, requestSignal } from './requests'
-import type { Portfolio, PortfolioPin, PortfolioPinMarker, PortfolioPinPage } from './types'
+import type { PinStatus, Portfolio, PortfolioPin, PortfolioPinMarker, PortfolioPinPage } from './types'
 
+type PinPatch = { text: string; status?: PinStatus } | { text?: string; status: PinStatus }
 export type PinChange =
-  | { kind: 'add'; id: string; itemId: string | null; text: string }
-  | { kind: 'edit'; pin: PortfolioPin; text: string }
+  | { kind: 'add'; id: string; itemId: string | null; text: string; status: PinStatus }
+  | { kind: 'edit'; pin: PortfolioPin; patch: PinPatch }
   | { kind: 'remove'; pin: PortfolioPin }
 
-type PinOperation = 'list' | 'check' | PinChange['kind']
+export type PinFilter = 'all' | 'next_up'
+type PinOperation = 'list' | 'focus' | 'check' | PinChange['kind']
 type PinResult<T> = { ok: true; value: T } | { ok: false; status: number }
+type ListRequest = { cursor: string | null; depth: number }
+type PinList = {
+  filter: PinFilter
+  page: PortfolioPinPage | null
+  depth: number
+  requestedDepth: number
+  failure?: ListRequest
+}
+type FocusedPin = { id: string } & (
+  { phase: 'loading' | 'failed'; previous?: PortfolioPin } | { phase: 'missing' } | { phase: 'ready'; pin: PortfolioPin }
+)
 
 class PinRequestError extends Error {
   readonly status: number
@@ -27,30 +40,44 @@ function mergePins(previous: PortfolioPin[], incoming: PortfolioPin[]) {
   return [...pins.values()]
 }
 
-export function useProjectPins(mode: Portfolio['mode'], projectId: string, onMarker: (marker: PortfolioPinMarker, change: 'add' | 'remove') => void) {
-  const [page, setPage] = useState<PortfolioPinPage | null>(null)
-  const [listFailure, setListFailure] = useState<{ cursor: string | null } | null>(null)
+export function useProjectPins({ mode, projectId, readVersion, visible, onMarker, onResumeChanged, onPinObserved }: {
+  mode: Portfolio['mode']
+  projectId: string
+  readVersion: string
+  visible: boolean
+  onMarker: (marker: PortfolioPinMarker, change: 'add' | 'remove') => void
+  onResumeChanged: () => void
+  onPinObserved: (pinId: string, pin: PortfolioPin | null, previous?: PortfolioPin) => void
+}) {
+  const [list, setList] = useState<PinList>({ filter: 'all', page: null, depth: 0, requestedDepth: 1 })
+  const [focused, setFocused] = useState<FocusedPin | null>(null)
   const [pending, setPending] = useState<PinOperation | null>(null)
   const [modeChanged, setModeChanged] = useState(false)
   const operation = useRef<{ kind: PinOperation; controller: AbortController } | null>(null)
+  const observedVersion = useRef(readVersion)
 
-  useEffect(() => () => operation.current?.controller.abort(), [])
+  useLayoutEffect(() => () => operation.current?.controller.abort(), [])
 
-  async function run<T>(kind: PinOperation, request: (signal: AbortSignal) => Promise<T>, restartList = false): Promise<PinResult<T> | null> {
+  async function run<T>(kind: PinOperation, request: (signal: AbortSignal) => Promise<T>, replaceRead = false): Promise<PinResult<T> | null> {
     const active = operation.current
-    if (active && (!restartList || active.kind !== 'list')) return null
+    if (active && !(replaceRead && (active.kind === 'list' || active.kind === 'focus'))) return null
     active?.controller.abort()
     const controller = new AbortController()
     operation.current = { kind, controller }
+    const signal = requestSignal(controller.signal)
     setPending(kind)
     try {
-      const value = await request(requestSignal(controller.signal))
-      if (controller.signal.aborted) return null
+      const value = await request(signal)
+      signal.throwIfAborted()
+      setModeChanged(false)
       return { ok: true, value }
     } catch (error) {
       if (controller.signal.aborted) return null
       const status = error instanceof PinRequestError ? error.status : 0
-      if (status === 412) setModeChanged(true)
+      if (status === 412) {
+        setModeChanged(true)
+        onResumeChanged()
+      }
       return { ok: false, status }
     } finally {
       if (operation.current?.controller === controller) {
@@ -60,38 +87,104 @@ export function useProjectPins(mode: Portfolio['mode'], projectId: string, onMar
     }
   }
 
-  async function readPage(cursor: string | null, signal: AbortSignal) {
-    const url = projectPinsUrl(projectId) + (cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`)
-    const response = await fetch(url, { headers: modeHeaders(mode), signal })
-    if (!response.ok) throw new PinRequestError(response.status)
-    const payload: unknown = await response.json()
-    if (!isPinPage(payload, projectId) || (cursor !== null && payload.next_cursor === cursor)) throw new Error('Invalid portfolio pin page')
-    return payload
+  async function readPages(filter: PinFilter, cursor: string | null, depth: number, signal: AbortSignal) {
+    const seen = new Set<string>()
+    const pins = new Map<string, PortfolioPin>()
+    let loaded = 0
+    do {
+      signal.throwIfAborted()
+      if (cursor !== null) seen.add(cursor)
+      const params = new URLSearchParams()
+      if (filter === 'next_up') params.set('status', filter)
+      if (cursor !== null) params.set('cursor', cursor)
+      const url = projectPinsUrl(projectId) + (params.size ? `?${params}` : '')
+      const response = await fetch(url, { headers: modeHeaders(mode), signal })
+      if (!response.ok) throw new PinRequestError(response.status)
+      const payload: unknown = await response.json()
+      if (!isPinPage(payload, projectId) || (payload.next_cursor !== null && seen.has(payload.next_cursor)) ||
+          (filter === 'next_up' && payload.pins.some((pin) => pin.status !== filter))) throw new Error('Invalid portfolio pin page')
+      for (const pin of payload.pins) pins.set(pin.id, pin)
+      cursor = payload.next_cursor
+      loaded += 1
+    } while (cursor !== null && loaded < depth)
+    return { page: { pins: [...pins.values()], next_cursor: cursor }, depth: loaded }
   }
 
-  async function load(cursor: string | null) {
-    const result = await run('list', (signal) => readPage(cursor, signal), cursor === null)
+  async function load(filter: PinFilter, cursor: string | null = null, depth = 1) {
+    const replaceRead = cursor === null
+    const active = operation.current
+    if (active && !(replaceRead && (active.kind === 'list' || active.kind === 'focus'))) return
+    observedVersion.current = readVersion
+    setFocused(null)
+    setList((current) => current.filter === filter
+      ? { ...current, requestedDepth: replaceRead ? depth : current.depth + depth, failure: undefined }
+      : { filter, page: null, depth: 0, requestedDepth: depth })
+    const result = await run('list', (signal) => readPages(filter, cursor, depth, signal), replaceRead)
     if (!result) return
     if (!result.ok) {
-      setListFailure({ cursor })
+      setList((current) => ({ ...current, failure: { cursor, depth } }))
       return
     }
-    setListFailure(null)
-    setModeChanged(false)
-    setPage((current) => cursor === null || !current ? result.value : {
-      pins: mergePins(current.pins, result.value.pins), next_cursor: result.value.next_cursor,
+    setList((current) => {
+      const read = result.value
+      return replaceRead || !current.page ? { ...current, ...read } : {
+        ...current, depth: current.depth + read.depth,
+        page: { pins: mergePins(current.page.pins, read.page.pins), next_cursor: read.page.next_cursor },
+      }
     })
   }
 
-  function applySavedPin(pin: PortfolioPin, kind: PinChange['kind']) {
-    setPage((current) => {
-      if (!current) return current
-      const pins = kind === 'add' ? [pin, ...current.pins.filter((saved) => saved.id !== pin.id)]
-        .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))
-        : kind === 'edit' ? current.pins.map((saved) => saved.id === pin.id ? pin : saved)
-          : current.pins.filter((saved) => saved.id !== pin.id)
-      return { ...current, pins }
+  async function readExact(pinId: string, signal: AbortSignal) {
+    const response = await fetch(pinUrl(pinId), { headers: modeHeaders(mode), signal })
+    if (response.status === 404) return null
+    if (!response.ok) throw new PinRequestError(response.status)
+    const pin: unknown = await response.json()
+    if (!isPin(pin) || pin.id !== pinId || pin.project_id !== projectId) throw new Error('Invalid focused pin')
+    return pin
+  }
+
+  async function focusPin(pinId: string, preview?: PortfolioPin) {
+    if (operation.current && operation.current.kind !== 'list' && operation.current.kind !== 'focus') return
+    const selection = focused?.id === pinId && focused.phase !== 'missing' ? focused : null
+    const known = selection?.phase === 'ready' ? selection.pin : selection?.previous
+    const previous = known && known.revision >= (preview?.revision ?? 0) ? known : preview
+    observedVersion.current = readVersion
+    setFocused(selection?.phase === 'ready' ? selection : { id: pinId, phase: 'loading', previous })
+    const result = await run('focus', (signal) => readExact(pinId, signal), true)
+    if (!result) return
+    setFocused(result.ok
+      ? result.value ? { id: pinId, phase: 'ready', pin: result.value } : { id: pinId, phase: 'missing' }
+      : { id: pinId, phase: 'failed', previous })
+    if (result.ok) onPinObserved(pinId, result.value, previous)
+  }
+
+  const refreshVisible = useEffectEvent(() => {
+    if (!visible || modeChanged || observedVersion.current === readVersion) return
+    if (pending && pending !== 'list' && pending !== 'focus') return
+    if (focused) void focusPin(focused.id)
+    else void load(list.filter, null, list.requestedDepth)
+  })
+
+  useEffect(() => {
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) refreshVisible()
     })
+    return () => { cancelled = true }
+  }, [visible, readVersion, pending])
+
+  function applySavedPin(pin: PortfolioPin, kind: PinChange['kind']) {
+    setList((current) => {
+      if (!current.page) return current
+      const pins = kind === 'add' && current.filter === 'all' ? [pin, ...current.page.pins.filter((saved) => saved.id !== pin.id)]
+        .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))
+        : kind === 'remove' || (current.filter === 'next_up' && pin.status !== 'next_up')
+          ? current.page.pins.filter((saved) => saved.id !== pin.id)
+          : current.page.pins.map((saved) => saved.id === pin.id ? pin : saved)
+      return { ...current, page: { ...current.page, pins } }
+    })
+    setFocused((current) => current?.id !== pin.id ? current : kind === 'remove'
+      ? { id: pin.id, phase: 'missing' } : { id: pin.id, phase: 'ready', pin })
     if (kind !== 'edit') {
       const { id, item_id, created_at } = pin
       onMarker({ id, item_id, created_at }, kind)
@@ -108,8 +201,9 @@ export function useProjectPins(mode: Portfolio['mode'], projectId: string, onMar
         if (response.status !== 204) throw new PinRequestError(response.status)
         return change.pin
       }
-      const body = change.kind === 'add' ? { id: change.id, item_id: change.itemId, text: change.text }
-        : { text: change.text, expected_revision: change.pin.revision }
+      const body = change.kind === 'add' ? {
+        id: change.id, item_id: change.itemId, text: change.text, ...(change.status === 'note' ? {} : { status: change.status }),
+      } : { ...change.patch, expected_revision: change.pin.revision }
       const response = await fetch(url, {
         method: change.kind === 'add' ? 'POST' : 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(body), signal,
@@ -121,32 +215,29 @@ export function useProjectPins(mode: Portfolio['mode'], projectId: string, onMar
       if (!isPin(pin) || pin.id !== id || pin.project_id !== projectId || pin.item_id !== itemId) throw new Error('Invalid saved pin')
       return pin
     })
-    if (result?.ok) applySavedPin(result.value, change.kind)
+    if (result?.ok) {
+      applySavedPin(result.value, change.kind)
+      const wasNextUp = change.kind === 'add' ? change.status === 'next_up' : change.pin.status === 'next_up'
+      if (wasNextUp || result.value.status === 'next_up') {
+        onResumeChanged()
+        if (!focused && list.filter === 'next_up') void load(list.filter, null, list.requestedDepth)
+      }
+    } else if (result && (result.status === 409 || result.status === 404)) {
+      onResumeChanged()
+    }
     return result
   }
 
   async function checkCurrent(pin: PortfolioPin) {
     if (modeChanged) return null
-    const result = await run('check', async (signal) => {
-      let cursor: string | null = null
-      const seen = new Set<string>()
-      do {
-        const page = await readPage(cursor, signal)
-        const current = page.pins.find(({ id }) => id === pin.id)
-        if (current) return current
-        cursor = page.next_cursor
-        if (cursor === null) return null
-        if (seen.has(cursor)) throw new Error('Repeated pin cursor')
-        seen.add(cursor)
-      } while (!signal.aborted)
-      throw signal.reason
-    })
+    const result = await run('check', (signal) => readExact(pin.id, signal))
     if (result?.ok) {
       if (result.value) applySavedPin(result.value, 'edit')
       else applySavedPin(pin, 'remove')
+      onPinObserved(pin.id, result.value, pin)
     }
     return result
   }
 
-  return { page, listFailure, pending, modeChanged, load, save, checkCurrent }
+  return { list, focused, pending, modeChanged, load, focusPin, save, checkCurrent }
 }

@@ -262,6 +262,7 @@ class PortfolioRouteTests(unittest.TestCase):
             created = response.json()
             self.assertEqual(created, {
                 "id": pin_id, "project_id": project["id"], "item_id": item["id"], "anchor_title": item["title"],
+                "status": "note", "source_url": item["url"],
                 "text": "<example>\nfollow up", "created_at": "2026-12-08T14:30:00Z",
                 "updated_at": "2026-12-08T14:30:00Z", "revision": 1,
             })
@@ -294,6 +295,7 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertIsNone(response.json()["item_id"])
             self.assertIsNone(response.json()["anchor_title"])
+            self.assertIsNone(response.json()["source_url"])
             saved = self.client.patch(pin_path, json={"text": "Saved", "expected_revision": 1}).json()
             for revision in (1, 2**63):
                 edit = self.client.patch(pin_path, json={"text": "Stale edit", "expected_revision": revision})
@@ -311,10 +313,34 @@ class PortfolioRouteTests(unittest.TestCase):
             missing = self.client.patch(pin_path, json={"text": "Stale", "expected_revision": 2})
             self.assertEqual(missing.status_code, 404)
 
+    def test_status_only_edit_and_delayed_create_retry_use_original_status(self) -> None:
+        with self._use_mode():
+            path = self._pin_project("atlas")
+            pin_id = str(UUID(int=1))
+            pin_path = f"{ROOT}/pins/{pin_id}"
+            payload = {"id": pin_id, "text": "Private next step", "status": "next_up"}
+            created = self.client.post(path, json=payload)
+            self.assertEqual(created.status_code, 200, created.text)
+            self.assertEqual(created.json()["status"], "next_up")
+            self.anchor += timedelta(minutes=1)
+            done = self.client.patch(pin_path, json={"status": "done", "expected_revision": 1})
+            self.assertEqual(done.status_code, 200, done.text)
+            self.assertEqual(done.json(), {
+                **created.json(), "status": "done", "revision": 2, "updated_at": "2026-12-08T14:31:00Z",
+            })
+            self.assertEqual(self.client.post(path, json=payload).json(), done.json())
+            for status in ("note", "done"):
+                self.assertEqual(self.client.post(path, json={**payload, "status": status}).status_code, 409)
+            self.assertEqual(self.client.patch(pin_path, json={"status": "next_up", "expected_revision": 1}).status_code, 409)
+            self.assertEqual(self.client.get(pin_path).json(), done.json())
+            self.assertEqual(self.client.delete(pin_path, params={"expected_revision": 2}).status_code, 204)
+            self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+            self.assertEqual(self.client.get(pin_path).status_code, 404)
+
     def test_pin_scope_and_mode_precondition_apply_to_reads_and_writes(self) -> None:
         pin_id = str(UUID(int=1))
         pin_path = f"{ROOT}/pins/{pin_id}"
-        payload = {"id": pin_id, "text": "Production draft"}
+        payload = {"id": pin_id, "text": "Production draft", "status": "next_up"}
         with self._use_mode():
             production_path = self._pin_project("atlas")
             original = self.client.post(production_path, json=payload).json()
@@ -325,6 +351,8 @@ class PortfolioRouteTests(unittest.TestCase):
             sandbox_path = f"{ROOT}/projects/{owner['id']}/pins"
             item_id = owner["items"][0]["id"]
             self.assertEqual(self.client.get(production_path).status_code, 404)
+            self.assertEqual(self.client.get(pin_path).status_code, 404)
+            self.assertEqual(self.client.get(f"{ROOT}/resume").json(), {"projects": []})
             self.assertEqual(self.client.post(production_path, json=payload).status_code, 404)
             edit = self.client.patch(pin_path, json={"text": "Wrong scope", "expected_revision": 1})
             self.assertEqual(edit.status_code, 404)
@@ -337,18 +365,24 @@ class PortfolioRouteTests(unittest.TestCase):
             sandbox = self.client.post(sandbox_path, json=sandbox_payload).json()
             for method, path, args in (
                 ("GET", sandbox_path, {}),
+                ("GET", sandbox_path, {"params": {"status": "next_up"}}),
+                ("GET", pin_path, {}),
+                ("GET", f"{ROOT}/resume", {}),
                 ("POST", sandbox_path, {"json": sandbox_payload}),
                 ("PATCH", pin_path, {"json": {"text": "Wrong mode", "expected_revision": 1}}),
                 ("DELETE", pin_path, {"params": {"expected_revision": 1}}),
             ):
                 response = self.client.request(method, path, headers={"X-APEX-Portfolio-Mode": "production"}, **args)
                 self.assertEqual(response.status_code, 412, response.text)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
             listing = self.client.get(sandbox_path, headers={"X-APEX-Portfolio-Mode": "sandbox"})
             self.assertEqual(listing.json()["pins"], [sandbox])
             self.assertEqual(sandbox["text"], "Sandbox draft")
 
         with self._use_mode(demo=True, dev=True):
             self.assertEqual(self.client.get(sandbox_path).json()["pins"], [])
+            self.assertEqual(self.client.get(pin_path).status_code, 404)
+            self.assertEqual(self.client.get(f"{ROOT}/resume").json(), {"projects": []})
             self.assertEqual(self.client.delete(pin_path, params={"expected_revision": 1}).status_code, 404)
             demo = self.client.post(sandbox_path, json={**sandbox_payload, "text": "Demo draft"})
             self.assertEqual(demo.status_code, 200, demo.text)
@@ -357,6 +391,71 @@ class PortfolioRouteTests(unittest.TestCase):
         with self._use_mode():
             self.assertEqual(self.client.get(production_path).json()["pins"], [original])
             self.assertEqual(self.client.post(production_path, json={**payload, "item_id": item_id}).status_code, 404)
+
+    def test_resume_and_next_up_pages_follow_local_project_and_pin_state(self) -> None:
+        with self._use_mode():
+            paths = [self._pin_project(name) for name in ("atlas", "beacon", "echo", "delta")]
+            project_ids = [path.split("/")[-2] for path in paths]
+
+            def add(path: str, number: int, status: str) -> dict:
+                response = self.client.post(path, json={
+                    "id": str(UUID(int=number)), "text": f"Private marker {number}", "status": status,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()
+
+            older = add(paths[0], 2, "next_up")
+            self.anchor += timedelta(minutes=1)
+            newer = add(paths[0], 3, "next_up")
+            tied = add(paths[0], 1, "next_up")
+            note = add(paths[0], 4, "note")
+            paused = add(paths[2], 6, "next_up")
+            untracked = add(paths[3], 7, "next_up")
+            self.client.patch(f"{ROOT}/projects/{project_ids[2]}", json={"focus": "paused"}).raise_for_status()
+            self.client.patch(f"{ROOT}/projects/{project_ids[3]}", json={"tracked": False}).raise_for_status()
+            self.anchor += timedelta(minutes=1)
+            patched = self.client.patch(f"{ROOT}/pins/{older['id']}", json={
+                "expected_revision": older["revision"], "text": "Private revised step",
+            })
+            patched.raise_for_status()
+            older = patched.json()
+            self.anchor += timedelta(minutes=1)
+            second = add(paths[1], 5, "next_up")
+
+            resume = self.client.get(f"{ROOT}/resume")
+            self.assertEqual(resume.headers["Cache-Control"], "no-store")
+            self.assertEqual(resume.json(), {"projects": [
+                {"project_id": project_ids[0], "pin": older, "total": 3},
+                {"project_id": project_ids[1], "pin": second, "total": 1},
+            ]})
+            page = self.client.get(paths[0], params={"status": "next_up", "limit": 2})
+            self.assertEqual(page.headers["Cache-Control"], "no-store")
+            self.assertEqual(page.json()["pins"], [older, newer])
+            cursor = page.json()["next_cursor"]
+            self.assertTrue(cursor)
+            self.assertEqual(self.client.get(paths[0], params={"status": "next_up", "cursor": cursor}).json(), {
+                "pins": [tied], "next_cursor": None,
+            })
+            self.assertEqual(self.client.get(paths[0], params={"cursor": cursor}).status_code, 422)
+            self.assertEqual(self.client.get(paths[1], params={"status": "next_up", "cursor": cursor}).status_code, 422)
+            self.assertEqual(self.client.get(paths[0]).json()["pins"], [note, newer, tied, older])
+
+            for pin in (tied, paused, untracked):
+                exact = self.client.get(f"{ROOT}/pins/{pin['id']}")
+                self.assertEqual(exact.headers["Cache-Control"], "no-store")
+                self.assertEqual(exact.json(), pin)
+            pin_path = f"{ROOT}/pins/{older['id']}"
+            done = self.client.patch(pin_path, json={"status": "done", "expected_revision": older["revision"]})
+            done.raise_for_status()
+            self.assertEqual(self.client.get(pin_path).json(), done.json())
+            queue = self.client.get(f"{ROOT}/resume").json()["projects"]
+            self.assertEqual(queue[0], {"project_id": project_ids[0], "pin": newer, "total": 2})
+            reopened = self.client.patch(pin_path, json={
+                "text": "Private reopened step", "status": "next_up", "expected_revision": done.json()["revision"],
+            })
+            reopened.raise_for_status()
+            self.assertEqual(reopened.json()["text"], "Private reopened step")
+            self.assertEqual(self.client.get(f"{ROOT}/resume").json()["projects"][0]["pin"], reopened.json())
 
     def test_pin_pagination_uses_stable_creation_order_even_when_the_boundary_is_deleted(self) -> None:
         with self._use_mode():
@@ -404,6 +503,12 @@ class PortfolioRouteTests(unittest.TestCase):
                 self.client.patch(pin_path, json={"text": sample, "expected_revision": "1"}),
                 self.client.patch(pin_path, json={"text": sample, "expected_revision": False}),
                 self.client.patch(pin_path, json={"text": oversized, "expected_revision": 1}),
+                self.client.patch(pin_path, json={"expected_revision": 1}),
+                self.client.patch(pin_path, json={"text": None, "status": "next_up", "expected_revision": 1}),
+                self.client.patch(pin_path, json={"text": sample, "status": None, "expected_revision": 1}),
+                self.client.patch(pin_path, json={"text": "  ", "expected_revision": 1}),
+                self.client.post(path, json={**payload, "status": None}),
+                self.client.get(path, params={"status": sample}),
                 self.client.delete(pin_path, params={"expected_revision": sample}),
                 self.client.get(path, params={"cursor": sample}),
                 self.client.get(path, params={"limit": 101}),

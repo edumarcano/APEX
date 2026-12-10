@@ -1,4 +1,15 @@
+import { vi } from 'vitest'
+
+import { portfolioResumeUrl } from '../portfolio/requests'
 import type { Portfolio } from '../portfolio/types'
+
+export function stubPortfolioFetch(
+  fetchMock: (url: string, init?: RequestInit) => Promise<Response>,
+  resume: (url: string, init?: RequestInit) => Promise<Response> = async () => Response.json({ projects: [] }),
+) {
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url === portfolioResumeUrl ? resume(url, init) : fetchMock(url, init))
+}
 
 export function installDialogStub() {
   // jsdom exposes the dialog element without its native open and close methods.

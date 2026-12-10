@@ -52,16 +52,20 @@ Each open feed records its last attempt, usable observation, and complete check.
 
 ### Private pins
 
-Pins attach to a project or a cached release, pull request, or issue. Item pins keep their local anchor and label after an item leaves the timeline or open-work results. Pin operations use the local profile and work during a GitHub outage.
+Pins attach to a project or a cached release, pull request, or issue. Item pins keep their local anchor and label after an item leaves the timeline or open-work results. The private pin object includes `status` and `source_url`. The source link comes from the current validated cache and is null for project pins or when the item link is unavailable. Pin operations use the local profile and work during a GitHub outage.
 
 | Operation | Behavior |
 | --- | --- |
-| `GET /api/v1/portfolio/projects/{project_id}/pins` | Lists pins newest first, with an optional `limit` from 1 to 100 (default 25). Pass the response's `next_cursor` as `cursor` for the next page. A null cursor marks the end. |
-| `POST /api/v1/portfolio/projects/{project_id}/pins` | Creates a pin with a client-generated UUID `id`, `text`, and optional `item_id`. An identical retry returns the current saved pin, including later edits. A deleted pin ID stays retired. |
-| `PATCH /api/v1/portfolio/pins/{pin_id}` | Saves `text` when `expected_revision` matches the stored revision. The response contains the updated pin and revision. |
+| `GET /api/v1/portfolio/projects/{project_id}/pins` | Lists pins by creation time, newest first. Set `status=next_up` to list only Next up pins by last update, newest first. Equal timestamps sort by descending pin ID. |
+| `GET /api/v1/portfolio/pins/{pin_id}` | Returns the exact saved pin, including pins on paused or untracked projects in the current partition. |
+| `GET /api/v1/portfolio/resume` | Returns `{"projects": [{"project_id": "...", "pin": {...}, "total": 2}]}` with one entry per tracked, active project that has Next up pins. Projects stay in enrollment order. Each entry contains the latest updated Next up pin, with descending pin ID breaking ties, and the project's total Next up count. |
+| `POST /api/v1/portfolio/projects/{project_id}/pins` | Creates a pin with a client-generated UUID `id`, `text`, and optional `item_id` and `status`. Status can be `note`, `next_up`, or `done`. New and migrated pins default to `note`. |
+| `PATCH /api/v1/portfolio/pins/{pin_id}` | Updates `text`, `status`, or both when `expected_revision` matches. Supply at least one edit. Null values return `422`. The response contains the updated pin and revision. |
 | `DELETE /api/v1/portfolio/pins/{pin_id}?expected_revision={revision}` | Removes the pin if its revision matches and returns `204`. The source item stays in the cache. |
 
-Pin text is trimmed, must contain at least one character, and is limited to 2,000 characters. A stale revision or an attempt to reuse a conflicting or retired pin ID returns `409`. Read the current pin before retrying an edit. An unknown target, one outside the active scope, or an item anchor owned by another project returns `404`.
+Set `limit` from 1 to 100 (default 25) on pin lists. Pass `next_cursor` as `cursor` to continue, keeping the same project, mode, and filter. A null cursor marks the end.
+
+Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that matches the original text, anchor, and status returns the current saved pin, including later edits. A stale revision or an attempt to reuse a conflicting or retired pin ID returns `409`. Read the current pin before retrying an edit. An unknown target, one outside the active partition, or an item anchor owned by another project returns `404`. Private pin and Resume responses use `Cache-Control: no-store` and honor the displayed-mode header.
 
 ## Route index
 
@@ -80,6 +84,8 @@ Pin text is trimmed, must contain at least one character, and is limited to 2,00
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |
 | GET | `/api/v1/portfolio/projects/{project_id}/routine-merges` | List cached routine merges in the timeline window |
 | GET | `/api/v1/portfolio/projects/{project_id}/pins` | List private pins for a project |
+| GET | `/api/v1/portfolio/pins/{pin_id}` | Read one private pin |
+| GET | `/api/v1/portfolio/resume` | Read the leading Next up pin for each eligible project |
 | POST | `/api/v1/portfolio/projects/{project_id}/pins` | Create a private project or item pin |
 | PATCH | `/api/v1/portfolio/pins/{pin_id}` | Edit a private pin using its saved revision |
 | DELETE | `/api/v1/portfolio/pins/{pin_id}` | Remove a private pin using its saved revision |

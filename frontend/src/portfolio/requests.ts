@@ -1,6 +1,8 @@
 import { API_ENDPOINTS } from '../lib/api'
 import type { Portfolio } from './types'
 
+export const portfolioResumeUrl = `${API_ENDPOINTS.portfolio}/resume`
+
 export function requestSignal(signal: AbortSignal, deadline = 10_000) {
   return AbortSignal.any([signal, AbortSignal.timeout(deadline)])
 }

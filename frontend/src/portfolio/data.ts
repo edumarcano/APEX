@@ -1,5 +1,5 @@
-import { openWorkKinds } from './types'
-import type { OpenWorkCoverage, OpenWorkItem, OpenWorkKind, OpenWorkPage, Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, RepositoryLink, RepositoryLinks, TimelineMark } from './types'
+import { openWorkKinds, pinStatuses } from './types'
+import type { OpenWorkCoverage, OpenWorkItem, OpenWorkKind, OpenWorkPage, Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, PortfolioResumeEntry, RepositoryLink, RepositoryLinks, TimelineMark } from './types'
 
 const collectionStaleAge = 24 * 60 * 60 * 1000
 export const feedLabels: Record<OpenWorkKind, string> = { pull_request: 'Pull requests', issue: 'Issues' }
@@ -135,7 +135,20 @@ function isPinMarker(value: unknown): value is PortfolioPinMarker {
 export function isPin(value: unknown): value is PortfolioPin {
   return isRecord(value) && typeof value.project_id === 'string' && typeof value.text === 'string' &&
     (value.anchor_title === null || typeof value.anchor_title === 'string') && isDate(value.updated_at) &&
+    pinStatuses.some((status) => status === value.status) && (value.source_url === null || isGitHubUrl(value.source_url)) &&
     typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision > 0 && isPinMarker(value)
+}
+
+export function isResume(value: unknown): value is { projects: PortfolioResumeEntry[] } {
+  if (!isRecord(value) || !Array.isArray(value.projects)) return false
+  const seen = new Set<string>()
+  return value.projects.every((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.project_id !== 'string' || seen.has(entry.project_id) ||
+        typeof entry.total !== 'number' || !Number.isSafeInteger(entry.total) || entry.total < 1 ||
+        !isPin(entry.pin) || entry.pin.project_id !== entry.project_id || entry.pin.status !== 'next_up') return false
+    seen.add(entry.project_id)
+    return true
+  })
 }
 
 export function isPinPage(value: unknown, projectId: string): value is PortfolioPinPage {
