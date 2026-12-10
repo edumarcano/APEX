@@ -25,7 +25,7 @@ from core.conversations.store import ConversationStore
 from core.data_import.engine import ImportEngine, ImportOperationError
 from core.data_import.v2_0_0_config import V2_0_0_CONFIG
 from core.knowledge.store import KnowledgeStore
-from core.portfolio.models import PortfolioEnrollment, PortfolioProjectPatch
+from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioProjectPatch
 from core.portfolio.store import PortfolioStore
 from core.retrieval.store import RetrievalStore
 from core.runs.store import RunStore
@@ -151,10 +151,13 @@ class DataImportTests(unittest.TestCase):
             (item,) = project.items
             (pin,) = copied.list_pins("production", project.id, cursor=None, limit=25).pins
             self.assertEqual((project.id, project.repositories[0].id, item.id), ("p", "r", "local-pr"))
-            self.assertEqual((pin.id, pin.item_id, pin.revision, pin.anchor_title), (pin_id, item.id, 2, "Saved PR"))
+            self.assertEqual(
+                (pin.id, pin.item_id, pin.revision, pin.anchor_title, pin.status),
+                (pin_id, item.id, 2, "Saved PR", "note"),
+            )
             self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 6)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 7)
             self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
             self.assertEqual(
                 dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
@@ -162,9 +165,12 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
-    def test_import_preserves_saved_portfolio_focus(self) -> None:
+    def test_import_preserves_saved_portfolio_focus_and_pin_status(self) -> None:
+        now = datetime.now(UTC)
+        request = PortfolioPinCreate(id=uuid4(), text="Follow up", status="next_up")
         with closing(PortfolioStore(sqlite3.connect(self.database))) as store:
             project = store.enroll("production", PortfolioEnrollment(name="Atlas", repository="example/atlas"))
+            pin = store.create_pin("production", project.id, request, now=now)
             paused = store.update("production", project.id, PortfolioProjectPatch(focus="paused"))
 
         before = self.database.read_bytes()
@@ -174,7 +180,10 @@ class DataImportTests(unittest.TestCase):
         self.assertEqual(result["phase"], "ready")
 
         with closing(PortfolioStore(sqlite3.connect(self.destination / self.database.name))) as store:
-            self.assertEqual(store.read("production", mode="production", now=datetime.now(UTC)).projects, [paused])
+            self.assertEqual(store.read("production", mode="production", now=now).projects, [paused])
+            self.assertEqual(store.get_pin("production", pin.id), pin)
+            self.assertEqual(store.create_pin("production", project.id, request, now=now), pin)
+            self.assertEqual(store.resume("production").projects, [])
         self.assertEqual(self.database.read_bytes(), before)
 
     def test_relative_google_credential_is_copied_and_rewritten_without_interpolation(self) -> None:

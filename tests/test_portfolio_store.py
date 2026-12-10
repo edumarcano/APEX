@@ -3,6 +3,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
+from hashlib import sha256
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -74,7 +76,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 6)],
+                    [("classic_example", 7), ("portfolio", 7)],
                 )
             connection.close()
 
@@ -88,7 +90,9 @@ class PortfolioSchemaTests(unittest.TestCase):
             "DROP INDEX idx_portfolio_open_project",
             "ALTER TABLE portfolio_projects DROP COLUMN focus",
             "ALTER TABLE portfolio_repositories DROP COLUMN link_revision",
-            "UPDATE schema_versions SET version = 7 WHERE domain = 'portfolio'",
+            "DROP INDEX idx_portfolio_pins_next_up",
+            "UPDATE schema_versions SET version = 8 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 6 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 5 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 4 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 3 WHERE domain = 'portfolio'",
@@ -147,7 +151,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(repository.retry_at)
                 self.assertFalse(item.prerelease)
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
-                self.assertEqual(PortfolioStore.validate_schema(read_only), 6)
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 7)
 
     def test_version_five_migration_adds_active_focus_and_preserves_open_work(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -210,6 +214,51 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(atlas.repositories[0].url)
                 self.assertEqual(other.repositories[0].url, "https://github.com/example/other")
 
+    def test_version_six_migration_preserves_edited_anchor_and_legacy_receipts(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite"
+            original = PortfolioPinCreate(id=uuid4(), text="Original local pin", item_id="i")
+            pin_id = str(original.id)
+            digest = sha256(json.dumps([pin_id, "p", "i", original.text]).encode("ascii")).digest()
+            retired = str(uuid4())
+            timestamp = NOW.isoformat()
+            with closing(sqlite3.connect(path)) as conn, conn:
+                create_legacy_portfolio(conn, 6)
+                conn.execute("INSERT INTO portfolio_projects VALUES ('production', 'p', 'Atlas', 0, 1, 'paused')")
+                conn.execute(
+                    """INSERT INTO portfolio_repositories(partition, id, project_id, enrollment_slug)
+                        VALUES ('production', 'r', 'p', 'example/atlas')""",
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_items(
+                            partition, id, project_id, repository_id, kind, source_id, title, url, created_at)
+                        VALUES ('production', 'i', 'p', 'r', 'issue', '1', 'Saved issue',
+                            'https://github.com/example/atlas/issues/1', ?)""",
+                    (timestamp,),
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_pins
+                        VALUES ('production', ?, 'p', 'i', 'Edited pin', ?, ?, 3)""",
+                    (pin_id, timestamp, timestamp),
+                )
+                conn.executemany(
+                    "INSERT INTO portfolio_pin_receipts VALUES ('production', ?, ?)", ((pin_id, digest), (retired, None)),
+                )
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 6)
+            with closing(PortfolioStore(sqlite3.connect(path))) as store:
+                pin = store.get_pin("production", pin_id)
+                self.assertEqual((pin.item_id, pin.anchor_title, pin.text, pin.revision, pin.status),
+                                 ("i", "Saved issue", "Edited pin", 3, "note"))
+                self.assertEqual(store.create_pin("production", "p", original, now=NOW), pin)
+                with self.assertRaises(PortfolioConflictError):
+                    store.create_pin("production", "p", PortfolioPinCreate(id=retired, text="Retry"), now=NOW)
+            with closing(sqlite3.connect(path)) as conn:
+                self.assertEqual(PortfolioStore.validate_schema(conn), 7)
+                self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
+                                 {pin_id: digest, retired: None})
+
     def test_version_two_pin_replay_survives_edit_and_removal_across_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "profile.sqlite"
@@ -245,7 +294,7 @@ class PortfolioSchemaTests(unittest.TestCase):
             connection.execute("CREATE TABLE existing(id TEXT)")
 
             def fail_final_index(action, name, *_args):
-                if action == sqlite3.SQLITE_CREATE_INDEX and name == "idx_portfolio_open_project":
+                if action == sqlite3.SQLITE_CREATE_INDEX and name == "idx_portfolio_pins_next_up":
                     return sqlite3.SQLITE_DENY
                 return sqlite3.SQLITE_OK
 

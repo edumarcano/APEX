@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from math import ceil
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -26,6 +26,7 @@ from core.portfolio.models import (
     PortfolioProjectPatch,
     PortfolioRepository,
     PortfolioResponse,
+    PortfolioResume,
     PortfolioScope,
     RoutineMergePage,
 )
@@ -58,6 +59,9 @@ class _PrivatePinRoute(APIRoute):
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     content={"detail": [error]},
                 )
+            except HTTPException as exc:
+                exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
+                raise
             response.headers["Cache-Control"] = "no-store"
             return response
 
@@ -215,11 +219,23 @@ def list_pins(
     project_id: str,
     mode: WriteMode,
     store: Store,
+    status: Literal["next_up"] | None = None,
     cursor: Annotated[str | None, Query(max_length=1024)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> PortfolioPinPage:
     with _pin_errors():
-        return store.list_pins(_partition(mode), project_id, cursor=cursor, limit=limit)
+        return store.list_pins(_partition(mode), project_id, cursor=cursor, limit=limit, status=status)
+
+
+@_pin_router.get("/resume", response_model=PortfolioResume)
+def get_resume(mode: WriteMode, store: Store) -> PortfolioResume:
+    return store.resume(_partition(mode))
+
+
+@_pin_router.get("/pins/{pin_id}", response_model=PortfolioPin)
+def get_pin(pin_id: str, mode: WriteMode, store: Store) -> PortfolioPin:
+    with _pin_errors():
+        return store.get_pin(_partition(mode), pin_id)
 
 
 @_pin_router.post("/projects/{project_id}/pins", response_model=PortfolioPin)

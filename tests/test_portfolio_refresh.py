@@ -477,7 +477,15 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertNotIn(private, json.dumps([row, pulls, issues]))
         self.assertNotIn("SYNTHETIC_IGNORED_BODY", json.dumps([row, pulls, issues]))
         issue = issues["items"][0]
-        self.http.post(pins, json={"id": str(uuid4()), "item_id": issue["id"], "text": private}).raise_for_status()
+        self.now += timedelta(minutes=1)
+        draft_pin, issue_pin = (
+            self.http.post(pins, json={
+                "id": str(uuid4()), "item_id": item["id"], "text": private, "status": "next_up",
+            })
+            for item in (pulls["items"][1], issue)
+        )
+        for pin in (draft_pin, issue_pin):
+            pin.raise_for_status()
 
         self.transport.responses[f"{renamed}/issues"] = (403, {}, {"message": "PRIVATE_PROVIDER_FAILURE"})
         self.now += timedelta(days=1)
@@ -486,15 +494,34 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(refresh["open_work"]["issue"]["coverage"]["reason_code"], "forbidden")
         self.assertEqual(refresh["open_work"]["issue"]["coverage"]["last_usable_at"], issues["coverage"][repo_id]["last_usable_at"])
         self.assertEqual(refresh["open_work"]["issue"]["items"], issues["items"])
+        self.now += timedelta(days=1)
+        # A later complete snapshot may drop the item while the pin keeps its local anchor.
+        self.transport.responses[f"{renamed}/issues"] = (200, {}, [])
+        self.transport.responses[(f"{renamed}/pulls", "open", 1)] = (200, {}, [reopened])
+        self._refresh(project)
         before = self._work(project, "issue")
+        self.assertEqual(before["items"], [])
         app.state.portfolio_refresh.close(timeout=2)
         app.state.portfolio_store.close()
         self.transport.responses.clear()
         self._open_profile()
         calls = len(self.transport.calls)
         self.assertEqual(self._work(project, "issue"), before)
-        self.assertEqual({pin["item_id"] for pin in self.http.get(pins).json()["pins"]}, {issue["id"], original["id"]})
+        self.assertEqual(
+            {pin["item_id"] for pin in self.http.get(pins).json()["pins"]},
+            {issue["id"], pulls["items"][1]["id"], original["id"]},
+        )
+        page = self.http.get(pins, params={"status": "next_up", "limit": 1}).json()
+        resume = self.http.get(f"{ROOT}/resume").json()["projects"]
+        self.assertEqual(resume, [{"project_id": project["id"], "pin": page["pins"][0], "total": 2}])
+        for pin, source in ((draft_pin.json(), pulls["items"][1]), (issue_pin.json(), issue)):
+            exact = self.http.get(f"{ROOT}/pins/{pin['id']}").json()
+            self.assertEqual(exact, pin)
+            self.assertEqual(exact["source_url"], source["url"])
+        self.assertNotIn(private, json.dumps([self._read(), before, self._work(project, "pull_request")]))
         self.assertEqual(len(self.transport.calls), calls)
+        for request in self.transport.sent_requests:
+            self.assertNotIn(private, f"{request.url}\n{request.headers}\n{request.body}")
 
     def test_partial_open_snapshot_retains_unconfirmed_cache_until_a_complete_empty_check(self) -> None:
         project = self._enroll("atlas")
@@ -644,7 +671,10 @@ class PortfolioRefreshTests(unittest.TestCase):
         for marker in after["pin_markers"]:
             self.assertEqual(set(marker), {"id", "item_id", "created_at"})
         expected = {
-            pin_id: {**revised.json(), "anchor_title": "Preview updated"},
+            pin_id: {
+                **revised.json(), "anchor_title": "Preview updated",
+                "source_url": "https://github.com/example/renamed/releases/tag/v1",
+            },
             project_pin.json()["id"]: project_pin.json(),
         }
 
@@ -715,9 +745,10 @@ class PortfolioRefreshTests(unittest.TestCase):
         self._refresh(project)
         (original,) = self._read()[0]["items"]
         pin = self.http.post(f"{ROOT}/projects/{project['id']}/pins", json={
-            "id": str(uuid4()), "text": "Keep this anchor", "item_id": original["id"],
+            "id": str(uuid4()), "text": "Keep this anchor", "item_id": original["id"], "status": "next_up",
         })
         self.assertEqual(pin.status_code, 200, pin.text)
+        pin_path = f"{ROOT}/pins/{pin.json()['id']}"
         self.transport.repository("example/atlas", 51)
         self.transport.calls.clear()
         result = self._refresh(project).json()
@@ -739,6 +770,9 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertIsNone(row["latest_event_url"])
         pins = self.http.get(f"{ROOT}/projects/{project['id']}/pins").json()["pins"]
         self.assertEqual([p["item_id"] for p in pins], [original["id"]])
+        self.assertIsNone(pins[0]["source_url"])
+        self.assertEqual(self.http.get(pin_path).json(), pins[0])
+        self.assertEqual(self.http.get(f"{ROOT}/resume").json()["projects"][0]["pin"], pins[0])
 
         self.now += timedelta(minutes=3)
         self.transport.repository("example/renamed", 50)
@@ -749,6 +783,34 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(self._read()[0]["items"], [{
             **original, "url": "https://github.com/example/renamed/releases/tag/v1",
         }])
+        self.assertEqual(self.http.get(pin_path).json()["source_url"], "https://github.com/example/renamed/releases/tag/v1")
+
+    def test_private_pin_reads_reject_invalid_cached_source_links(self) -> None:
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        source = release("Original", "example/atlas")
+        source["tag_name"] = "releases/v1"
+        self.transport.responses[f"{path}/releases"] = (200, {}, [source])
+        self._refresh(project)
+        (item,) = self._read()[0]["items"]
+        pin = self.http.post(f"{ROOT}/projects/{project['id']}/pins", json={
+            "id": str(uuid4()), "text": "Check this release", "item_id": item["id"], "status": "next_up",
+        })
+        pin.raise_for_status()
+        self.assertEqual(pin.json()["source_url"], "https://github.com/example/atlas/releases/tag/releases%2Fv1")
+        pin_path = f"{ROOT}/pins/{pin.json()['id']}"
+        for unsafe_url in (
+            "https://example.invalid/example/atlas/releases/tag/v1",
+            "https://github.com/example/other/releases/tag/v1",
+            "https://github.com/example/atlas/releases/tag/%2e%2e",
+            "https://github.com/example/atlas/releases/tag/v1?redirect=other",
+            b"https://github.com/example/atlas/releases/tag/v1",
+        ):
+            with self.subTest(unsafe_url=unsafe_url):
+                with closing(sqlite3.connect(self.path)) as conn, conn:
+                    conn.execute("UPDATE portfolio_items SET url = ? WHERE id = ?", (unsafe_url, item["id"]))
+                response = self.http.get(pin_path)
+                self.assertEqual(response.json(), {**pin.json(), "source_url": None})
 
     def test_feeds_keep_the_verified_identity_and_reject_impossible_pr_dates(self) -> None:
         project = self._enroll("atlas")

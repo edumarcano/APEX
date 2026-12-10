@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from socket import socket
 from typing import Literal
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import requests
 from urllib3.exceptions import HTTPError as Urllib3Error, ReadTimeoutError
@@ -226,6 +226,44 @@ def _parse_open_item(
     return GitHubOpenItem(anchor, row["number"], updated_at, draft), updated_at
 
 
+def _release_url(base_url: str, tag: object) -> str:
+    if (
+        not isinstance(tag, str) or not 1 <= len(tag) <= 512 or ".." in tag
+        or any(not part or part.startswith(".") for part in tag.split("/"))
+        or _INVALID_TAG_CHAR.search(tag)
+        or any(unicodedata.category(char) in {"Cc", "Cs"} for char in tag)
+    ):
+        raise ValueError
+    url = f"{base_url}/releases/tag/{quote(tag, safe='')}"
+    if len(url) > 2048:
+        return f"{base_url}/releases"
+    return url
+
+
+def is_github_item_url(url: object, slug: object, kind: GitHubItemKind) -> bool:
+    """Check a cached item URL against the canonical routes emitted by the collector."""
+    if not isinstance(url, str) or not is_github_repository_slug(slug):
+        return False
+    base_url = f"{_WEB_ROOT}/{slug}"
+    if kind == "release":
+        if url == f"{base_url}/releases":
+            return True
+        prefix = f"{base_url}/releases/tag/"
+        if not url.startswith(prefix):
+            return False
+        try:
+            return url == _release_url(base_url, unquote(url[len(prefix):], errors="strict"))
+        except ValueError:
+            return False
+    segment = "pull" if kind == "pull_request" else "issues"
+    prefix = f"{base_url}/{segment}/"
+    number = url[len(prefix):]
+    return (
+        url.startswith(prefix) and re.fullmatch(r"[1-9][0-9]{0,18}", number) is not None
+        and _valid_id(int(number))
+    )
+
+
 def _parse_release(row: dict, full_name: str) -> tuple[GitHubItem | None, None]:
     if row.get("draft") is True:
         return None, None
@@ -233,23 +271,14 @@ def _parse_release(row: dict, full_name: str) -> tuple[GitHubItem | None, None]:
     if not _valid_id(source_id):
         raise ValueError
     created_at = _date(row.get("created_at"))
-    base_url = f"{_WEB_ROOT}/{full_name}"
     tag = row.get("tag_name")
     prerelease = row.get("prerelease")
-    if (
-        row.get("draft") is not False or type(prerelease) is not bool
-        or not isinstance(tag, str) or not 1 <= len(tag) <= 512 or ".." in tag
-        or any(not part or part.startswith(".") for part in tag.split("/"))
-        or _INVALID_TAG_CHAR.search(tag)
-        or any(unicodedata.category(char) in {"Cc", "Cs"} for char in tag)
-    ):
+    if row.get("draft") is not False or type(prerelease) is not bool:
         raise ValueError
-    url = f"{base_url}/releases/tag/{quote(tag, safe='')}"
+    url = _release_url(f"{_WEB_ROOT}/{full_name}", tag)
     title = _title(row.get("name")) or _title(tag)
     if not title:
         raise ValueError
-    if len(url) > 2048:
-        url = f"{base_url}/releases"
     return GitHubItem(
         str(source_id), "release", title, url, created_at,
         published_at=_date(row.get("published_at")), prerelease=prerelease,
