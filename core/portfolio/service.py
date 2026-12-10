@@ -9,10 +9,18 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Literal
 
-from clients.github_client import GitHubClient, GitHubError, GitHubFeed, GitHubRepository
+from clients.github_client import (
+    GitHubClient,
+    GitHubError,
+    GitHubFeed,
+    GitHubOpenItem,
+    GitHubOpenKind,
+    GitHubRepository,
+    disputed_item_identities,
+)
 from core.portfolio.demo import utc_now
-from core.portfolio.models import PortfolioMode, PortfolioRepository, portfolio_window
-from core.portfolio.store import PortfolioStore, RefreshObservation, RefreshTarget
+from core.portfolio.models import OPEN_WORK_KINDS, PortfolioMode, PortfolioRepository, portfolio_window
+from core.portfolio.store import OpenFeedObservation, PortfolioStore, RefreshObservation, RefreshTarget
 
 _REFRESH_SECONDS = 20
 _FAILURE_COOLDOWN = timedelta(minutes=2)
@@ -82,7 +90,7 @@ class PortfolioRefreshService:
                 return self._store.refresh_target("sandbox", repository_id).repository
             # Confirm scope before waiting for the shared provider. Recheck
             # tracking and cooldown at the point where the fetch can start.
-            self._store.refresh_target("production", repository_id)
+            self._store.refresh_target("production", repository_id, include_open_work=False)
             if not self._provider.acquire(timeout=max(0, deadline - time.monotonic())):
                 raise RefreshUnavailable()
             try:
@@ -114,26 +122,46 @@ class PortfolioRefreshService:
     def _collect(
         self, client: GitHubClient, target: RefreshTarget, started: datetime, deadline: float,
     ) -> RefreshObservation:
+        open_kinds = tuple(
+            kind for kind in OPEN_WORK_KINDS
+            if (feed_retry := target.repository.open_work[kind].coverage.retry_at) is None or feed_retry <= started
+        )
         try:
             identity = self._resolve(client, target, deadline)
         except GitHubError as exc:
-            return self._failure(started, exc.reason_code, exc.retry_at)
+            return self._failure(started, exc.reason_code, open_kinds, exc.retry_at)
         if target.github_id is not None and target.github_id != identity.github_id:
-            return self._failure(started, "identity_conflict")
+            return self._failure(started, "identity_conflict", open_kinds)
 
         start, _ = portfolio_window(started)
-        feeds: list[GitHubFeed] = [client.get_releases(identity, window_start=start, deadline=deadline)]
-        if feeds[0].reason_code != "rate_limited":
-            feeds.append(client.get_pull_requests(identity, window_start=start, deadline=deadline))
+        releases = client.get_releases(identity, window_start=start, deadline=deadline)
+        history = None
+        if releases.reason_code != "rate_limited":
+            history = client.get_pull_requests(identity, window_start=start, deadline=deadline)
 
+        observed = self._clock()
+        open_feeds = []
+        if history is not None and history.reason_code != "rate_limited":
+            for kind in open_kinds:
+                attempt = self._clock()
+                feed = client.get_open_work(identity, kind, deadline=deadline)
+                if kind == "pull_request":
+                    # Reconcile both feeds before either can establish an anchor.
+                    disputes = disputed_item_identities(history.identity_claims | feed.identity_claims)
+                    history = history.without_disputes(disputes)
+                    feed = feed.without_disputes(disputes)
+                open_feeds.append(self._open_observation(kind, feed, attempt))
+                if feed.reason_code == "rate_limited":
+                    break
+
+        feeds = (releases,) if history is None else (releases, history)
         items = tuple(item for feed in feeds for item in feed.items)
         usable_empty_feed = any(feed.usable and not feed.items for feed in feeds)
-        observed = self._clock()
         reasons = [feed.reason_code for feed in feeds if feed.reason_code is not None]
         if not reasons:
             return RefreshObservation(
                 started, observed, "complete", "observed", None, identity, items,
-                usable_empty_feed=usable_empty_feed,
+                usable_empty_feed=usable_empty_feed, open_feeds=tuple(open_feeds),
             )
 
         reason = "rate_limited" if "rate_limited" in reasons else next(
@@ -143,15 +171,31 @@ class PortfolioRefreshService:
         return RefreshObservation(
             started, observed, "partial" if any(feed.usable for feed in feeds) else "failed",
             reason, self._retry_time(observed, reason, retry_at), identity, items,
-            usable_empty_feed=usable_empty_feed,
+            usable_empty_feed=usable_empty_feed, open_feeds=tuple(open_feeds),
+        )
+
+    def _open_observation(
+        self, kind: GitHubOpenKind, feed: GitHubFeed[GitHubOpenItem], attempted: datetime,
+    ) -> OpenFeedObservation:
+        observed = self._clock()
+        reason = feed.reason_code
+        if reason is None:
+            return OpenFeedObservation(kind, attempted, observed, "complete", "observed", None, feed.items)
+        return OpenFeedObservation(
+            kind, attempted, observed, "partial" if feed.usable else "failed",
+            reason, self._retry_time(observed, reason, feed.retry_at), feed.items,
         )
 
     def _failure(
-        self, started: datetime, reason: str, retry_at: datetime | None = None,
+        self, started: datetime, reason: str, open_kinds: tuple[GitHubOpenKind, ...], retry_at: datetime | None = None,
     ) -> RefreshObservation:
         observed = self._clock()
+        retry = self._retry_time(observed, reason, retry_at)
         return RefreshObservation(
-            started, observed, "failed", reason, self._retry_time(observed, reason, retry_at),
+            started, observed, "failed", reason, retry,
+            open_feeds=tuple(
+                OpenFeedObservation(kind, started, observed, "failed", reason, retry) for kind in open_kinds
+            ),
         )
 
     @staticmethod

@@ -17,7 +17,9 @@ Use `classic` in the same request to switch back. The API saves the preference i
 
 ### Portfolio GitHub access
 
-Public repositories can refresh anonymously. For private repositories or higher limits, set `APEX_PORTFOLIO_GITHUB_TOKEN` in the selected profile's `.env` or the backend process environment and restart APEX. Use a dedicated fine-grained token with read-only **Contents** and **Pull requests** permissions for the repositories you enroll. Portfolio uses this credential independently of the GitHub MCP preset.
+Public repositories can refresh anonymously. For private repositories or higher limits, set `APEX_PORTFOLIO_GITHUB_TOKEN` in the selected profile's `.env` or the backend process environment and restart APEX. Use a dedicated fine-grained token with read-only **Contents** and **Pull requests** permissions for the repositories you enroll. Grant **Issues** read access to collect open issues from private repositories. Portfolio uses this credential independently of the GitHub MCP preset.
+
+Release and pull request history can still refresh when GitHub denies issue access. Open pull requests and issues each have their own coverage and retain dated cached results on failure. A GitHub rate limit pauses collection across repositories. [Portfolio API](api.md#portfolio)
 
 ## Where settings live
 

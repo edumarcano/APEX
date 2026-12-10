@@ -1,4 +1,5 @@
-import type { Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
+import { openWorkKinds } from './types'
+import type { OpenWorkKind, Portfolio, PortfolioItem, PortfolioPin, PortfolioPinMarker, PortfolioPinPage, PortfolioProject, PortfolioRepository, TimelineMark } from './types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -22,15 +23,39 @@ function isGitHubUrl(value: unknown): value is string {
   }
 }
 
-export function isRepository(value: unknown): value is PortfolioRepository {
-  return isRecord(value) && typeof value.id === 'string' && typeof value.full_name === 'string' &&
-    (value.url === null || isGitHubUrl(value.url)) && typeof value.status === 'string' && ['never_checked', 'complete', 'partial', 'failed'].includes(value.status) &&
+function isCoverage(value: Record<string, unknown>) {
+  return typeof value.status === 'string' && ['never_checked', 'complete', 'partial', 'failed'].includes(value.status) &&
     typeof value.reason_code === 'string' && isOptionalDate(value.last_attempt_at) &&
     isOptionalDate(value.last_usable_at) && isOptionalDate(value.last_complete_at) &&
-    (value.retry_at === undefined || isOptionalDate(value.retry_at)) &&
+    (value.retry_at === undefined || isOptionalDate(value.retry_at))
+}
+
+function isOpenPreview(value: unknown, repositoryId: string, kind: OpenWorkKind) {
+  if (!isRecord(value) || !isRecord(value.coverage) || !isCoverage(value.coverage)) return false
+  const { cached_count, confirmed_count } = value.coverage
+  return typeof cached_count === 'number' && Number.isSafeInteger(cached_count) && cached_count >= 0 &&
+    typeof confirmed_count === 'number' && Number.isSafeInteger(confirmed_count) &&
+    confirmed_count >= 0 && confirmed_count <= cached_count &&
+    Array.isArray(value.items) && value.items.length <= cached_count &&
+    value.items.every((item: unknown) => isRecord(item) && typeof item.id === 'string' &&
+      item.repository_id === repositoryId && item.kind === kind && typeof item.number === 'number' &&
+      Number.isSafeInteger(item.number) && item.number > 0 && typeof item.title === 'string' &&
+      (item.url === null || isGitHubUrl(item.url)) && isDate(item.updated_at) &&
+      (kind === 'pull_request' ? typeof item.draft === 'boolean' : item.draft === null) &&
+      typeof item.confirmed === 'boolean')
+}
+
+function isOpenWork(value: unknown, repositoryId: string) {
+  return isRecord(value) && openWorkKinds.every((kind) => isOpenPreview(value[kind], repositoryId, kind))
+}
+
+export function isRepository(value: unknown): value is PortfolioRepository {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.full_name === 'string' &&
+    (value.url === null || isGitHubUrl(value.url)) && isCoverage(value) &&
     (value.latest_event_at === undefined || isOptionalDate(value.latest_event_at)) &&
     (value.latest_event_title == null || typeof value.latest_event_title === 'string') &&
-    (value.latest_event_url == null || isGitHubUrl(value.latest_event_url))
+    (value.latest_event_url == null || isGitHubUrl(value.latest_event_url)) &&
+    (value.open_work === undefined || isOpenWork(value.open_work, value.id))
 }
 
 function isItem(value: unknown): value is PortfolioItem {
@@ -38,7 +63,8 @@ function isItem(value: unknown): value is PortfolioItem {
     (value.kind === 'release' || value.kind === 'pull_request') && typeof value.title === 'string' &&
     (value.url === null || isGitHubUrl(value.url)) && isDate(value.created_at) && isOptionalDate(value.published_at) &&
     isOptionalDate(value.merged_at) && isOptionalDate(value.closed_at) &&
-    (value.prerelease === undefined || typeof value.prerelease === 'boolean')
+    (value.prerelease === undefined || typeof value.prerelease === 'boolean') &&
+    (value.routine == null || (value.kind === 'pull_request' && typeof value.routine === 'boolean'))
 }
 
 function isPinMarker(value: unknown): value is PortfolioPinMarker {

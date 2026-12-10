@@ -1,18 +1,46 @@
 export type CoverageStatus = 'never_checked' | 'complete' | 'partial' | 'failed'
+export const openWorkKinds = ['pull_request', 'issue'] as const
+export type OpenWorkKind = typeof openWorkKinds[number]
 
-export interface PortfolioRepository {
-  id: string
-  full_name: string
-  url: string | null
+export interface CollectionCoverage {
   status: CoverageStatus
   reason_code: string
   last_attempt_at: string | null
   last_usable_at: string | null
   last_complete_at: string | null
   retry_at?: string | null
+}
+
+export interface OpenWorkCoverage extends CollectionCoverage {
+  cached_count: number
+  confirmed_count: number
+}
+
+export interface OpenWorkItem {
+  id: string
+  repository_id: string
+  kind: OpenWorkKind
+  number: number
+  title: string
+  url: string | null
+  updated_at: string
+  draft: boolean | null
+  confirmed: boolean
+}
+
+export interface OpenWorkPreview {
+  coverage: OpenWorkCoverage
+  items: OpenWorkItem[]
+}
+
+export interface PortfolioRepository extends CollectionCoverage {
+  id: string
+  full_name: string
+  url: string | null
   latest_event_at?: string | null
   latest_event_title?: string | null
   latest_event_url?: string | null
+  open_work?: Record<OpenWorkKind, OpenWorkPreview>
 }
 
 export interface PortfolioItem {
@@ -26,6 +54,7 @@ export interface PortfolioItem {
   merged_at: string | null
   closed_at: string | null
   prerelease?: boolean
+  routine?: boolean | null
 }
 
 export interface PortfolioPinMarker {

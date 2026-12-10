@@ -1,4 +1,4 @@
-"""Local, partitioned persistence for the Portfolio timeline."""
+"""Local, partitioned persistence for Portfolio activity and current work."""
 
 from __future__ import annotations
 
@@ -9,15 +9,22 @@ from base64 import b64decode, urlsafe_b64encode
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
+from clients.github_client import GitHubOpenKind, is_github_repository_slug
 from core.persistence_schema import validate_versioned_schema
 from core.portfolio.demo import build_portfolio
 from core.portfolio.models import (
+    OPEN_WORK_KINDS,
+    OPEN_WORK_PREVIEW_SIZE,
+    OpenWorkCoverage,
+    OpenWorkItem,
+    OpenWorkPage,
+    OpenWorkPreview,
     PortfolioEnrollment,
     PortfolioItem,
     PortfolioMode,
@@ -31,13 +38,14 @@ from core.portfolio.models import (
     PortfolioRepository,
     PortfolioResponse,
     PortfolioScope,
+    RoutineMergePage,
     portfolio_window,
 )
 
 if TYPE_CHECKING:
-    from clients.github_client import GitHubItem, GitHubRepository
+    from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -135,6 +143,63 @@ _PIN_RECEIPT_SCHEMA = """CREATE TABLE portfolio_pin_receipts (
     PRIMARY KEY (partition, id)
 )"""
 
+_V5_ITEMS = _SCHEMA["portfolio_items"].replace(
+    "kind IN ('release', 'pull_request')", "kind IN ('release', 'pull_request', 'issue')",
+).replace(
+    "        CHECK(\n",
+    f"        {_REFRESH_COLUMNS['portfolio_items'][0]},\n"
+    "        routine INTEGER CHECK(routine IS NULL OR (routine IN (0, 1) AND kind = 'pull_request')),\n"
+    "        CHECK(\n",
+).replace(
+    "OR (kind = 'pull_request' AND published_at IS NULL)",
+    "OR (kind = 'pull_request' AND published_at IS NULL)\n"
+    "            OR (kind = 'issue' AND published_at IS NULL AND merged_at IS NULL AND closed_at IS NULL)",
+).replace(
+    "        FOREIGN KEY (partition, project_id, repository_id)",
+    "        UNIQUE (partition, project_id, repository_id, kind, id),\n"
+    "        FOREIGN KEY (partition, project_id, repository_id)",
+)
+_V5_OPEN_SCHEMA = {
+    "portfolio_open_work": """CREATE TABLE portfolio_open_work (
+        partition TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        repository_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('pull_request', 'issue')),
+        item_id TEXT NOT NULL,
+        number INTEGER NOT NULL CHECK(number BETWEEN 1 AND 9007199254740991),
+        updated_at TEXT NOT NULL,
+        draft INTEGER CHECK(draft IN (0, 1)),
+        confirmed INTEGER NOT NULL CHECK(confirmed IN (0, 1)),
+        CHECK((kind = 'pull_request' AND draft IS NOT NULL) OR (kind = 'issue' AND draft IS NULL)),
+        PRIMARY KEY (partition, item_id),
+        UNIQUE (partition, repository_id, kind, number),
+        FOREIGN KEY (partition, project_id, repository_id, kind, item_id)
+            REFERENCES portfolio_items(partition, project_id, repository_id, kind, id)
+    )""",
+    "portfolio_open_feeds": """CREATE TABLE portfolio_open_feeds (
+        partition TEXT NOT NULL,
+        repository_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('pull_request', 'issue')),
+        status TEXT NOT NULL CHECK(status IN ('complete', 'partial', 'failed')),
+        reason_code TEXT NOT NULL CHECK(length(reason_code) BETWEEN 1 AND 100),
+        last_attempt_at TEXT NOT NULL,
+        last_usable_at TEXT,
+        last_complete_at TEXT,
+        retry_at TEXT,
+        PRIMARY KEY (partition, repository_id, kind),
+        FOREIGN KEY (partition, repository_id) REFERENCES portfolio_repositories(partition, id)
+    )""",
+    "idx_portfolio_open_repository": """CREATE INDEX idx_portfolio_open_repository
+        ON portfolio_open_work(partition, repository_id, kind, updated_at DESC, item_id DESC)""",
+    "idx_portfolio_open_project": """CREATE INDEX idx_portfolio_open_project
+        ON portfolio_open_work(partition, project_id, kind, updated_at DESC, item_id DESC)""",
+    "idx_portfolio_routine_merges": """CREATE INDEX idx_portfolio_routine_merges
+        ON portfolio_items(partition, project_id, merged_at DESC, id DESC)
+        WHERE kind = 'pull_request' AND routine = 1""",
+    "idx_portfolio_pins_anchor": """CREATE INDEX idx_portfolio_pins_anchor
+        ON portfolio_pins(partition, project_id, item_id) WHERE item_id IS NOT NULL""",
+}
+
 _REPOSITORY_FIELDS = """
     r.id, COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name,
     CASE WHEN NOT r.links_blocked THEN 'https://github.com/' || COALESCE(r.canonical_slug, r.enrollment_slug) END AS url,
@@ -142,7 +207,11 @@ _REPOSITORY_FIELDS = """
 """
 
 _PROVIDER_COOLDOWN = """
-    SELECT MAX(retry_at) FROM portfolio_repositories WHERE partition = :scope AND reason_code = 'rate_limited'
+    SELECT MAX(retry_at) FROM (
+        SELECT retry_at FROM portfolio_repositories WHERE partition = :scope AND reason_code = 'rate_limited'
+        UNION ALL
+        SELECT retry_at FROM portfolio_open_feeds WHERE partition = :scope AND reason_code = 'rate_limited'
+    )
 """
 
 _PIN_SELECT = """
@@ -150,6 +219,29 @@ _PIN_SELECT = """
            p.text, p.created_at, p.updated_at, p.revision
     FROM portfolio_pins p
     LEFT JOIN portfolio_items i ON (i.partition, i.project_id, i.id) = (p.partition, p.project_id, p.item_id)
+"""
+
+_IS_PINNED = """EXISTS (
+    SELECT 1 FROM portfolio_pins p
+    WHERE (p.partition, p.project_id, p.item_id) = (i.partition, i.project_id, i.id)
+)"""
+_ITEM_FIELDS = """
+    i.id, i.repository_id, i.kind, i.title,
+    CASE WHEN NOT r.links_blocked THEN i.url END AS url,
+    i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease
+"""
+_OPEN_FIELDS = """
+    w.item_id AS id, w.repository_id, w.kind, w.number, i.title,
+           CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END AS slug,
+           w.updated_at, w.draft, w.confirmed
+"""
+_OPEN_ANCHOR_JOIN = """
+    JOIN portfolio_items i ON (i.partition, i.id) = (w.partition, w.item_id)
+"""
+_ANCHOR_URL_CONFLICT = """
+    SELECT 1 FROM portfolio_items
+    WHERE (partition, repository_id, kind, url) = (:scope, :repository_id, :kind, :url)
+      AND source_id != :source_id
 """
 
 # The three probes use the same indexed event times as the window query.
@@ -169,7 +261,7 @@ _LATEST_CACHED_ITEM = " UNION ALL ".join(
 )
 
 # Drive each event lookup from its repository so SQLite can use the indexed time bounds.
-_VISIBLE_ITEMS = """
+_VISIBLE_ITEMS = f"""
     WITH repositories AS (
         SELECT r.partition, r.project_id, r.id
         FROM portfolio_projects p
@@ -192,9 +284,8 @@ _VISIBLE_ITEMS = """
     visible AS (
         SELECT partition, id, MAX(event_at) AS latest_at FROM events GROUP BY partition, id
     )
-    SELECT i.project_id, i.id, i.repository_id, i.kind, i.title,
-           CASE WHEN NOT r.links_blocked THEN i.url END AS url,
-           i.created_at, i.published_at, i.merged_at, i.closed_at, i.prerelease
+    SELECT i.project_id, {_ITEM_FIELDS},
+           CASE WHEN i.routine = 1 AND {_IS_PINNED} THEN 0 ELSE i.routine END AS routine
     FROM visible v JOIN portfolio_items i ON (i.partition, i.id) = (v.partition, v.id)
     JOIN portfolio_repositories r ON (r.partition, r.id) = (i.partition, i.repository_id)
     ORDER BY v.latest_at DESC, i.id
@@ -225,6 +316,10 @@ class PortfolioPinCursorError(PortfolioStoreError):
     """The pin page cursor is malformed."""
 
 
+class PortfolioWorkCursorError(PortfolioStoreError):
+    """The cached work cursor is malformed."""
+
+
 @dataclass(frozen=True)
 class RefreshTarget:
     repository: PortfolioRepository
@@ -241,6 +336,18 @@ class RefreshObservation:
     identity: GitHubRepository | None = None
     items: tuple[GitHubItem, ...] = ()
     usable_empty_feed: bool = False
+    open_feeds: tuple[OpenFeedObservation, ...] = ()
+
+
+@dataclass(frozen=True)
+class OpenFeedObservation:
+    kind: GitHubOpenKind
+    attempted_at: datetime
+    observed_at: datetime
+    status: Literal["complete", "partial", "failed"]
+    reason_code: str
+    retry_at: datetime | None
+    items: tuple[GitHubOpenItem, ...] = ()
 
 
 def _timestamp(value: datetime | None) -> str | None:
@@ -249,6 +356,35 @@ def _timestamp(value: datetime | None) -> str | None:
 
 def _pin_digest(pin_id: str, project_id: str, item_id: str | None, text: str) -> bytes:
     return sha256(json.dumps([pin_id, project_id, item_id, text]).encode("ascii")).digest()
+
+
+def _open_item(row: sqlite3.Row) -> OpenWorkItem:
+    values = dict(row)
+    slug = values.pop("slug")
+    segment = "pull" if row["kind"] == "pull_request" else "issues"
+    return OpenWorkItem(
+        **values, url=f"https://github.com/{slug}/{segment}/{row['number']}" if is_github_repository_slug(slug) else None,
+    )
+
+
+def _work_cursor(cursor: str | None) -> tuple[str, str] | None:
+    if cursor is None:
+        return None
+    try:
+        timestamp, item_id = b64decode(cursor, altchars=b"-_", validate=True).decode("utf-8").split("\n", 1)
+        parsed = datetime.fromisoformat(timestamp)
+        if not item_id or parsed.utcoffset() != timedelta(0) or parsed.isoformat() != timestamp:
+            raise ValueError
+        return timestamp, item_id
+    except ValueError:
+        raise PortfolioWorkCursorError("Invalid Portfolio work cursor.") from None
+
+
+def _next_work_cursor(rows: list[sqlite3.Row], limit: int, timestamp_column: str) -> str | None:
+    if len(rows) <= limit:
+        return None
+    last = rows[limit - 1]
+    return urlsafe_b64encode(f"{last[timestamp_column]}\n{last['id']}".encode("utf-8")).decode("ascii")
 
 
 class PortfolioStore:
@@ -281,9 +417,11 @@ class PortfolioStore:
                             )
                         ),
                     )
-                if version != _SCHEMA_VERSION:
+                if version in (None, 1, 2, 3):
                     conn.execute(f"ALTER TABLE portfolio_repositories ADD COLUMN {_LINK_BLOCK_COLUMN}")
                     conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE reason_code = 'identity_conflict'")
+                if version != _SCHEMA_VERSION:
+                    self._migrate_open_work(conn)
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
                             ON CONFLICT(domain) DO UPDATE SET version = excluded.version""",
@@ -301,15 +439,21 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3}),
+            legacy_versions=frozenset({1, 2, 3, 4}),
             tables=_TABLE_NAMES,
-            optional_tables={"portfolio_pin_receipts": ()},
+            optional_tables={
+                "portfolio_pin_receipts": (),
+                **{name: () for name, sql in _V5_OPEN_SCHEMA.items() if sql.startswith("CREATE TABLE")},
+            },
             error_type=PortfolioStoreError,
         )
         expected_schema = dict(_OWNED_SCHEMA)
-        if version in (3, _SCHEMA_VERSION):
+        if version in (3, 4, 5):
             expected_schema["portfolio_pin_receipts"] = _PIN_RECEIPT_SCHEMA
-        owned_names = (*_OWNED_SCHEMA, "portfolio_pin_receipts")
+        if version == 5:
+            expected_schema.update(_V5_OPEN_SCHEMA)
+            expected_schema["portfolio_items"] = _V5_ITEMS
+        owned_names = (*_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA)
         placeholders = ", ".join("?" for _ in owned_names)
         objects = {
             row[0]: row[1] for row in connection.execute(
@@ -323,14 +467,40 @@ class PortfolioStore:
             raise PortfolioStoreError("Unsupported portfolio persistence schema: incomplete or unexpected objects.")
         # SQLite writes added columns at the end of the column list, before table constraints.
         for name, expected in expected_schema.items():
-            if version in (2, 3, _SCHEMA_VERSION) and name in _REFRESH_COLUMNS:
+            if version in (2, 3, 4, 5) and name in _REFRESH_COLUMNS and not (version == 5 and name == "portfolio_items"):
                 column, before = _REFRESH_COLUMNS[name]
-                if version == _SCHEMA_VERSION and name == "portfolio_repositories":
+                if version in (4, 5) and name == "portfolio_repositories":
                     column = f"{column}, {_LINK_BLOCK_COLUMN}"
                 expected = expected.replace(f"        {before}", f"        {column}, {before}", 1)
             if objects[name].split() != expected.split():
                 raise PortfolioStoreError(f"Unsupported portfolio persistence schema: invalid definition for {name!r}.")
         return version
+
+    @staticmethod
+    def _migrate_open_work(conn: sqlite3.Connection) -> None:
+        # Rename both sides of the pin FK before copying either table.
+        conn.execute("ALTER TABLE portfolio_pins RENAME TO old_portfolio_pins")
+        conn.execute("ALTER TABLE portfolio_items RENAME TO old_portfolio_items")
+        conn.execute(_V5_ITEMS)
+        conn.execute(_SCHEMA["portfolio_pins"])
+        columns = (
+            "rowid, partition, id, project_id, repository_id, kind, source_id, title, url, "
+            "created_at, published_at, merged_at, closed_at, prerelease"
+        )
+        conn.execute(f"INSERT INTO portfolio_items({columns}) SELECT {columns} FROM old_portfolio_items")
+        columns = "rowid, partition, id, project_id, item_id, text, created_at, updated_at, revision"
+        conn.execute(f"INSERT INTO portfolio_pins({columns}) SELECT {columns} FROM old_portfolio_pins")
+        conn.execute("DROP TABLE old_portfolio_pins")
+        conn.execute("DROP TABLE old_portfolio_items")
+        for name, sql in _SCHEMA.items():
+            if name.startswith("idx_"):
+                conn.execute(sql)
+        for sql in _V5_OPEN_SCHEMA.values():
+            conn.execute(sql)
+        for table in ("portfolio_repositories", "portfolio_items", "portfolio_pins",
+                      "portfolio_open_work", "portfolio_open_feeds"):
+            if conn.execute(f"PRAGMA foreign_key_check({table})").fetchone() is not None:
+                raise PortfolioStoreError("Portfolio migration found invalid ownership.")
 
     @contextmanager
     def _transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -390,6 +560,7 @@ class PortfolioStore:
         if project_id is not None:
             where += " AND p.id = :project_id"
 
+        open_work = PortfolioStore._open_previews(conn, where, parameters)
         repos: dict[str, list[PortfolioRepository]] = defaultdict(list)
         for row in conn.execute(
             f"""SELECT r.project_id, {_REPOSITORY_FIELDS}, latest.title AS latest_event_title,
@@ -410,6 +581,8 @@ class PortfolioStore:
             parameters,
         ):
             repo = dict(row)
+            if row["id"] in open_work:
+                repo["open_work"] = open_work[row["id"]]
             repos[repo.pop("project_id")].append(PortfolioRepository.model_validate(repo))
 
         pins: dict[str, list[PortfolioPinMarker]] = defaultdict(list)
@@ -433,6 +606,112 @@ class PortfolioStore:
                 parameters,
             )
         ]
+
+    @staticmethod
+    def _open_coverage(
+        conn: sqlite3.Connection, where: str, parameters: dict,
+    ) -> dict[str, dict[GitHubOpenKind, OpenWorkCoverage]]:
+        coverage: dict[str, dict[GitHubOpenKind, OpenWorkCoverage]] = defaultdict(dict)
+        for row in conn.execute(
+            f"""SELECT r.id AS repository_id, f.kind, f.status, f.reason_code,
+                       f.last_attempt_at, f.last_usable_at, f.last_complete_at, f.retry_at,
+                       COUNT(w.item_id) AS cached_count, COALESCE(SUM(w.confirmed), 0) AS confirmed_count
+                FROM portfolio_projects p
+                JOIN portfolio_repositories r ON (r.partition, r.project_id) = (p.partition, p.id)
+                JOIN portfolio_open_feeds f ON (f.partition, f.repository_id) = (r.partition, r.id)
+                LEFT JOIN portfolio_open_work w ON (w.partition, w.repository_id, w.kind) =
+                    (f.partition, f.repository_id, f.kind)
+                {where} GROUP BY r.id, f.kind""",
+            parameters,
+        ):
+            values = dict(row)
+            repository_id, kind = values.pop("repository_id"), values.pop("kind")
+            coverage[repository_id][kind] = OpenWorkCoverage.model_validate(values)
+        return coverage
+
+    @classmethod
+    def _open_previews(
+        cls, conn: sqlite3.Connection, where: str, parameters: dict,
+    ) -> dict[str, dict[GitHubOpenKind, OpenWorkPreview]]:
+        coverage = cls._open_coverage(conn, where, parameters)
+        if not coverage:
+            return {}
+        items: dict[tuple[str, GitHubOpenKind], list[OpenWorkItem]] = defaultdict(list)
+        # Start from the eligible feeds and probe their indexed top items.
+        for row in conn.execute(
+            f"""SELECT {_OPEN_FIELDS}
+                FROM portfolio_projects p
+                JOIN portfolio_repositories r ON (r.partition, r.project_id) = (p.partition, p.id)
+                JOIN portfolio_open_feeds f ON (f.partition, f.repository_id) = (r.partition, r.id)
+                CROSS JOIN portfolio_open_work w ON w.partition = f.partition AND w.item_id IN (
+                    SELECT item_id FROM portfolio_open_work
+                    WHERE (partition, repository_id, kind) = (f.partition, f.repository_id, f.kind)
+                    ORDER BY updated_at DESC, item_id DESC LIMIT :preview_size
+                )
+                {_OPEN_ANCHOR_JOIN}
+                {where} ORDER BY w.repository_id, w.kind, w.updated_at DESC, w.item_id DESC""",
+            {**parameters, "preview_size": OPEN_WORK_PREVIEW_SIZE},
+        ):
+            items[row["repository_id"], row["kind"]].append(_open_item(row))
+        return {
+            repository_id: {
+                kind: OpenWorkPreview(
+                    coverage=feeds.get(kind, OpenWorkCoverage()), items=items[repository_id, kind],
+                )
+                for kind in OPEN_WORK_KINDS
+            }
+            for repository_id, feeds in coverage.items()
+        }
+
+    def list_open_work(
+        self, scope: PortfolioScope, project_id: str, kind: GitHubOpenKind, *, cursor: str | None, limit: int,
+    ) -> OpenWorkPage:
+        position = _work_cursor(cursor)
+        where = "WHERE w.partition = ? AND w.project_id = ? AND w.kind = ?"
+        if position is not None:
+            where += " AND (w.updated_at, w.item_id) < (?, ?)"
+        with self._transaction() as conn:
+            self._require_project(conn, scope, project_id)
+            rows = conn.execute(
+                f"""SELECT {_OPEN_FIELDS}
+                    FROM portfolio_open_work w {_OPEN_ANCHOR_JOIN}
+                    JOIN portfolio_repositories r ON (r.partition, r.id) = (w.partition, w.repository_id)
+                    {where} ORDER BY w.updated_at DESC, w.item_id DESC LIMIT ?""",
+                (scope, project_id, kind, *(position or ()), limit + 1),
+            ).fetchall()
+            coverage = self._open_coverage(
+                conn, "WHERE p.partition = :scope AND p.id = :project_id AND f.kind = :kind",
+                {"scope": scope, "project_id": project_id, "kind": kind},
+            )
+            repositories = conn.execute(
+                "SELECT id FROM portfolio_repositories WHERE partition = ? AND project_id = ?", (scope, project_id),
+            ).fetchall()
+        return OpenWorkPage(
+            items=[_open_item(row) for row in rows[:limit]],
+            coverage={repo["id"]: coverage.get(repo["id"], {}).get(kind, OpenWorkCoverage()) for repo in repositories},
+            next_cursor=_next_work_cursor(rows, limit, "updated_at"),
+        )
+
+    def list_routine_merges(
+        self, scope: PortfolioScope, project_id: str, *, now: datetime, cursor: str | None, limit: int,
+    ) -> RoutineMergePage:
+        start, end = portfolio_window(now)
+        position = _work_cursor(cursor)
+        page = "AND (i.merged_at, i.id) < (?, ?)" if position is not None else ""
+        with self._transaction() as conn:
+            self._require_project(conn, scope, project_id)
+            rows = conn.execute(
+                f"""SELECT {_ITEM_FIELDS}, i.routine FROM portfolio_items i
+                    JOIN portfolio_repositories r ON (r.partition, r.id) = (i.partition, i.repository_id)
+                    WHERE i.partition = ? AND i.project_id = ? AND i.kind = 'pull_request' AND i.routine = 1
+                      AND i.merged_at BETWEEN ? AND ? AND NOT {_IS_PINNED}
+                      {page} ORDER BY i.merged_at DESC, i.id DESC LIMIT ?""",
+                (scope, project_id, _timestamp(start), _timestamp(end), *(position or ()), limit + 1),
+            ).fetchall()
+        return RoutineMergePage(
+            items=[PortfolioItem.model_validate(dict(row)) for row in rows[:limit]],
+            next_cursor=_next_work_cursor(rows, limit, "merged_at"),
+        )
 
     @staticmethod
     def _insert_project(conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, name: str) -> None:
@@ -594,7 +873,9 @@ class PortfolioStore:
             pins=[PortfolioPin.model_validate(dict(row)) for row in rows], next_cursor=next_cursor,
         )
 
-    def refresh_target(self, scope: PortfolioScope, repository_id: str) -> RefreshTarget:
+    def refresh_target(
+        self, scope: PortfolioScope, repository_id: str, *, include_open_work: bool = True,
+    ) -> RefreshTarget:
         with self._transaction() as conn:
             row = conn.execute(
                 f"""SELECT {_REPOSITORY_FIELDS}, r.github_id
@@ -607,6 +888,13 @@ class PortfolioStore:
                 raise PortfolioRepositoryNotFoundError("Tracked Portfolio repository was not found.")
             values = dict(row)
             github_id = values.pop("github_id")
+            if include_open_work:
+                previews = self._open_previews(
+                    conn, "WHERE p.partition = :scope AND r.id = :repository_id",
+                    {"scope": scope, "repository_id": repository_id},
+                )
+                if repository_id in previews:
+                    values["open_work"] = previews[repository_id]
             return RefreshTarget(PortfolioRepository.model_validate(values), github_id)
 
     def rate_limit_until(self, scope: PortfolioScope) -> datetime | None:
@@ -662,28 +950,36 @@ class PortfolioStore:
                             "scope": scope, "repository_id": repository_id,
                         },
                     )
+                # Check the canonical URL after applying any verified repository rename.
                 written = conn.executemany(
-                    """INSERT INTO portfolio_items(
+                    f"""INSERT INTO portfolio_items(
                         partition, id, project_id, repository_id, kind, source_id, title, url,
-                        created_at, published_at, merged_at, closed_at, prerelease
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        created_at, published_at, merged_at, closed_at, prerelease, routine
+                    )
+                    SELECT :scope, :id, :project_id, :repository_id, :kind, :source_id, :title, :url,
+                        :created_at, :published_at, :merged_at, :closed_at, :prerelease, :routine
+                    WHERE :kind != 'pull_request' OR NOT EXISTS ({_ANCHOR_URL_CONFLICT})
                     ON CONFLICT(partition, repository_id, kind, source_id) DO UPDATE SET
                         title = excluded.title, url = excluded.url, created_at = excluded.created_at,
                         published_at = excluded.published_at,
                         merged_at = COALESCE(excluded.merged_at, portfolio_items.merged_at),
                         closed_at = COALESCE(excluded.closed_at, portfolio_items.closed_at),
-                        prerelease = excluded.prerelease
-                    WHERE portfolio_items.kind != 'pull_request' OR portfolio_items.created_at = excluded.created_at""",
+                        prerelease = excluded.prerelease, routine = excluded.routine
+                    WHERE portfolio_items.kind != 'pull_request'
+                       OR (portfolio_items.created_at = excluded.created_at AND portfolio_items.url = excluded.url)""",
                     (
-                        (scope, str(uuid4()), row["project_id"], repository_id, item.kind, item.source_id,
-                         item.title, item.url, _timestamp(item.created_at), _timestamp(item.published_at),
-                         _timestamp(item.merged_at), _timestamp(item.closed_at), item.prerelease)
+                        {
+                            "scope": scope, "id": str(uuid4()), "project_id": row["project_id"],
+                            "repository_id": repository_id, "kind": item.kind, "source_id": item.source_id,
+                            "title": item.title, "url": item.url, "created_at": _timestamp(item.created_at),
+                            "published_at": _timestamp(item.published_at), "merged_at": _timestamp(item.merged_at),
+                            "closed_at": _timestamp(item.closed_at), "prerelease": item.prerelease, "routine": item.routine,
+                        }
                         for item in observation.items
                     ),
                 ).rowcount
                 if written < len(observation.items):
-                    # A PR cannot change its opening time. Retaining cached
-                    # terminal events is safe only for the original opening.
+                    # Only the original PR can carry forward saved terminal events.
                     status = "partial" if written > 0 or observation.usable_empty_feed else "failed"
                     if reason in ("observed", "page_limit"):
                         reason = "invalid_response"
@@ -703,11 +999,111 @@ class PortfolioStore:
                  observed_at if status != "failed" else None, observed_at if status == "complete" else None,
                  scope, repository_id),
             )
-            saved = conn.execute(
+            for feed in observation.open_feeds:
+                if identity is None:
+                    feed = replace(
+                        feed, status="failed", items=(),
+                        reason_code=feed.reason_code if feed.reason_code == "rate_limited" else reason,
+                        retry_at=feed.retry_at if feed.reason_code == "rate_limited" else retry_at,
+                    )
+                self._save_open_feed(conn, scope, row["project_id"], repository_id, feed)
+
+            saved = dict(conn.execute(
                 f"SELECT {_REPOSITORY_FIELDS} FROM portfolio_repositories r WHERE r.partition = ? AND r.id = ?",
                 (scope, repository_id),
+            ).fetchone())
+            previews = self._open_previews(
+                conn, "WHERE p.partition = :scope AND p.id = :project_id",
+                {"scope": scope, "project_id": row["project_id"]},
+            )
+            if repository_id in previews:
+                saved["open_work"] = previews[repository_id]
+            return PortfolioRepository.model_validate(saved)
+
+    @classmethod
+    def _save_open_feed(
+        cls, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, repository_id: str,
+        feed: OpenFeedObservation,
+    ) -> None:
+        keys = (scope, repository_id, feed.kind)
+        verified = []
+        for item in feed.items:
+            anchor = item.anchor
+            match = conn.execute(
+                """SELECT i.source_id FROM portfolio_open_work w
+                    JOIN portfolio_items i ON (i.partition, i.id) = (w.partition, w.item_id)
+                    WHERE (w.partition, w.repository_id, w.kind, w.number) = (?, ?, ?, ?)""",
+                (*keys, item.number),
             ).fetchone()
-            return PortfolioRepository.model_validate(dict(saved))
+            if match is not None and match["source_id"] != anchor.source_id:
+                continue
+            saved = conn.execute(
+                f"""INSERT INTO portfolio_items(
+                    partition, id, project_id, repository_id, kind, source_id, title, url, created_at
+                )
+                SELECT :scope, :id, :project_id, :repository_id, :kind, :source_id, :title, :url, :created_at
+                WHERE NOT EXISTS ({_ANCHOR_URL_CONFLICT})
+                ON CONFLICT(partition, repository_id, kind, source_id) DO UPDATE SET title = excluded.title
+                WHERE portfolio_items.created_at = excluded.created_at AND portfolio_items.url = excluded.url
+                RETURNING id""",
+                {
+                    "scope": scope, "id": str(uuid4()), "project_id": project_id,
+                    "repository_id": repository_id, "kind": feed.kind, "source_id": anchor.source_id,
+                    "title": anchor.title, "url": anchor.url, "created_at": _timestamp(anchor.created_at),
+                },
+            ).fetchone()
+            if saved is not None:
+                verified.append((saved["id"], item))
+
+        if len(verified) != len(feed.items):
+            feed = replace(
+                feed, status="partial" if verified else "failed",
+                reason_code="invalid_response" if feed.reason_code in {"observed", "page_limit"} else feed.reason_code,
+                retry_at=feed.retry_at or feed.observed_at + timedelta(minutes=2),
+            )
+        if feed.status == "complete":
+            conn.execute(
+                "DELETE FROM portfolio_open_work WHERE (partition, repository_id, kind) = (?, ?, ?)", keys,
+            )
+        elif feed.status == "partial":
+            conn.execute(
+                "UPDATE portfolio_open_work SET confirmed = 0 WHERE (partition, repository_id, kind) = (?, ?, ?)",
+                keys,
+            )
+        conn.executemany(
+            """INSERT INTO portfolio_open_work(partition, project_id, repository_id, kind, item_id,
+                    number, updated_at, draft, confirmed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+                ON CONFLICT(partition, item_id) DO UPDATE SET
+                    updated_at = excluded.updated_at, draft = excluded.draft, confirmed = 1""",
+            (
+                (scope, project_id, repository_id, feed.kind, item_id, item.number, _timestamp(item.updated_at), item.draft)
+                for item_id, item in verified
+            ),
+        )
+        cls._save_open_coverage(
+            conn, keys, status=feed.status, reason=feed.reason_code, attempt=feed.attempted_at,
+            usable=feed.observed_at if feed.status != "failed" else None,
+            complete=feed.observed_at if feed.status == "complete" else None, retry=feed.retry_at,
+        )
+
+    @staticmethod
+    def _save_open_coverage(
+        conn: sqlite3.Connection, keys: tuple[PortfolioScope, str, GitHubOpenKind], *,
+        status: str, reason: str, attempt: datetime, usable: datetime | None,
+        complete: datetime | None, retry: datetime | None,
+    ) -> None:
+        conn.execute(
+            """INSERT INTO portfolio_open_feeds(partition, repository_id, kind, status, reason_code, last_attempt_at,
+                    last_usable_at, last_complete_at, retry_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(partition, repository_id, kind) DO UPDATE SET status = excluded.status,
+                    reason_code = excluded.reason_code, last_attempt_at = excluded.last_attempt_at,
+                    last_usable_at = COALESCE(excluded.last_usable_at, portfolio_open_feeds.last_usable_at),
+                    last_complete_at = COALESCE(excluded.last_complete_at, portfolio_open_feeds.last_complete_at),
+                    retry_at = excluded.retry_at""",
+            (*keys, status, reason, _timestamp(attempt), _timestamp(usable), _timestamp(complete), _timestamp(retry)),
+        )
 
     def seed_synthetic(self, now: datetime) -> None:
         """Add sandbox fixtures once per enrollment, preserving local changes and dates."""
@@ -715,10 +1111,14 @@ class PortfolioStore:
         with self._transaction(write=True) as conn:
             for project in fixtures.projects:
                 (repo,) = project.repositories
-                if conn.execute(
-                    "SELECT 1 FROM portfolio_repositories WHERE partition = 'sandbox' AND enrollment_slug = ?",
+                existing = conn.execute(
+                    """SELECT id, project_id FROM portfolio_repositories
+                        WHERE partition = 'sandbox' AND enrollment_slug = ?""",
                     (repo.full_name,),
-                ).fetchone() is not None:
+                ).fetchone()
+                if existing is not None:
+                    if (existing["id"], existing["project_id"]) == (repo.id, project.id):
+                        self._seed_open_work(conn, project.id, repo)
                     continue
                 self._insert_project(conn, "sandbox", project.id, project.name)
                 conn.execute(
@@ -732,12 +1132,40 @@ class PortfolioStore:
                 conn.executemany(
                     """INSERT INTO portfolio_items(
                         partition, id, project_id, repository_id, kind, source_id, title, url,
-                        created_at, published_at, merged_at, closed_at
-                    ) VALUES ('sandbox', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        created_at, published_at, merged_at, closed_at, routine
+                    ) VALUES ('sandbox', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         (item.id, project.id, item.repository_id, item.kind, item.id, item.title, item.url,
                          _timestamp(item.created_at), _timestamp(item.published_at),
-                         _timestamp(item.merged_at), _timestamp(item.closed_at))
+                         _timestamp(item.merged_at), _timestamp(item.closed_at), item.routine)
                         for item in project.items
                     ),
                 )
+                self._seed_open_work(conn, project.id, repo)
+
+    @classmethod
+    def _seed_open_work(cls, conn: sqlite3.Connection, project_id: str, repository: PortfolioRepository) -> None:
+        for kind, preview in repository.open_work.items():
+            coverage = preview.coverage
+            keys = ("sandbox", repository.id, kind)
+            if coverage.last_attempt_at is None or conn.execute(
+                "SELECT 1 FROM portfolio_open_feeds WHERE (partition, repository_id, kind) = (?, ?, ?)", keys,
+            ).fetchone() is not None:
+                continue
+            for item in preview.items:
+                conn.execute(
+                    """INSERT INTO portfolio_items(partition, id, project_id, repository_id, kind, source_id,
+                            title, url, created_at) VALUES ('sandbox', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (item.id, project_id, repository.id, kind, item.id, item.title, item.url,
+                     _timestamp(item.updated_at)),
+                )
+                conn.execute(
+                    """INSERT INTO portfolio_open_work(partition, project_id, repository_id, kind, item_id,
+                            number, updated_at, draft, confirmed) VALUES ('sandbox', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (project_id, repository.id, kind, item.id, item.number, _timestamp(item.updated_at),
+                     item.draft, item.confirmed),
+                )
+            cls._save_open_coverage(
+                conn, keys, status=coverage.status, reason=coverage.reason_code, attempt=coverage.last_attempt_at,
+                usable=coverage.last_usable_at, complete=coverage.last_complete_at, retry=coverage.retry_at,
+            )

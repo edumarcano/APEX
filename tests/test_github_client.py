@@ -177,6 +177,71 @@ class GitHubClientTests(unittest.TestCase):
         self.assertFalse(feed.usable)
         self.assertEqual(len(adapter.requests), 1)
 
+    def test_open_issues_scan_old_pages_and_never_follow_the_link_target(self):
+        issue = {"id": 150, "number": 9, "title": "Old issue", "state": "open", "created_at": _OLD, "updated_at": _OLD}
+        link = {'Link': '<https://elsewhere.invalid/incorrect?page=29>; rel="next"'}
+        client, _, adapter = self.client(
+            (200, [issue, *[_pull(i, updated_at=_OLD, pull_request={}) for i in range(300, 349)]], link),
+            (200, [{**issue, "id": 151, "number": 10}], {}),
+        )
+        feed = client.get_open_work(_REPOSITORY, "issue", deadline=time.monotonic() + 10)
+        self.assertIsNone(feed.reason_code)
+        self.assertEqual([item.number for item in feed.items], [9, 10])
+        self.assertEqual([item.anchor.url for item in feed.items], [
+            "https://github.com/Owner/Project/issues/9", "https://github.com/Owner/Project/issues/10",
+        ])
+        for page, (request, _) in enumerate(adapter.requests, 1):
+            url = urlsplit(request.url)
+            self.assertEqual((url.netloc, url.path), ("api.github.com", "/repositories/42/issues"))
+            self.assertEqual(parse_qs(url.query), {
+                "state": ["open"], "sort": ["updated"], "direction": ["desc"], "per_page": ["50"], "page": [str(page)],
+            })
+
+    def test_excluded_pr_rows_still_prove_order_and_uniqueness_in_the_issue_list(self):
+        mixed = _pull(300, pull_request={}, updated_at=_OLD)
+        issue = _pull(301)
+        cases = (
+            ("duplicate ID", [mixed, {**mixed, "number": 110}], []),
+            ("duplicate number", [mixed, {**issue, "number": mixed["number"], "updated_at": _OLD}], []),
+            ("out of order", [mixed, issue], [issue["number"]]),
+        )
+        for case, rows, issue_numbers in cases:
+            with self.subTest(case=case):
+                client, _, _ = self.client((200, rows, {}))
+                feed = client.get_open_work(_REPOSITORY, "issue", deadline=time.monotonic() + 10)
+                self.assertTrue(feed.usable)
+                self.assertEqual(feed.reason_code, "invalid_response")
+                self.assertEqual([item.number for item in feed.items], issue_numbers)
+
+    def test_open_pull_snapshot_requires_valid_draft_number_and_dates(self):
+        client, _, _ = self.client((200, [
+            _pull(draft=True), _pull(201, draft=1),
+            _pull(202, draft=False, number=True), _pull(203, draft=False, updated_at="wrong"),
+        ], {}))
+        feed = client.get_open_work(_REPOSITORY, "pull_request", deadline=time.monotonic() + 10)
+        self.assertTrue(feed.usable)
+        self.assertEqual(feed.reason_code, "invalid_response")
+        (item,) = feed.items
+        self.assertIs(item.draft, True)
+
+    def test_invalid_open_pull_content_contributes_only_a_valid_identity(self):
+        good = _pull(200, draft=False)
+        invalid = {**good, "id": 201, "draft": "true"}
+        unrelated = _pull(203, draft=True)
+        cases = (
+            ("conflicting identity", invalid, ["203"]),
+            ("missing source ID", {**invalid, "id": None}, ["200", "203"]),
+            ("missing creation time", {**invalid, "created_at": None}, ["200", "203"]),
+            ("invalid number", {**invalid, "number": True}, ["200", "203"]),
+            ("same identity", {**invalid, "id": 200}, ["200", "203"]),
+        )
+        for case, rejected, usable_ids in cases:
+            with self.subTest(case=case):
+                client, _, _ = self.client((200, [rejected, good, unrelated], {}))
+                feed = client.get_open_work(_REPOSITORY, "pull_request", deadline=time.monotonic() + 10)
+                self.assertEqual(feed.reason_code, "invalid_response")
+                self.assertEqual([item.source_id for item in feed.items], usable_ids)
+
     def test_release_collection_preserves_valid_records_and_reconstructs_links(self):
         client, _, _ = self.client((200, [
             _release(draft=True, published_at=None),
@@ -255,6 +320,23 @@ class GitHubClientTests(unittest.TestCase):
         self.assertEqual(feed.reason_code, "invalid_response")
         self.assertFalse(feed.usable)
         self.assertEqual(feed.items, ())
+
+    def test_overlapping_pull_pages_only_discard_disputed_identities(self):
+        first = _pull(200)
+        unrelated = _pull(203)
+        cases = (
+            ("same identity", {**first, "title": "Renamed pull request"}, ["200", "203"]),
+            ("same number and different ID", {**first, "id": 201}, ["203"]),
+        )
+        for case, overlap, usable_ids in cases:
+            with self.subTest(case=case):
+                client, _, _ = self.client(
+                    (200, [first], {"Link": _NEXT}),
+                    (200, [overlap, unrelated], {}),
+                )
+                feed = self.pulls(client)
+                self.assertEqual(feed.reason_code, "invalid_response")
+                self.assertEqual([item.source_id for item in feed.items], usable_ids)
 
     def test_pr_cap_is_complete_with_proven_out_of_window_tail(self):
         client, _, adapter = self.client(

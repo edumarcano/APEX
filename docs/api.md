@@ -15,7 +15,7 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 ## Portfolio
 
-`GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. Pin text is available through the dedicated pin routes. The timeline groups events by source event time, separate from the observation time. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
+`GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. Each repository includes up to two cached open pull requests and two open issues, regardless of their age. Pin text is available through the dedicated pin routes. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
 
 | Operation | Behavior |
 | --- | --- |
@@ -25,15 +25,28 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 Enrollment and project edits return the saved project row on `200`. Posting an existing enrollment with its current display name returns the same project and restores it if it is inactive. Its pins and position are preserved. Posting the same repository with a different name returns `409`. Invalid input returns `422`.
 
-The server selects the scope for every request. Clients editing projects, refreshing repositories, or reading and editing pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
+The server selects the scope for every request. Clients editing projects, refreshing repositories, or reading project details and pins from a loaded view can send its `mode` in the `X-APEX-Portfolio-Mode` header. If the active mode has changed, the operation returns `412`. Production starts empty. The development sandbox uses synthetic activity in a separate partition, and demo takes precedence with a temporary in-memory portfolio. Refresh in either synthetic mode returns the saved repository without contacting GitHub.
 
 Refresh reports `never_checked`, `complete`, `partial`, or `failed` coverage with separate times for the last attempt, usable observation, and complete check. A complete check may return zero events. A partial check can retain both new observations and earlier cached data. A failed check preserves cached items. The repository outcome may include `retry_at`. Read the timeline again for saved items and older activity retained during incomplete coverage or a shared cooldown.
 
 When GitHub reports a different repository at a saved slug, the repository and its activity stay in the timeline and their link URLs are null until APEX verifies the saved identity again. Pins keep their original anchors.
 
+### Cached work details
+
+| Operation | Behavior |
+| --- | --- |
+| `GET /api/v1/portfolio/projects/{project_id}/open-work?kind=pull_request` | Lists cached open work by source update time, newest first. Use `kind=issue` for issues. Coverage is keyed by repository ID. |
+| `GET /api/v1/portfolio/projects/{project_id}/routine-merges` | Lists in-window merges labeled `dependencies` or `maintenance` in the historical pull request feed, matched case-insensitively. Pinned merges and merges with unknown classification remain individual timeline items. |
+
+Both reads use the local cache. Set `limit` from 1 to 100 (default 25) and pass `next_cursor` as `cursor` to continue. Equal source timestamps sort by descending local item ID.
+
+Open pull requests and issues are checked separately under the verified repository identity, up to two pages of 50 records each. The pull request feed supplies PR membership and draft status. A refresh skips an open feed until its recorded retry time and can still check the other feeds when the repository and provider cooldowns allow.
+
+Each open feed records its last attempt, usable observation, and complete check. A complete check replaces that feed's membership, including an empty result. Under partial coverage, `confirmed_count` counts items seen in the latest usable check and `cached_count` includes older unconfirmed items. After a failure those values describe the dated cache. Zero items under incomplete coverage leaves the provider total unknown.
+
 ### Private pins
 
-Pins attach to a project or a cached release or pull request. Item pins keep their local anchor and its label after the event leaves the eight-week timeline. Pin operations use the local profile and work during a GitHub outage.
+Pins attach to a project or a cached release, pull request, or issue. Item pins keep their local anchor and label after an item leaves the timeline or open-work results. Pin operations use the local profile and work during a GitHub outage.
 
 | Operation | Behavior |
 | --- | --- |
@@ -58,6 +71,8 @@ Pin text is trimmed, must contain at least one character, and is limited to 2,00
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Rename, untrack, or restore a saved project |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
+| GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |
+| GET | `/api/v1/portfolio/projects/{project_id}/routine-merges` | List cached routine merges in the timeline window |
 | GET | `/api/v1/portfolio/projects/{project_id}/pins` | List private pins for a project |
 | POST | `/api/v1/portfolio/projects/{project_id}/pins` | Create a private project or item pin |
 | PATCH | `/api/v1/portfolio/pins/{pin_id}` | Edit a private pin using its saved revision |

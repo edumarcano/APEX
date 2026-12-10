@@ -3,7 +3,8 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { API_ENDPOINTS } from '../lib/api'
 import { isProject, isRepository, parsePortfolio } from './data'
 import { modeHeaders, requestSignal } from './requests'
-import type { Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository } from './types'
+import { openWorkKinds } from './types'
+import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository } from './types'
 
 type PortfolioState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; portfolio: Portfolio }
 type InactiveState = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; projects: PortfolioProject[] }
@@ -24,6 +25,16 @@ const staleAge = 24 * 60 * 60 * 1000
 
 function repositoryRetryTime(repository: PortfolioRepository, notice?: RefreshNotice) {
   return Math.max(Date.parse(repository.retry_at ?? '') || 0, Date.parse(notice?.retryAt ?? '') || 0)
+}
+
+function feedDue(coverage: CollectionCoverage, now: number) {
+  return (!coverage.last_usable_at || Date.parse(coverage.last_usable_at) < now - staleAge) &&
+    (Date.parse(coverage.retry_at ?? '') || 0) <= now
+}
+
+function repositoryDue(repository: PortfolioRepository, now: number) {
+  const openWork = repository.open_work
+  return feedDue(repository, now) || (openWork && openWorkKinds.some((kind) => feedDue(openWork[kind].coverage, now)))
 }
 
 function retryAfter(response: Response) {
@@ -343,7 +354,10 @@ export function usePortfolio() {
 
       if (updated) {
         const outcome = updated
-        if (outcome.reason_code === 'rate_limited') stopOpeningPass()
+        if (outcome.reason_code === 'rate_limited' ||
+            Object.values(outcome.open_work ?? {}).some(({ coverage }) => coverage.reason_code === 'rate_limited')) {
+          stopOpeningPass()
+        }
         setState((current) => current.phase === 'ready' ? { phase: 'ready', portfolio: {
           ...current.portfolio,
           projects: current.portfolio.projects.map((project) => ({
@@ -379,7 +393,7 @@ export function usePortfolio() {
     for (let queued = refreshQueue.current.shift(); queued; queued = refreshQueue.current.shift()) {
       const repository = repositories.find((repo) => repo.id === queued.repositoryId)
       if (!repository || repositoryRetryTime(repository, refreshNotices[repository.id]) > now) continue
-      if (queued.source === 'opening' && repository.last_usable_at && Date.parse(repository.last_usable_at) >= now - staleAge) continue
+      if (queued.source === 'opening' && !repositoryDue(repository, now)) continue
       void refresh(repository)
       break
     }
