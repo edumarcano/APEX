@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { isResume } from './data'
 import { modeHeaders, portfolioResumeUrl, requestSignal } from './requests'
@@ -25,6 +25,9 @@ export function usePortfolioResume(mode: Portfolio['mode'], projects: PortfolioP
   const eligibility = JSON.stringify(activeIds)
   const enabled = activeIds.length > 0
   const [{ read, attempt }, setState] = useState<ResumeState>({ read: null, attempt: 0 })
+  const committedActiveIds = useRef(activeIds)
+
+  useLayoutEffect(() => { committedActiveIds.current = activeIds })
 
   useLayoutEffect(() => {
     if (!enabled) return
@@ -58,21 +61,20 @@ export function usePortfolioResume(mode: Portfolio['mode'], projects: PortfolioP
   }
 
   function observePin(projectId: string, pinId: string, pin: PortfolioPin | null, previous?: PortfolioPin) {
-    if (!activeIds.includes(projectId)) return
+    if (!committedActiveIds.current.includes(projectId)) return
     setState((current) => {
-      if (current.read?.eligibility !== eligibility || current.read.failure) return current
-      const leader = current.read.projects.find((entry) => entry.project_id === projectId)?.pin
-      const known = leader?.id === pinId ? leader : previous
+      const leader = current.read?.projects.find((entry) => entry.project_id === projectId)?.pin
+      // The exact read may finish before Resume publishes for the new eligibility.
+      const known = leader?.id === pinId && leader.revision >= (previous?.revision ?? 0) ? leader : previous
       if (!known || (pin && pin.revision <= known.revision) || (known.status !== 'next_up' && pin?.status !== 'next_up')) return current
       // Any changed Next up pin can affect the count or lead the queue.
       return invalidate(current, projectId)
     })
   }
 
-  const current = read?.eligibility === eligibility ? read : null
   return {
-    entries: current?.projects.filter(({ project_id }) => activeIds.includes(project_id)) ?? [],
-    failure: current?.failure ?? null,
+    entries: read?.projects.filter(({ project_id }) => activeIds.includes(project_id)) ?? [],
+    failure: read?.eligibility === eligibility ? read.failure : null,
     reload,
     observePin,
   }

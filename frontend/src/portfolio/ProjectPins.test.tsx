@@ -34,6 +34,80 @@ async function openPins() {
 }
 
 describe('Portfolio private pins', () => {
+  it.each(['same eligibility', 'changed eligibility'])('keeps a newer exact pin ahead of a pending Resume response with %s', async (scenario) => {
+    installDialogStub()
+    const portfolio = { ...portfolioFixture(), mode: 'production' as const }
+    const [project, quiet] = portfolio.projects
+    project.repositories[0].last_usable_at = new Date().toISOString()
+    const leader = { ...pin, status: 'next_up' as const, text: 'Task completed during refresh' }
+    const done = { ...leader, status: 'done' as const, revision: 2 }
+    const quietPin = { ...leader, id: 'quiet-pin', project_id: quiet.id, item_id: null, text: 'Quiet task' }
+    const peerPin = { ...leader, id: 'peer-pin', project_id: 'project-c', item_id: null, text: 'Other active task' }
+    const marker = ({ id, item_id, created_at }: PortfolioPin) => ({ id, item_id, created_at })
+    portfolio.projects[1] = { ...quiet, pin_count: 1, pin_markers: [marker(quietPin)] }
+    portfolio.projects.push({ ...quiet, id: peerPin.project_id, name: 'Other project', order: 2, pin_count: 1, pin_markers: [marker(peerPin)] })
+    const changedEligibility = scenario === 'changed eligibility'
+    const refreshed = { ...portfolio, projects: portfolio.projects.map((entry) =>
+      changedEligibility && entry.id === quiet.id ? { ...entry, focus: 'paused' as const } : entry) }
+    const peers = changedEligibility ? [peerPin] : [quietPin, peerPin]
+    const queue = (...pins: PortfolioPin[]) => Response.json({
+      projects: pins.map((pin) => ({ project_id: pin.project_id, pin, total: 1 })),
+    })
+    let finishStaleResume!: (response: Response) => void
+    let finishNewResume!: (response: Response) => void
+    let finishNewExact!: (response: Response) => void
+    const staleResume = new Promise<Response>((resolve) => { finishStaleResume = resolve })
+    const newResume = new Promise<Response>((resolve) => { finishNewResume = resolve })
+    const newExact = new Promise<Response>((resolve) => { finishNewExact = resolve })
+    const resumeMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(queue(leader, quietPin, peerPin))
+      .mockReturnValueOnce(staleResume)
+      .mockReturnValueOnce(newResume)
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(portfolio))
+      .mockResolvedValueOnce(Response.json(leader))
+      .mockResolvedValueOnce(Response.json(project.repositories[0]))
+      .mockResolvedValueOnce(Response.json(refreshed))
+      .mockReturnValueOnce(newExact)
+    stubPortfolioFetch(fetchMock, resumeMock)
+
+    render(<PortfolioApp />)
+    fireEvent.click(await screen.findByRole('button', { name: /1 next up Task completed during refresh/ }))
+    const row = within(screen.getByRole('article', { name: project.name }))
+    const panel = within(row.getByRole('region', { name: 'Private pins for Example project' }))
+    fireEvent.click(await panel.findByRole('button', { name: 'Edit pin' }))
+    const draft = panel.getByRole('textbox', { name: 'Pin text' })
+    fireEvent.change(draft, { target: { value: 'Private draft during refresh' } })
+    expect(resumeMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
+    const management = within(screen.getByRole('dialog', { name: 'Manage projects' }))
+    fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === pinUrl)).toHaveLength(2))
+    expect(resumeMock).toHaveBeenCalledTimes(2)
+    fireEvent.click(management.getByRole('button', { name: 'Close' }))
+    draft.focus()
+    await act(async () => finishNewExact(Response.json(done)))
+    await act(async () => finishStaleResume(queue(leader, ...peers)))
+
+    expect(row.queryByRole('button', { name: /Next up Task completed during refresh/ })).not.toBeInTheDocument()
+    const resume = within(screen.getByRole('region', { name: 'Resume' }))
+    expect(resume.queryByRole('button', { name: /Task completed during refresh/ })).not.toBeInTheDocument()
+    expect(resume.getByRole('button', { name: /Other active task/ })).toBeVisible()
+    expect(Boolean(resume.queryByRole('button', { name: /Quiet task/ }))).toBe(!changedEligibility)
+    expect(resumeMock).toHaveBeenCalledTimes(3)
+    expect(resumeMock.mock.calls[1][1]?.signal?.aborted).toBe(true)
+    expect(draft).toHaveValue('Private draft during refresh')
+    expect(draft).toHaveFocus()
+
+    await act(async () => finishNewResume(queue(...peers)))
+    fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
+    expect(panel.getByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+    expect(row.getByRole('button', { name: 'Private pins (1)' })).toBeVisible()
+    expect(row.getByText('1 pin')).toBeVisible()
+    expect(resumeMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.body)).toBe(true)
+  })
+
   it('replaces a cached Resume leader after an exact read observes completion in another tab', async () => {
     const leader = { ...pin, status: 'next_up' as const, text: 'Finish the editor' }
     const done = { ...leader, status: 'done' as const, revision: 2 }
