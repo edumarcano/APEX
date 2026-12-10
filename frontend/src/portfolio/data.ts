@@ -122,7 +122,7 @@ function isItem(value: unknown): value is PortfolioItem {
   return isRecord(value) && typeof value.id === 'string' && typeof value.repository_id === 'string' &&
     (value.kind === 'release' || value.kind === 'pull_request') && typeof value.title === 'string' &&
     (value.url === null || isGitHubUrl(value.url)) && isDate(value.created_at) && isOptionalDate(value.published_at) &&
-    isOptionalDate(value.merged_at) && isOptionalDate(value.closed_at) &&
+    isOptionalDate(value.merged_at) && isOptionalDate(value.closed_at) && typeof value.acknowledged === 'boolean' &&
     (value.prerelease === undefined || typeof value.prerelease === 'boolean') &&
     (value.routine == null || (value.kind === 'pull_request' && typeof value.routine === 'boolean'))
 }
@@ -159,7 +159,8 @@ export function isPinPage(value: unknown, projectId: string): value is Portfolio
 export function isProject(value: unknown): value is PortfolioProject {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string' ||
       (value.focus !== 'active' && value.focus !== 'paused') ||
-      typeof value.tracked !== 'boolean' || !Array.isArray(value.pin_markers) || !value.pin_markers.every(isPinMarker) ||
+      typeof value.tracked !== 'boolean' || typeof value.has_caught_up !== 'boolean' ||
+      !Array.isArray(value.pin_markers) || !value.pin_markers.every(isPinMarker) ||
       !Number.isInteger(value.order) || !Number.isInteger(value.pin_count) || Number(value.pin_count) < 0 ||
       !Array.isArray(value.repositories) || !value.repositories.every(isRepository) ||
       !Array.isArray(value.items) || !value.items.every(isItem)) return false
