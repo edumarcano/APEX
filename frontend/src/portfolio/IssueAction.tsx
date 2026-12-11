@@ -37,7 +37,11 @@ function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: 
       panel.close()
       queueMicrotask(() => {
         if (document.activeElement === document.body && row?.isConnected) {
-          row.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+          for (const button of row.querySelectorAll<HTMLButtonElement>('button:enabled')) {
+            if (button.closest('[hidden]')) continue
+            button.focus()
+            if (document.activeElement === button) break
+          }
         }
       })
     }
