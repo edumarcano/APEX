@@ -175,6 +175,6 @@ class PortfolioProjectsTests(unittest.TestCase):
             self.assertEqual((home.revision, beacon.shortlist_position), (12, 0))
             self.assertEqual((beacon.start_here.id, beacon.waiting_reference.id), ("saved-plan", "saved-review"))
         with closing(sqlite3.connect(path)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 10)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 11)
             self.assertEqual([conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables], before)
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
