@@ -7,7 +7,7 @@ import type { ProjectReference } from './projectChoices'
 
 const desktop = vi.hoisted(() => ({ pickProjectFile: vi.fn(), previewProjectFile: vi.fn() }))
 vi.mock('../platform', () => ({ loadDesktopPlatform: async () => desktop }))
-const source = { kind: 'local_file', binding_id: 'afddaac1-1c38-486f-ae29-997643aab9d1', filename: 'Plan résumé.md' } as const
+const source = { kind: 'local_file', binding_id: 'afddaac1-1c38-486f-ae29-997643aab9d1', filename: 'Plan 👩‍💻.md' } as const
 const scope = { mode: 'production', projectId: 'sample' } as const
 const saved: ProjectReference = {
   id: source.binding_id, project_id: scope.projectId, title: source.filename, source, available: true, url: null, repository: null,

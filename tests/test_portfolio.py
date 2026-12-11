@@ -171,7 +171,7 @@ class PortfolioRouteTests(unittest.TestCase):
         project = self.database.enroll("production", PortfolioEnrollment(name="File project", repository="sample/files"))
         endpoint = f"{ROOT}/projects/{project.id}"
         headers = {"X-APEX-Portfolio-Mode": "production"}
-        source = {"kind": "local_file", "binding_id": "afddaac1-1c38-486f-ae29-997643aab9d1", "filename": "Résumé plan.md"}
+        source = {"kind": "local_file", "binding_id": "afddaac1-1c38-486f-ae29-997643aab9d1", "filename": "Plan 👩‍💻.md"}
         with self._use_mode():
             context = self.client.get(f"{endpoint}/attachment-context", headers=headers)
             self.assertEqual(context.status_code, 200)
@@ -180,7 +180,8 @@ class PortfolioRouteTests(unittest.TestCase):
             body = {"source": source, "expected_revision": context.json()["revision"]}
             private_path = "C:/synthetic/private.md"
             for invalid in ({**source, "path": private_path}, {**source, "filename": private_path},
-                            {**source, "body": "synthetic document body"}, {**source, "filename": "txt"}):
+                            {**source, "body": "synthetic document body"}, {**source, "filename": "txt"},
+                            {**source, "filename": "Plan\u202etxt.md"}):
                 with self.subTest(source=invalid):
                     rejected = self.client.post(f"{endpoint}/references", headers=headers, json={**body, "source": invalid})
                     self.assertEqual(rejected.status_code, 422)

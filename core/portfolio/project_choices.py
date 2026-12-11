@@ -15,6 +15,7 @@ _HTTP_URL = TypeAdapter(HttpUrl)
 _THREAD_SCHEMES = frozenset({
     "claude", "codex", "cursor", "t3", "t3-thread", "t3code", "vscode", "vscode-insiders", "windsurf",
 })
+_UNSAFE_FILENAME_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 
 
 class ProjectContract(BaseModel):
@@ -77,7 +78,7 @@ class LocalFileSource(ProjectContract):
     def validate_filename(cls, value: str) -> str:
         _, separator, extension = value.rpartition(".")
         if (not separator or extension.lower() not in {"md", "markdown", "txt"}
-                or any(char in '<>:"/\\|?*' or category(char) in {"Cc", "Cf"} for char in value)):
+                or _UNSAFE_FILENAME_CHARACTERS.search(value)):
             raise ValueError("Invalid attachment filename")
         return value
 

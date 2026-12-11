@@ -81,7 +81,7 @@ export function projectWrite(method: 'POST' | 'PATCH' | 'PUT', payload: object):
 const isIndex = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string'
 const bindingId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const invalidFilenameCharacter = /[<>:"/\\|?*\p{Cc}\p{Cf}]/u
+const invalidFilenameCharacter = /[<>:"/\\|?*\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 
 function isCachedSource(source: unknown): source is CachedSource {
   return isRecord(source) && (source.kind === 'github' && typeof source.item_id === 'string' ||
@@ -97,6 +97,7 @@ function isReference(value: unknown, projectId: string): value is ProjectReferen
       value.source.kind === 'link' && typeof value.source.locator === 'string' ||
       value.source.kind === 'local_file' && typeof value.source.binding_id === 'string' &&
       bindingId.test(value.source.binding_id) && typeof value.source.filename === 'string' &&
+      [...value.source.filename].length <= 255 &&
       /\.(md|markdown|txt)$/i.test(value.source.filename) && !invalidFilenameCharacter.test(value.source.filename) &&
       value.url === null && value.repository === null
     ))
