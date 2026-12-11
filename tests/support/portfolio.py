@@ -15,6 +15,7 @@ from core.portfolio.store import (
     _V7_NEXT_UP_INDEX,
     _V7_PIN_STATUS_COLUMN,
     _V8_ACKNOWLEDGEMENTS,
+    _V9_PROJECT_CHOICES,
 )
 
 
@@ -41,6 +42,9 @@ def create_legacy_portfolio(conn: sqlite3.Connection, version: int) -> None:
         conn.execute(_V7_NEXT_UP_INDEX)
     if version >= 8:
         conn.execute(_V8_ACKNOWLEDGEMENTS)
+    if version >= 9:
+        for statement in _V9_PROJECT_CHOICES.values():
+            conn.execute(statement)
     conn.execute("INSERT INTO schema_versions VALUES ('portfolio', ?)", (version,))
 
 
@@ -86,3 +90,16 @@ def seed_version_eight_projects(conn: sqlite3.Connection, now: datetime) -> None
     )
     conn.execute("INSERT INTO portfolio_pin_receipts VALUES ('production', 'atlas-pin', zeroblob(32)), "
                  "('production', 'beacon-pin', zeroblob(32)), ('production', 'deleted-pin', NULL)")
+
+
+def add_version_nine_project_choices(conn: sqlite3.Connection) -> None:
+    """Add Packet 1 choices to the populated v8 fixture."""
+    for statement in _V9_PROJECT_CHOICES.values():
+        conn.execute(statement)
+    conn.execute("UPDATE schema_versions SET version=9 WHERE domain='portfolio'")
+    conn.execute("INSERT INTO portfolio_home_revisions VALUES ('production', 12)")
+    conn.execute("""INSERT INTO portfolio_references VALUES
+        ('production', 'beacon', 'saved-plan', 'Original plan', 'link', 'https://example.test/plan'),
+        ('production', 'beacon', 'saved-review', 'Issue for review', 'github', 'beacon-issue')""")
+    conn.execute("""INSERT INTO portfolio_project_choices VALUES
+        ('production', 'beacon', 0, 'saved-plan', 'saved-review', 'Review pending')""")

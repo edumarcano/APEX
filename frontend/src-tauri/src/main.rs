@@ -5,6 +5,7 @@ mod diagnostics;
 mod external;
 mod location;
 mod notifications;
+mod project_files;
 mod protocol;
 mod security;
 mod services;
@@ -2518,6 +2519,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_visibility_state,
+            project_files::desktop_pick_project_file,
+            project_files::desktop_preview_project_file,
             desktop_setup_status,
             desktop_import_pick_source,
             desktop_import_preview,

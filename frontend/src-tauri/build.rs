@@ -16,6 +16,8 @@ fn main() {
             "desktop_write_clipboard",
             "desktop_check_location_permission",
             "desktop_visibility_state",
+            "desktop_pick_project_file",
+            "desktop_preview_project_file",
         ]),
     ))
     .expect("failed to build the Tauri application manifest")

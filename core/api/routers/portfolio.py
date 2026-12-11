@@ -33,6 +33,7 @@ from core.portfolio.models import (
     RoutineMergePage,
 )
 from core.portfolio.project_choices import (
+    AttachmentContext,
     ProjectChoiceAction,
     ProjectReference,
     ProjectReferences,
@@ -176,6 +177,14 @@ def change_project_choice(project_id: str, payload: ProjectChoiceAction, store: 
 def list_project_references(project_id: str, store: Store, mode: RequiredWriteMode) -> ProjectReferences:
     with _choice_errors():
         return store.read_references(_partition(mode), project_id)
+
+
+@_private_router.get("/projects/{project_id}/attachment-context", response_model=AttachmentContext)
+def get_attachment_context(
+    project_id: str, store: Store, mode: RequiredWriteMode, reference_id: str | None = None,
+) -> AttachmentContext:
+    with _choice_errors():
+        return store.attachment_context(_partition(mode), project_id, reference_id)
 
 
 @_private_router.post("/projects/{project_id}/reference-candidates", response_model=ReferenceCandidates)
