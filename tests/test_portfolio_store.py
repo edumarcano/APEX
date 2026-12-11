@@ -97,6 +97,7 @@ class PortfolioSchemaTests(unittest.TestCase):
             "DROP TABLE portfolio_project_choices",
             "DROP TABLE portfolio_home_revisions",
             "UPDATE schema_versions SET version = 999 WHERE domain = 'portfolio'",
+            "UPDATE schema_versions SET version = 9 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 8 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 7 WHERE domain = 'portfolio'",
             "UPDATE schema_versions SET version = 6 WHERE domain = 'portfolio'",

@@ -73,15 +73,16 @@ it('reuses the picker binding and the refreshed revision after a failed write', 
 
 it('discards a selection that arrives after leaving the project', async () => {
   vi.stubGlobal('__TAURI_INTERNALS__', {})
-  const selection = Promise.withResolvers<typeof source>()
-  desktop.pickProjectFile.mockReturnValueOnce(selection.promise)
+  let finishSelection!: (value: typeof source) => void
+  const selection = new Promise<typeof source>((resolve) => { finishSelection = resolve })
+  desktop.pickProjectFile.mockReturnValueOnce(selection)
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(references(3))
   vi.stubGlobal('fetch', fetch)
   const view = renderReferences()
   fireEvent.click(await screen.findByRole('button', { name: 'Attach file' }))
   await waitFor(() => expect(desktop.pickProjectFile).toHaveBeenCalled())
   view.unmount()
-  await act(async () => { selection.resolve(source) })
+  await act(async () => { finishSelection(source) })
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
