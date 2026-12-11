@@ -8,6 +8,7 @@ import {
   type ProjectChoice, type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource,
 } from './projectChoices'
 import { ReferenceAction } from './ReferenceAction'
+import { ProjectNotion } from './ProjectNotion'
 import type { Portfolio, RepositoryLinks } from './types'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
 
@@ -27,6 +28,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   const [repairTarget, setRepairTarget] = useState(repairId)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [fileBusy, setFileBusy] = useState(false)
+  const [keeping, setKeeping] = useState(false)
   const [fileProblem, setFileProblem] = useState<string | null>(null)
   const [draft, setDraft] = useState<AttachmentDraft | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -36,8 +38,8 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   const { snapshot, pending, problem } = refs
   const links = linkPolicy.repositoryLinksByMode[mode] ?? noLinks
   const desktop = isNativeDesktop()
-  useRefreshReferenceLinks(mode, snapshot?.references ?? noReferences, links, refs)
-  const blocked = fileBusy || pending || (problem !== null && problem !== 'invalid')
+  useRefreshReferenceLinks(mode, snapshot?.references ?? noReferences, links, { ...refs, pending: pending || keeping })
+  const blocked = keeping || fileBusy || pending || (problem !== null && problem !== 'invalid')
   const editingId = editor ?? repairTarget
   const editing = snapshot?.references.find(({ id }) => id === editingId)
   const target = editing && guardReferenceLink(editing, links)
@@ -193,6 +195,9 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
             {mode === 'production' ? 'Attach file' : 'Attach sample file'}
           </button>}
         </div>}
+      <ProjectNotion url={urls.notion} mode={mode} onBack={onBack}
+        blocked={blocked || showEditor || confirm !== null || draft !== null}
+        onKeeping={setKeeping} onKept={() => refs.reload(true)} />
     </>}
   </section>
 }

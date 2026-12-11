@@ -1,0 +1,101 @@
+import { useState } from 'react'
+
+import { ExternalAnchor } from '../components/ExternalAnchor'
+import { isNotionUrl, parseNotion } from './notion'
+import { LocalTime } from './PortfolioTime'
+import { projectWrite } from './projectChoices'
+import type { Portfolio } from './types'
+import { useProjectSnapshot } from './useProjectSnapshot'
+
+type Props = {
+  url: string
+  mode: Portfolio['mode']
+  blocked: boolean
+  onBack: () => void
+  onKeeping: (active: boolean) => void
+  onKept: () => void
+}
+
+export function ProjectNotion(props: Props) {
+  const [opened, setOpened] = useState(false)
+  return <details className="projects-notion" onToggle={event => {
+    if (event.currentTarget.open) setOpened(true)
+  }}>
+    <summary>Notion notes</summary>
+    {opened && <NotionPanel {...props} />}
+  </details>
+}
+
+function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
+  const { snapshot, pending, problem, save, reload } = useProjectSnapshot(url, mode, parseNotion)
+  const [invalid, setInvalid] = useState(false)
+  const disabled = blocked || pending
+
+  if (problem && (problem !== 'invalid' || !snapshot)) return <>
+    <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' :
+      problem === 'stale' ? 'The note changed. Reload to review the latest version.' :
+        'APEX could not confirm the saved Notion notes.'}</p>
+    <button type="button" onClick={problem === 'mode' ? onBack : () => reload()}>
+      {problem === 'mode' ? 'Reload projects' : 'Reload saved notes'}</button>
+  </>
+  if (!snapshot) return <p role="status">Loading saved notes…</p>
+
+  const { source, status, configured, notes, last_success_at, truncated } = snapshot
+  async function review(id: string, version: string, action: 'keep' | 'dismiss') {
+    if (disabled) return
+    if (action === 'keep') onKeeping(true)
+    const saved = await save(`${url}/notes/${id}/${action}`, projectWrite('POST', { version }), mode, { returnsSnapshot: true })
+    if (action === 'keep') {
+      onKeeping(false)
+      if (saved) onKept()
+    }
+  }
+
+  return <>
+    <p>Share the parent page with a read-only Notion connection. Refresh reads only its direct child pages.</p>
+    {(!configured || status === 'unconfigured') && <p>Set <code>APEX_NOTION_TOKEN</code> in your profile’s <code>.env</code> and restart APEX.</p>}
+    {pending && <p role="status">Updating Notion notes…</p>}
+    {(invalid || problem === 'invalid') && <p role="alert">{source ? 'APEX could not apply this change.' : 'Enter a Notion page URL.'}</p>}
+    {!source ? <form className="projects-actions" onSubmit={event => {
+      event.preventDefault()
+      const page_url = String(new FormData(event.currentTarget).get('page') ?? '').trim()
+      if (!isNotionUrl(page_url)) return setInvalid(true)
+      setInvalid(false)
+      void save(url, projectWrite('PUT', { page_url }), mode, { returnsSnapshot: true })
+    }}>
+      <label>Parent page URL <input name="page" type="url" required placeholder="https://www.notion.so/…" disabled={disabled} /></label>
+      <button type="submit" disabled={disabled}>Connect page</button>
+    </form> : <>
+      <div className="projects-context">
+        <ExternalAnchor href={source.url} target="_blank" rel="noreferrer">{source.title || source.url}</ExternalAnchor>
+        <small>Last successful read {last_success_at ? <LocalTime value={last_success_at} /> : 'never'}</small>
+      </div>
+      <div className="projects-actions">
+        <button type="button" disabled={disabled || !configured}
+          onClick={() => void save(url + '/refresh', { method: 'POST' }, mode, { returnsSnapshot: true, deadline: 30_000 })}>
+          Refresh notes</button>
+        <button type="button" disabled={disabled}
+          onClick={() => void save(url, { method: 'DELETE' }, mode, { returnsSnapshot: true })}>Disconnect</button>
+      </div>
+      <p>Disconnect clears previews. Saved links stay in references.</p>
+      {status === 'offline' && <p role="status">Offline. Only saved previews are available.</p>}
+      {status === 'denied' && <p role="alert">Access denied. Check page sharing and refresh again.</p>}
+      {status === 'limited' && <p role="status">Notion limited the read. Try again later.</p>}
+      {status === 'error' && <p role="alert">The read failed. Saved previews may be out of date.</p>}
+      {truncated && <p role="status">Only part of the available content is shown.</p>}
+      {!notes.length && status === 'ready' && <p>{last_success_at ? 'No notes to review.' : 'Refresh to read notes.'}</p>}
+      {notes.length > 0 && <>
+        <p>Keep saves a link. Dismissed notes return when their content changes.</p>
+        <ul className="projects-list">{notes.map(({ id, title, url: href, preview, version }) =>
+          <li key={id} className="projects-reference-row">
+            <ExternalAnchor href={href} target="_blank" rel="noreferrer">{title || href}</ExternalAnchor>
+            <p>{preview.length > 600 ? preview.slice(0, 600) + '…' : preview}</p>
+            <div className="projects-actions" role="group" aria-label={title || href}>
+              <button type="button" disabled={disabled} onClick={() => void review(id, version, 'keep')}>Keep</button>
+              <button type="button" disabled={disabled} onClick={() => void review(id, version, 'dismiss')}>Dismiss</button>
+            </div>
+          </li>)}</ul>
+      </>}
+    </>}
+  </>
+}

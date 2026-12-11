@@ -57,7 +57,8 @@ export function useProjectSnapshot<T>(
     setAttempt((value) => value + 1)
   }
 
-  async function save(destination: string, init: RequestInit, expectedMode: Portfolio['mode']) {
+  async function save(destination: string, init: RequestInit, expectedMode: Portfolio['mode'],
+    options?: { returnsSnapshot: true; deadline?: number }) {
     if (operation.current || (problem && problem !== 'invalid')) return false
     const controller = new AbortController()
     operation.current = controller
@@ -65,9 +66,9 @@ export function useProjectSnapshot<T>(
     setProblem(null)
     let wrote = false
     try {
-      await projectRequest(destination, controller.signal, expectedMode, init)
+      const response = await projectRequest(destination, controller.signal, expectedMode, init, options?.deadline)
       wrote = true
-      const value = await read(controller, expectedMode)
+      const value = options?.returnsSnapshot ? parse(await response.json()) : await read(controller, expectedMode)
       if (controller.signal.aborted) return false
       setSnapshot(value)
       return true
