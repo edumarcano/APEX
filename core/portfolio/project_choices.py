@@ -12,7 +12,9 @@ Revision = Annotated[int, Field(strict=True, ge=0, le=(1 << 53) - 1)]
 ReferenceTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512, pattern=r"^[^\x00]+$")]
 WaitReason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]+$")]
 _HTTP_URL = TypeAdapter(HttpUrl)
-_THREAD_SCHEMES = frozenset({"claude", "codex", "cursor", "t3", "t3code", "vscode", "vscode-insiders", "windsurf"})
+_THREAD_SCHEMES = frozenset({
+    "claude", "codex", "cursor", "t3", "t3-thread", "t3code", "vscode", "vscode-insiders", "windsurf",
+})
 
 
 class ProjectContract(BaseModel):

@@ -49,9 +49,12 @@ class PortfolioProjectsTests(unittest.TestCase):
                 )
         self.assertEqual([p.shortlist_position for p in self.home().projects], [1, 0, None])
 
+        locator = "t3-thread://v2/fixture-environment/thread%3Aatlas-1"
         ref = self.store.save_reference("production", "atlas", ReferenceWrite(
-            expected_revision=self.home().revision, source=LinkSource(kind="link", locator="codex://threads/atlas-1"),
+            expected_revision=self.home().revision, source=LinkSource(kind="link", locator=locator),
         ))
+        self.assertEqual(ref.source.locator, locator)
+        self.assertIsNone(ref.url)
         self.store.change_project_choice("production", "atlas", WaitingAction(
             action="waiting", expected_revision=self.home().revision,
             waiting=WaitingChoice(reference_id=ref.id, reason="Review pending"),
