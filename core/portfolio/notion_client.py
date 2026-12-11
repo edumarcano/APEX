@@ -156,7 +156,7 @@ async def _note(client: httpx.AsyncClient, child: dict) -> tuple[NotionNote, boo
             lines.append(_plain(block[kind]["rich_text"]))
     text = "\n".join(lines).strip()
     # Include edits beyond the visible excerpt, excluding expiring URLs and media.
-    content = json.dumps([title, text, _text(child["last_edited_time"])])
+    content = json.dumps([title, text])
     version = hashlib.sha256(content.encode()).hexdigest()
     return NotionNote(note_id, title, text[:_MAX_PREVIEW], version), more or len(text) > _MAX_PREVIEW
 
@@ -195,12 +195,11 @@ class NotionClient:
             title = _plain(titles[0]["title"])
             blocks, truncated = await _children(client, page_id)
             notes = []
-            for block in blocks:
-                if block["type"] != "child_page":
-                    continue
-                if len(notes) == _MAX_NOTES:
-                    truncated = True
-                    break
+            children = [block for block in blocks if block["type"] == "child_page"]
+            # Notion returns blocks in page order. New notes may be appended at the bottom.
+            children.sort(key=lambda block: _text(block["last_edited_time"]), reverse=True)
+            truncated |= len(children) > _MAX_NOTES
+            for block in children[:_MAX_NOTES]:
                 note, clipped = await _note(client, block)
                 notes.append(note)
                 truncated |= clipped

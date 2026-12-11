@@ -12,6 +12,7 @@ dependencies = [
     "google-auth",
     "google-auth-oauthlib",
     "google-genai>=1.56.0",
+    "httpx>=0.28,<1",
     "jsonschema>=4.26.0,<5",
     "msal>=1.33,<2",
     "msal-extensions>=1.3,<2",

@@ -174,6 +174,36 @@ class NotionTests(unittest.TestCase):
         rows = self.conn.execute("SELECT id, title, preview FROM portfolio_notion_notes ORDER BY id")
         self.assertEqual([tuple(row) for row in rows], [(f"{n:032x}", None, None) for n in (2, 3)])
 
+    def test_denial_purges_previews_even_when_an_overlapping_refresh_was_offline(self):
+        self.mapped()
+        self.request("POST", "/refresh")
+
+        def denied_after_offline(page_id):
+            self.read.side_effect = NotionError("offline")
+            self.assertEqual(self.request("POST", "/refresh")["status"], "offline")
+            raise NotionError("denied")
+
+        self.read.side_effect = denied_after_offline
+        self.request("POST", "/refresh")
+        snapshot = self.request("GET")
+        self.assertEqual((snapshot["status"], snapshot["notes"], snapshot["source"]["title"]), ("denied", [], ""))
+
+    def test_latest_dismissal_survives_pruning_even_for_an_old_edited_note(self):
+        self.mapped()
+        with patch("core.portfolio.notion._MAX_DECISIONS", 2):
+            def dismiss(note):
+                self.request("POST", f"/notes/{note['id']}/dismiss", json={"version": note["version"]})
+
+            for note in self.request("POST", "/refresh")["notes"]:
+                dismiss(note)
+            edited = page("edited").notes[0]
+            new = NotionNote("d" * 32, "New", "Text", "v1")
+            self.read.return_value = NotionPage(PAGE, "Notebook", (edited, new), False)
+            old_note, new_note = self.request("POST", "/refresh")["notes"]
+            dismiss(new_note)
+            dismiss(old_note)
+            self.assertEqual(self.request("POST", "/refresh")["notes"], [])
+
     def test_sandbox_uses_synthetic_page_without_production_credentials(self):
         self.store.seed_synthetic(datetime.now(UTC))
         keys = ("sandbox", self.store.read_home("sandbox", "sandbox").projects[0].id)

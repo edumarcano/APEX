@@ -25,6 +25,8 @@ You can save a Notion URL as an ordinary project link without setting up a conne
 2. Set `APEX_NOTION_TOKEN` in the selected profile's `.env` or the backend process environment and restart APEX. This connection is independent of MCP and other assistants.
 3. Copy the parent page link from Notion. Open the project's saved references, connect the page and refresh. APEX uses the page ID, so renaming the page or project preserves the mapping.
 
+Each refresh considers the first 100 blocks on the parent page and reads up to five of the most recently edited child pages. APEX checks each note's title and supported text in its first 100 top-level blocks for changes. Previews show up to 500 characters. Nested pages and media stay in Notion.
+
 To try the connection, use a disposable parent with two child pages. Keep one and dismiss the other, then refresh again. Neither should appear as new. Edit the dismissed note's opening text and refresh to see it again. Remove the connection's access in Notion and refresh to check that previews disappear and the kept link remains. See [local storage and credentials](privacy.md#local-storage-and-credentials).
 
 ### Portfolio GitHub access

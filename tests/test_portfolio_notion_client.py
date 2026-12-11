@@ -117,12 +117,20 @@ class NotionClientTests(unittest.TestCase):
 
     def test_read_budget_and_pagination(self):
         children = [_block(str(i) * 32, _PARENT, "child_page", title="Child") for i in range(6)]
+        children[-1]["last_edited_time"] = "2026-11-01T10:00:00.000Z"
         page = self.read(_PAGE, _children(*children), *[_children()] * 5)
+        self.assertEqual(page.notes[0].id, children[-1]["id"])
         self.assertTrue(page.truncated)
         self.assertEqual(len(page.notes), 5)
         self.assertEqual(len(self.requests), 7)
         self.assertTrue(self.read(_PAGE, _children(more=True)).truncated)
         self.assertTrue(self.read(_PAGE, _children(_NOTE), _children(more=True)).truncated)
+
+    def test_timestamp_alone_does_not_resurface_dismissed_text(self):
+        later = _NOTE | {"last_edited_time": "2026-12-01T10:00:00.000Z"}
+        def version(child):
+            return self.read(_PAGE, _children(child), _children(_paragraph("Same note"))).notes[0].version
+        self.assertEqual(version(_NOTE), version(later))
 
     def test_invalid_identity_or_shape_fails_closed(self):
         for responses in (

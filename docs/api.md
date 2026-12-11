@@ -148,8 +148,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | PUT | `/api/v1/portfolio/projects/{project_id}/notion` | Map a parent page using `page_url` |
 | DELETE | `/api/v1/portfolio/projects/{project_id}/notion` | Disconnect the page and clear intake |
 | POST | `/api/v1/portfolio/projects/{project_id}/notion/refresh` | Read direct child pages and update previews |
-| POST | `/api/v1/portfolio/projects/{project_id}/notion/notes/{id}/keep` | Save a pending note as a reference |
-| POST | `/api/v1/portfolio/projects/{project_id}/notion/notes/{id}/dismiss` | Hide the displayed version |
+| POST | `/api/v1/portfolio/projects/{project_id}/notion/notes/{note_id}/{action}` | Use `keep` to save a link or `dismiss` to hide this version |
 | POST | `/api/v1/portfolio/projects/{project_id}/catch-up` | Acknowledge a batch of local shipped item IDs |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |

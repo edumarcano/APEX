@@ -160,9 +160,12 @@ class NotionService:
             status = exc.status
 
         with self.store.project_transaction(*keys, write=True) as conn:
+            # Denial invalidates every in-flight read of this mapping, even a newer one.
             changed = conn.execute(
                 """UPDATE portfolio_notion_sources SET status = ?, refresh_id = NULL
-                   WHERE (partition, project_id, refresh_id) = (?, ?, ?)""", (status, *keys, refresh_id),
+                   WHERE (partition, project_id, generation) = (?, ?, ?)
+                   AND (refresh_id = ? OR ? = 'denied')""",
+                (status, *keys, source["generation"], refresh_id, status),
             )
             if not changed.rowcount:
                 raise PortfolioConflictError("Notion source or refresh changed.")
@@ -205,10 +208,11 @@ class NotionService:
                 raise PortfolioConflictError("This note is no longer pending at that version.")
             if action == "keep" and not _already_saved(conn, keys, note_id):
                 self.store.insert_project_link(conn, *keys, note["title"], _url(note_id))
+            # A fresh rowid orders receipts by decision time, independent of first discovery.
             conn.execute(
-                """UPDATE portfolio_notion_notes SET state = ?, title = NULL, preview = NULL
-                   WHERE (partition, project_id, id) = (?, ?, ?)""",
-                ("kept" if action == "keep" else "dismissed", *keys, note_id),
+                """INSERT OR REPLACE INTO portfolio_notion_notes
+                   (partition, project_id, id, version, state) VALUES (?, ?, ?, ?, ?)""",
+                (*keys, note_id, version, "kept" if action == "keep" else "dismissed"),
             )
             conn.execute(
                 """DELETE FROM portfolio_notion_notes WHERE rowid IN (

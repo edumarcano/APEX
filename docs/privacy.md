@@ -18,7 +18,9 @@ Windows desktop completion notifications are off by default. When enabled, they 
 
 When you refresh [Notion project notes](configuration.md#notion-project-notes), the backend sends the connection token and page IDs to Notion. It reads the selected parent and direct child pages without searching the workspace, writing to Notion or sending content to a model. Opening Projects does not refresh Notion.
 
-The profile database can contain the source mapping, last successful read, note IDs, titles, versions and short text previews. Backups and profile imports can include these records. Disconnecting the page clears its intake. When a refresh reports lost access, APEX clears pending notes and previews. An offline refresh preserves the last successful read. Kept titles and links remain in saved references until you remove them. Disconnecting in APEX does not revoke the connection in Notion.
+The profile database holds the page mapping, last successful read and the latest pending titles and text previews. Keep and Dismiss remove the preview and retain the note ID, version and decision for up to 256 notes per mapping. Older notes can reappear after that limit. Backups and profile imports can include these records.
+
+Disconnecting the page clears its intake and decisions. If a refresh reports lost access, or APEX starts without the token, APEX clears pending notes and the parent title. The mapping, last successful read and decisions remain. An offline refresh preserves the cached previews. Kept titles and links remain in saved references until you remove them. Disconnecting in APEX does not revoke the connection in Notion.
 
 Credentials use separate storage:
 
