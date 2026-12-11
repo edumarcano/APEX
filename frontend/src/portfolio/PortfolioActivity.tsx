@@ -249,10 +249,10 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
     return () => { cancelled = true }
   }, [pinRequest])
 
-  function sourceAvailable(url: string) {
+  function sourceRepository(url: string) {
     // A pin read can overlap a refresh that invalidates its repository link.
     const source = url.toLowerCase()
-    return project.repositories.some((repo) => {
+    return project.repositories.find((repo) => {
       if (!repo.url || suppressedRepositories.has(repo.id)) return false
       const repository = repo.url.toLowerCase().replace(/\/$/, '')
       return source === repository || source.startsWith(`${repository}/`)
@@ -301,7 +301,7 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
       {weeks.length > 0 && <PortfolioTimeline hidden={view !== 'timeline'} projectName={project.name} headingId={headingId}
         marks={marks} weeks={weeks} {...markActions} />}
       <ProjectPins id={pinsId} projectName={project.name} open={pinsOpen && !collapsed} pins={pins} target={pinEditor}
-        onEdit={setPinEditor} sourceAvailable={sourceAvailable}
+        onEdit={setPinEditor} mode={mode} sourceRepository={sourceRepository}
         onReloadProjects={() => onReloadProjects()} reloadingProjects={reloadingProjects} />
     </div>
   </article>

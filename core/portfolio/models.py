@@ -110,6 +110,22 @@ class OpenWorkItem(BaseModel):
     confirmed: bool
 
 
+class PortfolioIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    item_id: str
+    repository_id: str
+    link_revision: LinkRevision
+    number: int
+    repository: str
+    title: str
+    state: Literal["open", "closed"]
+    body: str
+    labels: list[str]
+    milestone: str | None
+    url: str
+
+
 class OpenWorkPreview(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

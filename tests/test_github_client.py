@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
-from clients.github_client import GitHubClient, GitHubError, GitHubRepository
+from clients.github_client import GitHubClient, GitHubError, GitHubItemIdentity, GitHubRepository
 
 _REPOSITORY = GitHubRepository(42, "Owner/Project")
 _WINDOW = datetime(2026, 10, 13, tzinfo=UTC)
@@ -79,6 +79,30 @@ class GitHubClientTests(unittest.TestCase):
         client = GitHubClient(token, session=session)
         self.addCleanup(client.close)
         return client, session, adapter
+
+    def test_issue_requires_a_matching_anchor_and_bounded_content(self):
+        url = "https://github.com/Owner/Project/issues/8"
+        expected = GitHubItemIdentity("issue", "200", url, datetime.fromisoformat(_OLD))
+        row = _pull(html_url=url, repository_url="https://api.github.com/repos/Owner/Project",
+                    body=None, labels=[], milestone=None)
+        client, _, adapter = self.client((200, row, {}))
+        detail = client.get_issue(_REPOSITORY, 8, expected, deadline=time.monotonic() + 5)
+        self.assertEqual((detail.body, detail.labels, detail.milestone), ("", (), None))
+        self.assertEqual(adapter.requests[0][0].url, "https://api.github.com/repositories/42/issues/8")
+        for field, value in (
+            ("id", 201), ("number", 9), ("created_at", _RECENT), ("pull_request", None),
+            ("html_url", "https://github.com/Other/Project/issues/8"),
+            ("repository_url", "https://api.github.com/repos/Other/Project"),
+            ("state", "merged"), ("body", {}), ("body", "x" * (256 * 1024 + 1)),
+            ("body", "\ud800"), ("labels", [None]), ("labels", [{"name": ""}]), ("milestone", {}),
+        ):
+            with self.subTest(field=field), self.assertRaises(GitHubError):
+                client, _, _ = self.client((200, {**row, field: value}, {}))
+                client.get_issue(_REPOSITORY, 8, expected, deadline=time.monotonic() + 5)
+        client, _, adapter = self.client((301, {}, {"Location": "/repositories/99/issues/8"}))
+        with self.assertRaises(GitHubError):
+            client.get_issue(_REPOSITORY, 8, expected, deadline=time.monotonic() + 5)
+        self.assertEqual(len(adapter.requests), 1)
 
     def releases(self, client):
         return client.get_releases(_REPOSITORY, window_start=_WINDOW, deadline=time.monotonic() + 10)

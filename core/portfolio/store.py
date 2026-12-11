@@ -15,7 +15,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
-from clients.github_client import GitHubOpenKind, is_github_item_url, is_github_repository_slug
+from clients.github_client import GitHubItemIdentity, GitHubOpenKind, is_github_item_url, is_github_repository_slug
 from core.persistence_schema import validate_versioned_schema
 from core.portfolio.demo import build_portfolio
 from core.portfolio.models import (
@@ -426,6 +426,18 @@ class PortfolioWorkCursorError(PortfolioStoreError):
 
 class PortfolioAcknowledgementError(PortfolioStoreError):
     """The batch includes an item that the project cannot acknowledge."""
+
+
+@dataclass(frozen=True)
+class IssueTarget:
+    repository_id: str
+    github_id: int | None
+    slug: str
+    link_revision: int
+    number: int
+    identity: GitHubItemIdentity
+    title: str
+    retry_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -1428,6 +1440,29 @@ class PortfolioStore:
             total = values.pop("total")
             projects.append(PortfolioResumeProject(project_id=values["project_id"], pin=_pin(values), total=total))
         return PortfolioResume(projects=projects)
+
+    def issue_target(self, scope: PortfolioScope, project_id: str, item_id: str) -> IssueTarget:
+        # The durable anchor survives removal from the open-work snapshot.
+        with self._transaction() as conn:
+            row = conn.execute(
+                f"""SELECT i.repository_id, i.source_id, i.created_at, i.url, i.title,
+                           r.github_id, {_REPOSITORY_LINK_SLUG} AS slug, r.link_revision, r.retry_at
+                    FROM portfolio_items i
+                    JOIN portfolio_repositories r ON (r.partition, r.id) = (i.partition, i.repository_id)
+                    JOIN portfolio_projects p ON (p.partition, p.id) = (i.partition, i.project_id)
+                    WHERE (i.partition, i.project_id, i.id) = (?, ?, ?) AND i.kind = 'issue' AND p.tracked""",
+                (scope, project_id, item_id),
+            ).fetchone()
+        if row is None:
+            raise PortfolioRepositoryNotFoundError("Tracked issue was not found.")
+        if not is_github_item_url(row["url"], row["slug"], "issue"):
+            raise PortfolioConflictError("Issue link is unresolved.")
+        identity = GitHubItemIdentity("issue", row["source_id"], row["url"], datetime.fromisoformat(row["created_at"]))
+        return IssueTarget(
+            row["repository_id"], row["github_id"], row["slug"], row["link_revision"],
+            int(identity.url.rsplit("/", 1)[1]), identity, row["title"],
+            datetime.fromisoformat(row["retry_at"]) if row["retry_at"] else None,
+        )
 
     def refresh_target(
         self, scope: PortfolioScope, repository_id: str, *, include_open_work: bool = True,

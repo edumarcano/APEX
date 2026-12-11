@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef,
 import { API_ENDPOINTS } from '../lib/api'
 import { feedLabels, isOpenWorkPage, matchesRepositoryLinks, repositoryLink, sameRepositoryLink } from './data'
 import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
+import { IssueAction } from './IssueAction'
 import { ActivityLine, type PinActions } from './ProjectActivity'
 import { ProjectShipping } from './ProjectShipping'
 import { modeHeaders, requestSignal } from './requests'
@@ -138,7 +139,11 @@ function OpenWorkFeed({ project, mode, kind, asOf, repositoryLinks, observeRepos
     <ul id={listId} className="portfolio-activity-list" hidden={items.length === 0}>{items.map((item) => <ActivityLine key={item.id}
       item={blockedRepositories.has(item.repository_id) ? { ...item, url: null } : item}
       label={`${kind === 'issue' ? 'Issue' : item.draft ? 'Draft PR' : 'Open PR'} #${item.number}`}
-      context={item.confirmed ? undefined : 'Previously seen'} compact {...actions} />)}</ul>
+      context={item.confirmed ? undefined : 'Previously seen'} compact {...actions}>
+      {kind === 'issue' && item.url && !blockedRepositories.has(item.repository_id) &&
+        <IssueAction title={item.title} number={item.number} source={{ mode, projectId: project.id, itemId: item.id,
+          repository: { id: item.repository_id, link: repositoryLinks[item.repository_id] }, url: item.url }} />}
+    </ActivityLine>)}</ul>
     <ul className="portfolio-feed-notes">{project.repositories.map((repo) => <OpenWorkCoverageNote key={repo.id}
       kind={kind} coverage={coverageFor(repo)} asOf={asOf} repository={project.repositories.length > 1 ? repo.full_name : undefined} />)}</ul>
     {expanded && phase === 'failed' && <p role="alert">Saved {label} could not be loaded.</p>}

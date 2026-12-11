@@ -149,8 +149,11 @@
 .projects-reference-panel { margin-block-end: 1.2rem; }
 .projects-reference-row { border-block-end: 1px solid var(--hud-border-color); padding-block-end: 0.65rem; }
 .projects-reference-row .projects-actions, .projects-reference-panel > .projects-list + button { margin-block-start: 0.55rem; }
-.projects-file-preview .portfolio-management-header { justify-content: space-between; }
-.projects-file-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.projects-file-preview, .projects-issue) .portfolio-management-header { justify-content: space-between; }
+:is(.projects-file-preview, .projects-issue) pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.projects-issue { overflow-wrap: anywhere; }
+.projects-issue .portfolio-management-header { flex: none; }
+.projects-issue ul.projects-actions li { background: #193252; border-radius: 0.5rem; padding: 0.15rem 0.55rem; max-width: 100%; }
 .projects-form { display: grid; gap: 0.55rem; margin-block-start: 0.7rem; min-width: 0; }
 .projects-form .projects-form { margin: 0; }
 .projects-form :is(label, .projects-field) { display: grid; gap: 0.25rem; max-width: 100%; min-width: 0; }

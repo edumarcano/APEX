@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
+import { IssueAction } from './IssueAction'
 import { ProjectFileAction } from './ProjectFileAction'
 import type { ProjectReference } from './projectChoices'
 import type { Portfolio } from './types'
@@ -25,7 +26,11 @@ export function ReferenceAction({ reference, mode, blocked, onPin, onRepair, onR
     <span>{title} <small>Source unavailable</small></span>
     {onRepair && <button id={actionId} type="button" onClick={onRepair}>Repair source</button>}
   </>
-  if (url) return <ExternalAnchor href={url} target="_blank" rel="noreferrer">{title}</ExternalAnchor>
+  if (url) return <>
+    <ExternalAnchor href={url} target="_blank" rel="noreferrer">{title}</ExternalAnchor>
+    {source.kind === 'github' && reference.repository && <IssueAction title={title} blocked={blocked}
+      source={{ mode, projectId: reference.project_id, itemId: source.item_id, repository: reference.repository, url }} />}
+  </>
   if (source.kind === 'pin') return <button id={actionId} type="button" onClick={() => onPin(source.pin_id)}>{title}</button>
   if (source.kind !== 'link') return <span>{title}</span>
 

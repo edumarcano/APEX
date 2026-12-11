@@ -3,6 +3,8 @@ import type { Portfolio } from './types'
 
 export const portfolioResumeUrl = `${API_ENDPOINTS.portfolio}/resume`
 
+export const githubRequestDeadline = 30_000
+
 export function requestSignal(signal: AbortSignal, deadline = 10_000) {
   return AbortSignal.any([signal, AbortSignal.timeout(deadline)])
 }

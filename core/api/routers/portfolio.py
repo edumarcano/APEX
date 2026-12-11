@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
-from clients.github_client import GitHubOpenKind
+from clients.github_client import GitHubError, GitHubOpenKind
 from core.config import DEMO_MODE, is_dev_mode
 from core.portfolio.demo import utc_now
 from core.portfolio.models import (
@@ -19,6 +19,7 @@ from core.portfolio.models import (
     PortfolioCatchUp,
     PortfolioCatchUpResult,
     PortfolioEnrollment,
+    PortfolioIssue,
     PortfolioMode,
     PortfolioPin,
     PortfolioPinCreate,
@@ -171,6 +172,35 @@ def change_project_choice(project_id: str, payload: ProjectChoiceAction, store: 
     with _choice_errors():
         store.change_project_choice(_partition(mode), project_id, payload)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@_private_router.get("/projects/{project_id}/issues/{item_id}", response_model=PortfolioIssue)
+def get_project_issue(
+    project_id: str, item_id: str, mode: RequiredWriteMode,
+    service: Annotated[PortfolioRefreshService, Depends(_refresh_service)],
+) -> PortfolioIssue:
+    try:
+        return service.issue(mode, project_id, item_id)
+    except PortfolioRepositoryNotFoundError as exc:
+        raise HTTPException(404, "Issue unavailable.") from exc
+    except RefreshInProgress as exc:
+        raise HTTPException(423, "Repository is busy. Try again later.") from exc
+    except PortfolioConflictError as exc:
+        raise HTTPException(409, "Refresh the repository before opening this issue.") from exc
+    except RefreshDeferred as exc:
+        seconds = max(1, ceil((exc.retry_at - exc.now).total_seconds()))
+        code = 503 if exc.scope == "issue" else 429
+        raise HTTPException(code, "Try again later.", headers={"Retry-After": str(seconds)}) from exc
+    except RefreshUnavailable as exc:
+        raise HTTPException(503, "GitHub unavailable.") from exc
+    except GitHubError as exc:
+        if exc.reason_code in ("unauthorized", "forbidden"):
+            raise HTTPException(403, "Issue access denied.") from exc
+        if exc.reason_code in ("identity_mismatch", "unsafe_redirect", "invalid_repository"):
+            raise HTTPException(409, "Issue identity could not be verified.") from exc
+        if exc.reason_code in ("not_found", "invalid_response"):
+            raise HTTPException(404, "Issue unavailable.") from exc
+        raise HTTPException(503, "GitHub unavailable.") from exc
 
 
 @_private_router.get("/projects/{project_id}/references", response_model=ProjectReferences)

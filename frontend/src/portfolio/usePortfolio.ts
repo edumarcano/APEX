@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
 import { isProject, isRepository, isStale, matchesRepositoryLinks, mergeRepositoryLinks, parsePortfolio, repositoryLink, sameRepositoryLink } from './data'
-import { modeHeaders, requestSignal } from './requests'
+import { githubRequestDeadline, modeHeaders, requestSignal } from './requests'
 import { openWorkKinds } from './types'
 import type { CollectionCoverage, Portfolio, PortfolioPinMarker, PortfolioProject, PortfolioRepository, ProjectFocus, RepositoryLinks } from './types'
 
@@ -400,7 +400,7 @@ export function usePortfolio({ enabled = true, expectedMode }: { enabled?: boole
         const response = await fetch(`${API_ENDPOINTS.portfolio}/repositories/${encodeURIComponent(repositoryId)}/refresh`, {
           method: 'POST',
           headers: modeHeaders(mode),
-          signal: requestSignal(signal, 30_000),
+          signal: requestSignal(signal, githubRequestDeadline),
         })
         if (signal.aborted) return
         if (response.status === 429) {

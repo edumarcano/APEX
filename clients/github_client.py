@@ -68,6 +68,15 @@ class GitHubItemIdentity:
 
 
 @dataclass(frozen=True, slots=True)
+class GitHubIssue:
+    title: str
+    state: Literal["open", "closed"]
+    body: str
+    labels: tuple[str, ...]
+    milestone: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class GitHubItem:
     source_id: str
     kind: GitHubItemKind
@@ -558,6 +567,51 @@ class GitHubClient:
         if expected_id is not None and github_id != expected_id:
             raise GitHubError("identity_mismatch")
         return GitHubRepository(github_id, full_name)
+
+    def get_issue(
+        self, repository: GitHubRepository, number: int, expected: GitHubItemIdentity, *, deadline: float,
+    ) -> GitHubIssue:
+        if not _valid_id(repository.github_id) or not is_github_repository_slug(repository.full_name):
+            raise GitHubError("invalid_repository")
+        if not _valid_id(number) or number >= 2**53:
+            raise GitHubError("identity_mismatch")
+        # An issue transfer must never redirect this read to another repository or number.
+        path = f"/repositories/{repository.github_id}/issues/{number}"
+        with self._get(path, None, deadline) as (response, request_deadline):
+            if response.status_code in _REDIRECTS:
+                raise GitHubError("unsafe_redirect")
+            if response.status_code == 410:
+                raise GitHubError("not_found")
+            if response.status_code != 200:
+                raise _response_error(response, deadline, request_deadline)
+            row = _json(response, deadline, request_deadline)
+        if not isinstance(row, dict):
+            raise GitHubError("invalid_response")
+        try:
+            identity = _numbered_item_identity(row, "issue", repository.full_name, open_snapshot=True)
+            if (
+                "pull_request" in row or identity != expected or row["number"] != number
+                or row["html_url"] != identity.url
+                or row["repository_url"] != f"{_API_ROOT}/repos/{repository.full_name}"
+            ):
+                raise GitHubError("identity_mismatch")
+            title, state, body = _title(row["title"]), row["state"], row["body"]
+            if not title or state not in ("open", "closed") or (body is not None and not isinstance(body, str)):
+                raise ValueError
+            if body and len(body.encode("utf-8")) > 256 * 1024:
+                raise ValueError
+            labels = row["labels"]
+            if not isinstance(labels, list) or len(labels) > 100:
+                raise ValueError
+            names = tuple(_title(label.get("name")) if isinstance(label, dict) else "" for label in labels)
+            milestone = row["milestone"]
+            if milestone is not None:
+                milestone = _title(milestone.get("title")) if isinstance(milestone, dict) else ""
+            if not all(names) or milestone == "":
+                raise ValueError
+            return GitHubIssue(title, state, body or "", names, milestone)
+        except (ValueError, KeyError, OverflowError):
+            raise GitHubError("invalid_response") from None
 
     def get_releases(
         self, repository: GitHubRepository, *, window_start: datetime, deadline: float,

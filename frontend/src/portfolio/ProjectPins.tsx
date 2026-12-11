@@ -2,8 +2,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
+import { repositoryLink } from './data'
+import { IssueAction } from './IssueAction'
 import { LocalTime } from './PortfolioTime'
-import { pinStatuses, type PinStatus, type PortfolioItem, type PortfolioPin } from './types'
+import { pinStatuses, type PinStatus, type Portfolio, type PortfolioItem, type PortfolioPin, type PortfolioRepository } from './types'
 import type { PinChange, PinFilter, useProjectPins } from './useProjectPins'
 
 type Pins = ReturnType<typeof useProjectPins>
@@ -23,14 +25,15 @@ function anchorLabel(pin: PortfolioPin) {
   return pin.anchor_title ?? (pin.item_id === null ? 'Project' : 'Saved activity')
 }
 
-export function ProjectPins({ id, projectName, open, pins, target, onEdit, sourceAvailable, onReloadProjects, reloadingProjects }: {
+export function ProjectPins({ id, projectName, open, pins, target, onEdit, mode, sourceRepository, onReloadProjects, reloadingProjects }: {
   id: string
   projectName: string
   open: boolean
   pins: Pins
   target: PinEditorTarget | null
   onEdit: (target: PinEditorTarget | null) => void
-  sourceAvailable: (url: string) => boolean
+  mode: Portfolio['mode']
+  sourceRepository: (url: string) => PortfolioRepository | undefined
   onReloadProjects: () => void
   reloadingProjects: boolean
 }) {
@@ -74,10 +77,11 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, sourc
   }
 
   function pinContent(pin: PortfolioPin) {
+    const repo = pin.source_url && sourceRepository(pin.source_url)
     const nextStatus = pin.status === 'next_up' ? 'done' : pin.status === 'done' ? 'next_up' : null
     return <>
       <div className="portfolio-pin-meta">
-        {pin.source_url && sourceAvailable(pin.source_url)
+        {pin.source_url && repo
           ? <ExternalAnchor href={pin.source_url} target="_blank" rel="noreferrer">{anchorLabel(pin)}</ExternalAnchor>
           : <span>{anchorLabel(pin)}</span>}
         <span>{statusLabels[pin.status]}</span>
@@ -85,6 +89,9 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, sourc
       </div>
       <p className="portfolio-pin-text">{pin.text}</p>
       <div className="portfolio-pin-actions">
+        {repo && pin.item_id && pin.source_url && <IssueAction title={anchorLabel(pin)} blocked={modeChanged}
+          source={{ mode, projectId: pin.project_id, itemId: pin.item_id,
+            repository: { id: repo.id, link: repositoryLink(repo) }, url: pin.source_url }} />}
         {nextStatus && <button type="button" disabled={blocked} onClick={() => void changeStatus(pin, nextStatus)}>
           {statusActions[nextStatus]}
         </button>}

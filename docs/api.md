@@ -82,6 +82,24 @@ Open pull requests and issues are checked separately under the verified reposito
 
 Each open feed records its last attempt, usable observation, and complete check. A complete check replaces that feed's membership, including an empty result. Under partial coverage, `confirmed_count` counts items seen in the latest usable check and `cached_count` includes older unconfirmed items. After a failure those values describe the dated cache. Zero items under incomplete coverage leaves the provider total unknown.
 
+### GitHub issue detail
+
+Use `GET /api/v1/portfolio/projects/{project_id}/issues/{item_id}` when the user opens an issue. Pass the local item ID from In flight, a GitHub reference, or an issue pin, and send the displayed `X-APEX-Portfolio-Mode`. The server resolves the issue within the tracked project. A saved issue can still open after it leaves the open-work list.
+
+The response includes `item_id`, `repository_id`, `link_revision`, the repository slug in `repository`, `number`, `title`, `state` (open or closed), `body` (Markdown or an empty string), `labels` (names), `milestone` (title or null), and `url`. Treat Markdown as untrusted input. Use the verified GitHub URL only while the repository link is current.
+
+This read returns `Cache-Control: no-store`. Production verifies the repository and requests the issue from GitHub on demand. Demo and the development sandbox use synthetic content. A failed read leaves the saved reference intact.
+
+| Status | Meaning |
+| --- | --- |
+| `403` | GitHub denied access. |
+| `404` | The issue is unavailable, outside the tracked project, or invalid. Descriptions over 256 KiB are rejected. |
+| `409` | The repository or issue identity could not be verified. Refresh after a rename before reopening the issue. |
+| `412` / `422` | The displayed mode changed or the required mode header is missing or invalid. |
+| `423` | Another repository operation is in progress. Retry when it finishes. |
+| `429` | A cooldown applies. Respect `Retry-After` before retrying. |
+| `503` | The service or GitHub is unreachable or temporarily unavailable. A GitHub `Retry-After` pauses reads of the affected issue or, if repository verification failed, the whole repository until the deadline. |
+
 ### Private pins
 
 Pins attach to a project or a cached release, pull request, or issue. Item pins keep their local anchor and label after an item leaves the timeline or open-work results. The private pin object includes `status` and `source_url`. The source link comes from the current validated cache and is null for project pins or when the item link is unavailable. Pin operations use the local profile and work during a GitHub outage.
@@ -123,6 +141,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/portfolio/projects/{project_id}/catch-up` | Acknowledge a batch of local shipped item IDs |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |
+| GET | `/api/v1/portfolio/projects/{project_id}/issues/{item_id}` | Read one GitHub issue on demand |
 | GET | `/api/v1/portfolio/projects/{project_id}/routine-merges` | List cached routine merges in the timeline window |
 | GET | `/api/v1/portfolio/projects/{project_id}/pins` | List private pins for a project |
 | GET | `/api/v1/portfolio/pins/{pin_id}` | Read one private pin |
