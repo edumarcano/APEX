@@ -52,6 +52,39 @@ function openWorkFixture() {
   return portfolio
 }
 
+it('reads only a selected issue with the displayed mode and renders inert Markdown', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(openWorkFixture()))
+    .mockResolvedValueOnce(Response.json({
+      item_id: issue.id, repository_id: issue.repository_id, link_revision: 0, number: issue.number,
+      repository: 'example/project-a', title: 'Updated feedback', state: 'open', url: issue.url,
+      labels: ['customer', 'bug'], milestone: 'Launch',
+      body: '## Steps\n\n[unsafe](javascript:alert(1)) ![remote](https://fixture.invalid/i)\n\n<img src="https://fixture.invalid/raw">\n\n' +
+        'a'.repeat(15000) + '\n\nLast paragraph',
+    }))
+  stubPortfolioFetch(fetch)
+  render(<PortfolioApp />)
+  const button = await screen.findByRole('button', { name: /Read issue/ })
+  expect(fetch).toHaveBeenCalledTimes(1)
+  button.focus()
+  await userEvent.keyboard('{Enter}')
+  const dialog = await screen.findByRole('dialog', { name: 'Updated feedback' })
+  expect(fetch).toHaveBeenLastCalledWith(`${portfolioUrl}/projects/project-a/issues/issue-a`,
+    expect.objectContaining({ cache: 'no-store', headers: modeHeaders }))
+  const panel = within(dialog)
+  await act(async () => vi.dynamicImportSettled())
+  expect(await panel.findByRole('heading', { name: 'Steps' })).toBeVisible()
+  expect(panel.getByText('Last paragraph')).toBeVisible()
+  expect(panel.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['customer', 'bug'])
+  expect(dialog).toHaveTextContent('Launch')
+  expect(dialog.querySelector('img, script, iframe')).toBeNull()
+  expect(panel.getByRole('link')).toHaveAttribute('href', issue.url)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  await userEvent.click(panel.getByRole('button', { name: 'Back' }))
+  expect(button).toHaveFocus()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 function issuePages() {
   const issues = Array.from({ length: 29 }, (_, index) => ({
     ...issue, id: `issue-${index}`, title: `Cached discussion ${index + 1}`,

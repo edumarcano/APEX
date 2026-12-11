@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { pinCountLabel } from './data'
 import { LocalTime } from './PortfolioTime'
@@ -14,9 +16,10 @@ type Activity = {
   label: string
   at?: string
   context?: string
+  children?: ReactNode
 }
 
-export function ActivityLine({ item, label, at, context, pinCounts, blocked, onPin, compact = false, unseen = false }: Activity & PinActions & {
+export function ActivityLine({ item, label, at, context, children, pinCounts, blocked, onPin, compact = false, unseen = false }: Activity & PinActions & {
   compact?: boolean; unseen?: boolean
 }) {
   const count = pinCounts.get(item.id) ?? 0
@@ -29,6 +32,7 @@ export function ActivityLine({ item, label, at, context, pinCounts, blocked, onP
     {at && <LocalTime value={at} dateOnly={compact} />}
     {context && <span className="portfolio-item-context">{context}</span>}
     <div className="portfolio-pin-actions">
+      {children}
       <button type="button" disabled={blocked} aria-label={`Add pin for ${item.title} (${label})`} onClick={(event) => {
         if (!compact) event.currentTarget.closest('.portfolio-week')?.querySelector('details')?.removeAttribute('open')
         onPin(item)

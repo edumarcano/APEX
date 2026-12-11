@@ -34,6 +34,27 @@ async function openPins() {
 }
 
 describe('Portfolio private pins', () => {
+  it('reads a closed issue by its saved anchor even when absent from open work', async () => {
+    installDialogStub()
+    const saved = { ...pin, item_id: 'old-issue', anchor_title: 'Previous title', source_url: 'https://github.com/example/project-a/issues/8' }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(portfolioFixture()))
+      .mockResolvedValueOnce(page([saved]))
+      .mockResolvedValueOnce(Response.json({
+        item_id: saved.item_id, repository_id: 'repo-a', link_revision: 0, number: 8, repository: 'example/project-a',
+        title: 'Resolved', state: 'closed', url: saved.source_url, labels: [], milestone: null, body: '',
+      }))
+    stubPortfolioFetch(fetch)
+    render(<PortfolioApp />)
+    const pins = await openPins()
+    fireEvent.click(await pins.findByRole('button', { name: /Read issue/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Resolved' })
+    expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${portfolioUrl}/projects/project-a/issues/old-issue`)
+    expect(dialog).toHaveTextContent(/example\/project-a #8 .*Closed/)
+    expect(dialog).toHaveTextContent(/No description/)
+    expect(within(dialog).queryByRole('list')).toBeNull()
+  })
+
   it.each(['an eligible peer', 'no eligible projects'])('forgets the last preview on pause with %s', async (scenario) => {
     installDialogStub()
     const keepPeer = scenario === 'an eligible peer'
