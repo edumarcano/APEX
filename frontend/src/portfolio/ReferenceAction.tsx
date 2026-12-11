@@ -1,16 +1,25 @@
 import { useState } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
+import { ProjectFileAction } from './ProjectFileAction'
 import type { ProjectReference } from './projectChoices'
+import type { Portfolio } from './types'
 
-export function ReferenceAction({ reference, onPin, onRepair, actionId }: {
+export function ReferenceAction({ reference, mode, blocked, onPin, onRepair, onRelink, actionId }: {
   reference: ProjectReference
+  mode: Portfolio['mode']
+  blocked?: boolean
   onPin: (id: string) => void
   onRepair?: () => void
+  onRelink?: () => void
   actionId?: string
 }) {
   const { source, title, url, available } = reference
   const [copy, setCopy] = useState<'copied' | 'unavailable' | null>(null)
+
+  if (source.kind === 'local_file') return <ProjectFileAction
+    source={source} scope={{ mode, projectId: reference.project_id }} referenceId={reference.id}
+    blocked={blocked} actionId={actionId} onRelink={onRelink} />
 
   if (!available) return <>
     <span>{title} <small>Source unavailable</small></span>

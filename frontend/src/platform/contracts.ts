@@ -78,7 +78,13 @@ export type DesktopSetupState = {
   error_code: string | null
 }
 
+export type DesktopProjectScope = { mode: 'production' | 'sandbox' | 'demo'; projectId: string }
+export type DesktopFileSource = { kind: 'local_file'; binding_id: string; filename: string }
+export type DesktopFilePreview = { format: 'markdown' | 'text'; text: string }
+
 export type DesktopPlatform = {
+  pickProjectFile(scope: DesktopProjectScope & { referenceId?: string; expectedRevision: number }): Promise<DesktopFileSource | null>
+  previewProjectFile(scope: DesktopProjectScope & { referenceId: string; bindingId: string }): Promise<DesktopFilePreview>
   getVisibilityState(): Promise<DesktopVisibilityState>
   subscribeVisibilityState(onChange: (state: DesktopVisibilityState) => void): Promise<() => void>
   getBackendStatus(): Promise<DesktopBackendState>

@@ -1,5 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
 
+import { loadDesktopPlatform } from '../platform'
+import type { DesktopFileSource } from '../platform/contracts'
+import { isNativeDesktop } from '../platform/services'
 import {
   guardReferenceLink, parseProjectReferences, parseReferenceCandidates, projectChoiceUrls, projectWrite,
   type ProjectChoice, type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource,
@@ -11,6 +14,8 @@ import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapsh
 const noLinks: RepositoryLinks = {}
 const noReferences: ProjectReference[] = []
 
+type AttachmentDraft = { source: DesktopFileSource; target?: ProjectReference }
+
 export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, linkPolicy }: {
   projectId: string; mode: Portfolio['mode']; repairId?: string
   onPin: (id: string) => void; onBack: () => void
@@ -18,17 +23,41 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
 }) {
   const urls = projectChoiceUrls(projectId)
   const refs = useProjectSnapshot(urls.references, mode, (value) => parseProjectReferences(value, projectId, mode, linkPolicy))
-  const [editor, setEditor] = useState<string | 'new' | null>(repairId ?? null)
+  const [editor, setEditor] = useState<string | null>(null)
+  const [repairTarget, setRepairTarget] = useState(repairId)
   const [confirm, setConfirm] = useState<string | null>(null)
+  const [fileBusy, setFileBusy] = useState(false)
+  const [fileProblem, setFileProblem] = useState<string | null>(null)
+  const [draft, setDraft] = useState<AttachmentDraft | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const focusRequest = useRef(false)
+  const fileOperation = useRef<AbortController | null>(null)
+  const relinkFocus = useRef<HTMLButtonElement>(null)
   const { snapshot, pending, problem } = refs
   const links = linkPolicy.repositoryLinksByMode[mode] ?? noLinks
+  const desktop = isNativeDesktop()
   useRefreshReferenceLinks(mode, snapshot?.references ?? noReferences, links, refs)
-  const blocked = pending || (problem !== null && problem !== 'invalid')
-  const editing = snapshot?.references.find(({ id }) => id === editor)
+  const blocked = fileBusy || pending || (problem !== null && problem !== 'invalid')
+  const editingId = editor ?? repairTarget
+  const editing = snapshot?.references.find(({ id }) => id === editingId)
   const target = editing && guardReferenceLink(editing, links)
-  const showEditor = editor === 'new' || target !== undefined
+  const initialRelink = desktop && target?.id === repairTarget && target?.source.kind === 'local_file'
+  const showEditor = editor === 'new' || (target !== undefined && !initialRelink)
+  const savedDraft = draft && snapshot?.references.find(({ id }) => id === (draft.target?.id ?? draft.source.binding_id))
+  const draftConfirmed = draft && savedDraft?.source.kind === 'local_file' &&
+    savedDraft.source.binding_id === draft.source.binding_id
+  const canRetry = draft && (draft.target
+    ? savedDraft?.title === draft.target.title && savedDraft?.source.kind === 'local_file' &&
+      draft.target.source.kind === 'local_file' && savedDraft.source.binding_id === draft.target.source.binding_id
+    : !savedDraft)
+
+  if (draftConfirmed) setDraft(null)
+
+  useLayoutEffect(() => () => fileOperation.current?.abort(), [])
+
+  useLayoutEffect(() => {
+    if (initialRelink) relinkFocus.current?.focus()
+  }, [initialRelink])
 
   useLayoutEffect(() => {
     if (!pending && focusRequest.current) {
@@ -40,16 +69,17 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   function closeEditor() {
     focusRequest.current = true
     setEditor(null)
+    setRepairTarget(undefined)
   }
 
   function selectStartHere(referenceId: string | null) {
-    if (!snapshot || blocked) return
+    if (!snapshot || blocked || fileOperation.current) return
     const choice: ProjectChoice = { action: 'start_here', reference_id: referenceId }
     void refs.save(urls.choices, projectWrite('PATCH', { ...choice, expected_revision: snapshot.revision }), mode)
   }
 
   async function saveSource(source: ReferenceSource, title: string | undefined) {
-    if (!snapshot || blocked) return
+    if (!snapshot || blocked || fileOperation.current) return
     const saved = await refs.save(target ? urls.reference(target.id) : urls.references, projectWrite(target ? 'PUT' : 'POST', {
       source, title, expected_revision: snapshot.revision,
     }), mode)
@@ -57,9 +87,50 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   }
 
   async function remove(id: string) {
-    if (!snapshot || blocked) return
+    if (!snapshot || blocked || fileOperation.current) return
     focusRequest.current = true
     if (await refs.save(`${urls.reference(id)}?expected_revision=${snapshot.revision}`, { method: 'DELETE' }, mode)) setConfirm(null)
+  }
+
+  async function saveAttachment(selection: AttachmentDraft, revision: number, signal: AbortSignal) {
+    const { target, source } = selection
+    const saved = await refs.save(target ? urls.reference(target.id) : urls.references, projectWrite(target ? 'PUT' : 'POST', {
+      source, expected_revision: revision,
+    }), mode)
+    if (saved && !signal.aborted) {
+      setDraft(null)
+      focusRequest.current = true
+    }
+  }
+
+  async function attach(target?: ProjectReference, retry?: AttachmentDraft) {
+    if (!snapshot || blocked || fileOperation.current) return
+    const controller = new AbortController()
+    fileOperation.current = controller
+    setFileBusy(true)
+    setFileProblem(null)
+    try {
+      const source = retry?.source ?? await (await loadDesktopPlatform()).pickProjectFile({
+        projectId, mode, referenceId: target?.id, expectedRevision: snapshot.revision,
+      })
+      if (controller.signal.aborted || !source) return
+      const selection = retry ?? { source, target }
+      setDraft(selection)
+      await saveAttachment(selection, snapshot.revision, controller.signal)
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setFileProblem(error === 'stale' ? 'Projects changed while choosing the file. Choose it again after reloading.' :
+          error === 'oversized' ? 'Choose a file no larger than 512 KiB.' :
+            error === 'unsupported' ? 'Choose a regular UTF-8 Markdown or text file on a local drive.' :
+              'APEX could not prepare the file. Try choosing it again.')
+        if (error === 'stale') refs.reload(true)
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        fileOperation.current = null
+        setFileBusy(false)
+      }
+    }
   }
 
   return <section className="projects-card projects-reference-panel hud-glass" aria-labelledby="project-references-heading">
@@ -69,10 +140,21 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
       <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' : problem === 'stale'
         ? 'Project choices changed since this view was loaded.' : problem === 'missing'
           ? 'The project or selected source is no longer available.' : problem === 'invalid'
-            ? 'Enter a valid HTTP(S) link or supported thread locator.' : 'APEX could not confirm the current saved references.'}</p>
-      {problem !== 'invalid' && <button type="button" onClick={problem === 'mode' || (!snapshot && problem === 'missing') ? onBack : () => refs.reload()}>
+            ? draft ? 'The attachment could not be saved. Reload references to check the saved state.'
+              : 'Enter a valid HTTP(S) link or supported thread locator.' : 'APEX could not confirm the current saved references.'}</p>
+      {(problem !== 'invalid' || draft) && <button type="button" onClick={problem === 'mode' || (!snapshot && problem === 'missing') ? onBack : () => refs.reload()}>
         {problem === 'mode' || (!snapshot && problem === 'missing') ? 'Reload projects' : 'Reload references'}</button>}
     </>}
+    {fileProblem && <p role="alert">{fileProblem}</p>}
+    {draft && !draftConfirmed && <div className="projects-actions">
+      <span role="status">{fileBusy ? 'Saving' : 'Selected file'} {draft.source.filename}</span>
+      {!fileBusy && snapshot && !pending && !problem && <>
+        {canRetry
+          ? <button type="button" onClick={() => void attach(draft.target, draft)}>Retry attachment</button>
+          : <span>The saved reference changed. Choose the file again to relink it.</span>}
+        <button type="button" onClick={() => setDraft(null)}>Clear selection</button>
+      </>}
+    </div>}
     {snapshot && <>
       {snapshot.references.length === 0 && <p>No references saved.</p>}
       <ul className="projects-list">{snapshot.references.map((savedReference) => {
@@ -81,14 +163,19 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
         return <li key={reference.id} className="projects-reference-row">
           <div className="projects-context">
             {isStart && <strong>Start here</strong>}
-            <ReferenceAction key={JSON.stringify(reference.source)} reference={reference} onPin={onPin} />
+            <ReferenceAction key={JSON.stringify(reference.source)} reference={reference} mode={mode} blocked={blocked}
+              onPin={onPin} onRelink={draft || showEditor || confirm ? undefined : () => void attach(reference)} />
           </div>
           <div className="projects-actions">
             <button type="button" aria-disabled={blocked} onClick={() => selectStartHere(isStart ? null : reference.id)}>
               {isStart ? 'Clear Start here' : 'Set as Start here'}
             </button>
+            {desktop && reference.source.kind === 'local_file' &&
+              <button type="button" ref={reference.id === repairId ? relinkFocus : undefined}
+                disabled={blocked || draft !== null || showEditor || confirm !== null} onClick={() => void attach(reference)}>Relink file</button>}
             <button type="button" disabled={blocked || showEditor || confirm !== null}
-              onClick={() => setEditor(reference.id)}>{reference.available ? 'Replace source' : 'Repair source'}</button>
+              onClick={() => { setRepairTarget(undefined); setEditor(reference.id) }}>
+              {reference.available ? 'Replace source' : 'Repair source'}</button>
             {confirm === reference.id ? <>
               <button type="button" disabled={blocked} onClick={() => void remove(reference.id)}>Remove reference</button>
               <button type="button" onClick={() => setConfirm(null)}>Keep reference</button>
@@ -97,10 +184,15 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
           </div>
         </li>
       })}</ul>
-      {editor && !showEditor && <p role="status">That reference is no longer saved.</p>}
-      {showEditor ? <ReferenceEditor key={editor} mode={mode} candidateUrl={urls.candidates} target={target} blocked={blocked}
+      {snapshot && editingId && !target && editingId !== 'new' && <p role="status">That reference is no longer saved.</p>}
+      {showEditor ? <ReferenceEditor key={editingId} mode={mode} candidateUrl={urls.candidates} target={target} blocked={blocked}
         onSave={saveSource} onClose={closeEditor} /> :
-        <button type="button" disabled={blocked || confirm !== null} onClick={() => setEditor('new')}>Add reference</button>}
+        <div className="projects-actions">
+          <button type="button" disabled={blocked || confirm !== null} onClick={() => setEditor('new')}>Add reference</button>
+          {desktop && <button type="button" disabled={blocked || confirm !== null || draft !== null} onClick={() => void attach()}>
+            {mode === 'production' ? 'Attach file' : 'Attach sample file'}
+          </button>}
+        </div>}
     </>}
   </section>
 }
@@ -110,7 +202,9 @@ function ReferenceEditor({ mode, candidateUrl, target, blocked, onSave, onClose 
   onSave: (source: ReferenceSource, title: string | undefined) => Promise<void>
   onClose: () => void
 }) {
-  const [kind, setKind] = useState<ReferenceSource['kind']>(target?.available ? target.source.kind : 'link')
+  const [kind, setKind] = useState<Exclude<ReferenceSource['kind'], 'local_file'>>(
+    target?.available && target.source.kind !== 'local_file' ? target.source.kind : 'link',
+  )
   const [title, setTitle] = useState(target?.title ?? '')
   const [locator, setLocator] = useState(target?.source.kind === 'link' ? target.source.locator : '')
   const kindSelect = useRef<HTMLSelectElement>(null)

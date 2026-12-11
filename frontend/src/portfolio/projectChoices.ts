@@ -1,10 +1,11 @@
 import { API_ENDPOINTS } from '../lib/api'
+import type { DesktopFileSource } from '../platform/contracts'
 import { isRecord, isRepositoryLink, mergeRepositoryLinks, sameRepositoryLink } from './data'
 import { modeHeaders, requestSignal } from './requests'
 import type { Portfolio, ProjectFocus, RepositoryLink, RepositoryLinks } from './types'
 
 type CachedSource = { kind: 'github'; item_id: string } | { kind: 'pin'; pin_id: string }
-export type ReferenceSource = { kind: 'link'; locator: string } | CachedSource
+export type ReferenceSource = { kind: 'link'; locator: string } | CachedSource | DesktopFileSource
 
 export type ProjectReference = {
   id: string
@@ -79,6 +80,8 @@ export function projectWrite(method: 'POST' | 'PATCH' | 'PUT', payload: object):
 
 const isIndex = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string'
+const bindingId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const invalidFilenameCharacter = /[<>:"/\\|?*\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 
 function isCachedSource(source: unknown): source is CachedSource {
   return isRecord(source) && (source.kind === 'github' && typeof source.item_id === 'string' ||
@@ -90,7 +93,14 @@ function isReference(value: unknown, projectId: string): value is ProjectReferen
     typeof value.available === 'boolean' && isNullableString(value.url) &&
     (value.repository === null || isRecord(value.repository) && typeof value.repository.id === 'string' &&
       isRepositoryLink(value.repository.link)) &&
-    (isCachedSource(value.source) || isRecord(value.source) && value.source.kind === 'link' && typeof value.source.locator === 'string')
+    (isCachedSource(value.source) || isRecord(value.source) && (
+      value.source.kind === 'link' && typeof value.source.locator === 'string' ||
+      value.source.kind === 'local_file' && typeof value.source.binding_id === 'string' &&
+      bindingId.test(value.source.binding_id) && typeof value.source.filename === 'string' &&
+      [...value.source.filename].length <= 255 &&
+      /\.(md|markdown|txt)$/i.test(value.source.filename) && !invalidFilenameCharacter.test(value.source.filename) &&
+      value.url === null && value.repository === null
+    ))
 }
 
 export function referenceRepositoryLinks(references: readonly (ProjectReference | null)[]) {

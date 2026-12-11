@@ -48,9 +48,11 @@ from core.portfolio.models import (
     portfolio_window,
 )
 from core.portfolio.project_choices import (
+    AttachmentContext,
     FocusAction,
     GitHubSource,
     LinkSource,
+    LocalFileSource,
     NextUp,
     PinSource,
     ProjectChoiceAction,
@@ -70,7 +72,7 @@ from core.portfolio.project_choices import (
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 9
+_SCHEMA_VERSION = 10
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -270,6 +272,10 @@ _V9_PROJECT_CHOICES = {
         FOREIGN KEY (partition, project_id, waiting_reference_id) REFERENCES portfolio_references(partition, project_id, id)
     )""",
 }
+
+_V10_REFERENCES = _V9_PROJECT_CHOICES["portfolio_references"].replace(
+    "('link', 'github', 'pin')", "('link', 'github', 'pin', 'local_file')",
+)
 
 _REPOSITORY_LINK_SLUG = "CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END"
 _REPOSITORY_URL = f"'https://github.com/' || ({_REPOSITORY_LINK_SLUG})"
@@ -543,8 +549,10 @@ class PortfolioStore:
                 if version is None or version < 8:
                     conn.execute(_V8_ACKNOWLEDGEMENTS)
                 if version is None or version < 9:
-                    for statement in _V9_PROJECT_CHOICES.values():
-                        conn.execute(statement)
+                    for name, statement in _V9_PROJECT_CHOICES.items():
+                        conn.execute(_V10_REFERENCES if name == "portfolio_references" else statement)
+                if version == 9:
+                    self._migrate_attachment_references(conn)
                 if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
@@ -563,7 +571,7 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8}),
+            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9}),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
@@ -593,6 +601,8 @@ class PortfolioStore:
             expected_schema["portfolio_acknowledgements"] = _V8_ACKNOWLEDGEMENTS
         if version is not None and version >= 9:
             expected_schema.update(_V9_PROJECT_CHOICES)
+        if version is not None and version >= 10:
+            expected_schema["portfolio_references"] = _V10_REFERENCES
         if version is not None and version >= 2:
             for table, (column, before) in _REFRESH_COLUMNS.items():
                 if version >= 5 and table == "portfolio_items":
@@ -621,6 +631,17 @@ class PortfolioStore:
             if objects[name].split() != expected.split():
                 raise PortfolioStoreError(f"Unsupported portfolio persistence schema: invalid definition for {name!r}.")
         return version
+
+    @staticmethod
+    def _migrate_attachment_references(conn: sqlite3.Connection) -> None:
+        conn.execute("ALTER TABLE portfolio_project_choices RENAME TO old_portfolio_project_choices")
+        conn.execute("ALTER TABLE portfolio_references RENAME TO old_portfolio_references")
+        conn.execute(_V10_REFERENCES)
+        conn.execute(_V9_PROJECT_CHOICES["portfolio_project_choices"])
+        conn.execute("INSERT INTO portfolio_references SELECT * FROM old_portfolio_references")
+        conn.execute("INSERT INTO portfolio_project_choices SELECT * FROM old_portfolio_project_choices")
+        conn.execute("DROP TABLE old_portfolio_project_choices")
+        conn.execute("DROP TABLE old_portfolio_references")
 
     @staticmethod
     def _migrate_open_work(conn: sqlite3.Connection) -> None:
@@ -703,6 +724,9 @@ class PortfolioStore:
             available = bool(row["matched_item"] and is_github_item_url(row["cached_url"], row["slug"], row["item_kind"]))
             if available:
                 url = row["cached_url"]
+        elif row["source_kind"] == "local_file":
+            source = LocalFileSource.model_validate_json(value)
+            available = True
         else:
             source = PinSource(kind="pin", pin_id=value)
             available = row["matched_pin"] is not None
@@ -863,6 +887,22 @@ class PortfolioStore:
             has_more=len(rows) > 25,
         )
 
+    def attachment_context(self, scope: PortfolioScope, project_id: str, reference_id: str | None) -> AttachmentContext:
+        with self._transaction() as conn:
+            self._require_project(conn, scope, project_id, tracked=True)
+            source = None
+            if reference_id is not None:
+                row = conn.execute(
+                    """SELECT source_kind, source_value FROM portfolio_references
+                       WHERE (partition, project_id, id) = (?, ?, ?)""",
+                    (scope, project_id, reference_id),
+                ).fetchone()
+                if row is None:
+                    raise PortfolioReferenceNotFoundError("Project reference was not found.")
+                if row["source_kind"] == "local_file":
+                    source = LocalFileSource.model_validate_json(row["source_value"])
+            return AttachmentContext(revision=self._home_revision(conn, scope), source=source)
+
     def save_reference(
         self, scope: PortfolioScope, project_id: str, change: ReferenceWrite, reference_id: str | None = None,
     ) -> ProjectReference:
@@ -873,6 +913,16 @@ class PortfolioStore:
             source = change.source
             if isinstance(source, LinkSource):
                 value, default_title = source.locator, source.default_title
+            elif isinstance(source, LocalFileSource):
+                value, default_title = source.model_dump_json(), source.filename
+                if reference_id is not None:
+                    existing_file = conn.execute(
+                        """SELECT title FROM portfolio_references
+                           WHERE (partition, project_id, id) = (?, ?, ?) AND source_kind = 'local_file'""",
+                        (*keys, reference_id),
+                    ).fetchone()
+                    if existing_file is not None:
+                        default_title = existing_file["title"]
             else:
                 if isinstance(source, GitHubSource):
                     value = source.item_id
@@ -889,7 +939,16 @@ class PortfolioStore:
                 default_title = row["title"] if isinstance(source, GitHubSource) else row["anchor_title"] or row["text"]
             title = change.title or default_title[:512]
             if reference_id is None:
-                reference_id = str(uuid4())
+                # A retry of the same picker selection must never create a second row.
+                reference_id = source.binding_id if isinstance(source, LocalFileSource) else str(uuid4())
+                if isinstance(source, LocalFileSource):
+                    existing = conn.execute(
+                        f"{_REFERENCE_ROWS} WHERE (ref.partition, ref.project_id, ref.id) = (?, ?, ?)", (*keys, reference_id),
+                    ).fetchone()
+                    if existing is not None:
+                        if existing["source_kind"] == source.kind and existing["source_value"] == value and existing["title"] == title:
+                            return self._reference(existing)
+                        raise PortfolioConflictError("That attachment already has a saved reference.")
                 conn.execute(
                     "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, ?, ?)",
                     (*keys, reference_id, title, source.kind, value),

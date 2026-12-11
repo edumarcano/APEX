@@ -15,6 +15,8 @@ Invoke-RestMethod -Method Patch -Uri 'http://127.0.0.1:8000/api/v1/settings' `
 
 Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Portfolio projects, pins, and shipping acknowledgements stay in that profile when you switch. Development sandbox data stays separate from production data, and Demo uses a separate in-memory store. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
 
+Windows desktop project attachments use the selected profile's native file bindings under `%LOCALAPPDATA%\com.edumarcano.apex\project-file-bindings`. Profile import transfers the saved filename with the reference. Use **Relink file** in the destination profile to choose the original or a replacement. [Attachment privacy](privacy.md#local-storage-and-credentials)
+
 ### Portfolio GitHub access
 
 Public repositories can refresh anonymously. For private repositories or higher limits, set `APEX_PORTFOLIO_GITHUB_TOKEN` in the selected profile's `.env` or the backend process environment and restart APEX. Use a dedicated fine-grained token with read-only **Contents** and **Pull requests** permissions for the repositories you enroll. Grant **Issues** read access to collect open issues from private repositories. Portfolio uses this credential independently of the GitHub MCP preset.

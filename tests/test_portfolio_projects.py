@@ -6,16 +6,17 @@ import unittest
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from pydantic import ValidationError
 
 from core.portfolio.models import PortfolioProjectPatch
 from core.portfolio.project_choices import (
-    FocusAction, GitHubSource, LinkSource, PinSource, ReferenceWrite, ShortlistAction, StartHereAction,
+    FocusAction, GitHubSource, LinkSource, LocalFileSource, PinSource, ReferenceWrite, ShortlistAction, StartHereAction,
     WaitingAction, WaitingChoice,
 )
 from core.portfolio.store import PortfolioConflictError, PortfolioReferenceNotFoundError, PortfolioStore
-from tests.support.portfolio import seed_version_eight_projects
+from tests.support.portfolio import add_version_nine_project_choices, seed_version_eight_projects
 
 
 class PortfolioProjectsTests(unittest.TestCase):
@@ -131,3 +132,49 @@ class PortfolioProjectsTests(unittest.TestCase):
         ))
         self.assertEqual(link.title, "example.test")
         self.assertEqual(link.url, "https://example.test/private?token=synthetic#plan")
+
+    def test_attachment_revision_retry_and_relink_keep_original_id_and_choices(self) -> None:
+        project = "beacon"
+        scope = "production"
+        source = LocalFileSource(kind="local_file", binding_id=str(uuid4()), filename="Plan résumé.md")
+        write = ReferenceWrite(expected_revision=self.home().revision, source=source)
+        saved = self.store.save_reference(scope, project, write)
+        with self.assertRaises(PortfolioConflictError):
+            self.store.save_reference(scope, project, write)
+        with self.assertRaises(PortfolioReferenceNotFoundError):
+            self.store.attachment_context(scope, "atlas", saved.id)
+        revision = self.home().revision
+        self.assertEqual(self.store.save_reference(scope, project, write.model_copy(update={"expected_revision": revision})), saved)
+        self.assertEqual(self.home().revision, revision)
+        for action in (StartHereAction(action="start_here", expected_revision=revision, reference_id=saved.id),
+                       WaitingAction(action="waiting", expected_revision=revision + 1,
+                                     waiting=WaitingChoice(reference_id=saved.id))):
+            self.store.change_project_choice(scope, project, action)
+        replacement = LocalFileSource(kind="local_file", binding_id=str(uuid4()), filename="Moved plan.txt")
+        saved_again = self.store.save_reference(scope, project, ReferenceWrite(
+            expected_revision=self.home().revision, source=replacement,
+        ), saved.id)
+        beacon = self.home().projects[0]
+        self.assertEqual((saved_again.id, saved_again.title), (saved.id, saved.title))
+        self.assertEqual(beacon.start_here, saved_again)
+        self.assertEqual(beacon.waiting_reference, saved_again)
+        self.assertEqual(self.store.attachment_context(scope, project, saved.id).source, replacement)
+        self.assertEqual(self.store.read_references(scope, project).references, [saved_again])
+
+    def test_attachment_migration_preserves_populated_v9_choices_and_references(self) -> None:
+        path = self.path.with_name("version-nine.db")
+        tables = ("portfolio_references", "portfolio_project_choices", "portfolio_home_revisions")
+        with closing(sqlite3.connect(path)) as conn, conn:
+            seed_version_eight_projects(conn, self.now)
+            add_version_nine_project_choices(conn)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 9)
+            before = [conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables]
+        with closing(PortfolioStore(sqlite3.connect(path))) as store:
+            home = store.read_home("production", "production")
+            beacon = home.projects[0]
+            self.assertEqual((home.revision, beacon.shortlist_position), (12, 0))
+            self.assertEqual((beacon.start_here.id, beacon.waiting_reference.id), ("saved-plan", "saved-review"))
+        with closing(sqlite3.connect(path)) as conn:
+            self.assertEqual(PortfolioStore.validate_schema(conn), 10)
+            self.assertEqual([conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables], before)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])

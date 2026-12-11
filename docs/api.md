@@ -45,6 +45,7 @@ The following paths are relative to `/api/v1/portfolio/projects/{project_id}`. R
 | --- | --- |
 | `PATCH /choices` | Accepts `expected_revision` and an `action`. Use `enter`, `leave`, `move_up`, or `move_down` for the shortlist. A move swaps positions with the neighboring active, tracked shortlist row. Use `focus` with `focus: "active"` or `"paused"`, `start_here` with a nullable `reference_id`, or `waiting` with a nullable `waiting` object. Waiting requires a same-project `reference_id`, a 1–200 character `reason`, or both. Returns `204`. |
 | `GET /references` | Returns the current `revision`, nullable `start_here_id`, and saved reference objects. |
+| `GET /attachment-context` | Returns the current revision and desktop attachment metadata for an optional same-project `reference_id`. The source is null when the reference uses another kind or the request omits its ID. |
 | `POST /reference-candidates` | Searches the cache using a JSON body such as `{"kind":"github","query":"review","offset":0}`. Use `kind: "pin"` for private pins. The optional `query` filters by title and `offset` advances by 25. Returns `candidates` with `title` and `source`, and a `has_more` flag. |
 | `POST /references` | Saves `source` and an optional `title` with `expected_revision`. Returns the reference with its new local ID on `201`. |
 | `PUT /references/{reference_id}` | Replaces the saved source and title using the same body as creation. Returns the reference with the same ID on `200`. |
@@ -53,6 +54,8 @@ The following paths are relative to `/api/v1/portfolio/projects/{project_id}`. R
 References return `id`, `project_id`, `title`, typed `source`, `available`, and nullable `url`. The source can be `{"kind":"link","locator":"https://example.test/plan"}`, `{"kind":"github","item_id":"cached-item-id"}`, or `{"kind":"pin","pin_id":"local-pin-id"}`. GitHub items and pins use existing same-project IDs. If the title is omitted, the server uses the cached title, the pin's label, a link's hostname, or a coding app's thread label. HTTP(S) links require a hostname and accept zero credentials. Claude, Codex, Cursor, T3, VS Code, VS Code Insiders, and Windsurf thread locators are copyable. APEX saves locators without contacting their destinations. If a cached target disappears or its GitHub link is blocked, the saved title and source ID remain available for repair.
 
 GitHub-backed references also carry `repository: {id, link: {url, revision}}` when the repository is known. The repository URL is null during an identity block. Clients share these revisions with the Portfolio projection, refresh results, and open-work pages. Withhold an item URL when its repository observation differs from the latest known revision or link. A newer verified repository URL permits a new cache read of the reference. Other reference types return a null `repository`.
+
+A `local_file` source contains a `filename` and an opaque `binding_id` from the Windows desktop picker. Its `url` and `repository` are null. The `available` flag describes the saved metadata. The desktop app checks actual file availability on preview. Omit `title` for attachments. Creation uses the filename as the title and the binding ID as the reference ID, so retrying the same selection can return the same row. Relinking retains the title used for sorting and displays the new filename. File paths and contents stay in the native preview flow.
 
 The choice revision is per partition. It advances on choice and reference writes and on changes through the enrollment and project-management routes. It excludes cache refreshes and pin edits. A stale write returns `409` with the previous state intact. Read the current home or reference list and reapply the intended change after review. A mismatched mode returns `412`, an invalid request or missing required header returns `422`, and an unknown or cross-project target returns `404`. Validation responses omit the submitted content.
 
@@ -112,6 +115,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
 | PATCH | `/api/v1/portfolio/projects/{project_id}/choices` | Save project choices against the displayed revision |
 | GET | `/api/v1/portfolio/projects/{project_id}/references` | Read saved references and the current revision |
+| GET | `/api/v1/portfolio/projects/{project_id}/attachment-context` | Check the desktop attachment revision and metadata |
 | POST | `/api/v1/portfolio/projects/{project_id}/reference-candidates` | Search cached items or pins using a JSON body |
 | POST | `/api/v1/portfolio/projects/{project_id}/references` | Save a new project reference |
 | PUT | `/api/v1/portfolio/projects/{project_id}/references/{reference_id}` | Replace the source of a saved reference |

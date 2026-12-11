@@ -19,6 +19,8 @@ function isDesktopVisibilityState(value: unknown): value is DesktopVisibilitySta
 
 export function createTauriPlatform(): DesktopPlatform {
   return {
+    pickProjectFile: (scope) => invoke('desktop_pick_project_file', scope),
+    previewProjectFile: (scope) => invoke('desktop_preview_project_file', scope),
     getVisibilityState: () => invoke<DesktopVisibilityState>('desktop_visibility_state'),
     subscribeVisibilityState: async (onChange) => listen<unknown>(VISIBILITY_STATE_EVENT, (event) => {
       if (isDesktopVisibilityState(event.payload)) onChange(event.payload)

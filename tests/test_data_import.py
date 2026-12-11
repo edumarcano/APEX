@@ -26,7 +26,7 @@ from core.data_import.engine import ImportEngine, ImportOperationError
 from core.data_import.v2_0_0_config import V2_0_0_CONFIG
 from core.knowledge.store import KnowledgeStore
 from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioProjectPatch
-from core.portfolio.project_choices import LinkSource, ReferenceWrite, ShortlistAction, StartHereAction, WaitingAction, WaitingChoice
+from core.portfolio.project_choices import LocalFileSource, ReferenceWrite, ShortlistAction, StartHereAction, WaitingAction, WaitingChoice
 from core.portfolio.store import PortfolioStore
 from core.retrieval.store import RetrievalStore
 from core.runs.store import RunStore
@@ -158,7 +158,7 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 9)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 10)
             self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
             self.assertEqual(
                 dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
@@ -175,7 +175,7 @@ class DataImportTests(unittest.TestCase):
             scope = "production"
             store.change_project_choice(scope, project.id, ShortlistAction(action="enter", expected_revision=1))
             reference = store.save_reference(scope, project.id, ReferenceWrite(
-                expected_revision=2, source=LinkSource(kind="link", locator="https://example.test/plan"),
+                expected_revision=2, source=LocalFileSource(kind="local_file", binding_id=str(uuid4()), filename="Saved plan.md"),
             ))
             store.change_project_choice(scope, project.id, StartHereAction(
                 action="start_here", expected_revision=3, reference_id=reference.id,
@@ -240,7 +240,7 @@ class DataImportTests(unittest.TestCase):
             self.assertEqual(home.projects[0].next_up.id, "beacon-pin")
             self.assertTrue(all(p.shortlist_position is None and p.start_here is None for p in home.projects))
         with closing(sqlite3.connect(path)) as copied:
-            self.assertEqual(PortfolioStore.validate_schema(copied), 9)
+            self.assertEqual(PortfolioStore.validate_schema(copied), 10)
             self.assertEqual({table: copied.execute(f"SELECT rowid, * FROM {table} ORDER BY rowid").fetchall()
                               for table in tables}, baseline)
             self.assertEqual(copied.execute("PRAGMA foreign_key_check").fetchall(), [])

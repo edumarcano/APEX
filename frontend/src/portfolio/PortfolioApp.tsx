@@ -70,7 +70,8 @@ function ProjectView({ destination: { entry, mode, repairId }, portfolio, onBack
       <button ref={backButton} type="button" onClick={onBack}>Back to Projects</button>
       {entry.kind !== 'manage' && <h1>{entry.kind === 'project' ? entry.name : entry.kind === 'resume' ? 'Resume' : 'Timeline'}</h1>}
     </header>
-    {entry.kind === 'project' && <ProjectReferences projectId={entry.projectId} mode={mode} repairId={repairId}
+    {entry.kind === 'project' && <ProjectReferences key={JSON.stringify([entry.projectId, mode])}
+      projectId={entry.projectId} mode={mode} repairId={repairId}
       onPin={onPin} onBack={onBack} linkPolicy={portfolio} />}
     <DeferredPresentation load={loadActivity} componentProps={props}
       fallback={<p role="status">Loading portfolio activity…</p>}

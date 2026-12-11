@@ -12,6 +12,18 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: native.listen }))
 
 afterEach(() => vi.clearAllMocks())
 
+it('passes only project scope, revision and opaque IDs to the native file commands', async () => {
+  const platform = createTauriPlatform()
+  const scope = { mode: 'production', projectId: 'project', referenceId: 'reference' } as const
+  native.invoke.mockResolvedValue(undefined)
+  await platform.pickProjectFile({ ...scope, expectedRevision: 9 })
+  await platform.previewProjectFile({ ...scope, bindingId: 'binding' })
+  expect(native.invoke.mock.calls).toEqual([
+    ['desktop_pick_project_file', { ...scope, expectedRevision: 9 }],
+    ['desktop_preview_project_file', { ...scope, bindingId: 'binding' }],
+  ])
+})
+
 describe('Tauri setup platform contract', () => {
   it('uses the allowlisted setup commands and sends only the contracted arguments', async () => {
     native.invoke.mockResolvedValue(undefined)

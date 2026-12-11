@@ -15,6 +15,7 @@ _HTTP_URL = TypeAdapter(HttpUrl)
 _THREAD_SCHEMES = frozenset({
     "claude", "codex", "cursor", "t3", "t3-thread", "t3code", "vscode", "vscode-insiders", "windsurf",
 })
+_UNSAFE_FILENAME_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 
 
 class ProjectContract(BaseModel):
@@ -65,13 +66,36 @@ class PinSource(ProjectContract):
     pin_id: PortfolioItemId
 
 
-ReferenceSource = Annotated[LinkSource | GitHubSource | PinSource, Field(discriminator="kind")]
+class LocalFileSource(ProjectContract):
+    kind: Literal["local_file"]
+    binding_id: Annotated[str, StringConstraints(
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    )]
+    filename: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+
+    @field_validator("filename")
+    @classmethod
+    def validate_filename(cls, value: str) -> str:
+        _, separator, extension = value.rpartition(".")
+        if (not separator or extension.lower() not in {"md", "markdown", "txt"}
+                or _UNSAFE_FILENAME_CHARACTERS.search(value)):
+            raise ValueError("Invalid attachment filename")
+        return value
+
+
+ReferenceSource = Annotated[LinkSource | GitHubSource | PinSource | LocalFileSource, Field(discriminator="kind")]
 
 
 class ReferenceWrite(ProjectContract):
     expected_revision: Revision
     source: ReferenceSource
     title: ReferenceTitle | None = None
+
+    @model_validator(mode="after")
+    def attachment_label(self) -> Self:
+        if isinstance(self.source, LocalFileSource) and self.title is not None:
+            raise ValueError("Attachments use their saved filename as the label")
+        return self
 
 
 class ReferenceRepository(ProjectContract):
@@ -152,6 +176,11 @@ class ProjectReferences(ProjectContract):
     revision: Revision
     start_here_id: str | None
     references: list[ProjectReference]
+
+
+class AttachmentContext(ProjectContract):
+    revision: Revision
+    source: LocalFileSource | None
 
 
 class ReferenceCandidate(ProjectContract):

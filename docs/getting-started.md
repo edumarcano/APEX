@@ -70,6 +70,8 @@ Portfolio opens on **Projects**. Use **Bring into focus** to add a project to th
 
 Open a project to save a link or select a cached GitHub item or a private pin. Use **Set as Start here** to put one saved reference on the home row. A thread locator for a coding app can be copied. Use **Repair source** if a saved target is unavailable. When no reference is selected, the row can still show its **Next up** pin.
 
+In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or on the home row to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
+
 The project detail shows **In flight**, **Shipped**, and private pins. Use **Show more** to inspect the rest of a cached feed. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Open **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
 
 Use the catch-up action in **Shipped** to acknowledge the visible work for that project, including merges counted in a visible group. The latest release stays named and earlier work remains available within the eight-week range. After your first acknowledgement, newly discovered shipping stands out, even when its source date is older than your last visit. Opening or refreshing Portfolio leaves your acknowledgements as they are.

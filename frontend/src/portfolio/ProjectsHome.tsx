@@ -125,8 +125,9 @@ function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave, r
 
   function referenceAction(reference: NonNullable<ProjectHomeEntry['start_here']>, context: 'start' | 'waiting') {
     const actionId = `project-${context}-source-${id}`
-    return <ReferenceAction key={JSON.stringify(reference.source)} reference={guardReferenceLink(reference, repositoryLinks)} actionId={actionId}
-      onPin={(pinId) => open(pinId, undefined, actionId)} onRepair={() => open(undefined, reference.id, actionId)} />
+    return <ReferenceAction key={JSON.stringify([mode, reference.source])} reference={guardReferenceLink(reference, repositoryLinks)}
+      mode={mode} blocked={blocked} actionId={actionId} onPin={(pinId) => open(pinId, undefined, actionId)}
+      onRepair={() => open(undefined, reference.id, actionId)} onRelink={() => open(undefined, reference.id, actionId)} />
   }
 
   function choiceButton(label: string, action: ProjectChoice, disabled = false, actionId?: string) {
@@ -195,7 +196,8 @@ function WaitEditor({ project, mode, blocked, onClose, onSave, linkPolicy }: {
       <label htmlFor={referenceSelect}>Saved reference</label>
       <select id={referenceSelect} value={referenceId} onChange={(event) => setReferenceId(event.currentTarget.value)} disabled={!refs.snapshot}>
         <option value="">No reference</option>
-        {refs.snapshot?.references.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+        {refs.snapshot?.references.map(({ id, title, source }) =>
+          <option key={id} value={id}>{source.kind === 'local_file' ? source.filename : title}</option>)}
       </select>
     </div>
     {refs.problem && <p role="alert">Saved references could not be loaded.</p>}
