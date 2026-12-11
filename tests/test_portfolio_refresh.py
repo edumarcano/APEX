@@ -154,6 +154,124 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def _issue_fixture(self):
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        issue = open_row(7, age=8, updated=NOW, labels=[{"name": "bug"}], milestone={"title": "Next"},
+                         repository_url="https://api.github.com/repos/example/atlas",
+                         html_url="https://github.com/example/atlas/issues/7")
+        self.transport.responses[f"{path}/issues"] = (200, {}, [issue])
+        self.transport.responses[f"{path}/issues/7"] = (200, {}, issue)
+        self.transport.responses[f"{path}/pulls"] = (200, {}, [pull_request("example/atlas")])
+        self._refresh(project)
+        (anchor,) = self._work(project, "issue")["items"]
+        return project, anchor, issue, f"{ROOT}/projects/{project['id']}/issues/{anchor['id']}"
+
+    def test_saved_issue_survives_closure_restart_and_repository_rename(self):
+        project, anchor, issue, url = self._issue_fixture()
+        headers = {"X-APEX-Portfolio-Mode": self.mode}
+        self.assertNotIn(issue["body"], json.dumps(self._read()))
+        self.assertNotIn("/repositories/50/issues/7", self.transport.calls)
+        pins = f"{ROOT}/projects/{project['id']}/pins"
+        self.http.post(pins, json={"id": str(uuid4()), "item_id": anchor["id"], "text": "Read later"}).raise_for_status()
+        path = self.transport.repository("example/renamed", 50)
+        self.transport.responses["/repos/example/atlas"] = (404, {}, {})
+        self.assertEqual(self.http.get(url, headers=headers).status_code, 409)
+        repository = self._refresh(project).json()
+        self.assertEqual(self._work(project, "issue")["items"], [])
+        app.state.portfolio_refresh.close(timeout=2)
+        app.state.portfolio_store.close()
+        self._open_profile()
+        body = "# Private Markdown\n" + "Long body " * 6000
+        destination = "https://github.com/example/renamed/issues/7"
+        self.transport.responses[f"{path}/issues/7"] = (200, {}, {
+            **issue, "state": "closed", "title": "Resolved", "body": body, "html_url": destination,
+            "repository_url": "https://api.github.com/repos/example/renamed",
+        })
+        response = self.http.get(url, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json(), {
+            "item_id": anchor["id"], "repository_id": repository["id"], "link_revision": repository["link_revision"],
+            "number": 7, "repository": "example/renamed", "title": "Resolved", "state": "closed",
+            "body": body, "labels": ["bug"], "milestone": "Next", "url": destination,
+        })
+        self.assertEqual(self.http.get(pins).json()["pins"][0]["item_id"], anchor["id"])
+        self.assertNotIn(b"Private Markdown", self.path.read_bytes())
+
+    def test_issue_access_and_provider_failures_are_private_and_scoped(self):
+        project, anchor, issue, url = self._issue_fixture()
+        headers = {"X-APEX-Portfolio-Mode": self.mode}
+        other = self._enroll("other")
+        pull = next(p for p in self._read() if p["id"] == project["id"])["items"][0]
+        calls = list(self.transport.calls)
+        for target, mode, expected in (
+            (url, "sandbox", 412), (url.replace(project["id"], other["id"]), self.mode, 404),
+            (url.replace(anchor["id"], pull["id"]), self.mode, 404),
+        ):
+            response = self.http.get(target, headers={"X-APEX-Portfolio-Mode": mode})
+            self.assertEqual(response.status_code, expected)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(self.transport.calls, calls)
+
+        def offline():
+            raise requests.ConnectionError("private failure")
+
+        for outcome, expected in (
+            (offline, 503), ((403, {}, {"message": "private failure"}), 403), ((404, {}, {}), 404),
+            ((200, {}, {**issue, "id": 999}), 409), ((429, {}, {}), 429),
+        ):
+            self.transport.responses["/repositories/50/issues/7"] = outcome
+            response = self.http.get(url, headers=headers)
+            self.assertEqual(response.status_code, expected, response.text)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertNotIn("private", response.text)
+        calls = list(self.transport.calls)
+        self.assertEqual(self.http.get(url, headers=headers).status_code, 429)
+        self._refresh(other, expected=429)
+        self.assertEqual(self.transport.calls, calls)
+
+    def test_issue_read_drains_on_close_and_rechecks_tracking_before_returning_content(self):
+        project, _, issue, url = self._issue_fixture()
+        entered, release = threading.Event(), threading.Event()
+
+        def wait_for_untrack():
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("Issue transport was not released")
+            return 200, {}, issue
+
+        self.transport.responses["/repositories/50/issues/7"] = wait_for_untrack
+        service = app.state.portfolio_refresh
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self.http.get, url, headers={"X-APEX-Portfolio-Mode": self.mode})
+            try:
+                self.assertTrue(entered.wait(3))
+                self._refresh(project, expected=409)
+                self.assertFalse(service.close(timeout=0))
+                self.assertFalse(self.transport.closed.is_set())
+                self.http.patch(f"{ROOT}/projects/{project['id']}", json={"tracked": False}).raise_for_status()
+            finally:
+                release.set()
+            response = pending.result(timeout=5)
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(issue["body"], response.text)
+        self.assertTrue(service.close(timeout=2))
+        self.assertTrue(self.transport.closed.is_set())
+
+    def test_synthetic_issue_never_uses_github(self):
+        app.state.portfolio_store.seed_synthetic(self.now)
+        for self.mode in ("sandbox", "demo"):
+            project, item = next(
+                (project, item) for project in self._read()
+                for item in project["repositories"][0]["open_work"]["issue"]["items"]
+            )
+            response = self.http.get(f"{ROOT}/projects/{project['id']}/issues/{item['id']}",
+                                     headers={"X-APEX-Portfolio-Mode": self.mode})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["title"], item["title"])
+        self.assertEqual(self.transport.calls, [])
+
     def _assert_fresh_pr_dispute_recovers(
         self, number: int, history: list[dict], open_pulls: list[dict], *, history_affected: bool = True,
     ) -> None:

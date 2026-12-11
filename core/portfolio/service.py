@@ -13,14 +13,17 @@ from clients.github_client import (
     GitHubClient,
     GitHubError,
     GitHubFeed,
+    GitHubIssue,
     GitHubOpenItem,
     GitHubOpenKind,
     GitHubRepository,
     disputed_item_identities,
 )
 from core.portfolio.demo import utc_now
-from core.portfolio.models import OPEN_WORK_KINDS, PortfolioMode, PortfolioRepository, portfolio_window
-from core.portfolio.store import OpenFeedObservation, PortfolioStore, RefreshObservation, RefreshTarget
+from core.portfolio.models import OPEN_WORK_KINDS, PortfolioIssue, PortfolioMode, PortfolioRepository, portfolio_window
+from core.portfolio.store import (
+    OpenFeedObservation, PortfolioConflictError, PortfolioStore, RefreshObservation, RefreshTarget,
+)
 
 _REFRESH_SECONDS = 20
 _FAILURE_COOLDOWN = timedelta(minutes=2)
@@ -56,6 +59,7 @@ class PortfolioRefreshService:
         self._active: set[tuple[PortfolioMode, str]] = set()
         self._closing = False
         self._provider = threading.Lock()
+        self._detail_retry: datetime | None = None
 
     @contextmanager
     def _admit(self, mode: PortfolioMode, repository_id: str) -> Iterator[None]:
@@ -83,6 +87,53 @@ class PortfolioRefreshService:
                 client.close()
             return True
 
+    def _check_cooldown(self, started: datetime, repository_retry: datetime | None) -> None:
+        provider_retry = self._store.rate_limit_until("production")
+        if self._detail_retry and (provider_retry is None or self._detail_retry > provider_retry):
+            provider_retry = self._detail_retry
+        if provider_retry is not None and provider_retry > started:
+            retry_at = max(provider_retry, repository_retry) if repository_retry is not None else provider_retry
+            raise RefreshDeferred(retry_at, started, scope="provider")
+        if repository_retry is not None and repository_retry > started:
+            raise RefreshDeferred(repository_retry, started, scope="repository")
+
+    def issue(self, mode: PortfolioMode, project_id: str, item_id: str) -> PortfolioIssue:
+        deadline = time.monotonic() + _REFRESH_SECONDS
+        scope = "production" if mode == "production" else "sandbox"
+        target = self._store.issue_target(scope, project_id, item_id)
+        with self._admit(mode, target.repository_id):
+            if mode != "production":
+                detail = GitHubIssue(target.title, "open", "Synthetic issue for **APEX**.", ("example",), None)
+            else:
+                if not self._provider.acquire(timeout=max(0, deadline - time.monotonic())):
+                    raise RefreshUnavailable()
+                try:
+                    target = self._store.issue_target(scope, project_id, item_id)
+                    if target.github_id is None:
+                        raise PortfolioConflictError("Unverified repository.")
+                    self._check_cooldown(self._clock(), target.retry_at)
+                    if self._client is None:
+                        raise RefreshUnavailable()
+                    repository = self._client.get_repository_by_id(target.github_id, deadline=deadline)
+                    if repository.full_name != target.slug:
+                        raise PortfolioConflictError("Refresh the renamed repository.")
+                    detail = self._client.get_issue(repository, target.number, target.identity, deadline=deadline)
+                    if self._store.issue_target(scope, project_id, item_id) != target:
+                        raise PortfolioConflictError("Issue changed during retrieval.")
+                except GitHubError as exc:
+                    if exc.reason_code == "rate_limited":
+                        now = self._clock()
+                        self._detail_retry = self._retry_time(now, exc.reason_code, exc.retry_at)
+                        raise RefreshDeferred(self._detail_retry, now, scope="provider") from exc
+                    raise
+                finally:
+                    self._provider.release()
+            return PortfolioIssue(
+                item_id=item_id, repository_id=target.repository_id, link_revision=target.link_revision,
+                number=target.number, repository=target.slug, title=detail.title, state=detail.state,
+                body=detail.body, labels=list(detail.labels), milestone=detail.milestone, url=target.identity.url,
+            )
+
     def refresh(self, mode: PortfolioMode, repository_id: str) -> PortfolioRepository:
         deadline = time.monotonic() + _REFRESH_SECONDS
         with self._admit(mode, repository_id):
@@ -96,13 +147,7 @@ class PortfolioRefreshService:
             try:
                 target = self._store.refresh_target("production", repository_id)
                 started = self._clock()
-                provider_retry = self._store.rate_limit_until("production")
-                repository_retry = target.repository.retry_at
-                if provider_retry is not None and provider_retry > started:
-                    retry_at = max(provider_retry, repository_retry) if repository_retry is not None else provider_retry
-                    raise RefreshDeferred(retry_at, started, scope="provider")
-                if repository_retry is not None and repository_retry > started:
-                    raise RefreshDeferred(repository_retry, started, scope="repository")
+                self._check_cooldown(started, target.repository.retry_at)
                 if self._client is None:
                     raise RefreshUnavailable()
                 observation = self._collect(self._client, target, started, deadline)
