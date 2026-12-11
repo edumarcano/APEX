@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import ExperienceRoot from './ExperienceRoot'
 import { API_ENDPOINTS } from './lib/api'
-import { portfolioResumeUrl } from './portfolio/requests'
+import { projectsHomeUrl } from './portfolio/projectChoices'
 import { portfolioFixture } from './test/portfolioFixture'
 
 vi.mock('./App', () => ({ default: ({ bootConfig }: { bootConfig: unknown }) =>
@@ -14,8 +14,12 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 function useBoot(body: unknown) {
   const fetchMock = vi.fn<typeof fetch>(async (input) => {
     if (String(input) === API_ENDPOINTS.config) return new Response(JSON.stringify(body))
-    if (String(input) === API_ENDPOINTS.portfolio) return new Response(JSON.stringify(portfolioFixture()))
-    if (String(input) === portfolioResumeUrl) return Response.json({ projects: [] })
+    if (String(input) === projectsHomeUrl) return Response.json({
+      mode: 'demo', revision: 0,
+      projects: portfolioFixture().projects.map(({ id, name, focus }) => ({
+        id, name, focus, shortlist_position: null, start_here: null, waiting: null, waiting_reference: null, next_up: null,
+      })),
+    })
     throw new Error(`Unexpected request ${input}`)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -23,14 +27,13 @@ function useBoot(body: unknown) {
 }
 
 describe('experience selection', () => {
-  it('opens Portfolio with its mode-scoped Resume read and skips Classic requests', async () => {
+  it('opens Projects using only the local home read after boot configuration', async () => {
     const fetchMock = useBoot({ ui_experience: 'portfolio', demo_mode_active: true })
     render(<ExperienceRoot />)
     expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Quiet project' })).toBeInTheDocument()
     expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
-    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, API_ENDPOINTS.portfolio, portfolioResumeUrl])
-    expect(fetchMock.mock.calls[2][1]?.headers).toEqual({ 'X-APEX-Portfolio-Mode': 'demo' })
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, projectsHomeUrl])
   })
 
   it('passes boot preferences to Classic and accepts an older config response', async () => {

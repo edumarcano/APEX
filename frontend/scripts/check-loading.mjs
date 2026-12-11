@@ -153,6 +153,7 @@ function assertLoadingBoundaries(build) {
   const sourceBoundaries = [
     'src/App.tsx',
     'src/portfolio/PortfolioApp.tsx',
+    'src/portfolio/PortfolioActivity.tsx',
     'src/components/SettingsPanel.tsx',
     'src/components/CortexWorkspace.tsx',
     'src/components/ActivityReportsWorkspace.tsx',
@@ -176,6 +177,9 @@ function assertLoadingBoundaries(build) {
     if (initialModules.includes(target)) fail(`desktop module is in the browser HTML/static import closure: ${target}`)
   }
   const portfolioModules = staticModules(build.chunks, 'src/portfolio/PortfolioApp.tsx')
+  if (portfolioModules.has('src/portfolio/PortfolioActivity.tsx')) {
+    fail('Portfolio activity is in the Projects home static import closure')
+  }
   const forbiddenPortfolio = (moduleId) =>
     moduleId === 'src/App.tsx' ||
     moduleId === 'src/hooks/useApexData.ts' ||

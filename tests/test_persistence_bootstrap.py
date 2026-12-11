@@ -65,7 +65,7 @@ class PersistenceBootstrapTests(unittest.TestCase):
                     "briefing_sessions": 2,
                     "briefing_speech": 1,
                     "activity": 2,
-                    "portfolio": 8,
+                    "portfolio": 9,
                 },
             )
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -107,7 +107,7 @@ class PersistenceBootstrapTests(unittest.TestCase):
             )
             self.assertEqual(
                 conn.execute("SELECT version FROM schema_versions WHERE domain = 'portfolio'").fetchone(),
-                (8,),
+                (9,),
             )
 
     def test_partial_or_unsupported_portfolio_fails_shared_compatibility_check(self) -> None:

@@ -1,0 +1,130 @@
+"""Project choices against a populated Portfolio v8 profile."""
+
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from core.portfolio.models import PortfolioProjectPatch
+from core.portfolio.project_choices import (
+    FocusAction, GitHubSource, LinkSource, PinSource, ReferenceWrite, ShortlistAction, StartHereAction,
+    WaitingAction, WaitingChoice,
+)
+from core.portfolio.store import PortfolioConflictError, PortfolioReferenceNotFoundError, PortfolioStore
+from tests.support.portfolio import seed_version_eight_projects
+
+
+class PortfolioProjectsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.now = datetime.now(UTC)
+        self.path = Path(temp.name) / "portfolio.db"
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            seed_version_eight_projects(connection, self.now)
+            self.assertEqual(PortfolioStore.validate_schema(connection), 8)
+        self.store = PortfolioStore(sqlite3.connect(self.path))
+        self.addCleanup(self.store.close)
+
+    def home(self):
+        return self.store.read_home("production", "production")
+
+    def test_shortlist_conflict_and_restore_keeps_saved_choices_and_legacy_order(self) -> None:
+        original = self.home()
+        self.assertEqual([p.id for p in original.projects], ["beacon", "atlas", "cedar"])
+        self.assertTrue(all(p.shortlist_position is None for p in original.projects))
+
+        for id in ("beacon", "atlas"):
+            self.store.change_project_choice("production", id, ShortlistAction(action="enter", expected_revision=self.home().revision))
+        before_move = self.home()
+        with closing(PortfolioStore(sqlite3.connect(self.path))) as other_client:
+            self.store.change_project_choice("production", "atlas", ShortlistAction(action="move_up", expected_revision=before_move.revision))
+            with self.assertRaises(PortfolioConflictError):
+                other_client.change_project_choice(
+                    "production", "beacon", ShortlistAction(action="move_down", expected_revision=before_move.revision),
+                )
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [1, 0, None])
+
+        ref = self.store.save_reference("production", "atlas", ReferenceWrite(
+            expected_revision=self.home().revision, source=LinkSource(kind="link", locator="codex://threads/atlas-1"),
+        ))
+        self.store.change_project_choice("production", "atlas", WaitingAction(
+            action="waiting", expected_revision=self.home().revision,
+            waiting=WaitingChoice(reference_id=ref.id, reason="Review pending"),
+        ))
+        self.store.change_project_choice("production", "atlas", FocusAction(
+            action="focus", expected_revision=self.home().revision, focus="paused",
+        ))
+        before_untrack = self.home()
+        self.store.update("production", "atlas", PortfolioProjectPatch(tracked=False))
+        self.assertEqual([p.id for p in self.home().projects], ["beacon", "cedar"])
+        with self.assertRaises(PortfolioConflictError):
+            self.store.change_project_choice(
+                "production", "beacon", ShortlistAction(action="leave", expected_revision=before_untrack.revision),
+            )
+        self.store.update("production", "atlas", PortfolioProjectPatch(tracked=True))
+        with closing(PortfolioStore(sqlite3.connect(self.path))) as reopened:
+            restored = reopened.read_home("production", "production").projects[1]
+            self.assertEqual((restored.id, restored.focus, restored.shortlist_position), ("atlas", "paused", 0))
+            self.assertEqual(restored.waiting_reference, ref)
+            self.assertEqual(restored.waiting.reason, "Review pending")
+            self.assertEqual(restored.next_up.id, "atlas-pin")
+            self.assertEqual(reopened.read_home("sandbox", "sandbox").projects, [])
+            self.assertEqual([p.id for p in reopened.read("production", mode="production", now=self.now).projects],
+                             ["beacon", "atlas", "cedar"])
+
+    def test_reference_ownership_missing_target_repair_and_remove(self) -> None:
+        issue = GitHubSource(kind="github", item_id="beacon-issue")
+        with self.assertRaises(PortfolioReferenceNotFoundError):
+            self.store.save_reference("production", "atlas", ReferenceWrite(expected_revision=self.home().revision, source=issue))
+        source = PinSource(kind="pin", pin_id="beacon-pin")
+        pin_ref = self.store.save_reference("production", "beacon", ReferenceWrite(expected_revision=self.home().revision, source=source))
+        self.assertEqual((pin_ref.title, pin_ref.source), ("Waiting for approval", source))
+        issue_ref = self.store.save_reference("production", "beacon", ReferenceWrite(expected_revision=self.home().revision, source=issue))
+        self.assertEqual(issue_ref.url, "https://github.com/example/beacon/issues/11")
+        with self.assertRaises(PortfolioReferenceNotFoundError):
+            self.store.change_project_choice("production", "atlas", StartHereAction(
+                action="start_here", expected_revision=self.home().revision, reference_id=issue_ref.id,
+            ))
+        self.store.change_project_choice("production", "beacon", StartHereAction(
+            action="start_here", expected_revision=self.home().revision, reference_id=issue_ref.id,
+        ))
+        self.store.change_project_choice("production", "beacon", StartHereAction(
+            action="start_here", expected_revision=self.home().revision, reference_id=pin_ref.id,
+        ))
+        self.assertIsNone(self.home().projects[0].next_up)
+        self.store.delete_pin("production", source.pin_id, 1)
+        missing = self.home().projects[0].start_here
+        self.assertEqual((missing.id, missing.title, missing.source, missing.available), (pin_ref.id, pin_ref.title, source, False))
+        repaired = self.store.save_reference("production", "beacon", ReferenceWrite(
+            expected_revision=self.home().revision, source=issue, title=missing.title,
+        ), missing.id)
+        self.assertEqual(self.home().projects[0].start_here, repaired)
+        self.store.change_project_choice("production", "beacon", WaitingAction(
+            action="waiting", expected_revision=self.home().revision,
+            waiting=WaitingChoice(reference_id=repaired.id, reason="Keep the reason"),
+        ))
+        self.store.delete_reference("production", "beacon", repaired.id, self.home().revision)
+        beacon = self.home().projects[0]
+        self.assertIsNone(beacon.start_here)
+        self.assertEqual(beacon.waiting, WaitingChoice(reason="Keep the reason"))
+        self.assertEqual(self.store.read_references("production", "beacon").references, [issue_ref])
+        self.assertEqual(self.store.list_open_work("production", "beacon", "issue", cursor=None, limit=25).items[0].id, issue.item_id)
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_link_validation_and_default_title_keep_private_url_parts_out_of_label(self) -> None:
+        for invalid in ("javascript://alert", "file:///test", "vscode://file/C:/local/plan.md", "https://secret@host.test",
+                        "https://host.test\\bad", "https:///bad.test", "https://host.test/a\nb"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                LinkSource(kind="link", locator=invalid)
+        link = self.store.save_reference("production", "atlas", ReferenceWrite(
+            expected_revision=self.home().revision,
+            source=LinkSource(kind="link", locator="https://example.test/private?token=synthetic#plan"),
+        ))
+        self.assertEqual(link.title, "example.test")
+        self.assertEqual(link.url, "https://example.test/private?token=synthetic#plan")

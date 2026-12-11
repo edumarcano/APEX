@@ -1,4 +1,4 @@
-import type { RefObject, SubmitEvent } from 'react'
+import type { Ref, SubmitEvent } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { isStale } from './data'
@@ -47,7 +47,7 @@ export function ProjectFeedback({ feedback, pending, reloadProjects }: FeedbackP
 }
 
 export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projects, actions }: {
-  dialogRef: RefObject<HTMLDialogElement | null>
+  dialogRef: Ref<HTMLDialogElement>
   open: boolean
   onClose: () => void
   mode: Portfolio['mode']

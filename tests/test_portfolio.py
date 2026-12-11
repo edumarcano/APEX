@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from core.api import app
 from core.api.routers import portfolio
 from core.portfolio.demo import build_portfolio, utc_now
-from core.portfolio.models import PortfolioResponse
+from core.portfolio.models import PortfolioEnrollment, PortfolioResponse
 from core.portfolio.store import PortfolioStore
 from core.settings.models import SettingsPatch
 from core.settings.store import RuntimeSettingsStore
@@ -109,6 +109,39 @@ class PortfolioRouteTests(unittest.TestCase):
         app.state.portfolio_store = self.demo_database if demo else self.database
         stack.callback(setattr, app.state, "portfolio_store", prior)
         return stack
+
+    def test_project_choices_fence_modes_and_keep_invalid_request_contents_private(self) -> None:
+        project = self.database.enroll("production", PortfolioEnrollment(name="Private project", repository="sample/private"))
+        endpoint = f"{ROOT}/projects/{project.id}"
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        with self._use_mode():
+            home = self.client.get(f"{ROOT}/home")
+            self.assertEqual(home.headers["cache-control"], "no-store")
+            self.assertEqual(home.json()["mode"], "production")
+            revision = home.json()["revision"]
+            for path in ("references", "reference-candidates?kind=pin"):
+                self.assertEqual(self.client.get(f"{endpoint}/{path}").status_code, 422)
+                self.assertEqual(self.client.get(f"{endpoint}/{path}", headers=headers).status_code, 200)
+            sensitive = "file:///synthetic/private-plan"
+            invalid = self.client.post(f"{endpoint}/references", headers=headers, json={
+                "source": {"kind": "link", "locator": sensitive}, "expected_revision": revision,
+            })
+            self.assertEqual(invalid.status_code, 422)
+            self.assertNotIn(sensitive, invalid.text)
+            self.assertEqual(invalid.headers["cache-control"], "no-store")
+            update = {"action": "enter", "expected_revision": revision}
+            self.assertEqual(self.client.patch(f"{endpoint}/choices", json=update).status_code, 422)
+            self.assertEqual(self.client.patch(f"{endpoint}/choices", headers=headers, json=update).status_code, 204)
+            self.assertEqual(self.client.patch(f"{endpoint}/choices", headers=headers, json=update).status_code, 409)
+        with self._use_mode(dev=True):
+            stale = self.client.get(f"{endpoint}/references", headers=headers)
+            self.assertEqual(stale.status_code, 412)
+            self.assertNotIn("Private project", self.client.get(f"{ROOT}/home").text)
+            self.assertEqual(self.client.patch(f"{endpoint}/choices", headers=headers, json=update).status_code, 412)
+            self.assertEqual(self.client.get(f"{endpoint}/references", headers={"X-APEX-Portfolio-Mode": "sandbox"}).status_code, 404)
+        with self._use_mode(demo=True, dev=True):
+            self.assertEqual(self.client.get(f"{ROOT}/home").json()["mode"], "demo")
+            self.assertEqual(self.client.get(f"{endpoint}/references", headers={"X-APEX-Portfolio-Mode": "sandbox"}).status_code, 412)
 
     def _restore_clock(self, prior) -> None:
         if prior is None:

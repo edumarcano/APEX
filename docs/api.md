@@ -17,7 +17,7 @@ Use the sections below for operation behavior and examples. For a typical integr
 
 `GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. Each repository includes up to two cached open pull requests and two open issues, regardless of their age. Pin text is available through the dedicated pin routes. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
 
-Each project has a local `focus` of `active` or `paused`. New enrollments and projects upgraded from an older profile default to `active`. Tracked paused projects stay visible to the API and can still refresh. Untracking and restoring a project preserve its saved focus and pins.
+Each project has a local `focus` of `active` or `paused`. New enrollments and projects upgraded from a schema before v6 default to `active`. Tracked paused projects stay visible to the API and can still refresh. Untracking and restoring a project preserve its saved focus and pins.
 
 | Operation | Behavior |
 | --- | --- |
@@ -35,9 +35,28 @@ When GitHub reports a different repository at a saved slug, the repository and i
 
 Each repository exposes a persistent `link_revision` starting at zero. It increases whenever the effective repository URL changes, including when APEX blocks or restores the link or verifies a different canonical slug. Refreshes that preserve the URL keep the same revision.
 
+### Projects home and references
+
+`GET /api/v1/portfolio/home` reads tracked projects in enrollment order and returns the current `mode`, project-choice `revision`, and `projects`. Each row includes its Active or Paused state, optional `shortlist_position`, `start_here`, and `waiting` with an optional `waiting_reference`. When Start here is empty, `next_up` can contain the latest Next up pin's ID and up to 240 characters of its text. Clients display active shortlist rows by position and keep other groups in enrollment order. Pausing or untracking preserves the position and selections. Portfolio v8 profiles start with an empty shortlist.
+
+The following paths are relative to `/api/v1/portfolio/projects/{project_id}`. Reference operations are scoped to a tracked project. Reads and writes in this table require `X-APEX-Portfolio-Mode` from the displayed home. The home read can discover the active mode without a header, or check the supplied mode. These routes use local storage and return `Cache-Control: no-store`.
+
+| Operation | Behavior |
+| --- | --- |
+| `PATCH /choices` | Accepts `expected_revision` and an `action`. Use `enter`, `leave`, `move_up`, or `move_down` for the shortlist. A move swaps positions with the neighboring active, tracked shortlist row. Use `focus` with `focus: "active"` or `"paused"`, `start_here` with a nullable `reference_id`, or `waiting` with a nullable `waiting` object. Waiting requires a same-project `reference_id`, a 1–200 character `reason`, or both. Returns `204`. |
+| `GET /references` | Returns the current `revision`, nullable `start_here_id`, and saved reference objects. |
+| `GET /reference-candidates?kind=github` | Returns `candidates` with `title` and `source`, and a `has_more` flag. Use `kind=pin` for private pins. Optional `query` filters by title and `offset` advances by 25. |
+| `POST /references` | Saves `source` and an optional `title` with `expected_revision`. Returns the reference with its new local ID on `201`. |
+| `PUT /references/{reference_id}` | Replaces the saved source and title using the same body as creation. Returns the reference with the same ID on `200`. |
+| `DELETE /references/{reference_id}?expected_revision={revision}` | Removes the reference and clears its Start here and Waiting selections. A Waiting reason survives when present. The source item or pin stays saved. Returns `204`. |
+
+References return `id`, `project_id`, `title`, typed `source`, `available`, and nullable `url`. The source can be `{"kind":"link","locator":"https://example.test/plan"}`, `{"kind":"github","item_id":"cached-item-id"}`, or `{"kind":"pin","pin_id":"local-pin-id"}`. GitHub items and pins use existing same-project IDs. If the title is omitted, the server uses the cached title, the pin's label, a link's hostname, or a coding app's thread label. HTTP(S) links require a hostname and accept zero credentials. Claude, Codex, Cursor, T3, VS Code, VS Code Insiders, and Windsurf thread locators are copyable. APEX saves locators without contacting their destinations. If a cached target disappears or its GitHub link is blocked, the saved title and source ID remain available for repair.
+
+The choice revision is per partition. It advances on choice and reference writes and on changes through the enrollment and project-management routes. It excludes cache refreshes and pin edits. A stale write returns `409` with the previous state intact. Read the current home or reference list and reapply the intended change after review. A mismatched mode returns `412`, an invalid request or missing required header returns `422`, and an unknown or cross-project target returns `404`. Validation responses omit the submitted content.
+
 ### Catch up on shipping
 
-Each cached project includes `has_caught_up`, which is true after its first saved acknowledgement, even when the acknowledged items have aged out of the eight-week window. Timeline items and routine merge details include `acknowledged` for each local item ID. New and upgraded profiles start without acknowledgements.
+Each cached project includes `has_caught_up`, which is true after its first saved acknowledgement, even when the acknowledged items have aged out of the eight-week window. Timeline items and routine merge details include `acknowledged` for each local item ID. Profiles upgrading from a schema before v8 start without acknowledgements.
 
 Send `POST /api/v1/portfolio/projects/{project_id}/catch-up` with `{"item_ids":["local-release-id","local-pr-id"]}`. Submit 1 to 100 local IDs for published releases or merged PRs represented in the displayed view. The request requires `X-APEX-Portfolio-Mode` set to that view's `mode`. The response returns `200` with `{"acknowledged_item_ids":["local-release-id","local-pr-id"]}`. Duplicate IDs are returned once in request order.
 
@@ -86,8 +105,15 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | GET | `/api/v1/device-context` | Coordinate-free location permission, availability, source, and freshness |
 | GET | `/api/v1/config` | Interface boot configuration, including `ui_experience` |
 | GET | `/api/v1/portfolio` | Project timeline projection for the active data scope |
+| GET | `/api/v1/portfolio/home` | Read the local Projects home |
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
+| PATCH | `/api/v1/portfolio/projects/{project_id}/choices` | Save project choices against the displayed revision |
+| GET | `/api/v1/portfolio/projects/{project_id}/references` | Read saved references and the current revision |
+| GET | `/api/v1/portfolio/projects/{project_id}/reference-candidates` | Find cached items or pins to reference |
+| POST | `/api/v1/portfolio/projects/{project_id}/references` | Save a new project reference |
+| PUT | `/api/v1/portfolio/projects/{project_id}/references/{reference_id}` | Replace the source of a saved reference |
+| DELETE | `/api/v1/portfolio/projects/{project_id}/references/{reference_id}` | Remove a saved reference |
 | POST | `/api/v1/portfolio/projects/{project_id}/catch-up` | Acknowledge a batch of local shipped item IDs |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |

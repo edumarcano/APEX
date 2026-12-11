@@ -47,11 +47,29 @@ from core.portfolio.models import (
     RoutineMergePage,
     portfolio_window,
 )
+from core.portfolio.project_choices import (
+    FocusAction,
+    GitHubSource,
+    LinkSource,
+    NextUp,
+    PinSource,
+    ProjectChoiceAction,
+    ProjectHomeEntry,
+    ProjectReference,
+    ProjectReferences,
+    ProjectsHome,
+    ReferenceCandidate,
+    ReferenceCandidates,
+    ReferenceWrite,
+    StartHereAction,
+    WaitingAction,
+    WaitingChoice,
+)
 
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 9
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -220,6 +238,37 @@ _V8_ACKNOWLEDGEMENTS = """CREATE TABLE portfolio_acknowledgements (
     PRIMARY KEY (partition, project_id, item_id),
     FOREIGN KEY (partition, project_id, item_id) REFERENCES portfolio_items(partition, project_id, id)
 )"""
+_V9_PROJECT_CHOICES = {
+    "portfolio_home_revisions": f"""CREATE TABLE portfolio_home_revisions (
+        partition TEXT PRIMARY KEY NOT NULL CHECK(partition IN ('production', 'sandbox')),
+        revision INTEGER NOT NULL CHECK(typeof(revision) = 'integer' AND revision BETWEEN 1 AND {MAX_LINK_REVISION})
+    )""",
+    "portfolio_references": """CREATE TABLE portfolio_references (
+        partition TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 512),
+        source_kind TEXT NOT NULL CHECK(source_kind IN ('link', 'github', 'pin')),
+        source_value TEXT NOT NULL CHECK(length(source_value) > 0 AND (source_kind != 'link' OR length(source_value) <= 2048)),
+        PRIMARY KEY (partition, project_id, id),
+        FOREIGN KEY (partition, project_id) REFERENCES portfolio_projects(partition, id)
+    )""",
+    "portfolio_project_choices": """CREATE TABLE portfolio_project_choices (
+        partition TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        shortlist_position INTEGER CHECK(
+            shortlist_position IS NULL OR (typeof(shortlist_position) = 'integer' AND shortlist_position >= 0)
+        ),
+        start_here_id TEXT,
+        waiting_reference_id TEXT,
+        waiting_reason TEXT CHECK(waiting_reason IS NULL OR length(waiting_reason) BETWEEN 1 AND 200),
+        PRIMARY KEY (partition, project_id),
+        UNIQUE (partition, shortlist_position),
+        FOREIGN KEY (partition, project_id) REFERENCES portfolio_projects(partition, id),
+        FOREIGN KEY (partition, project_id, start_here_id) REFERENCES portfolio_references(partition, project_id, id),
+        FOREIGN KEY (partition, project_id, waiting_reference_id) REFERENCES portfolio_references(partition, project_id, id)
+    )""",
+}
 
 _REPOSITORY_LINK_SLUG = "CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END"
 _REPOSITORY_URL = f"'https://github.com/' || ({_REPOSITORY_LINK_SLUG})"
@@ -247,6 +296,17 @@ _PIN_FROM = """
     LEFT JOIN portfolio_items i ON (i.partition, i.project_id, i.id) = (p.partition, p.project_id, p.item_id)
     LEFT JOIN portfolio_repositories r
         ON (r.partition, r.project_id, r.id) = (i.partition, i.project_id, i.repository_id)
+"""
+_REFERENCE_ROWS = f"""
+    SELECT ref.*, i.id AS matched_item, i.kind AS item_kind, i.url AS cached_url,
+           {_REPOSITORY_LINK_SLUG} AS slug, p.id AS matched_pin
+    FROM portfolio_references ref
+    LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
+        AND (i.partition, i.project_id, i.id) = (ref.partition, ref.project_id, ref.source_value)
+    LEFT JOIN portfolio_repositories r
+        ON (r.partition, r.project_id, r.id) = (i.partition, i.project_id, i.repository_id)
+    LEFT JOIN portfolio_pins p ON ref.source_kind = 'pin'
+        AND (p.partition, p.project_id, p.id) = (ref.partition, ref.project_id, ref.source_value)
 """
 
 _IS_PINNED = """EXISTS (
@@ -342,6 +402,10 @@ class PortfolioRepositoryNotFoundError(PortfolioStoreError):
 
 class PortfolioPinNotFoundError(PortfolioStoreError):
     """The requested pin or anchor is absent from the applicable scope."""
+
+
+class PortfolioReferenceNotFoundError(PortfolioStoreError):
+    pass
 
 
 class PortfolioPinCursorError(PortfolioStoreError):
@@ -476,6 +540,9 @@ class PortfolioStore:
                     conn.execute(_V7_NEXT_UP_INDEX)
                 if version is None or version < 8:
                     conn.execute(_V8_ACKNOWLEDGEMENTS)
+                if version is None or version < 9:
+                    for statement in _V9_PROJECT_CHOICES.values():
+                        conn.execute(statement)
                 if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
@@ -494,12 +561,13 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7}),
+            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8}),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
                 **{name: () for name, sql in _V5_OPEN_SCHEMA.items() if sql.startswith("CREATE TABLE")},
                 "portfolio_acknowledgements": (),
+                **dict.fromkeys(_V9_PROJECT_CHOICES, ()),
             },
             error_type=PortfolioStoreError,
         )
@@ -521,6 +589,8 @@ class PortfolioStore:
             expected_schema["idx_portfolio_pins_next_up"] = _V7_NEXT_UP_INDEX
         if version is not None and version >= 8:
             expected_schema["portfolio_acknowledgements"] = _V8_ACKNOWLEDGEMENTS
+        if version is not None and version >= 9:
+            expected_schema.update(_V9_PROJECT_CHOICES)
         if version is not None and version >= 2:
             for table, (column, before) in _REFRESH_COLUMNS.items():
                 if version >= 5 and table == "portfolio_items":
@@ -532,7 +602,7 @@ class PortfolioStore:
                 expected_schema[table] = expected_schema[table].replace(f"        {before}", f"        {column}, {before}", 1)
         owned_names = (
             *_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA,
-            "idx_portfolio_pins_next_up", "portfolio_acknowledgements",
+            "idx_portfolio_pins_next_up", "portfolio_acknowledgements", *_V9_PROJECT_CHOICES,
         )
         placeholders = ", ".join("?" for _ in owned_names)
         objects = {
@@ -596,6 +666,253 @@ class PortfolioStore:
             if self._connection is not None:
                 self._connection.close()
                 self._connection = None
+
+    @staticmethod
+    def _home_revision(conn: sqlite3.Connection, scope: PortfolioScope) -> int:
+        row = conn.execute("SELECT revision FROM portfolio_home_revisions WHERE partition = ?", (scope,)).fetchone()
+        return row["revision"] if row else 0
+
+    @staticmethod
+    def _advance_home_revision(conn: sqlite3.Connection, scope: PortfolioScope) -> int:
+        return conn.execute(
+            """INSERT INTO portfolio_home_revisions(partition, revision) VALUES (?, 1)
+                ON CONFLICT(partition) DO UPDATE SET revision = revision + 1 RETURNING revision""",
+            (scope,),
+        ).fetchone()["revision"]
+
+    def _check_home_revision(self, conn: sqlite3.Connection, scope: PortfolioScope, revision: int) -> None:
+        if self._home_revision(conn, scope) != revision:
+            raise PortfolioConflictError("Projects changed. Reload projects before saving.")
+
+    @staticmethod
+    def _reference(row: sqlite3.Row) -> ProjectReference:
+        value = row["source_value"]
+        url = None
+        if row["source_kind"] == "link":
+            source = LinkSource(kind="link", locator=value)
+            url, available = source.url, True
+        elif row["source_kind"] == "github":
+            source = GitHubSource(kind="github", item_id=value)
+            available = bool(row["matched_item"] and is_github_item_url(row["cached_url"], row["slug"], row["item_kind"]))
+            if available:
+                url = row["cached_url"]
+        else:
+            source = PinSource(kind="pin", pin_id=value)
+            available = row["matched_pin"] is not None
+        return ProjectReference(id=row["id"], project_id=row["project_id"], title=row["title"],
+                                source=source, available=available, url=url)
+
+    def read_home(self, scope: PortfolioScope, mode: PortfolioMode) -> ProjectsHome:
+        with self._transaction() as conn:
+            rows = conn.execute(
+                """SELECT p.id, p.name, p.focus, c.shortlist_position, c.start_here_id,
+                          c.waiting_reference_id, c.waiting_reason, n.id AS next_id,
+                          substr(n.text, 1, 240) AS next_text
+                    FROM portfolio_projects p
+                    LEFT JOIN portfolio_project_choices c ON (c.partition, c.project_id) = (p.partition, p.id)
+                    LEFT JOIN portfolio_pins n ON n.partition = p.partition AND n.id = (
+                        SELECT id FROM portfolio_pins
+                        WHERE partition = p.partition AND project_id = p.id AND status = 'next_up'
+                        ORDER BY updated_at DESC, id DESC LIMIT 1
+                    ) AND c.start_here_id IS NULL
+                    WHERE p.partition = ? AND p.tracked = 1 ORDER BY p.sort_order""",
+                (scope,),
+            ).fetchall()
+            refs = {
+                (row["project_id"], row["id"]): self._reference(row) for row in conn.execute(
+                    f"""{_REFERENCE_ROWS}
+                    JOIN portfolio_project_choices c ON (c.partition, c.project_id) = (ref.partition, ref.project_id)
+                    JOIN portfolio_projects project ON (project.partition, project.id) = (c.partition, c.project_id)
+                    WHERE ref.partition = ? AND project.tracked = 1
+                      AND ref.id IN (c.start_here_id, c.waiting_reference_id)""",
+                    (scope,),
+                )
+            }
+            revision = self._home_revision(conn, scope)
+        projects = [
+            ProjectHomeEntry(
+                id=row["id"], name=row["name"], focus=row["focus"], shortlist_position=row["shortlist_position"],
+                start_here=refs.get((row["id"], row["start_here_id"])),
+                waiting=WaitingChoice(reference_id=row["waiting_reference_id"], reason=row["waiting_reason"])
+                if row["waiting_reference_id"] or row["waiting_reason"] else None,
+                waiting_reference=refs.get((row["id"], row["waiting_reference_id"])),
+                next_up=NextUp(id=row["next_id"], text=row["next_text"]) if row["next_id"] else None,
+            )
+            for row in rows
+        ]
+        return ProjectsHome(mode=mode, revision=revision, projects=projects)
+
+    @staticmethod
+    def _require_reference(conn: sqlite3.Connection, keys: tuple[str, str], reference_id: str) -> None:
+        if not conn.execute(
+            "SELECT 1 FROM portfolio_references WHERE (partition, project_id, id) = (?, ?, ?)", (*keys, reference_id),
+        ).fetchone():
+            raise PortfolioReferenceNotFoundError("Project reference was not found.")
+
+    def change_project_choice(self, scope: PortfolioScope, project_id: str, change: ProjectChoiceAction) -> int:
+        with self._transaction(write=True) as conn:
+            self._check_home_revision(conn, scope, change.expected_revision)
+            self._require_project(conn, scope, project_id, tracked=True)
+            keys = (scope, project_id)
+            if isinstance(change, FocusAction):
+                conn.execute("UPDATE portfolio_projects SET focus = ? WHERE (partition, id) = (?, ?)", (change.focus, *keys))
+            else:
+                conn.execute("INSERT OR IGNORE INTO portfolio_project_choices(partition, project_id) VALUES (?, ?)", keys)
+                if isinstance(change, StartHereAction):
+                    if change.reference_id is not None:
+                        self._require_reference(conn, keys, change.reference_id)
+                    conn.execute(
+                        "UPDATE portfolio_project_choices SET start_here_id = ? WHERE (partition, project_id) = (?, ?)",
+                        (change.reference_id, *keys),
+                    )
+                elif isinstance(change, WaitingAction):
+                    reference_id, reason = (change.waiting.reference_id, change.waiting.reason) if change.waiting else (None, None)
+                    if reference_id is not None:
+                        self._require_reference(conn, keys, reference_id)
+                    conn.execute(
+                        """UPDATE portfolio_project_choices SET waiting_reference_id = ?, waiting_reason = ?
+                            WHERE (partition, project_id) = (?, ?)""",
+                        (reference_id, reason, *keys),
+                    )
+                else:
+                    self._change_shortlist(conn, keys, change.action)
+            return self._advance_home_revision(conn, scope)
+
+    @staticmethod
+    def _change_shortlist(conn: sqlite3.Connection, keys: tuple[str, str], action: str) -> None:
+        scope, project_id = keys
+        if action == "enter":
+            conn.execute(
+                """UPDATE portfolio_project_choices
+                    SET shortlist_position = (SELECT COALESCE(MAX(shortlist_position) + 1, 0)
+                                               FROM portfolio_project_choices WHERE partition = ?)
+                    WHERE (partition, project_id) = (?, ?) AND shortlist_position IS NULL""",
+                (scope, *keys),
+            )
+            return
+        clear = "UPDATE portfolio_project_choices SET shortlist_position = NULL WHERE (partition, project_id) = (?, ?)"
+        if action == "leave":
+            conn.execute(clear, keys)
+            return
+        rows = conn.execute(
+            """SELECT c.project_id, c.shortlist_position FROM portfolio_project_choices c
+                JOIN portfolio_projects p ON (p.partition, p.id) = (c.partition, c.project_id)
+                WHERE c.partition = ? AND c.shortlist_position IS NOT NULL AND p.tracked = 1 AND p.focus = 'active'
+                ORDER BY c.shortlist_position""",
+            (scope,),
+        ).fetchall()
+        index = next((index for index, row in enumerate(rows) if row["project_id"] == project_id), -1)
+        neighbor = index + (-1 if action == "move_up" else 1)
+        if index < 0 or not 0 <= neighbor < len(rows):
+            raise PortfolioConflictError("This project cannot move in the current shortlist. Reload projects.")
+        conn.execute(clear, keys)
+        conn.executemany(
+            "UPDATE portfolio_project_choices SET shortlist_position = ? WHERE (partition, project_id) = (?, ?)",
+            [(rows[index]["shortlist_position"], scope, rows[neighbor]["project_id"]),
+             (rows[neighbor]["shortlist_position"], *keys)],
+        )
+
+    def read_references(self, scope: PortfolioScope, project_id: str) -> ProjectReferences:
+        with self._transaction() as conn:
+            self._require_project(conn, scope, project_id, tracked=True)
+            choice = conn.execute(
+                "SELECT start_here_id FROM portfolio_project_choices WHERE (partition, project_id) = (?, ?)", (scope, project_id),
+            ).fetchone()
+            references = [
+                self._reference(row) for row in conn.execute(
+                    f"{_REFERENCE_ROWS} WHERE (ref.partition, ref.project_id) = (?, ?) ORDER BY ref.title COLLATE NOCASE, ref.id",
+                    (scope, project_id),
+                )
+            ]
+            return ProjectReferences(revision=self._home_revision(conn, scope), start_here_id=choice[0] if choice else None,
+                                     references=references)
+
+    def reference_candidates(
+        self, scope: PortfolioScope, project_id: str, kind: Literal["github", "pin"], query: str, offset: int,
+    ) -> ReferenceCandidates:
+        with self._transaction() as conn:
+            self._require_project(conn, scope, project_id, tracked=True)
+            if kind == "github":
+                rows = conn.execute(
+                    """SELECT id, title FROM portfolio_items
+                        WHERE (partition, project_id) = (?, ?) AND instr(lower(title), lower(?)) > 0
+                        ORDER BY created_at DESC, id DESC LIMIT 26 OFFSET ?""",
+                    (scope, project_id, query, offset),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT p.id, COALESCE(i.title, p.text) AS title FROM portfolio_pins p
+                        LEFT JOIN portfolio_items i ON (i.partition, i.project_id, i.id) = (p.partition, p.project_id, p.item_id)
+                        WHERE (p.partition, p.project_id) = (?, ?) AND instr(lower(COALESCE(i.title, p.text)), lower(?)) > 0
+                        ORDER BY p.updated_at DESC, p.id DESC LIMIT 26 OFFSET ?""",
+                    (scope, project_id, query, offset),
+                ).fetchall()
+        return ReferenceCandidates(
+            candidates=[
+                ReferenceCandidate(source=GitHubSource(kind="github", item_id=row["id"]) if kind == "github"
+                                   else PinSource(kind="pin", pin_id=row["id"]), title=row["title"][:512])
+                for row in rows[:25]
+            ],
+            has_more=len(rows) > 25,
+        )
+
+    def save_reference(
+        self, scope: PortfolioScope, project_id: str, change: ReferenceWrite, reference_id: str | None = None,
+    ) -> ProjectReference:
+        with self._transaction(write=True) as conn:
+            self._check_home_revision(conn, scope, change.expected_revision)
+            self._require_project(conn, scope, project_id, tracked=True)
+            keys = (scope, project_id)
+            source = change.source
+            if isinstance(source, LinkSource):
+                value, default_title = source.locator, source.default_title
+            else:
+                if isinstance(source, GitHubSource):
+                    value = source.item_id
+                    row = conn.execute(
+                        "SELECT title FROM portfolio_items WHERE (partition, project_id, id) = (?, ?, ?)", (*keys, value),
+                    ).fetchone()
+                else:
+                    value = source.pin_id
+                    row = self._pin_row(conn, scope, value)
+                    if row and row["project_id"] != project_id:
+                        row = None
+                if row is None:
+                    raise PortfolioReferenceNotFoundError("Reference source was not found for this project.")
+                default_title = row["title"] if isinstance(source, GitHubSource) else row["anchor_title"] or row["text"]
+            title = change.title or default_title[:512]
+            if reference_id is None:
+                reference_id = str(uuid4())
+                conn.execute(
+                    "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, ?, ?)",
+                    (*keys, reference_id, title, source.kind, value),
+                )
+            else:
+                self._require_reference(conn, keys, reference_id)
+                conn.execute(
+                    """UPDATE portfolio_references SET title = ?, source_kind = ?, source_value = ?
+                        WHERE (partition, project_id, id) = (?, ?, ?)""",
+                    (title, source.kind, value, *keys, reference_id),
+                )
+            self._advance_home_revision(conn, scope)
+            return self._reference(conn.execute(
+                f"{_REFERENCE_ROWS} WHERE (ref.partition, ref.project_id, ref.id) = (?, ?, ?)", (*keys, reference_id),
+            ).fetchone())
+
+    def delete_reference(self, scope: PortfolioScope, project_id: str, reference_id: str, expected_revision: int) -> None:
+        with self._transaction(write=True) as conn:
+            self._check_home_revision(conn, scope, expected_revision)
+            self._require_project(conn, scope, project_id, tracked=True)
+            keys = (scope, project_id)
+            self._require_reference(conn, keys, reference_id)
+            conn.execute(
+                """UPDATE portfolio_project_choices
+                    SET start_here_id = NULLIF(start_here_id, ?), waiting_reference_id = NULLIF(waiting_reference_id, ?)
+                    WHERE (partition, project_id) = (?, ?)""",
+                (reference_id, reference_id, *keys),
+            )
+            conn.execute("DELETE FROM portfolio_references WHERE (partition, project_id, id) = (?, ?, ?)", (*keys, reference_id))
+            self._advance_home_revision(conn, scope)
 
     def read(
         self, scope: PortfolioScope, *, mode: PortfolioMode, now: datetime, include_inactive: bool = False,
@@ -808,6 +1125,7 @@ class PortfolioStore:
                 FROM portfolio_projects WHERE partition = ?""",
             (scope, project_id, name, focus, scope),
         )
+        PortfolioStore._advance_home_revision(conn, scope)
 
     def enroll(self, scope: PortfolioScope, request: PortfolioEnrollment) -> PortfolioProject:
         with self._transaction(write=True) as conn:
@@ -822,10 +1140,12 @@ class PortfolioStore:
                 if existing["name"] != request.name:
                     raise PortfolioConflictError("Repository already belongs to a Portfolio project.")
                 project_id = existing["id"]
-                conn.execute(
+                restored = conn.execute(
                     "UPDATE portfolio_projects SET tracked = 1 WHERE partition = ? AND id = ? AND tracked = 0",
                     (scope, project_id),
                 )
+                if restored.rowcount:
+                    self._advance_home_revision(conn, scope)
             else:
                 project_id = str(uuid4())
                 self._insert_project(conn, scope, project_id, request.name)
@@ -846,6 +1166,7 @@ class PortfolioStore:
             )
             if cursor.rowcount != 1:
                 raise PortfolioProjectNotFoundError("Portfolio project was not found.")
+            self._advance_home_revision(conn, scope)
             return self._read_projects(conn, scope, include_inactive=True, project_id=project_id)[0]
 
     def acknowledge_shipping(self, scope: PortfolioScope, project_id: str, item_ids: list[str]) -> list[str]:

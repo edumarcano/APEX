@@ -113,7 +113,7 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
   return { ...portfolio, projects }
 }
 
-export function usePortfolio() {
+export function usePortfolio(refreshOnOpening = true) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [projectionRevision, setProjectionRevision] = useState(0)
   const [lastSuccessfulReload, setLastSuccessfulReload] = useState(0)
@@ -152,7 +152,7 @@ export function usePortfolio() {
     void readPortfolio(controller.signal).then(
       (portfolio) => {
         if (controller.signal.aborted) return
-        if (portfolio.mode === 'production') {
+        if (refreshOnOpening && portfolio.mode === 'production') {
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
         }
@@ -167,7 +167,7 @@ export function usePortfolio() {
       controller.abort()
       operation.current?.abort()
     }
-  }, [recordProjectionLinks])
+  }, [recordProjectionLinks, refreshOnOpening])
 
   // A synchronous lock also covers submissions made before React renders disabled controls.
   async function run(kind: Operation, task: (signal: AbortSignal) => Promise<void>) {
