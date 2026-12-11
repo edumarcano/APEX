@@ -26,11 +26,12 @@ from core.data_import.engine import ImportEngine, ImportOperationError
 from core.data_import.v2_0_0_config import V2_0_0_CONFIG
 from core.knowledge.store import KnowledgeStore
 from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioProjectPatch
+from core.portfolio.project_choices import LinkSource, ReferenceWrite, ShortlistAction, StartHereAction, WaitingAction, WaitingChoice
 from core.portfolio.store import PortfolioStore
 from core.retrieval.store import RetrievalStore
 from core.runs.store import RunStore
 from core.runtime_paths import RuntimePaths
-from tests.support.portfolio import create_legacy_portfolio
+from tests.support.portfolio import create_legacy_portfolio, seed_version_eight_projects
 
 
 class DataImportTests(unittest.TestCase):
@@ -157,7 +158,7 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 8)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 9)
             self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
             self.assertEqual(
                 dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
@@ -171,7 +172,19 @@ class DataImportTests(unittest.TestCase):
         with closing(PortfolioStore(sqlite3.connect(self.database))) as store:
             project = store.enroll("production", PortfolioEnrollment(name="Atlas", repository="example/atlas"))
             pin = store.create_pin("production", project.id, request, now=now)
+            scope = "production"
+            store.change_project_choice(scope, project.id, ShortlistAction(action="enter", expected_revision=1))
+            reference = store.save_reference(scope, project.id, ReferenceWrite(
+                expected_revision=2, source=LinkSource(kind="link", locator="https://example.test/plan"),
+            ))
+            store.change_project_choice(scope, project.id, StartHereAction(
+                action="start_here", expected_revision=3, reference_id=reference.id,
+            ))
+            store.change_project_choice(scope, project.id, WaitingAction(
+                action="waiting", expected_revision=4, waiting=WaitingChoice(reference_id=reference.id),
+            ))
             paused = store.update("production", project.id, PortfolioProjectPatch(focus="paused"))
+            home = store.read_home(scope, scope)
             store.seed_synthetic(now)
             sandbox = next(
                 project for project in store.read("sandbox", mode="sandbox", now=now).projects if project.items
@@ -190,11 +203,47 @@ class DataImportTests(unittest.TestCase):
             self.assertEqual(store.get_pin("production", pin.id), pin)
             self.assertEqual(store.create_pin("production", project.id, request, now=now), pin)
             self.assertEqual(store.resume("production").projects, [])
+            self.assertEqual(store.read_home("production", "production"), home)
             imported = next(
                 project for project in store.read("sandbox", mode="sandbox", now=now).projects if project.id == sandbox.id
             )
             self.assertTrue(imported.has_caught_up)
             self.assertEqual([item.id for item in imported.items if item.acknowledged], [shipped.id])
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_populated_v8_profile_import_and_upgrade_preserve_portfolio_and_classic_rows(self) -> None:
+        now = datetime.now(UTC)
+        conversations = ConversationStore(self.database)
+        with closing(conversations):
+            conversations.create(
+                conversation_id=uuid4(), title="Classic review", partition="production", origin="hud",
+                agent="apex", selected_tool_names=None, tool_profile_id=None,
+            )
+        tables = ("portfolio_projects", "portfolio_repositories", "portfolio_items", "portfolio_open_work",
+                  "portfolio_pins", "portfolio_pin_receipts", "portfolio_acknowledgements", "conversations")
+
+        with closing(sqlite3.connect(self.database)) as source, source:
+            seed_version_eight_projects(source, now)
+            baseline = {table: source.execute(f"SELECT rowid, * FROM {table} ORDER BY rowid").fetchall() for table in tables}
+        before = self.database.read_bytes()
+        preview = self.engine.preview(str(self.source))
+        self.assertTrue(preview["can_import"], preview["blockers"])
+        result = self.engine.import_data(str(self.source), str(preview["preview_id"]))
+        self.assertEqual(result["phase"], "ready")
+
+        path = self.destination / self.database.name
+        with closing(sqlite3.connect(path)) as copied:
+            self.assertEqual(PortfolioStore.validate_schema(copied), 8)
+        with closing(PortfolioStore(sqlite3.connect(path))) as store:
+            home = store.read_home("production", "production")
+            self.assertEqual([p.id for p in home.projects], ["beacon", "atlas", "cedar"])
+            self.assertEqual(home.projects[0].next_up.id, "beacon-pin")
+            self.assertTrue(all(p.shortlist_position is None and p.start_here is None for p in home.projects))
+        with closing(sqlite3.connect(path)) as copied:
+            self.assertEqual(PortfolioStore.validate_schema(copied), 9)
+            self.assertEqual({table: copied.execute(f"SELECT rowid, * FROM {table} ORDER BY rowid").fetchall()
+                              for table in tables}, baseline)
+            self.assertEqual(copied.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(self.database.read_bytes(), before)
 
     def test_relative_google_credential_is_copied_and_rewritten_without_interpolation(self) -> None:

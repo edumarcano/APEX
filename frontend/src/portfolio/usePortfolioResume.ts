@@ -19,10 +19,10 @@ function invalidate(state: ResumeState, projectId?: string): ResumeState {
   }
 }
 
-export function usePortfolioResume(mode: Portfolio['mode'], projects: PortfolioProject[], projectionRevision: number) {
+export function usePortfolioResume(mode: Portfolio['mode'], projects: PortfolioProject[], projectionRevision: number, visible = true) {
   const activeIds = projects.filter(({ tracked, focus }) => tracked && focus === 'active').map(({ id }) => id)
   const eligibility = JSON.stringify(activeIds)
-  const enabled = activeIds.length > 0
+  const enabled = visible && activeIds.length > 0
   const [state, setState] = useState<ResumeState>({ eligibility, projects: [], failure: null, attempt: 0 })
   const committedActiveIds = useRef(activeIds)
 

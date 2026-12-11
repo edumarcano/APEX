@@ -32,6 +32,16 @@ from core.portfolio.models import (
     PortfolioScope,
     RoutineMergePage,
 )
+from core.portfolio.project_choices import (
+    ProjectChoiceAction,
+    ProjectReference,
+    ProjectReferences,
+    ProjectsHome,
+    ReferenceCandidateSearch,
+    ReferenceCandidates,
+    ReferenceWrite,
+    Revision,
+)
 from core.portfolio.service import PortfolioRefreshService, RefreshDeferred, RefreshInProgress, RefreshUnavailable
 from core.portfolio.store import (
     PortfolioAcknowledgementError,
@@ -39,6 +49,7 @@ from core.portfolio.store import (
     PortfolioPinCursorError,
     PortfolioPinNotFoundError,
     PortfolioProjectNotFoundError,
+    PortfolioReferenceNotFoundError,
     PortfolioRepositoryNotFoundError,
     PortfolioStore,
     PortfolioWorkCursorError,
@@ -137,6 +148,66 @@ def get_portfolio(
     include_inactive: bool = False,
 ) -> PortfolioResponse:
     return store.read(_partition(mode), mode=mode, now=now, include_inactive=include_inactive)
+
+
+@contextmanager
+def _choice_errors() -> Iterator[None]:
+    try:
+        yield
+    except (PortfolioProjectNotFoundError, PortfolioReferenceNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PortfolioConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@_private_router.get("/home", response_model=ProjectsHome)
+def get_projects_home(store: Store, mode: WriteMode) -> ProjectsHome:
+    return store.read_home(_partition(mode), mode)
+
+
+@_private_router.patch("/projects/{project_id}/choices", status_code=status.HTTP_204_NO_CONTENT)
+def change_project_choice(project_id: str, payload: ProjectChoiceAction, store: Store, mode: RequiredWriteMode) -> Response:
+    with _choice_errors():
+        store.change_project_choice(_partition(mode), project_id, payload)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@_private_router.get("/projects/{project_id}/references", response_model=ProjectReferences)
+def list_project_references(project_id: str, store: Store, mode: RequiredWriteMode) -> ProjectReferences:
+    with _choice_errors():
+        return store.read_references(_partition(mode), project_id)
+
+
+@_private_router.post("/projects/{project_id}/reference-candidates", response_model=ReferenceCandidates)
+def list_reference_candidates(
+    project_id: str, payload: ReferenceCandidateSearch, store: Store, mode: RequiredWriteMode,
+) -> ReferenceCandidates:
+    with _choice_errors():
+        return store.reference_candidates(_partition(mode), project_id, payload.kind, payload.query, payload.offset)
+
+
+@_private_router.post("/projects/{project_id}/references", response_model=ProjectReference, status_code=status.HTTP_201_CREATED)
+def create_project_reference(project_id: str, payload: ReferenceWrite, store: Store, mode: RequiredWriteMode) -> ProjectReference:
+    with _choice_errors():
+        return store.save_reference(_partition(mode), project_id, payload)
+
+
+@_private_router.put("/projects/{project_id}/references/{reference_id}", response_model=ProjectReference)
+def replace_project_reference(
+    project_id: str, reference_id: str, payload: ReferenceWrite, store: Store, mode: RequiredWriteMode,
+) -> ProjectReference:
+    with _choice_errors():
+        return store.save_reference(_partition(mode), project_id, payload, reference_id)
+
+
+@_private_router.delete("/projects/{project_id}/references/{reference_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project_reference(
+    project_id: str, reference_id: str, expected_revision: Annotated[int, Query(ge=0, le=(1 << 53) - 1)],
+    store: Store, mode: RequiredWriteMode,
+) -> Response:
+    with _choice_errors():
+        store.delete_reference(_partition(mode), project_id, reference_id, expected_revision)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @contextmanager

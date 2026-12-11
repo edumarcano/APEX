@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import { parsePortfolio, projectMarks } from './data'
-import PortfolioApp from './PortfolioApp'
+import { StandalonePortfolioActivity as PortfolioApp } from './PortfolioActivity'
 
 beforeEach(installDialogStub)
 afterEach(() => vi.unstubAllGlobals())

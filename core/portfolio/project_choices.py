@@ -1,0 +1,170 @@
+"""Local project choices and reference contracts."""
+
+import re
+from typing import Annotated, Literal, Self
+from unicodedata import category
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, TypeAdapter, field_validator, model_validator
+
+from core.portfolio.models import PortfolioItemId, PortfolioMode, ProjectFocus, RepositoryLink
+
+Revision = Annotated[int, Field(strict=True, ge=0, le=(1 << 53) - 1)]
+ReferenceTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512, pattern=r"^[^\x00]+$")]
+WaitReason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]+$")]
+_HTTP_URL = TypeAdapter(HttpUrl)
+_THREAD_SCHEMES = frozenset({
+    "claude", "codex", "cursor", "t3", "t3-thread", "t3code", "vscode", "vscode-insiders", "windsurf",
+})
+
+
+class ProjectContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class LinkSource(ProjectContract):
+    kind: Literal["link"]
+    locator: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+
+    @field_validator("locator")
+    @classmethod
+    def validate_locator(cls, value: str) -> str:
+        if any(char.isspace() or char == "\\" or category(char) in {"Cc", "Cf"} for char in value):
+            raise ValueError("Invalid reference link")
+        match = re.fullmatch(r"([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]+)(.*)", value)
+        if not match:
+            raise ValueError("Invalid reference link")
+        scheme = match[1].lower()
+        if scheme in _THREAD_SCHEMES:
+            if "@" in match[2] or match[2].casefold() == "file":
+                raise ValueError("Invalid thread locator")
+            return value
+        if scheme not in {"http", "https"} or "@" in match[2]:
+            raise ValueError("Invalid reference link")
+        if len(str(_HTTP_URL.validate_python(value))) > 2048:
+            raise ValueError("Invalid reference link")
+        return value
+
+    @property
+    def url(self) -> str | None:
+        return self.locator if self.locator.lower().startswith(("http://", "https://")) else None
+
+    @property
+    def default_title(self) -> str:
+        if self.url:
+            return _HTTP_URL.validate_python(self.url).host or "Saved link"
+        return f"{self.locator.split(':', 1)[0].lower()} thread"
+
+
+class GitHubSource(ProjectContract):
+    kind: Literal["github"]
+    item_id: PortfolioItemId
+
+
+class PinSource(ProjectContract):
+    kind: Literal["pin"]
+    pin_id: PortfolioItemId
+
+
+ReferenceSource = Annotated[LinkSource | GitHubSource | PinSource, Field(discriminator="kind")]
+
+
+class ReferenceWrite(ProjectContract):
+    expected_revision: Revision
+    source: ReferenceSource
+    title: ReferenceTitle | None = None
+
+
+class ReferenceRepository(ProjectContract):
+    id: str
+    link: RepositoryLink
+
+
+class ProjectReference(ProjectContract):
+    id: str
+    project_id: str
+    title: str
+    source: ReferenceSource
+    available: bool
+    url: str | None = None
+    repository: ReferenceRepository | None = None
+
+
+class WaitingChoice(ProjectContract):
+    reference_id: PortfolioItemId | None = None
+    reason: WaitReason | None = None
+
+    @model_validator(mode="after")
+    def require_context(self) -> Self:
+        if self.reference_id is None and self.reason is None:
+            raise ValueError("Choose a reference or enter a reason")
+        return self
+
+
+class ShortlistAction(ProjectContract):
+    action: Literal["enter", "leave", "move_up", "move_down"]
+    expected_revision: Revision
+
+
+class FocusAction(ProjectContract):
+    action: Literal["focus"]
+    expected_revision: Revision
+    focus: ProjectFocus
+
+
+class WaitingAction(ProjectContract):
+    action: Literal["waiting"]
+    expected_revision: Revision
+    waiting: WaitingChoice | None
+
+
+class StartHereAction(ProjectContract):
+    action: Literal["start_here"]
+    expected_revision: Revision
+    reference_id: PortfolioItemId | None
+
+
+ProjectChoiceAction = Annotated[ShortlistAction | FocusAction | WaitingAction | StartHereAction, Field(discriminator="action")]
+
+
+class NextUp(ProjectContract):
+    id: str
+    text: str
+
+
+class ProjectHomeEntry(ProjectContract):
+    id: str
+    name: str
+    focus: ProjectFocus
+    shortlist_position: int | None
+    start_here: ProjectReference | None
+    waiting: WaitingChoice | None
+    waiting_reference: ProjectReference | None
+    next_up: NextUp | None
+
+
+class ProjectsHome(ProjectContract):
+    mode: PortfolioMode
+    revision: Revision
+    projects: list[ProjectHomeEntry]
+
+
+class ProjectReferences(ProjectContract):
+    revision: Revision
+    start_here_id: str | None
+    references: list[ProjectReference]
+
+
+class ReferenceCandidate(ProjectContract):
+    source: Annotated[GitHubSource | PinSource, Field(discriminator="kind")]
+    title: str
+
+
+class ReferenceCandidates(ProjectContract):
+    candidates: list[ReferenceCandidate]
+    has_more: bool
+
+
+class ReferenceCandidateSearch(ProjectContract):
+    kind: Literal["github", "pin"]
+    query: Annotated[str, StringConstraints(max_length=200)] = ""
+    offset: Revision = 0

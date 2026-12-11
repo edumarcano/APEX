@@ -113,28 +113,30 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
   return { ...portfolio, projects }
 }
 
-export function usePortfolio() {
+export function usePortfolio({ enabled = true, expectedMode }: { enabled?: boolean; expectedMode?: Portfolio['mode'] } = {}) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
+  const [initialAttempt, setInitialAttempt] = useState(0)
   const [projectionRevision, setProjectionRevision] = useState(0)
   const [lastSuccessfulReload, setLastSuccessfulReload] = useState(0)
   const [inactive, setInactive] = useState<InactiveState | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [pending, setPending] = useState<Operation | null>(null)
   const [refreshNotices, setRefreshNotices] = useState<Record<string, RefreshNotice | undefined>>({})
-  const [repositoryLinks, setRepositoryLinks] = useState<RepositoryLinks>({})
-  const linkObservations = useRef<{ mode: Portfolio['mode']; links: RepositoryLinks } | null>(null)
+  const [repositoryLinksByMode, setRepositoryLinksByMode] = useState<Partial<Record<Portfolio['mode'], RepositoryLinks>>>({})
+  const linkObservations = useRef(repositoryLinksByMode)
+  const projectionMode = useRef<Portfolio['mode'] | undefined>(undefined)
   const operation = useRef<AbortController | null>(null)
   const reloadAttempt = useRef(0)
   const refreshQueue = useRef<QueuedRefresh[]>([])
+  const openingScheduled = useRef(false)
   const changesDuringRead = useRef<ProjectionChange[] | null>(null)
 
   const recordRepositoryLinks = useCallback((mode: Portfolio['mode'], observed: RepositoryLinks) => {
-    const observation = linkObservations.current
-    const previous = observation?.mode === mode ? observation.links : {}
+    const previous = linkObservations.current[mode] ?? {}
     const latest = mergeRepositoryLinks(previous, observed)
-    if (observation?.links !== latest) {
-      linkObservations.current = { mode, links: latest }
-      setRepositoryLinks(latest)
+    if (latest !== previous) {
+      linkObservations.current = { ...linkObservations.current, [mode]: latest }
+      setRepositoryLinksByMode(linkObservations.current)
     }
     return latest
   }, [])
@@ -144,19 +146,27 @@ export function usePortfolio() {
   }, [recordRepositoryLinks])
 
   function observeOpenWorkLinks(mode: Portfolio['mode'], observed: RepositoryLinks) {
-    return linkObservations.current?.mode === mode && matchesRepositoryLinks(observed, recordRepositoryLinks(mode, observed))
+    return projectionMode.current === mode && matchesRepositoryLinks(observed, recordRepositoryLinks(mode, observed))
   }
 
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     void readPortfolio(controller.signal).then(
       (portfolio) => {
         if (controller.signal.aborted) return
-        if (portfolio.mode === 'production') {
+        if (!openingScheduled.current && portfolio.mode === 'production' &&
+            (expectedMode === undefined || expectedMode === portfolio.mode)) {
+          openingScheduled.current = true
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
         }
         recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
+        projectionMode.current = portfolio.mode
+        setPending(null)
+        setInactive(null)
+        setFeedback(null)
+        setRefreshNotices({})
         setState({ phase: 'ready', portfolio })
       },
       () => {
@@ -166,8 +176,16 @@ export function usePortfolio() {
     return () => {
       controller.abort()
       operation.current?.abort()
+      operation.current = null
+      projectionMode.current = undefined
+      refreshQueue.current = []
     }
-  }, [recordProjectionLinks])
+  }, [enabled, expectedMode, initialAttempt, recordProjectionLinks])
+
+  function retryInitialRead() {
+    setState({ phase: 'loading' })
+    setInitialAttempt((value) => value + 1)
+  }
 
   // A synchronous lock also covers submissions made before React renders disabled controls.
   async function run(kind: Operation, task: (signal: AbortSignal) => Promise<void>) {
@@ -178,8 +196,10 @@ export function usePortfolio() {
     try {
       await task(controller.signal)
     } finally {
-      operation.current = null
-      if (!controller.signal.aborted) setPending(null)
+      if (operation.current === controller) {
+        operation.current = null
+        if (!controller.signal.aborted) setPending(null)
+      }
     }
   }
 
@@ -212,7 +232,7 @@ export function usePortfolio() {
   }
 
   function applyAcknowledgements(mode: Portfolio['mode'], projectId: string, ids: ReadonlySet<string>) {
-    if (linkObservations.current?.mode !== mode) return false
+    if (projectionMode.current !== mode) return false
     if (ids.size) applyProjectionChange((portfolio) => portfolio.mode !== mode ? portfolio : {
       ...portfolio, projects: portfolio.projects.map((project) => project.id !== projectId ? project : {
         ...project, has_caught_up: true,
@@ -229,17 +249,18 @@ export function usePortfolio() {
       const portfolio = await readPortfolio(signal)
       if (expectedMode === undefined || expectedMode === portfolio.mode) {
         recordProjectionLinks(portfolio.mode, portfolio.projects.flatMap(({ repositories }) => repositories))
+        projectionMode.current = portfolio.mode
         // A read can return a snapshot taken before a concurrent local write was confirmed.
         setState({ phase: 'ready', portfolio: changes.reduce((current, change) => change(current), portfolio) })
         setProjectionRevision((value) => value + 1)
       }
       return portfolio
     } finally {
-      changesDuringRead.current = null
+      if (changesDuringRead.current === changes) changesDuringRead.current = null
     }
   }
 
-  async function reload(signal: AbortSignal, saved?: string) {
+  async function reload(signal: AbortSignal, saved?: string, announce = true) {
     const attempt = ++reloadAttempt.current
     try {
       const portfolio = await readAndPublishPortfolio(signal)
@@ -255,7 +276,7 @@ export function usePortfolio() {
         }
       }
       setLastSuccessfulReload(attempt)
-      setFeedback({ kind: 'status', message: saved ?? 'Projects reloaded.' })
+      if (announce || feedback?.kind === 'reload') setFeedback({ kind: 'status', message: saved ?? 'Projects reloaded.' })
     } catch {
       if (signal.aborted) return
       setFeedback({
@@ -263,6 +284,10 @@ export function usePortfolio() {
         message: saved ? `${saved} The portfolio could not be fully reloaded.` : 'The portfolio could not be reloaded. Check that the APEX backend is available.',
       })
     }
+  }
+
+  function syncProjection() {
+    if (state.phase === 'ready') void run({ kind: 'reload' }, (signal) => reload(signal, undefined, false))
   }
 
   function getReloadAttempt() {
@@ -441,6 +466,7 @@ export function usePortfolio() {
 
   const advanceQueue = useEffectEvent(() => {
     if (document.visibilityState !== 'visible' || state.phase !== 'ready' || state.portfolio.mode !== 'production' ||
+        !enabled || (expectedMode !== undefined && expectedMode !== state.portfolio.mode) ||
         pending || operation.current || feedback?.kind === 'reload' || !refreshQueue.current.length) return
     const repositories = state.portfolio.projects.filter((project) => project.tracked).flatMap((project) => project.repositories)
     const now = Date.now()
@@ -460,6 +486,8 @@ export function usePortfolio() {
     return () => document.removeEventListener('visibilitychange', advance)
   })
 
+  const repositoryLinks = state.phase === 'ready' ? repositoryLinksByMode[state.portfolio.mode] ?? {} : {}
   return { state, projectionRevision, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
+    repositoryLinksByMode, recordRepositoryLinks, retryInitialRead, syncProjection,
     openInactive, closeInactive, reloadProjects, getReloadAttempt, lastSuccessfulReload, save, refresh, applyPinMarker, applyAcknowledgements }
 }

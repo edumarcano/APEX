@@ -82,6 +82,21 @@ test('rejects a Classic dependency in the selected Portfolio closure', async () 
   }
 })
 
+test('rejects activity pulled into the Projects home static import closure', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
+  try {
+    const report = reportFixture()
+    report.chunks.find((chunk) => chunk.fileName === 'assets/portfolio.js').imports.push('assets/deferred.js')
+    const dist = path.join(root, 'dist')
+    await createDist(dist, { report })
+    const result = run(['--dist', dist])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Portfolio activity is in the Projects home static import closure/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('rejects a missing production graph report', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
   try {
@@ -176,6 +191,7 @@ function reportFixture() {
       { fileName: 'assets/deferred.js', imports: [], dynamicImports: [], modules: [
         'src/platform/DesktopAdmission.tsx',
         'src/platform/tauri.ts',
+        'src/portfolio/PortfolioActivity.tsx',
         'node_modules/@tauri-apps/api/core.js',
         ...sourceBoundaries,
         'node_modules/react-markdown/index.js',

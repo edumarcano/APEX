@@ -1,0 +1,147 @@
+import { API_ENDPOINTS } from '../lib/api'
+import { isRecord, isRepositoryLink, mergeRepositoryLinks, sameRepositoryLink } from './data'
+import { modeHeaders, requestSignal } from './requests'
+import type { Portfolio, ProjectFocus, RepositoryLink, RepositoryLinks } from './types'
+
+type CachedSource = { kind: 'github'; item_id: string } | { kind: 'pin'; pin_id: string }
+export type ReferenceSource = { kind: 'link'; locator: string } | CachedSource
+
+export type ProjectReference = {
+  id: string
+  project_id: string
+  title: string
+  source: ReferenceSource
+  available: boolean
+  url: string | null
+  repository: { id: string; link: RepositoryLink } | null
+}
+
+export type ReferenceLinkPolicy = {
+  repositoryLinksByMode: Partial<Record<Portfolio['mode'], RepositoryLinks>>
+  recordRepositoryLinks: (mode: Portfolio['mode'], links: RepositoryLinks) => RepositoryLinks
+}
+
+export type WaitingChoice = { reference_id: string | null; reason: string | null }
+export type ProjectChoice =
+  | { action: 'enter' | 'leave' | 'move_up' | 'move_down' }
+  | { action: 'focus'; focus: ProjectFocus }
+  | { action: 'waiting'; waiting: WaitingChoice | null }
+  | { action: 'start_here'; reference_id: string | null }
+
+export type ProjectHomeEntry = {
+  id: string
+  name: string
+  focus: ProjectFocus
+  shortlist_position: number | null
+  start_here: ProjectReference | null
+  waiting: WaitingChoice | null
+  waiting_reference: ProjectReference | null
+  next_up: { id: string; text: string } | null
+}
+
+export type ProjectsHome = { mode: Portfolio['mode']; revision: number; projects: ProjectHomeEntry[] }
+export type ProjectReferences = { revision: number; start_here_id: string | null; references: ProjectReference[] }
+export type ReferenceCandidate = { source: CachedSource; title: string }
+export type ReferenceCandidates = { candidates: ReferenceCandidate[]; has_more: boolean }
+
+export const projectsHomeUrl = `${API_ENDPOINTS.portfolio}/home`
+export const projectChoiceUrls = (projectId: string) => {
+  const projectUrl = `${API_ENDPOINTS.portfolio}/projects/${encodeURIComponent(projectId)}`
+  return {
+    choices: `${projectUrl}/choices`,
+    references: `${projectUrl}/references`,
+    candidates: `${projectUrl}/reference-candidates`,
+    reference: (id: string) => `${projectUrl}/references/${encodeURIComponent(id)}`,
+  }
+}
+
+export class ProjectRequestError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super('Projects request failed')
+    this.status = status
+  }
+}
+
+export async function projectRequest(url: string, signal: AbortSignal, mode?: Portfolio['mode'], init?: RequestInit) {
+  const response = await fetch(url, {
+    ...init, cache: 'no-store', signal: requestSignal(signal),
+    headers: { ...(mode ? modeHeaders(mode) : {}), ...init?.headers },
+  })
+  if (!response.ok) throw new ProjectRequestError(response.status)
+  return response
+}
+
+export function projectWrite(method: 'POST' | 'PATCH' | 'PUT', payload: object): RequestInit {
+  return { method, body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } }
+}
+
+const isIndex = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string'
+
+function isCachedSource(source: unknown): source is CachedSource {
+  return isRecord(source) && (source.kind === 'github' && typeof source.item_id === 'string' ||
+    source.kind === 'pin' && typeof source.pin_id === 'string')
+}
+
+function isReference(value: unknown, projectId: string): value is ProjectReference {
+  return isRecord(value) && value.project_id === projectId && typeof value.id === 'string' && typeof value.title === 'string' &&
+    typeof value.available === 'boolean' && isNullableString(value.url) &&
+    (value.repository === null || isRecord(value.repository) && typeof value.repository.id === 'string' &&
+      isRepositoryLink(value.repository.link)) &&
+    (isCachedSource(value.source) || isRecord(value.source) && value.source.kind === 'link' && typeof value.source.locator === 'string')
+}
+
+export function referenceRepositoryLinks(references: readonly (ProjectReference | null)[]) {
+  let links: RepositoryLinks = {}
+  for (const reference of references) {
+    if (reference?.source.kind === 'github' && reference.repository) {
+      const { id, link } = reference.repository
+      links = mergeRepositoryLinks(links, { [id]: link })
+    }
+  }
+  return links
+}
+
+export function guardReferenceLink(reference: ProjectReference, latest: RepositoryLinks): ProjectReference {
+  if (reference.source.kind !== 'github') return reference
+  const repository = reference.repository
+  if (repository?.link.url && sameRepositoryLink(latest[repository.id], repository.link) &&
+      reference.url?.startsWith(`${repository.link.url}/`)) return reference
+  return { ...reference, url: null, available: false }
+}
+
+function isHomeEntry(value: unknown): value is ProjectHomeEntry {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string' &&
+    (value.focus === 'active' || value.focus === 'paused') && (value.shortlist_position === null || isIndex(value.shortlist_position)) &&
+    (value.start_here === null || isReference(value.start_here, value.id)) &&
+    (value.waiting_reference === null || isReference(value.waiting_reference, value.id)) &&
+    (value.waiting === null || isRecord(value.waiting) && isNullableString(value.waiting.reference_id) && isNullableString(value.waiting.reason)) &&
+    (value.next_up === null || isRecord(value.next_up) && typeof value.next_up.id === 'string' && typeof value.next_up.text === 'string')
+}
+
+export function parseProjectsHome(value: unknown): ProjectsHome {
+  if (!isRecord(value) || (value.mode !== 'production' && value.mode !== 'sandbox' && value.mode !== 'demo') ||
+      !isIndex(value.revision) || !Array.isArray(value.projects) || !value.projects.every(isHomeEntry)) throw new Error('Invalid Projects response')
+  return { mode: value.mode, revision: value.revision, projects: value.projects }
+}
+
+export function parseProjectReferences(
+  value: unknown, projectId: string, mode: Portfolio['mode'], linkPolicy?: ReferenceLinkPolicy,
+): ProjectReferences {
+  if (!isRecord(value) || !isIndex(value.revision) || !isNullableString(value.start_here_id) ||
+      !Array.isArray(value.references) || !value.references.every((reference: unknown) => isReference(reference, projectId))) {
+    throw new Error('Invalid project references')
+  }
+  linkPolicy?.recordRepositoryLinks(mode, referenceRepositoryLinks(value.references))
+  return { revision: value.revision, start_here_id: value.start_here_id, references: value.references }
+}
+
+export function parseReferenceCandidates(value: unknown): ReferenceCandidates {
+  if (!isRecord(value) || typeof value.has_more !== 'boolean' || !Array.isArray(value.candidates) ||
+      !value.candidates.every((candidate: unknown) => isRecord(candidate) && typeof candidate.title === 'string' && isCachedSource(candidate.source))) {
+    throw new Error('Invalid reference candidates')
+  }
+  return { candidates: value.candidates, has_more: value.has_more }
+}

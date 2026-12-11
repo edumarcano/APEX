@@ -62,17 +62,21 @@ Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily 
 
 ### Try Portfolio
 
-The default Classic experience opens on Launch. Use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. To return to Classic, select `classic` in the same profile and reload. Demo starts with six synthetic project rows. Demo enrollments, pins, and shipping acknowledgements reset when the demo backend restarts.
+The default Classic experience opens on Launch. Use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. To return to Classic, select `classic` in the same profile and reload. Demo starts with synthetic projects and resets its Portfolio changes when the demo backend restarts.
 
 In production, open **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
-Portfolio opens on **Workspace**. **In flight** previews open pull requests and issues, including older drafts. Use **Show more** to inspect the rest of the saved items. **Shipped** shows releases and merges from the latest eight weeks and labels the date range. Expand maintenance groups to see their individual merges. Switch to **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
+Portfolio opens on **Projects**. Use **Bring into focus** to add a project to the shortlist, then **Move up** or **Move down** to set its order. Other tracked projects stay in enrollment order. Paused projects are listed below and keep their spot in the shortlist for when you resume them. **Set waiting** records a short reason, a saved reference, or both.
+
+Open a project to save a link or select a cached GitHub item or a private pin. Use **Set as Start here** to put one saved reference on the home row. A thread locator for a coding app can be copied. Use **Repair source** if a saved target is unavailable. When no reference is selected, the row can still show its **Next up** pin.
+
+The project detail shows **In flight**, **Shipped**, and private pins. Use **Show more** to inspect the rest of a cached feed. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Open **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
 
 Use the catch-up action in **Shipped** to acknowledge the visible work for that project, including merges counted in a visible group. The latest release stays named and earlier work remains available within the eight-week range. After your first acknowledgement, newly discovered shipping stands out, even when its source date is older than your last visit. Opening or refreshing Portfolio leaves your acknowledgements as they are.
 
-Portfolio shows the saved activity first and checks tracked repositories when a feed's last usable check is over 24 hours old or missing. Coverage appears separately for history, open pull requests, and open issues. Use **Manage projects** for collection details or to **Refresh** a repository directly. Saved activity remains visible when GitHub is unreachable.
+Projects opens from local storage. Once the home is visible, Portfolio checks due repositories, subject to their saved coverage and cooldowns. Use **Manage projects** for collection details or to **Refresh** a repository directly. Coverage appears separately for history, open pull requests, and open issues. Saved activity remains visible when GitHub is unreachable.
 
-In **Manage projects**, use **Pause** to collapse a project while keeping it tracked. Expand its row to see the work, or choose **Set active** to return it to the active list. Untracking hides the project and stops collection. Use **Restore** under **Inactive projects** or enroll the same display name and repository again to restore tracking. Demo and the development sandbox use synthetic activity. For private repositories, see [Portfolio GitHub access](configuration.md#portfolio-github-access).
+Untracking hides a project and stops collection. Use **Restore** under **Inactive projects** in **Manage projects**, or enroll the same display name and repository again. The restored project keeps its saved shortlist position, Waiting state, references, and pins. Demo and the development sandbox use synthetic activity. For private repositories, see [Portfolio GitHub access](configuration.md#portfolio-github-access).
 
 Add a private pin to a project, release, pull request, or issue. Set a pin to **Next up** to make it eligible for **Resume** while the project is active. Resume shows one pin per active project and opens the saved note directly. Mark it done to clear it from Resume and keep it in pin history. You can read and edit saved pins while GitHub is unreachable as long as the local APEX backend is running.
 

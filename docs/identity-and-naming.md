@@ -41,9 +41,9 @@ APEX has two frontend experiences. **Classic** is the default and opens on **Lau
 | **Cortex** | Talk with the Agent, choose models and tools, manage personal context, and review actions |
 | **Reports** | Read external activity reports and review findings that might belong in personal context |
 
-**Portfolio** is the project experience. **Workspace** opens first. **Resume** opens private pins marked **Next up** on active projects. **In flight** shows saved open work, and **Shipped** shows recent releases and merges with a per-project catch-up action. **Timeline** shows repository activity by local calendar week. Select Portfolio through the [frontend experience setting](configuration.md#frontend-experience).
+**Portfolio** is the project experience. **Projects** opens first and shows the owner's shortlist, **Start here** references, and **Waiting** choices. **Resume** opens private pins marked **Next up** on active projects. **In flight** shows saved open work, and **Shipped** shows recent releases and merges with a per-project catch-up action. **Timeline** shows repository activity by local calendar week. Select Portfolio through the [frontend experience setting](configuration.md#frontend-experience).
 
-Launch is the opening screen; Overview, Briefing, Cortex, and Reports are peer workspaces. Telemetry means the status collected from connected services.
+Classic opens on Launch. Overview, Briefing, Cortex, and Reports are peer workspaces. Telemetry means the status collected from connected services.
 
 ## Briefing profiles
 
