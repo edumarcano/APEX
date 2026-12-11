@@ -31,13 +31,17 @@ class NotionDecision(ProjectContract):
     version: str = Field(min_length=1, max_length=128)
 
 
-class Source(ProjectContract):
+class Page(ProjectContract):
     id: str
     title: str
     url: str
 
 
-class PendingNote(Source):
+class Source(Page):
+    generation: str
+
+
+class PendingNote(Page):
     preview: str
     version: str
 
@@ -59,6 +63,13 @@ def _source(conn: sqlite3.Connection, keys: Keys) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM portfolio_notion_sources WHERE (partition, project_id) = (?, ?)", keys,
     ).fetchone()
+
+
+def _require_source(conn: sqlite3.Connection, keys: Keys, generation: str) -> sqlite3.Row:
+    source = _source(conn, keys)
+    if not source or source["generation"] != generation:
+        raise PortfolioConflictError("Notion source changed.")
+    return source
 
 
 def _clear_pending(conn: sqlite3.Connection, keys: Keys) -> None:
@@ -108,7 +119,8 @@ class NotionService:
         )
         page_id = source["page_id"]
         return NotionSnapshot(
-            configured=configured, source=Source(id=page_id, title=source["title"], url=_url(page_id)),
+            configured=configured,
+            source=Source(id=page_id, title=source["title"], url=_url(page_id), generation=source["generation"]),
             status="ready" if configured and source["status"] == "unconfigured" else source["status"],
             last_success_at=source["last_success_at"], truncated=source["truncated"],
             notes=[PendingNote(id=row["id"], title=row["title"], url=_url(row["id"]),
@@ -119,27 +131,30 @@ class NotionService:
         with self.store.project_transaction(*keys) as conn:
             return self._snapshot(conn, keys)
 
-    def map_page(self, keys: Keys, page_url: str | None) -> NotionSnapshot:
-        page_id = normalize_page_id(page_url) if page_url else None
+    def map_page(self, keys: Keys, page_url: str) -> NotionSnapshot:
+        page_id = normalize_page_id(page_url)
         with self.store.project_transaction(*keys, write=True) as conn:
-            source = _source(conn, keys)
-            if source and source["page_id"] == page_id:
-                return self._snapshot(conn, keys)
-            conn.execute("DELETE FROM portfolio_notion_sources WHERE (partition, project_id) = (?, ?)", keys)
-            if page_id:
-                conn.execute(
-                    """INSERT INTO portfolio_notion_sources(partition, project_id, page_id, generation, status)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (*keys, page_id, uuid4().hex, "ready" if self._configured(keys) else "unconfigured"),
-                )
+            if _source(conn, keys):
+                raise PortfolioConflictError("A Notion source is already connected.")
+            conn.execute(
+                """INSERT INTO portfolio_notion_sources(partition, project_id, page_id, generation, status)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (*keys, page_id, uuid4().hex, "ready" if self._configured(keys) else "unconfigured"),
+            )
             return self._snapshot(conn, keys)
 
-    def refresh(self, keys: Keys) -> NotionSnapshot:
+    def disconnect(self, keys: Keys, generation: str) -> NotionSnapshot:
+        with self.store.project_transaction(*keys, write=True) as conn:
+            _require_source(conn, keys, generation)
+            conn.execute("DELETE FROM portfolio_notion_sources WHERE (partition, project_id) = (?, ?)", keys)
+            return self._snapshot(conn, keys)
+
+    def refresh(self, keys: Keys, generation: str) -> NotionSnapshot:
         # Reserve this read without holding SQLite or the store lock during network I/O.
         refresh_id = uuid4().hex
         with self.store.project_transaction(*keys, write=True) as conn:
-            source = _source(conn, keys)
-            if not source or not self._configured(keys):
+            source = _require_source(conn, keys, generation)
+            if not self._configured(keys):
                 return self._snapshot(conn, keys)
             conn.execute(
                 "UPDATE portfolio_notion_sources SET refresh_id = ? WHERE (partition, project_id) = (?, ?)",

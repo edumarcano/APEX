@@ -33,7 +33,7 @@ function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
 
   if (problem && (problem !== 'invalid' || !snapshot)) return <>
     <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' :
-      problem === 'stale' ? 'The note changed. Reload to review the latest version.' :
+      problem === 'stale' ? 'The connected page or notes changed. Reload to review them.' :
         'APEX could not confirm the saved Notion notes.'}</p>
     <button type="button" onClick={problem === 'mode' ? onBack : () => reload()}>
       {problem === 'mode' ? 'Reload projects' : 'Reload saved notes'}</button>
@@ -41,6 +41,7 @@ function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
   if (!snapshot) return <p role="status">Loading saved notes…</p>
 
   const { source, status, configured, notes, last_success_at, truncated } = snapshot
+  const headers = source ? { 'X-APEX-Notion-Generation': source.generation } : undefined
   async function review(id: string, version: string, action: 'keep' | 'dismiss') {
     if (disabled) return
     if (action === 'keep') onKeeping(true)
@@ -52,8 +53,9 @@ function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
   }
 
   return <>
-    <p>Share the parent page with a read-only Notion connection. Refresh reads only its direct child pages.</p>
-    {(!configured || status === 'unconfigured') && <p>Set <code>APEX_NOTION_TOKEN</code> in your profile’s <code>.env</code> and restart APEX.</p>}
+    {mode !== 'production' ? <p>Refresh shows sample notes. You do not need to share a page or connect to Notion.</p> :
+      <p>Share the parent page with a read-only Notion connection. Refresh reads only its direct child pages.</p>}
+    {mode === 'production' && (!configured || status === 'unconfigured') && <p>Set <code>APEX_NOTION_TOKEN</code> in your profile’s <code>.env</code> and restart APEX.</p>}
     {pending && <p role="status">Updating Notion notes…</p>}
     {(invalid || problem === 'invalid') && <p role="alert">{source ? 'APEX could not apply this change.' : 'Enter a Notion page URL.'}</p>}
     {!source ? <form className="projects-actions" onSubmit={event => {
@@ -72,14 +74,14 @@ function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
       </div>
       <div className="projects-actions">
         <button type="button" disabled={disabled || !configured}
-          onClick={() => void save(url + '/refresh', { method: 'POST' }, mode, { returnsSnapshot: true, deadline: 30_000 })}>
+          onClick={() => void save(url + '/refresh', { method: 'POST', headers }, mode, { returnsSnapshot: true, deadline: 30_000 })}>
           Refresh notes</button>
         <button type="button" disabled={disabled}
-          onClick={() => void save(url, { method: 'DELETE' }, mode, { returnsSnapshot: true })}>Disconnect</button>
+          onClick={() => void save(url, { method: 'DELETE', headers }, mode, { returnsSnapshot: true })}>Disconnect</button>
       </div>
       <p>Disconnect clears previews. Saved links stay in references.</p>
       {status === 'offline' && <p role="status">Offline. Only saved previews are available.</p>}
-      {status === 'denied' && <p role="alert">Access denied. Check page sharing and refresh again.</p>}
+      {mode === 'production' && status === 'denied' && <p role="alert">Access denied. Check page sharing and refresh again.</p>}
       {status === 'limited' && <p role="status">Notion limited the read. Try again later.</p>}
       {status === 'error' && <p role="alert">The read failed. Saved previews may be out of date.</p>}
       {truncated && <p role="status">Only part of the available content is shown.</p>}

@@ -23,6 +23,7 @@ OTHER = "c" * 32
 URL = f"https://www.notion.so/Notebook-{PAGE}?private=query"
 KEYS = ("production", "beacon")
 ROOT = "/api/v1/portfolio/projects/beacon/notion"
+GENERATION = "X-APEX-Notion-Generation"
 HEADERS = {"X-APEX-Portfolio-Mode": "production"}
 
 
@@ -53,6 +54,8 @@ class NotionTests(unittest.TestCase):
         self.read = self.enterContext(patch.object(NotionClient, "read", return_value=page()))
 
     def request(self, method, path="", code=200, **kwargs):
+        if method == "DELETE" or path == "/refresh":
+            kwargs.setdefault("headers", {GENERATION: self.generation})
         result = self.client.request(method, ROOT + path, **kwargs)
         self.assertEqual(result.status_code, code, result.text)
         self.assertEqual(result.headers["cache-control"], "no-store")
@@ -61,7 +64,26 @@ class NotionTests(unittest.TestCase):
         return result.json()
 
     def mapped(self):
-        return self.request("PUT", json={"page_url": URL})
+        snapshot = self.request("PUT", json={"page_url": URL})
+        self.generation = snapshot["source"]["generation"]
+        return snapshot
+
+    def test_stale_tab_cannot_refresh_disconnect_or_replace_a_reconnected_page(self):
+        for page_id in (OTHER, PAGE):
+            with self.subTest(page_id=page_id):
+                self.mapped()
+                self.request("DELETE")
+                self.request("POST", "/refresh", code=409)
+                current = self.request("PUT", json={"page_url": URL.replace(PAGE, page_id)})
+                generation = current["source"]["generation"]
+                self.assertNotEqual(generation, self.generation)
+                self.request("PUT", code=409, json={"page_url": URL})
+                for method, path in (("POST", "/refresh"), ("DELETE", "")):
+                    self.request(method, path, code=422, headers={})
+                    self.request(method, path, code=409)
+                self.read.assert_not_called()
+                self.assertEqual(self.request("GET"), current)
+                self.request("DELETE", headers={GENERATION: generation})
 
     def test_populated_upgrade_local_reads_and_private_mode_fence(self):
         self.assertEqual(PortfolioStore.validate_schema(self.conn), 11)
@@ -79,7 +101,7 @@ class NotionTests(unittest.TestCase):
         self.assertTrue(refreshed["truncated"])
         self.assertTrue(refreshed["last_success_at"])
         self.assertEqual(refreshed["notes"][0]["preview"], "Private preview")
-        self.assertEqual(self.mapped(), refreshed)
+        self.request("PUT", code=409, json={"page_url": URL})
         self.assertEqual(self.request("GET"), refreshed)
         self.read.assert_called_once_with(PAGE)
         self.assertEqual(self.store.read_home("production", "production"), home)
@@ -111,42 +133,42 @@ class NotionTests(unittest.TestCase):
         ))
         before = self.store.read_references(*KEYS)
         self.mapped()
-        note = self.service.refresh(KEYS).notes[0]
+        note = self.service.refresh(KEYS, self.generation).notes[0]
         self.service.decide(KEYS, note.id, note.version, "keep")
         self.assertEqual(self.store.read_references(*KEYS), before)
 
     def test_transient_failure_keeps_snapshot_denial_and_credential_removal_purge_it(self):
         self.mapped()
-        snapshot = self.service.refresh(KEYS)
+        snapshot = self.service.refresh(KEYS, self.generation)
         for status in ("offline", "limited", "error"):
             self.read.side_effect = NotionError(status)
-            failed = self.service.refresh(KEYS)
+            failed = self.service.refresh(KEYS, self.generation)
             self.assertEqual((failed.status, failed.notes, failed.last_success_at),
                              (status, snapshot.notes, snapshot.last_success_at))
         self.read.side_effect = NotionError("denied")
-        denied = self.service.refresh(KEYS)
+        denied = self.service.refresh(KEYS, self.generation)
         self.assertEqual((denied.status, denied.notes, denied.source.title), ("denied", [], ""))
         self.read.side_effect = None
-        self.service.refresh(KEYS)
+        self.service.refresh(KEYS, self.generation)
         removed = NotionService(self.store, None).read(KEYS)
         self.assertEqual((removed.configured, removed.status, removed.notes), (False, "unconfigured", []))
         self.assertIsNone(self.conn.execute("SELECT 1 FROM portfolio_notion_notes").fetchone())
 
     def test_disconnect_and_relink_during_network_read_rejects_old_result_and_old_decision(self):
         self.mapped()
-        old = self.service.refresh(KEYS).notes[0]
+        old = self.service.refresh(KEYS, self.generation).notes[0]
 
         def relink(page_id):
-            self.service.map_page(KEYS, None)
-            self.service.map_page(KEYS, URL)
+            self.service.disconnect(KEYS, self.generation)
+            self.generation = self.service.map_page(KEYS, URL).source.generation
             return page()
 
         self.read.side_effect = relink
         with self.assertRaises(PortfolioConflictError):
-            self.service.refresh(KEYS)
+            self.service.refresh(KEYS, self.generation)
         self.assertEqual(self.service.read(KEYS).notes, [])
         self.read.side_effect = None
-        self.service.refresh(KEYS)
+        self.service.refresh(KEYS, self.generation)
         with self.assertRaises(PortfolioConflictError):
             self.service.decide(KEYS, NOTE, old.version, "keep")
 
@@ -160,7 +182,7 @@ class NotionTests(unittest.TestCase):
 
         self.read.side_effect = restore
         with self.assertRaises(PortfolioConflictError):
-            self.service.refresh(KEYS)
+            self.service.refresh(KEYS, self.generation)
         self.assertIsNone(self.service.read(KEYS).last_success_at)
 
     def test_preview_replacement_and_bounded_decisions(self):
@@ -169,7 +191,7 @@ class NotionTests(unittest.TestCase):
             for number in range(4):
                 child = NotionNote(f"{number:032x}", "Title", "Preview", "v1")
                 self.read.return_value = NotionPage(PAGE, "Source", (child,), False)
-                note, = self.service.refresh(KEYS).notes
+                note, = self.service.refresh(KEYS, self.generation).notes
                 self.service.decide(KEYS, note.id, note.version, "dismiss")
         rows = self.conn.execute("SELECT id, title, preview FROM portfolio_notion_notes ORDER BY id")
         self.assertEqual([tuple(row) for row in rows], [(f"{n:032x}", None, None) for n in (2, 3)])
@@ -207,7 +229,7 @@ class NotionTests(unittest.TestCase):
     def test_sandbox_uses_synthetic_page_without_production_credentials(self):
         self.store.seed_synthetic(datetime.now(UTC))
         keys = ("sandbox", self.store.read_home("sandbox", "sandbox").projects[0].id)
-        self.service.map_page(keys, URL)
-        self.assertTrue(self.service.refresh(keys).notes)
+        mapped = self.service.map_page(keys, URL)
+        self.assertTrue(self.service.refresh(keys, mapped.source.generation).notes)
         self.read.assert_not_called()
         self.assertEqual(self.service.read(KEYS).status, "unlinked")

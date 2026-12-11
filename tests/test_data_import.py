@@ -177,9 +177,9 @@ class DataImportTests(unittest.TestCase):
             project = store.enroll("production", PortfolioEnrollment(name="Atlas", repository="example/atlas"))
             keys = ("production", project.id)
             notion = NotionService(store, "fixture")
-            notion.map_page(keys, "https://www.notion.so/" + page_id)
+            mapped = notion.map_page(keys, "https://www.notion.so/" + page_id)
             with mock.patch.object(NotionClient, "read", return_value=page):
-                note = notion.refresh(keys).notes[0]
+                note = notion.refresh(keys, mapped.source.generation).notes[0]
             notion.decide(keys, note.id, note.version, "keep")
 
         before = self.database.read_bytes()

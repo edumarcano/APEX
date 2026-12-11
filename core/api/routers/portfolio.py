@@ -212,6 +212,7 @@ def _notion_service(request: Request) -> NotionService:
 
 
 Notion = Annotated[NotionService, Depends(_notion_service)]
+NotionGeneration = Annotated[str, Header(alias="X-APEX-Notion-Generation")]
 _NOTION_PATH = "/projects/{project_id}/notion"
 
 
@@ -228,15 +229,19 @@ def map_notion(project_id: str, payload: NotionMapping, mode: RequiredWriteMode,
 
 
 @_private_router.delete(_NOTION_PATH)
-def disconnect_notion(project_id: str, mode: RequiredWriteMode, service: Notion) -> NotionSnapshot:
+def disconnect_notion(
+    project_id: str, mode: RequiredWriteMode, service: Notion, generation: NotionGeneration,
+) -> NotionSnapshot:
     with _choice_errors():
-        return service.map_page((_partition(mode), project_id), None)
+        return service.disconnect((_partition(mode), project_id), generation)
 
 
 @_private_router.post(_NOTION_PATH + "/refresh")
-def refresh_notion(project_id: str, mode: RequiredWriteMode, service: Notion) -> NotionSnapshot:
+def refresh_notion(
+    project_id: str, mode: RequiredWriteMode, service: Notion, generation: NotionGeneration,
+) -> NotionSnapshot:
     with _choice_errors():
-        return service.refresh((_partition(mode), project_id))
+        return service.refresh((_partition(mode), project_id), generation)
 
 
 @_private_router.post(_NOTION_PATH + "/notes/{note_id}/{action}")

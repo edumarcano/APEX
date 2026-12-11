@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { isNotionUrl } from './notion'
 import { ProjectReferences } from './ProjectReferences'
 import { projectChoiceUrls } from './projectChoices'
 
-const source = { id: 'a'.repeat(32), title: 'Research', url: 'https://www.notion.so/' + 'a'.repeat(32) }
+const source = { generation: 'c'.repeat(32), id: 'a'.repeat(32), title: 'Research', url: 'https://www.notion.so/' + 'a'.repeat(32) }
 const note = { id: 'b'.repeat(32), title: 'Reading', url: 'https://www.notion.so/' + 'b'.repeat(32),
   preview: '<b>Review</b>', version: 'v1' }
 const empty = { configured: true, source: null, last_success_at: null, status: 'unlinked', notes: [], truncated: false }
@@ -19,18 +20,18 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function open(snapshot: unknown) {
+async function open(snapshot: unknown, mode: 'production' | 'sandbox' | 'demo' = 'sandbox') {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json(refs))
     .mockResolvedValueOnce(Response.json(snapshot))
   vi.stubGlobal('fetch', fetch)
-  const view = render(<ProjectReferences mode="sandbox" projectId="sample" onBack={vi.fn()} onPin={vi.fn()}
+  const view = render(<ProjectReferences mode={mode} projectId="sample" onBack={vi.fn()} onPin={vi.fn()}
     linkPolicy={{ repositoryLinksByMode: {}, recordRepositoryLinks: () => ({}) }} />)
   const summary = await screen.findByText('Notion notes')
   expect(fetch).toHaveBeenCalledTimes(1)
   fireEvent.click(summary)
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(notion, expect.objectContaining({
-    headers: expect.objectContaining({ 'X-APEX-Portfolio-Mode': 'sandbox' }),
+    headers: expect.objectContaining({ 'X-APEX-Portfolio-Mode': mode }),
   })))
   return { fetch, view }
 }
@@ -54,7 +55,9 @@ it('maps locally, reads only on refresh and submits the displayed version for ea
   fireEvent.click(refresh)
   expect(await screen.findByText(note.preview)).toBeVisible()
   expect(timeout).toHaveBeenCalledWith(30_000)
-  expect(fetch).toHaveBeenLastCalledWith(notion + '/refresh', expect.objectContaining({ method: 'POST' }))
+  expect(fetch).toHaveBeenLastCalledWith(notion + '/refresh', expect.objectContaining({
+    method: 'POST', headers: expect.objectContaining({ 'X-APEX-Notion-Generation': source.generation }),
+  }))
   fetch.mockResolvedValueOnce(Response.json({ ...ready, notes: [] }))
   fireEvent.click(await button('Dismiss'))
   await waitFor(() => expect(screen.queryByText(note.preview)).toBeNull())
@@ -76,13 +79,15 @@ it('maps locally, reads only on refresh and submits the displayed version for ea
   fetch.mockResolvedValueOnce(Response.json(empty))
   fireEvent.click(await button('Disconnect'))
   await button('Connect page')
-  expect(fetch).toHaveBeenLastCalledWith(notion, expect.objectContaining({ method: 'DELETE' }))
+  expect(fetch).toHaveBeenLastCalledWith(notion, expect.objectContaining({
+    method: 'DELETE', headers: expect.objectContaining({ 'X-APEX-Notion-Generation': source.generation }),
+  }))
   expect(screen.getByRole('link', { name: note.title })).toHaveAttribute('href', note.url)
   expect(fetch.mock.calls.every(([, init]) => new Headers(init?.headers).get('X-APEX-Portfolio-Mode') === 'sandbox')).toBe(true)
 })
 
 it('blocks overlapping decisions and clears cached previews when access is denied', async () => {
-  const { fetch } = await open(ready)
+  const { fetch } = await open(ready, 'production')
   let finish!: (response: Response) => void
   fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   fireEvent.click(await button('Refresh notes'))
@@ -112,7 +117,7 @@ it('rejects mismatched page URLs before exposing previews or review actions', as
 
 it('shows setup without requesting credentials and bounds cached text while unconfigured', async () => {
   const { fetch } = await open({ ...ready, configured: false, status: 'unconfigured',
-    notes: [{ ...note, preview: 'Excerpt ' + 'x'.repeat(2000) + 'hidden tail' }] })
+    notes: [{ ...note, preview: 'Excerpt ' + 'x'.repeat(2000) + 'hidden tail' }] }, 'production')
   expect(await screen.findByText('APEX_NOTION_TOKEN')).toBeVisible()
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(await button('Refresh notes')).toBeDisabled()
@@ -121,4 +126,43 @@ it('shows setup without requesting credentials and bounds cached text while unco
   fireEvent.click(await button('Disconnect'))
   await button('Connect page')
   expect(screen.queryByText(/^Excerpt/)).toBeNull()
+})
+
+it('reloads a stale mapping locally and uses its new generation even for the same page', async () => {
+  const { fetch } = await open(ready)
+  const generation = 'd'.repeat(32)
+  fetch.mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...mapped, source: { ...source, generation } }))
+    .mockResolvedValueOnce(Response.json(empty))
+  fireEvent.click(await button('Refresh notes'))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/page/i)
+  expect(screen.queryByText(note.preview)).toBeNull()
+  fireEvent.click(await button('Reload saved notes'))
+  fireEvent.click(await button('Disconnect'))
+  await button('Connect page')
+  expect(fetch).toHaveBeenLastCalledWith(notion, expect.objectContaining({
+    method: 'DELETE', headers: expect.objectContaining({ 'X-APEX-Notion-Generation': generation }),
+  }))
+})
+
+it('blocks actions when the saved page has no generation', async () => {
+  await open({ ...ready, source: { ...source, generation: undefined } })
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+})
+
+it.each(['sandbox', 'demo'] as const)('explains sample notes in %s', async mode => {
+  await open(empty, mode)
+  expect(await screen.findByText(/sample notes/i)).toBeVisible()
+  expect(screen.queryByText(/share the parent/i)).toBeNull()
+})
+
+it('accepts shared page links and rejects unsupported hosts, raw ports, separators and partial UUIDs', () => {
+  expect(isNotionUrl('https://team-1.notion.site/path/Review-12345678-1234-1234-1234-123456789abc/?x=1')).toBe(true)
+  for (const host of ['team.notion.so', 'a.b.notion.site', '-team.notion.site', 'notion.so:443']) {
+    expect(isNotionUrl('https://' + host + '/' + source.id)).toBe(false)
+  }
+  expect(isNotionUrl('https://notion.so/12345678-' + 'a'.repeat(24))).toBe(false)
+  expect(isNotionUrl('https://notion.so\\' + source.id)).toBe(false)
+  expect(isNotionUrl(source.url + '?q=' + 'x'.repeat(2048))).toBe(false)
 })
