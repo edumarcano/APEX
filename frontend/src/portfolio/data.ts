@@ -38,6 +38,10 @@ function isLinkRevision(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
+export function isRepositoryLink(value: unknown): value is RepositoryLink {
+  return isRecord(value) && isLinkRevision(value.revision) && (value.url === null || isGitHubUrl(value.url))
+}
+
 function isCoverage(value: Record<string, unknown>) {
   return typeof value.status === 'string' && ['never_checked', 'complete', 'partial', 'failed'].includes(value.status) &&
     typeof value.reason_code === 'string' && isOptionalDate(value.last_attempt_at) &&
@@ -74,8 +78,7 @@ export function isOpenWorkPage(value: unknown, kind: OpenWorkKind, repositoryIds
     isRecord(value.coverage) && Object.keys(value.coverage).length === repositoryIds.size &&
     Object.entries(value.coverage).every(([id, coverage]) => repositoryIds.has(id) && isOpenCoverage(coverage)) &&
     isRecord(value.repository_links) && Object.keys(value.repository_links).length === repositoryIds.size &&
-    Object.entries(value.repository_links).every(([id, link]) => repositoryIds.has(id) && isRecord(link) &&
-      isLinkRevision(link.revision) && (link.url === null || isGitHubUrl(link.url))) &&
+    Object.entries(value.repository_links).every(([id, link]) => repositoryIds.has(id) && isRepositoryLink(link)) &&
     Array.isArray(value.items) && value.items.every((item: unknown) => isOpenItem(item, kind, repositoryIds))
 }
 

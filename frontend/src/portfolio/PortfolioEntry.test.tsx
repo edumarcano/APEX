@@ -1,0 +1,130 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { API_ENDPOINTS } from '../lib/api'
+import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
+import PortfolioApp from './PortfolioApp'
+import { projectChoiceUrls, projectsHomeUrl } from './projectChoices'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((accept) => { resolve = accept })
+  return { promise, resolve }
+}
+
+const cached = { ...portfolioFixture(), mode: 'production' as const }
+const repo = cached.projects[0].repositories[0]
+const refreshUrl = `${API_ENDPOINTS.portfolio}/repositories/${repo.id}/refresh`
+const urls = projectChoiceUrls(cached.projects[0].id)
+const issueUrl = `${repo.url}/issues/5`
+const reference = {
+  id: 'ref-issue', project_id: cached.projects[0].id, title: 'Review the saved issue',
+  source: { kind: 'github', item_id: 'issue-a' }, url: issueUrl, available: true,
+  repository: { id: repo.id, link: { url: repo.url, revision: repo.link_revision } },
+}
+
+function home(referenceResponse: typeof reference | null = null) {
+  return Response.json({
+    mode: 'production', revision: 0, projects: cached.projects.map(({ id, name, focus }, index) => ({
+      id, name, focus, shortlist_position: null, start_here: index === 0 ? referenceResponse : null,
+      waiting: index === 0 && referenceResponse ? { reference_id: referenceResponse.id, reason: null } : null,
+      waiting_reference: index === 0 ? referenceResponse : null, next_up: null,
+    })),
+  })
+}
+
+it('renders the narrow home before collecting due repositories once across view changes', async () => {
+  installDialogStub()
+  const initialProjection = deferred<Response>()
+  const refresh = deferred<Response>()
+  let reads = 0
+  const freshRepo = { ...repo, id: 'repo-fresh', last_usable_at: new Date().toISOString(), open_work: undefined }
+  const projection = { ...cached, projects: [{ ...cached.projects[0], repositories: [repo, freshRepo] }, cached.projects[1]] }
+  const fetch = vi.fn<typeof globalThis.fetch>((url) => {
+    if (url === projectsHomeUrl) return Promise.resolve(home())
+    if (url === API_ENDPOINTS.portfolio) return ++reads === 1 ? initialProjection.promise : Promise.resolve(Response.json(projection))
+    if (url === refreshUrl) return refresh.promise
+    throw new Error(`Unexpected request ${url}`)
+  })
+  vi.stubGlobal('fetch', fetch)
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  try {
+    render(<PortfolioApp />)
+    expect(await screen.findByRole('button', { name: 'Example project' })).toBeVisible()
+    expect(fetch.mock.calls[0][0]).toBe(projectsHomeUrl)
+    expect(fetch.mock.calls.some(([url]) => url === refreshUrl)).toBe(false)
+    await act(async () => initialProjection.resolve(Response.json(projection)))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(refreshUrl, expect.objectContaining({
+      method: 'POST', headers: { 'X-APEX-Portfolio-Mode': 'production' },
+    })))
+    fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
+    expect(await screen.findByRole('dialog', { name: 'Manage projects' })).toBeVisible()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+    await screen.findByRole('button', { name: 'Example project' })
+    await act(async () => refresh.resolve(Response.json({ ...repo, status: 'failed', reason_code: 'network_error' })))
+    await waitFor(() => expect(reads).toBe(2))
+    expect(fetch.mock.calls.filter(([, options]) => options?.method === 'POST').map(([url]) => url)).toEqual([refreshUrl])
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
+
+it('withholds delayed GitHub links and re-reads them after a newer verified repository revision', async () => {
+  const references = deferred<Response>()
+  const blockedReferences = deferred<Response>()
+  const initialProjection = deferred<Response>()
+  const conflicted = {
+    ...repo, last_usable_at: new Date().toISOString(), url: null, link_revision: 1, status: 'failed', reason_code: 'identity_conflict',
+  }
+  const projection = { ...cached, projects: [{ ...cached.projects[0], repositories: [conflicted] }, cached.projects[1]] }
+  const renamedUrl = 'https://github.com/example/renamed'
+  const recovered = { ...conflicted, url: renamedUrl, full_name: 'example/renamed', link_revision: 2, status: 'complete', reason_code: 'observed' }
+  const newReference = {
+    ...reference, url: `${renamedUrl}/issues/5`, repository: { id: repo.id, link: { url: renamedUrl, revision: 2 } },
+  }
+  const pasted = {
+    ...reference, id: 'pasted-link', title: 'Explicitly saved URL', source: { kind: 'link', locator: issueUrl }, repository: null,
+  }
+  const referenceList = (entry: unknown) => Response.json({ revision: 0, start_here_id: reference.id, references: [entry, pasted] })
+  let projections = 0
+  let referenceReads = 0
+  const fetch = vi.fn<typeof globalThis.fetch>((url) => {
+    if (url === projectsHomeUrl) return Promise.resolve(home(reference))
+    if (url === API_ENDPOINTS.portfolio) return ++projections === 1 ? initialProjection.promise :
+      Promise.resolve(Response.json({ ...cached, projects: [{ ...cached.projects[0], repositories: [recovered] }, cached.projects[1]] }))
+    if (url === urls.references) {
+      referenceReads += 1
+      if (referenceReads === 1) return references.promise
+      if (referenceReads === 2) return blockedReferences.promise
+      return Promise.resolve(referenceList(newReference))
+    }
+    throw new Error(`Unexpected request ${url}`)
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  await screen.findAllByRole('link', { name: reference.title })
+  fireEvent.click(screen.getByRole('button', { name: 'Example project' }))
+  await screen.findByRole('region', { name: 'Saved references' })
+  await act(async () => initialProjection.resolve(Response.json(projection)))
+  await screen.findByRole('button', { name: /Check failed for example\/project-a/ })
+  await act(async () => references.resolve(referenceList(reference)))
+  const saved = within(screen.getByRole('region', { name: 'Saved references' }))
+  expect(await saved.findByText(reference.title, { exact: false })).toBeVisible()
+  expect(saved.queryByRole('link', { name: reference.title })).toBeNull()
+  expect(saved.getByRole('link', { name: pasted.title })).toHaveAttribute('href', issueUrl)
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Projects' }))
+  const card = within(await screen.findByRole('article', { name: 'Example project' }))
+  expect(card.getAllByText('Source unavailable')).toHaveLength(2)
+  expect(card.queryByRole('link', { name: reference.title })).toBeNull()
+
+  fireEvent.click(card.getByRole('button', { name: 'Example project' }))
+  await waitFor(() => expect(referenceReads).toBe(2))
+  await act(async () => blockedReferences.resolve(referenceList({
+    ...reference, url: null, available: false, repository: { id: repo.id, link: { url: null, revision: 1 } },
+  })))
+  const recoveredPanel = within(screen.getByRole('region', { name: 'Saved references' }))
+  expect(await recoveredPanel.findByRole('link', { name: reference.title })).toHaveAttribute('href', newReference.url)
+  expect(referenceReads).toBe(3)
+})

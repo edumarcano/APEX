@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
-import PortfolioApp from './PortfolioActivity'
+import { StandalonePortfolioActivity as PortfolioApp } from './PortfolioActivity'
 import type { Portfolio, PortfolioRepository } from './types'
 
 const portfolioUrl = API_ENDPOINTS.portfolio

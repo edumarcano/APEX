@@ -19,15 +19,17 @@ export type ActivityEntry = { kind: 'manage' | 'resume' | 'timeline' } | {
   kind: 'project'; projectId: string; name: string; pinRequest?: { id: string }
 }
 
-export type ActivityProps = {
+type ActivityViewProps = {
   entry?: ActivityEntry
   expectedMode?: Portfolio['mode']
   onBack?: () => void
 }
 
-export default function PortfolioActivity(props: ActivityProps) {
-  const [attempt, setAttempt] = useState(0)
-  return <PortfolioAttempt key={attempt} {...props} onRetry={() => setAttempt((value) => value + 1)} />
+export type ActivityProps = ActivityViewProps & { portfolio: ReturnType<typeof usePortfolio> }
+
+export function StandalonePortfolioActivity() {
+  const portfolio = usePortfolio()
+  return <PortfolioActivity portfolio={portfolio} />
 }
 
 type View = 'workspace' | 'timeline'
@@ -44,8 +46,7 @@ type ProjectActions = Pick<ReturnType<typeof usePortfolio>, 'getReloadAttempt' |
   projectionRevision: number
 }
 
-function PortfolioAttempt({ onRetry, entry, expectedMode, onBack }: ActivityProps & { onRetry: () => void }) {
-  const portfolio = usePortfolio(!entry)
+export default function PortfolioActivity({ portfolio, entry, expectedMode, onBack }: ActivityProps) {
   const { state, pending, projectionRevision, refreshNotices, reloadProjects, applyPinMarker, repositoryLinks, observeOpenWorkLinks } = portfolio
   const [managementOpen, setManagementOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -97,7 +98,7 @@ function PortfolioAttempt({ onRetry, entry, expectedMode, onBack }: ActivityProp
     {state.phase === 'loading' && <p role="status">Loading projects…</p>}
     {state.phase === 'failed' && <div role="alert">
       <p>Portfolio could not be loaded. Check that the APEX backend is available.</p>
-      <button onClick={onRetry}>Retry</button>
+      <button onClick={portfolio.retryInitialRead}>Retry</button>
     </div>}
     {state.phase === 'ready' && <>
       {!managementOpen && <ProjectFeedback {...portfolio} />}

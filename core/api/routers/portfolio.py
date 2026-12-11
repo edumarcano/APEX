@@ -37,6 +37,7 @@ from core.portfolio.project_choices import (
     ProjectReference,
     ProjectReferences,
     ProjectsHome,
+    ReferenceCandidateSearch,
     ReferenceCandidates,
     ReferenceWrite,
     Revision,
@@ -177,14 +178,12 @@ def list_project_references(project_id: str, store: Store, mode: RequiredWriteMo
         return store.read_references(_partition(mode), project_id)
 
 
-@_private_router.get("/projects/{project_id}/reference-candidates", response_model=ReferenceCandidates)
+@_private_router.post("/projects/{project_id}/reference-candidates", response_model=ReferenceCandidates)
 def list_reference_candidates(
-    project_id: str, kind: Literal["github", "pin"], store: Store, mode: RequiredWriteMode,
-    query: Annotated[str, Query(max_length=200)] = "",
-    offset: Annotated[int, Query(ge=0, le=(1 << 53) - 1)] = 0,
+    project_id: str, payload: ReferenceCandidateSearch, store: Store, mode: RequiredWriteMode,
 ) -> ReferenceCandidates:
     with _choice_errors():
-        return store.reference_candidates(_partition(mode), project_id, kind, query, offset)
+        return store.reference_candidates(_partition(mode), project_id, payload.kind, payload.query, payload.offset)
 
 
 @_private_router.post("/projects/{project_id}/references", response_model=ProjectReference, status_code=status.HTTP_201_CREATED)

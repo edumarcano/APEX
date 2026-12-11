@@ -6,7 +6,7 @@ from unicodedata import category
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, TypeAdapter, field_validator, model_validator
 
-from core.portfolio.models import PortfolioItemId, PortfolioMode, ProjectFocus
+from core.portfolio.models import PortfolioItemId, PortfolioMode, ProjectFocus, RepositoryLink
 
 Revision = Annotated[int, Field(strict=True, ge=0, le=(1 << 53) - 1)]
 ReferenceTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512, pattern=r"^[^\x00]+$")]
@@ -74,6 +74,11 @@ class ReferenceWrite(ProjectContract):
     title: ReferenceTitle | None = None
 
 
+class ReferenceRepository(ProjectContract):
+    id: str
+    link: RepositoryLink
+
+
 class ProjectReference(ProjectContract):
     id: str
     project_id: str
@@ -81,6 +86,7 @@ class ProjectReference(ProjectContract):
     source: ReferenceSource
     available: bool
     url: str | None = None
+    repository: ReferenceRepository | None = None
 
 
 class WaitingChoice(ProjectContract):
@@ -156,3 +162,9 @@ class ReferenceCandidate(ProjectContract):
 class ReferenceCandidates(ProjectContract):
     candidates: list[ReferenceCandidate]
     has_more: bool
+
+
+class ReferenceCandidateSearch(ProjectContract):
+    kind: Literal["github", "pin"]
+    query: Annotated[str, StringConstraints(max_length=200)] = ""
+    offset: Revision = 0

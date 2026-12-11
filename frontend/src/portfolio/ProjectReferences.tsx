@@ -1,26 +1,33 @@
 import { useId, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
 
 import {
-  parseProjectReferences, parseReferenceCandidates, projectChoiceUrls, projectWrite,
-  type ProjectChoice, type ProjectReference, type ReferenceSource,
+  guardReferenceLink, parseProjectReferences, parseReferenceCandidates, projectChoiceUrls, projectWrite,
+  type ProjectChoice, type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource,
 } from './projectChoices'
 import { ReferenceAction } from './ReferenceAction'
-import type { Portfolio } from './types'
-import { useProjectSnapshot } from './useProjectSnapshot'
+import type { Portfolio, RepositoryLinks } from './types'
+import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
 
-export function ProjectReferences({ projectId, mode, repairId, onPin, onBack }: {
+const noLinks: RepositoryLinks = {}
+const noReferences: ProjectReference[] = []
+
+export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, linkPolicy }: {
   projectId: string; mode: Portfolio['mode']; repairId?: string
   onPin: (id: string) => void; onBack: () => void
+  linkPolicy: ReferenceLinkPolicy
 }) {
   const urls = projectChoiceUrls(projectId)
-  const refs = useProjectSnapshot(urls.references, mode, (value) => parseProjectReferences(value, projectId))
+  const refs = useProjectSnapshot(urls.references, mode, (value) => parseProjectReferences(value, projectId, mode, linkPolicy))
   const [editor, setEditor] = useState<string | 'new' | null>(repairId ?? null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const focusRequest = useRef(false)
   const { snapshot, pending, problem } = refs
+  const links = linkPolicy.repositoryLinksByMode[mode] ?? noLinks
+  useRefreshReferenceLinks(mode, snapshot?.references ?? noReferences, links, refs)
   const blocked = pending || (problem !== null && problem !== 'invalid')
-  const target = snapshot?.references.find(({ id }) => id === editor)
+  const editing = snapshot?.references.find(({ id }) => id === editor)
+  const target = editing && guardReferenceLink(editing, links)
   const showEditor = editor === 'new' || target !== undefined
 
   useLayoutEffect(() => {
@@ -57,18 +64,19 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack }: 
 
   return <section className="projects-card projects-reference-panel hud-glass" aria-labelledby="project-references-heading">
     <h2 ref={heading} id="project-references-heading" tabIndex={-1}>Saved references</h2>
-    {pending && <p role="status">{snapshot ? 'Saving reference choices…' : 'Loading saved references…'}</p>}
+    {pending && <p role="status">{snapshot ? 'Updating saved references…' : 'Loading saved references…'}</p>}
     {problem && <>
       <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' : problem === 'stale'
         ? 'Project choices changed since this view was loaded.' : problem === 'missing'
           ? 'The project or selected source is no longer available.' : problem === 'invalid'
             ? 'Enter a valid HTTP(S) link or supported thread locator.' : 'APEX could not confirm the current saved references.'}</p>
-      {problem !== 'invalid' && <button type="button" onClick={problem === 'mode' || (!snapshot && problem === 'missing') ? onBack : refs.reload}>
+      {problem !== 'invalid' && <button type="button" onClick={problem === 'mode' || (!snapshot && problem === 'missing') ? onBack : () => refs.reload()}>
         {problem === 'mode' || (!snapshot && problem === 'missing') ? 'Reload projects' : 'Reload references'}</button>}
     </>}
     {snapshot && <>
       {snapshot.references.length === 0 && <p>No references saved.</p>}
-      <ul className="projects-list">{snapshot.references.map((reference) => {
+      <ul className="projects-list">{snapshot.references.map((savedReference) => {
+        const reference = guardReferenceLink(savedReference, links)
         const isStart = reference.id === snapshot.start_here_id
         return <li key={reference.id} className="projects-reference-row">
           <div className="projects-context">
@@ -143,7 +151,6 @@ function CandidatePicker({ mode, candidateUrl, kind, blocked, onSelect }: {
 }) {
   const [search, setSearch] = useState({ query: '', offset: 0 })
   const searchInput = useId()
-  const queryParams = new URLSearchParams({ kind, query: search.query, offset: String(search.offset) })
   return <>
     <form className="projects-actions" onSubmit={(event) => {
       event.preventDefault()
@@ -154,17 +161,18 @@ function CandidatePicker({ mode, candidateUrl, kind, blocked, onSelect }: {
       <input id={searchInput} name="query" maxLength={200} />
       <button type="submit">Search</button>
     </form>
-    <CandidatePage key={queryParams.toString()} url={`${candidateUrl}?${queryParams}`} mode={mode} blocked={blocked}
+    <CandidatePage key={JSON.stringify(search)} url={candidateUrl} sourceQuery={{ kind, ...search }} mode={mode} blocked={blocked}
       onSelect={onSelect} onNext={() => setSearch({ ...search, offset: search.offset + 25 })}
       onPrevious={search.offset > 0 ? () => setSearch({ ...search, offset: search.offset - 25 }) : undefined} />
   </>
 }
 
-function CandidatePage({ url, mode, blocked, onSelect, onNext, onPrevious }: {
+function CandidatePage({ url, sourceQuery, mode, blocked, onSelect, onNext, onPrevious }: {
   url: string; mode: Portfolio['mode']; blocked: boolean; onSelect: (source: ReferenceSource) => void
+  sourceQuery: { kind: 'github' | 'pin'; query: string; offset: number }
   onNext: () => void; onPrevious?: () => void
 }) {
-  const page = useProjectSnapshot(url, mode, parseReferenceCandidates)
+  const page = useProjectSnapshot(url, mode, parseReferenceCandidates, projectWrite('POST', sourceQuery))
   if (page.pending) return <p role="status">Loading sources…</p>
   if (!page.snapshot) return <p role="alert">{page.problem === 'mode' ? 'The Portfolio mode changed. Return to Projects to reload.'
     : 'Saved sources could not be loaded.'}</p>

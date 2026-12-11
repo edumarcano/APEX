@@ -1,11 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
 import { ProjectReferences } from './ProjectReferences'
 import { ProjectsHome, type OpenProjectView } from './ProjectsHome'
+import type { ProjectsHome as HomeSnapshot } from './projectChoices'
 import type { Portfolio } from './types'
+import { usePortfolio } from './usePortfolio'
 import './portfolio.css'
 
 const loadActivity = () => import('./PortfolioActivity')
@@ -20,8 +22,20 @@ type Destination = {
 export default function PortfolioApp() {
   const [destination, setDestination] = useState<Destination | null>(null)
   const [returnFocus, setReturnFocus] = useState<string>()
+  const [homeMode, setHomeMode] = useState<Portfolio['mode']>()
+  const [openingCollection, setOpeningCollection] = useState(false)
+  const [activityRequested, setActivityRequested] = useState(false)
+  const portfolio = usePortfolio({ enabled: openingCollection || activityRequested, expectedMode: homeMode })
+  const onHomeReady = useCallback((home: HomeSnapshot) => {
+    setHomeMode(home.mode)
+    setOpeningCollection(home.mode === 'production' && home.projects.length > 0)
+  }, [])
 
-  const open: OpenProjectView = (entry, mode, trigger, repairId) => setDestination({ entry, mode, trigger, repairId })
+  const open: OpenProjectView = (entry, mode, trigger, repairId) => {
+    setActivityRequested(true)
+    setDestination({ entry, mode, trigger, repairId })
+    if (portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === mode) portfolio.syncProjection()
+  }
   const back = () => {
     setReturnFocus(destination?.trigger)
     setDestination(null)
@@ -38,25 +52,26 @@ export default function PortfolioApp() {
         <span className="projects-mark" aria-hidden="true"><ApexLogo status="idle" /></span>
         <span>APEX</span>
       </div>
-      {destination ? <ProjectView destination={destination} onBack={back} onPin={openPin} /> :
-        <ProjectsHome onOpen={open} returnFocus={returnFocus} />}
+      {destination ? <ProjectView destination={destination} portfolio={portfolio} onBack={back} onPin={openPin} /> :
+        <ProjectsHome onOpen={open} returnFocus={returnFocus} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
     </div>
   </main>
 }
 
-function ProjectView({ destination: { entry, mode, repairId }, onBack, onPin }: {
-  destination: Destination; onBack: () => void; onPin: (id: string) => void
+function ProjectView({ destination: { entry, mode, repairId }, portfolio, onBack, onPin }: {
+  destination: Destination; portfolio: ActivityProps['portfolio']; onBack: () => void; onPin: (id: string) => void
 }) {
   const backButton = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => backButton.current?.focus(), [])
-  const props: ActivityProps = { entry, expectedMode: mode, onBack }
+  const props: ActivityProps = { entry, expectedMode: mode, onBack, portfolio }
 
   return <>
     <header className="projects-header projects-detail-header">
       <button ref={backButton} type="button" onClick={onBack}>Back to Projects</button>
       {entry.kind !== 'manage' && <h1>{entry.kind === 'project' ? entry.name : entry.kind === 'resume' ? 'Resume' : 'Timeline'}</h1>}
     </header>
-    {entry.kind === 'project' && <ProjectReferences projectId={entry.projectId} mode={mode} repairId={repairId} onPin={onPin} onBack={onBack} />}
+    {entry.kind === 'project' && <ProjectReferences projectId={entry.projectId} mode={mode} repairId={repairId}
+      onPin={onPin} onBack={onBack} linkPolicy={portfolio} />}
     <DeferredPresentation load={loadActivity} componentProps={props}
       fallback={<p role="status">Loading portfolio activity…</p>}
       renderError={(retry) => <div role="alert"><p>Portfolio activity could not be opened.</p>

@@ -60,6 +60,7 @@ from core.portfolio.project_choices import (
     ProjectsHome,
     ReferenceCandidate,
     ReferenceCandidates,
+    ReferenceRepository,
     ReferenceWrite,
     StartHereAction,
     WaitingAction,
@@ -299,7 +300,8 @@ _PIN_FROM = """
 """
 _REFERENCE_ROWS = f"""
     SELECT ref.*, i.id AS matched_item, i.kind AS item_kind, i.url AS cached_url,
-           {_REPOSITORY_LINK_SLUG} AS slug, p.id AS matched_pin
+           {_REPOSITORY_LINK_SLUG} AS slug, p.id AS matched_pin, r.id AS repository_id,
+           {_REPOSITORY_URL} AS repository_url, r.link_revision
     FROM portfolio_references ref
     LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
         AND (i.partition, i.project_id, i.id) = (ref.partition, ref.project_id, ref.source_value)
@@ -688,11 +690,16 @@ class PortfolioStore:
     def _reference(row: sqlite3.Row) -> ProjectReference:
         value = row["source_value"]
         url = None
+        repository = None
         if row["source_kind"] == "link":
             source = LinkSource(kind="link", locator=value)
             url, available = source.url, True
         elif row["source_kind"] == "github":
             source = GitHubSource(kind="github", item_id=value)
+            if row["repository_id"] is not None:
+                repository = ReferenceRepository(
+                    id=row["repository_id"], link=RepositoryLink(url=row["repository_url"], revision=row["link_revision"]),
+                )
             available = bool(row["matched_item"] and is_github_item_url(row["cached_url"], row["slug"], row["item_kind"]))
             if available:
                 url = row["cached_url"]
@@ -700,7 +707,7 @@ class PortfolioStore:
             source = PinSource(kind="pin", pin_id=value)
             available = row["matched_pin"] is not None
         return ProjectReference(id=row["id"], project_id=row["project_id"], title=row["title"],
-                                source=source, available=available, url=url)
+                                source=source, available=available, url=url, repository=repository)
 
     def read_home(self, scope: PortfolioScope, mode: PortfolioMode) -> ProjectsHome:
         with self._transaction() as conn:

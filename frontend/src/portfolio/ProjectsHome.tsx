@@ -1,13 +1,15 @@
-import { useId, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 
 import type { ActivityEntry } from './PortfolioActivity'
 import {
-  parseProjectReferences, parseProjectsHome, projectChoiceUrls, projectsHomeUrl, projectWrite,
-  type ProjectChoice, type ProjectHomeEntry,
+  guardReferenceLink, parseProjectReferences, parseProjectsHome, projectChoiceUrls, projectsHomeUrl, projectWrite,
+  referenceRepositoryLinks, type ProjectChoice, type ProjectHomeEntry, type ProjectsHome as HomeSnapshot, type ReferenceLinkPolicy,
 } from './projectChoices'
 import { ReferenceAction } from './ReferenceAction'
-import type { Portfolio } from './types'
-import { useProjectSnapshot } from './useProjectSnapshot'
+import type { Portfolio, RepositoryLinks } from './types'
+import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
+
+const noLinks: RepositoryLinks = {}
 
 export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], trigger: string, repairId?: string) => void
 
@@ -19,12 +21,30 @@ type RowProps = {
   isBottom: boolean
   onOpen: OpenProjectView
   onSave: (id: string, choice: ProjectChoice, focusId?: string) => Promise<boolean>
+  repositoryLinks: RepositoryLinks
+  linkPolicy?: ReferenceLinkPolicy
 }
 
-export function ProjectsHome({ onOpen, returnFocus }: { onOpen: OpenProjectView; returnFocus?: string }) {
-  const home = useProjectSnapshot(projectsHomeUrl, undefined, parseProjectsHome)
+export function ProjectsHome({ onOpen, returnFocus, linkPolicy, onHomeReady }: {
+  onOpen: OpenProjectView; returnFocus?: string; linkPolicy?: ReferenceLinkPolicy; onHomeReady?: (home: HomeSnapshot) => void
+}) {
+  const home = useProjectSnapshot(projectsHomeUrl, undefined, (value) => {
+    const result = parseProjectsHome(value)
+    linkPolicy?.recordRepositoryLinks(result.mode, referenceRepositoryLinks(
+      result.projects.flatMap(({ start_here, waiting_reference }) => [start_here, waiting_reference]),
+    ))
+    return result
+  })
   const focusTarget = useRef(returnFocus)
   const { snapshot, problem, pending } = home
+  const mode = snapshot?.mode
+  const links = mode ? linkPolicy?.repositoryLinksByMode[mode] ?? noLinks : noLinks
+  const referenced = useMemo(() =>
+    snapshot?.projects.flatMap(({ start_here, waiting_reference }) => [start_here, waiting_reference]) ?? [], [snapshot])
+  useRefreshReferenceLinks(mode, referenced, links, home)
+  useEffect(() => {
+    if (snapshot) onHomeReady?.(snapshot)
+  }, [snapshot, onHomeReady])
   const blocked = pending || (problem !== null && problem !== 'invalid')
   const projects = snapshot?.projects ?? []
   const shortlist = projects.filter((project) => project.focus === 'active' && project.shortlist_position !== null)
@@ -54,7 +74,7 @@ export function ProjectsHome({ onOpen, returnFocus }: { onOpen: OpenProjectView;
       <h2>{title}</h2>
       {members.length ? <List className="projects-list">{members.map((project, index) => <li key={project.id}>
         <ProjectRow project={project} mode={snapshot.mode} onOpen={onOpen} onSave={save} blocked={blocked}
-          isTop={index === 0} isBottom={index === members.length - 1} />
+          repositoryLinks={links} linkPolicy={linkPolicy} isTop={index === 0} isBottom={index === members.length - 1} />
       </li>)}</List> : <p>{empty}</p>}
     </section>
   }
@@ -73,7 +93,7 @@ export function ProjectsHome({ onOpen, returnFocus }: { onOpen: OpenProjectView;
           }}>{kind === 'manage' ? 'Manage projects' : kind === 'resume' ? 'Resume' : 'Timeline'}</button>)}
       </nav>}
     </header>
-    {pending && <p role="status">{snapshot ? 'Saving project choices…' : 'Loading projects…'}</p>}
+    {pending && <p role="status">{snapshot ? 'Updating project choices…' : 'Loading projects…'}</p>}
     {problem && <div className="projects-feedback">
       <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' : problem === 'stale' || problem === 'missing'
         ? 'Projects changed since this view was loaded.' : problem === 'invalid'
@@ -91,7 +111,7 @@ export function ProjectsHome({ onOpen, returnFocus }: { onOpen: OpenProjectView;
   </>
 }
 
-function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave }: RowProps) {
+function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave, repositoryLinks, linkPolicy }: RowProps) {
   const [editingWait, setEditingWait] = useState(false)
   const { id, name, focus, shortlist_position: position, start_here: start, next_up: next, waiting, waiting_reference: waitRef } = project
   const headingId = `project-row-${id}`
@@ -105,7 +125,7 @@ function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave }:
 
   function referenceAction(reference: NonNullable<ProjectHomeEntry['start_here']>, context: 'start' | 'waiting') {
     const actionId = `project-${context}-source-${id}`
-    return <ReferenceAction key={JSON.stringify(reference.source)} reference={reference} actionId={actionId}
+    return <ReferenceAction key={JSON.stringify(reference.source)} reference={guardReferenceLink(reference, repositoryLinks)} actionId={actionId}
       onPin={(pinId) => open(pinId, undefined, actionId)} onRepair={() => open(undefined, reference.id, actionId)} />
   }
 
@@ -139,7 +159,7 @@ function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave }:
         onClick={() => { if (!blocked) setEditingWait((open) => !open) }}>{waiting ? 'Edit waiting' : 'Set waiting'}</button>
       {waiting && choiceButton('Clear waiting', { action: 'waiting', waiting: null })}
     </div>
-    {editingWait && <WaitEditor project={project} mode={mode} blocked={blocked} onClose={() => {
+    {editingWait && <WaitEditor project={project} mode={mode} blocked={blocked} linkPolicy={linkPolicy} onClose={() => {
       setEditingWait(false)
       document.getElementById(waitButton)?.focus()
     }} onSave={async (choice) => {
@@ -149,11 +169,13 @@ function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave }:
   </article>
 }
 
-function WaitEditor({ project, mode, blocked, onClose, onSave }: {
+function WaitEditor({ project, mode, blocked, onClose, onSave, linkPolicy }: {
   project: ProjectHomeEntry; mode: Portfolio['mode']; blocked: boolean
   onClose: () => void; onSave: (choice: ProjectChoice) => Promise<void>
+  linkPolicy?: ReferenceLinkPolicy
 }) {
-  const refs = useProjectSnapshot(projectChoiceUrls(project.id).references, mode, (value) => parseProjectReferences(value, project.id))
+  const refs = useProjectSnapshot(projectChoiceUrls(project.id).references, mode, (value) =>
+    parseProjectReferences(value, project.id, mode, linkPolicy))
   const reasonInput = useRef<HTMLInputElement>(null)
   const referenceSelect = useId()
   const [referenceId, setReferenceId] = useState(project.waiting?.reference_id ?? '')

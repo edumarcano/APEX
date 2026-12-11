@@ -74,7 +74,7 @@ The project detail shows **In flight**, **Shipped**, and private pins. Use **Sho
 
 Use the catch-up action in **Shipped** to acknowledge the visible work for that project, including merges counted in a visible group. The latest release stays named and earlier work remains available within the eight-week range. After your first acknowledgement, newly discovered shipping stands out, even when its source date is older than your last visit. Opening or refreshing Portfolio leaves your acknowledgements as they are.
 
-Projects opens from local storage. Use **Manage projects** for collection details or to **Refresh** a repository directly. Coverage appears separately for history, open pull requests, and open issues. Saved activity remains visible when GitHub is unreachable.
+Projects opens from local storage. Once the home is visible, Portfolio checks due repositories, subject to their saved coverage and cooldowns. Use **Manage projects** for collection details or to **Refresh** a repository directly. Coverage appears separately for history, open pull requests, and open issues. Saved activity remains visible when GitHub is unreachable.
 
 Untracking hides a project and stops collection. Use **Restore** under **Inactive projects** in **Manage projects**, or enroll the same display name and repository again. The restored project keeps its saved shortlist position, Waiting state, references, and pins. Demo and the development sandbox use synthetic activity. For private repositories, see [Portfolio GitHub access](configuration.md#portfolio-github-access).
 
