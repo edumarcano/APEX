@@ -17,6 +17,16 @@ Use `classic` in the same request to switch back. The API saves the preference i
 
 Windows desktop project attachments use the selected profile's native file bindings under `%LOCALAPPDATA%\com.edumarcano.apex\project-file-bindings`. Profile import transfers the saved filename with the reference. Use **Relink file** in the destination profile to choose the original or a replacement. [Attachment privacy](privacy.md#local-storage-and-credentials)
 
+### Notion project notes
+
+You can save a Notion URL as an ordinary project link without setting up a connection. To review new notes inside APEX, use one parent page per project and create each note as a direct child page. Keep unrelated personal pages outside that parent.
+
+1. Create an [internal Notion connection](https://developers.notion.com/guides/authorization/overview) with only the **Read content** capability. Give it access to the project parent page. Notion extends that access to descendants.
+2. Set `APEX_NOTION_TOKEN` in the selected profile's `.env` or the backend process environment and restart APEX. This connection is independent of MCP and other assistants.
+3. Copy the parent page link from Notion. Open the project's saved references, connect the page and refresh. APEX uses the page ID, so renaming the page or project preserves the mapping.
+
+To try the connection, use a disposable parent with two child pages. Keep one and dismiss the other, then refresh again. Neither should appear as new. Edit the dismissed note's opening text and refresh to see it again. Remove the connection's access in Notion and refresh to check that previews disappear and the kept link remains. See [local storage and credentials](privacy.md#local-storage-and-credentials).
+
 ### Portfolio GitHub access
 
 Public repositories can refresh anonymously. For private repositories or higher limits, set `APEX_PORTFOLIO_GITHUB_TOKEN` in the selected profile's `.env` or the backend process environment and restart APEX. Use a dedicated fine-grained token with read-only **Contents** and **Pull requests** permissions for the repositories you enroll. Grant **Issues** read access to collect open issues and read individual issue details from private repositories. Portfolio uses this credential independently of the GitHub MCP preset.

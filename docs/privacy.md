@@ -16,6 +16,10 @@ Opening a GitHub issue in Portfolio sends its issue number to GitHub for that re
 
 Windows desktop completion notifications are off by default. When enabled, they reveal only that an APEX run completed, using the fixed title `APEX` and body `An APEX run has completed.`; they omit prompts, answers, run identifiers, and provider details. Only successful committed Cortex and Briefing completions qualify, and each completion is notified at most once per app session. Notifications are shown only while the desktop window is hidden or minimized. The preference is stored locally with other Runtime Settings.
 
+When you refresh [Notion project notes](configuration.md#notion-project-notes), the backend sends the connection token and page IDs to Notion. It reads the selected parent and direct child pages without searching the workspace, writing to Notion or sending content to a model. Opening Projects does not refresh Notion.
+
+The profile database can contain the source mapping, last successful read, note IDs, titles, versions and short text previews. Backups and profile imports can include these records. Disconnecting the page clears its intake. When a refresh reports lost access, APEX clears pending notes and previews. An offline refresh preserves the last successful read. Kept titles and links remain in saved references until you remove them. Disconnecting in APEX does not revoke the connection in Notion.
+
 Credentials use separate storage:
 
 - Provider keys and environment-specific paths belong in `.env` or the process environment.
