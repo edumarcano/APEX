@@ -98,7 +98,7 @@ This read returns `Cache-Control: no-store`. Production verifies the repository 
 | `412` / `422` | The displayed mode changed or the required mode header is missing or invalid. |
 | `423` | Another repository operation is in progress. Retry when it finishes. |
 | `429` | A cooldown applies. Respect `Retry-After` before retrying. |
-| `503` | The service or GitHub is unreachable or temporarily unavailable. An issue-specific `Retry-After` pauses reads of that issue until the deadline. |
+| `503` | The service or GitHub is unreachable or temporarily unavailable. A GitHub `Retry-After` pauses reads of the affected issue or, if repository verification failed, the whole repository until the deadline. |
 
 ### Private pins
 

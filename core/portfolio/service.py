@@ -60,7 +60,8 @@ class PortfolioRefreshService:
         self._closing = False
         self._provider = threading.Lock()
         self._detail_retry: datetime | None = None
-        self._issue_outages: dict[str, datetime] = {}
+        # A missing issue number denotes the repository metadata endpoint.
+        self._detail_outages: dict[tuple[str, int | None], datetime] = {}
 
     @contextmanager
     def _admit(self, mode: PortfolioMode, repository_id: str) -> Iterator[None]:
@@ -114,16 +115,18 @@ class PortfolioRefreshService:
                         raise PortfolioConflictError("Unverified repository.")
                     now = self._clock()
                     self._check_cooldown(now, target.retry_at)
-                    retry_at = self._issue_outages.get(item_id)
-                    if retry_at is not None:
-                        if retry_at > now:
-                            raise RefreshDeferred(retry_at, now, scope="issue")
-                        del self._issue_outages[item_id]
+                    endpoint = (target.repository_id, None)
+                    issue_endpoint = (target.repository_id, target.number)
+                    self._detail_outages = {key: until for key, until in self._detail_outages.items() if until > now}
+                    retry_at = max(self._detail_outages.get(key, now) for key in (endpoint, issue_endpoint))
+                    if retry_at > now:
+                        raise RefreshDeferred(retry_at, now, scope="issue")
                     if self._client is None:
                         raise RefreshUnavailable()
                     repository = self._client.get_repository_by_id(target.github_id, deadline=deadline)
                     if repository.full_name != target.slug:
                         raise PortfolioConflictError("Refresh the renamed repository.")
+                    endpoint = issue_endpoint
                     detail = self._client.get_issue(repository, target.number, target.identity, deadline=deadline)
                     if self._store.issue_target(scope, project_id, item_id) != target:
                         raise PortfolioConflictError("Issue changed during retrieval.")
@@ -135,7 +138,7 @@ class PortfolioRefreshService:
                     if exc.reason_code == "upstream_error" and exc.retry_at is not None:
                         now = self._clock()
                         if exc.retry_at > now:
-                            self._issue_outages[item_id] = exc.retry_at
+                            self._detail_outages[endpoint] = exc.retry_at
                             raise RefreshDeferred(exc.retry_at, now, scope="issue") from exc
                     raise
                 finally:
@@ -159,6 +162,9 @@ class PortfolioRefreshService:
             try:
                 target = self._store.refresh_target("production", repository_id)
                 started = self._clock()
+                retry_at = self._detail_outages.get((repository_id, None))
+                if retry_at and retry_at > started:
+                    raise RefreshDeferred(retry_at, started, scope="repository")
                 self._check_cooldown(started, target.repository.retry_at)
                 if self._client is None:
                     raise RefreshUnavailable()

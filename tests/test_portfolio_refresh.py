@@ -250,6 +250,33 @@ class PortfolioRefreshTests(unittest.TestCase):
         self.now += timedelta(minutes=1)
         self.assertEqual(self.http.get(url, headers=headers).status_code, 200)
 
+    def test_issue_retry_follows_the_failed_github_endpoint(self):
+        project = self._enroll("atlas")
+        path = self.transport.repository("example/atlas", 50)
+        rows = [open_row(n, age=8, updated=NOW, labels=[], milestone=None,
+                         repository_url="https://api.github.com/repos/example/atlas",
+                         html_url=f"https://github.com/example/atlas/issues/{n}") for n in (7, 8)]
+        self.transport.responses[f"{path}/issues"] = (200, {}, rows)
+        self._refresh(project)
+        urls = {row["number"]: f"{ROOT}/projects/{project['id']}/issues/{row['id']}"
+                for row in self._work(project, "issue")["items"]}
+        headers = {"X-APEX-Portfolio-Mode": self.mode}
+        outage = 503, {"Retry-After": "600"}, {}
+        metadata = self.transport.responses[path]
+        self.transport.responses[path] = outage
+        with patch("clients.github_client.time.time", return_value=self.now.timestamp()):
+            self.assertEqual(self.http.get(urls[7], headers=headers).status_code, 503)
+        self.transport.responses[path] = metadata
+        self.transport.responses[f"{path}/issues/8"] = 200, {}, rows[1]
+        calls = list(self.transport.calls)
+        self.assertEqual(self.http.get(urls[8], headers=headers).status_code, 503)
+        self.assertEqual(self.transport.calls, calls)
+        self.now += timedelta(minutes=10)
+        self.transport.responses[f"{path}/issues/7"] = outage
+        with patch("clients.github_client.time.time", return_value=self.now.timestamp()):
+            self.assertEqual(self.http.get(urls[7], headers=headers).status_code, 503)
+        self.assertEqual(self.http.get(urls[8], headers=headers).status_code, 200)
+
     def test_issue_read_drains_on_close_and_rechecks_tracking_before_returning_content(self):
         project, _, issue, url = self._issue_fixture()
         entered, release = threading.Event(), threading.Event()
