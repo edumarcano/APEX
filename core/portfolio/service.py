@@ -39,7 +39,7 @@ class RefreshUnavailable(RuntimeError):
 
 
 class RefreshDeferred(RuntimeError):
-    def __init__(self, retry_at: datetime, now: datetime, *, scope: Literal["provider", "repository"]) -> None:
+    def __init__(self, retry_at: datetime, now: datetime, *, scope: Literal["provider", "repository", "issue"]) -> None:
         super().__init__("Portfolio refresh is on cooldown.")
         self.retry_at = retry_at
         self.now = now
@@ -60,6 +60,7 @@ class PortfolioRefreshService:
         self._closing = False
         self._provider = threading.Lock()
         self._detail_retry: datetime | None = None
+        self._issue_outages: dict[str, datetime] = {}
 
     @contextmanager
     def _admit(self, mode: PortfolioMode, repository_id: str) -> Iterator[None]:
@@ -111,7 +112,13 @@ class PortfolioRefreshService:
                     target = self._store.issue_target(scope, project_id, item_id)
                     if target.github_id is None:
                         raise PortfolioConflictError("Unverified repository.")
-                    self._check_cooldown(self._clock(), target.retry_at)
+                    now = self._clock()
+                    self._check_cooldown(now, target.retry_at)
+                    retry_at = self._issue_outages.get(item_id)
+                    if retry_at is not None:
+                        if retry_at > now:
+                            raise RefreshDeferred(retry_at, now, scope="issue")
+                        del self._issue_outages[item_id]
                     if self._client is None:
                         raise RefreshUnavailable()
                     repository = self._client.get_repository_by_id(target.github_id, deadline=deadline)
@@ -125,6 +132,11 @@ class PortfolioRefreshService:
                         now = self._clock()
                         self._detail_retry = self._retry_time(now, exc.reason_code, exc.retry_at)
                         raise RefreshDeferred(self._detail_retry, now, scope="provider") from exc
+                    if exc.reason_code == "upstream_error" and exc.retry_at is not None:
+                        now = self._clock()
+                        if exc.retry_at > now:
+                            self._issue_outages[item_id] = exc.retry_at
+                            raise RefreshDeferred(exc.retry_at, now, scope="issue") from exc
                     raise
                 finally:
                     self._provider.release()

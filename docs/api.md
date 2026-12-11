@@ -94,10 +94,11 @@ This read returns `Cache-Control: no-store`. Production verifies the repository 
 | --- | --- |
 | `403` | GitHub denied access. |
 | `404` | The issue is unavailable, outside the tracked project, or invalid. Descriptions over 256 KiB are rejected. |
-| `409` | A repository operation is in progress or the identity could not be verified. Refresh after a rename before reopening the issue. |
+| `409` | The repository or issue identity could not be verified. Refresh after a rename before reopening the issue. |
 | `412` / `422` | The displayed mode changed or the required mode header is missing or invalid. |
+| `423` | Another repository operation is in progress. Retry when it finishes. |
 | `429` | A cooldown applies. Respect `Retry-After` before retrying. |
-| `503` | The service or GitHub is unreachable or temporarily unavailable. |
+| `503` | The service or GitHub is unreachable or temporarily unavailable. An issue-specific `Retry-After` pauses reads of that issue until the deadline. |
 
 ### Private pins
 

@@ -231,6 +231,25 @@ class PortfolioRefreshTests(unittest.TestCase):
         self._refresh(other, expected=429)
         self.assertEqual(self.transport.calls, calls)
 
+    def test_issue_honors_temporary_outage_retry_after_without_blocking_other_repositories(self):
+        _, _, issue, url = self._issue_fixture()
+        headers = {"X-APEX-Portfolio-Mode": self.mode}
+        path = "/repositories/50/issues/7"
+        self.transport.responses[path] = 503, {"Retry-After": "600"}, {}
+        with patch("clients.github_client.time.time", return_value=self.now.timestamp()):
+            self.assertEqual(self.http.get(url, headers=headers).status_code, 503)
+        self.transport.responses[path] = 200, {}, issue
+        self.transport.repository("example/other", 51)
+        self._refresh(self._enroll("other"))
+        calls = list(self.transport.calls)
+        self.now += timedelta(minutes=9)
+        deferred = self.http.get(url, headers=headers)
+        self.assertEqual(deferred.status_code, 503)
+        self.assertEqual(deferred.headers["Retry-After"], "60")
+        self.assertEqual(self.transport.calls, calls)
+        self.now += timedelta(minutes=1)
+        self.assertEqual(self.http.get(url, headers=headers).status_code, 200)
+
     def test_issue_read_drains_on_close_and_rechecks_tracking_before_returning_content(self):
         project, _, issue, url = self._issue_fixture()
         entered, release = threading.Event(), threading.Event()
@@ -248,6 +267,8 @@ class PortfolioRefreshTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(3))
                 self._refresh(project, expected=409)
+                busy = self.http.get(url, headers={"X-APEX-Portfolio-Mode": self.mode})
+                self.assertEqual(busy.status_code, 423)
                 self.assertFalse(service.close(timeout=0))
                 self.assertFalse(self.transport.closed.is_set())
                 self.http.patch(f"{ROOT}/projects/{project['id']}", json={"tracked": False}).raise_for_status()

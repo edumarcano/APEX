@@ -183,11 +183,14 @@ def get_project_issue(
         return service.issue(mode, project_id, item_id)
     except PortfolioRepositoryNotFoundError as exc:
         raise HTTPException(404, "Issue unavailable.") from exc
-    except (PortfolioConflictError, RefreshInProgress) as exc:
+    except RefreshInProgress as exc:
+        raise HTTPException(423, "Repository is busy. Try again later.") from exc
+    except PortfolioConflictError as exc:
         raise HTTPException(409, "Refresh the repository before opening this issue.") from exc
     except RefreshDeferred as exc:
         seconds = max(1, ceil((exc.retry_at - exc.now).total_seconds()))
-        raise HTTPException(429, "Try again later.", headers={"Retry-After": str(seconds)}) from exc
+        code = 503 if exc.scope == "issue" else 429
+        raise HTTPException(code, "Try again later.", headers={"Retry-After": str(seconds)}) from exc
     except RefreshUnavailable as exc:
         raise HTTPException(503, "GitHub unavailable.") from exc
     except GitHubError as exc:
