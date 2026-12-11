@@ -157,3 +157,50 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   expect(recoveredPanel.getByRole('button', { name: /Read issue/ })).toHaveAccessibleName(expect.stringContaining(reference.title))
   expect(referenceReads).toBe(3)
 })
+
+it.each([409, 200])('retires shared issue links after an identity change (HTTP %i)', async (status) => {
+  installDialogStub()
+  const recovery = deferred<Response>()
+  const repository = 'example/renamed'
+  const response = status === 409 ? new Response(null, { status }) : Response.json({
+    item_id: reference.source.item_id, repository_id: repo.id, link_revision: 1, number: 5,
+    repository, title: 'New title', url: `https://github.com/${repository}/issues/5`,
+    state: 'open', body: '', labels: [], milestone: null,
+  })
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(home(reference))
+    .mockReturnValueOnce(deferred<Response>().promise).mockResolvedValueOnce(response)
+    .mockReturnValueOnce(recovery.promise)
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  const triggers = await screen.findAllByRole('button', { name: /Read issue/ })
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  await act(async () => fireEvent.click(triggers[0]))
+  expect(screen.queryByRole('link', { name: reference.title })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Read issue/ })).toBeNull()
+  expect(screen.getAllByText(reference.title)).toHaveLength(2)
+  expect(screen.getByRole('button', { name: 'Example project' })).toHaveFocus()
+  if (status === 200) {
+    const url = `https://github.com/${repository}`
+    await act(async () => recovery.resolve(home({
+      ...reference, url: `${url}/issues/5`, repository: { id: repo.id, link: { url, revision: 1 } },
+    })))
+    for (const link of await screen.findAllByRole('link', { name: reference.title })) {
+      expect(link).toHaveAttribute('href', `${url}/issues/5`)
+    }
+  }
+})
+
+it('keeps managed-owner links available while issue collection is busy', async () => {
+  installDialogStub()
+  const url = 'https://github.com/Mona-Cat_Octo/Trial'
+  const managed = { ...reference, url: `${url}/issues/5`, repository: { id: repo.id, link: { url, revision: 0 } } }
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(home(managed))
+    .mockReturnValueOnce(deferred<Response>().promise).mockResolvedValueOnce(new Response(null, { status: 423 }))
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  await screen.findByRole('button', { name: 'Example project' })
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  fireEvent.click(screen.getAllByRole('button', { name: /Read issue/ })[0])
+  expect(await screen.findByRole('alert')).toHaveTextContent(/busy/i)
+  expect(screen.getAllByRole('link', { name: reference.title })).toHaveLength(2)
+})

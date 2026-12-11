@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
 import { DeferredPresentation } from '../components/DeferredPresentation'
+import { IssueLinkContext } from './issueDetail'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
 import { ProjectReferences } from './ProjectReferences'
 import { ProjectsHome, type OpenProjectView } from './ProjectsHome'
@@ -52,8 +53,10 @@ export default function PortfolioApp() {
         <span className="projects-mark" aria-hidden="true"><ApexLogo status="idle" /></span>
         <span>APEX</span>
       </div>
-      {destination ? <ProjectView destination={destination} portfolio={portfolio} onBack={back} onPin={openPin} /> :
-        <ProjectsHome onOpen={open} returnFocus={returnFocus} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+      <IssueLinkContext value={portfolio.recordRepositoryLinks}>
+        {destination ? <ProjectView destination={destination} portfolio={portfolio} onBack={back} onPin={openPin} /> :
+          <ProjectsHome onOpen={open} returnFocus={returnFocus} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+      </IssueLinkContext>
     </div>
   </main>
 }

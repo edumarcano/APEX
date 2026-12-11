@@ -65,9 +65,9 @@ export class ProjectRequestError extends Error {
   }
 }
 
-export async function projectRequest(url: string, signal: AbortSignal, mode?: Portfolio['mode'], init?: RequestInit) {
+export async function projectRequest(url: string, signal: AbortSignal, mode?: Portfolio['mode'], init?: RequestInit, deadline?: number) {
   const response = await fetch(url, {
-    ...init, cache: 'no-store', signal: requestSignal(signal),
+    ...init, cache: 'no-store', signal: requestSignal(signal, deadline),
     headers: { ...(mode ? modeHeaders(mode) : {}), ...init?.headers },
   })
   if (!response.ok) throw new ProjectRequestError(response.status)

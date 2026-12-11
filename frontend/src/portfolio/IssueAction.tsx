@@ -1,9 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import { ExternalAnchor } from '../components/ExternalAnchor'
-import { issueNumber, issueProblem, readIssue, type IssueDetail, type IssueSource } from './issueDetail'
+import { ProjectRequestError } from './projectChoices'
+import { IssueLinkContext, IssueRepositoryChanged, issueNumber, issueProblem, readIssue, type IssueDetail, type IssueSource } from './issueDetail'
 
 const loadContent = () => import('./ProjectFileContent')
 
@@ -19,6 +20,7 @@ export function IssueAction({ source, title, blocked, number }: {
 }
 
 function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: string; blocked?: boolean }) {
+  const recordLinks = useContext(IssueLinkContext)
   const [view, setView] = useState<View | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -30,7 +32,15 @@ function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: 
     const panel = dialog.current
     if (!panel) return
     panel.showModal()
-    return () => panel.close()
+    const row = trigger.current?.closest('article, section')
+    return () => {
+      panel.close()
+      queueMicrotask(() => {
+        if (document.activeElement === document.body && row?.isConnected) {
+          row.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+        }
+      })
+    }
   }, [visible])
 
   function close() {
@@ -50,7 +60,13 @@ function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: 
       const issue = await readIssue(source, controller.signal)
       if (!controller.signal.aborted) setView({ phase: 'ready', issue })
     } catch (error) {
-      if (!controller.signal.aborted) setView({ phase: 'failed', message: issueProblem(error) })
+      if (controller.signal.aborted) return
+      if (error instanceof ProjectRequestError && error.status === 409) {
+        const { id, link } = source.repository
+        const observed = error instanceof IssueRepositoryChanged ? error.link : { revision: link.revision, url: null }
+        recordLinks?.(source.mode, { [id]: observed })
+      }
+      setView({ phase: 'failed', message: issueProblem(error) })
     }
   }
 
