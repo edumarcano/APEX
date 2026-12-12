@@ -56,6 +56,17 @@ class ProjectEvidenceTests(unittest.TestCase):
         evidence, = self.resolve([self.sources()["Review docs"].key])
         self.assertIn("Open pull request", evidence.excerpt)
         self.assertNotIn("closed", evidence.excerpt)
+        with self.conn:
+            self.conn.execute("UPDATE portfolio_open_work SET confirmed = 0 WHERE item_id = 'pr'")
+        uncertain, = self.resolve([self.sources()["Review docs"].key])
+        self.assertIn("unknown", uncertain.excerpt)
+        self.assertNotIn("closed", uncertain.excerpt)
+        with self.conn:
+            self.conn.execute("UPDATE portfolio_open_work SET confirmed = 1 WHERE item_id = 'pr'")
+            self.conn.execute("UPDATE portfolio_items SET closed_at = '2026-12-04T00:00:00Z' WHERE id = 'pr'")
+        closed, = self.resolve([self.sources()["Review docs"].key])
+        self.assertIn("closed 2026-12-04", closed.excerpt)
+        self.assertNotIn("Open pull request", closed.excerpt)
 
     def test_remote_pages_with_matching_labels_can_be_identified_before_reading(self):
         for char in ("b", "c"):

@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from typing import Literal
 from urllib.parse import urlsplit
@@ -52,11 +53,13 @@ def _cached_work(row: sqlite3.Row) -> str:
     for field, label in (("published_at", "Release published"), ("merged_at", "Pull request merged")):
         if row[field]:
             return f"{label} {row[field]}: {row['title']}"
-    if row["confirmed"]:
-        label = "Draft pull request" if row["draft"] else "Open pull request"
-        return f"{label}, last updated {row['updated_at']}: {row['title']}"
-    if row["closed_at"]:
+    closed = datetime.fromisoformat(row["closed_at"]) if row["closed_at"] else None
+    updated = datetime.fromisoformat(row["updated_at"]) if row["updated_at"] else None
+    if closed and (not updated or closed > updated):
         return f"Pull request closed {row['closed_at']}: {row['title']}"
+    if row["confirmed"] and updated and (not closed or updated > closed):
+        label = "Draft pull request" if row["draft"] else "Open pull request"
+        return f"{label} in cached results, last updated {row['updated_at']}: {row['title']}"
     return f"Pull request, current status unknown: {row['title']}"
 
 
