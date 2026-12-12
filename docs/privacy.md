@@ -10,7 +10,7 @@ Portfolio stores display names, repository slugs, refresh coverage, selected Git
 
 Windows desktop file attachments store the filename and an opaque binding ID with the project. The desktop app keeps selected paths in machine-local binding records scoped to the active profile. The original file stays in its existing location. APEX reads it on demand through the native bridge, and the preview displays Markdown links and images as text. Paths and file contents stay out of loopback APIs, profile imports and connector requests. Relinking writes a new binding and leaves earlier machine-local records on disk. A failed reference save can also leave its binding record on disk. Only the binding on the current reference can be previewed.
 
-In production, Portfolio checks due repositories after the local Projects home renders, after enrollment, or when you select **Refresh**. The backend sends repository identifiers and, if configured, the dedicated Portfolio token to the GitHub API. Project names, choices, saved reference locators, pins, and shipping acknowledgements stay local. Reference candidate searches send their text in the loopback request body. APEX saves a pasted link without visiting it.
+In production, Portfolio checks due repositories after the local Projects home renders, after enrollment, or when you select **Refresh**. The backend sends repository identifiers and, if configured, the dedicated Portfolio token to the GitHub API. These checks keep project names, choices, saved reference locators, pins, and shipping acknowledgements local. Reference candidate searches send their text in the loopback request body. APEX saves a pasted link without visiting it.
 
 Opening a GitHub issue in Portfolio sends its issue number to GitHub for that repository. APEX displays the description, labels, and milestone without saving them to the profile, fetching comments, or loading remote images. Demo and the development sandbox use local data for refreshes and synthetic content for issue and file previews.
 
@@ -21,6 +21,10 @@ When you refresh [Notion project notes](configuration.md#notion-project-notes), 
 The profile database holds the page mapping, last successful read and the latest pending titles and text previews. Keep and Dismiss remove the preview and retain the note ID, version and decision for up to 256 notes per mapping. Older notes can reappear after that limit. Backups and profile imports can include these records.
 
 Disconnecting the page clears its intake and decisions. If a refresh reports lost access, or APEX starts without the token, APEX clears pending notes and the parent title. The mapping, last successful read and decisions remain. An offline refresh preserves the cached previews. Kept titles and links remain in saved references until you remove them. Disconnecting in APEX does not revoke the connection in Notion.
+
+**Brief me** lists project sources locally. Preview can read a selected issue from GitHub or a selected saved page from Notion using the configured connection. A saved Notion link can still be read after intake is disconnected if the connection has access. Other links contribute their titles only. Desktop attachments stay outside this flow.
+
+Only **Generate** sends the displayed evidence to the selected Agent model. With a cloud model, the provider receives the selected titles, excerpts, source types and citation IDs. These can include private notes. APEX omits navigation URLs, unrelated references, Calendar and Classic context. The backend keeps unused previews in memory for up to five minutes. APEX saves neither the recap nor a conversation. Cancellation cannot retract content already sent to a provider. Demo and sandbox use synthetic responses.
 
 Credentials use separate storage:
 

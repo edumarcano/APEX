@@ -27,6 +27,8 @@ You can save a Notion URL as an ordinary project link without setting up a conne
 
 Each refresh considers the first 100 blocks on the parent page and reads up to five of the most recently edited child pages. APEX checks each note's title and supported text in its first 100 top-level blocks for changes. Previews show up to 500 characters. Nested pages and media stay in Notion.
 
+**Brief me** uses the same read connection for a selected saved Notion page. The connection needs access to that page. You can select a kept note or a Notion page link you saved directly, without mapping a parent for intake. Preview reads the page's first 100 top-level blocks and includes up to 1,200 characters of supported text. Review the [data sent to the model](privacy.md#local-storage-and-credentials) before generating.
+
 To try the connection, use a disposable parent with two child pages. Keep one and dismiss the other, then refresh again. Neither should appear as new. Edit the dismissed note's opening text and refresh to see it again. Remove the connection's access in Notion and refresh to check that previews disappear and the kept link remains. See [local storage and credentials](privacy.md#local-storage-and-credentials).
 
 ### Portfolio GitHub access

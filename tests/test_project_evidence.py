@@ -24,6 +24,7 @@ class ProjectEvidenceTests(unittest.TestCase):
         conn = sqlite3.connect(":memory:")
         with conn:
             seed_version_eight_projects(conn, self.now)
+        self.conn = conn
         self.store = PortfolioStore(conn)
         self.addCleanup(self.store.close)
         self.github = Mock(spec=GitHubClient)
@@ -43,6 +44,25 @@ class ProjectEvidenceTests(unittest.TestCase):
 
     def resolve(self, keys):
         return resolve(self.store, "production", "beacon", keys, self.refresh, self.notion)
+
+    def test_confirmed_open_work_supersedes_an_earlier_closure(self):
+        with self.conn:
+            self.conn.execute("""INSERT INTO portfolio_items
+                (partition, id, project_id, repository_id, kind, source_id, title, url, created_at, closed_at)
+                VALUES ('production','pr','beacon','beacon-repo','pull_request','909','Review docs',
+                'https://github.com/example/beacon/pull/9','2026-12-01T00:00:00Z','2026-12-02T00:00:00Z')""")
+            self.conn.execute("""INSERT INTO portfolio_open_work VALUES
+                ('production','beacon','beacon-repo','pull_request','pr',9,'2026-12-03T00:00:00Z',0,1)""")
+        evidence, = self.resolve([self.sources()["Review docs"].key])
+        self.assertIn("Open pull request", evidence.excerpt)
+        self.assertNotIn("closed", evidence.excerpt)
+
+    def test_remote_pages_with_matching_labels_can_be_identified_before_reading(self):
+        for char in ("b", "c"):
+            self.save(LinkSource(kind="link", locator=f"https://www.notion.so/{char * 32}?private=query"))
+        pages = [item for item in candidates(self.store, "production", "beacon") if item.title == "www.notion.so"]
+        self.assertEqual({item.location for item in pages}, {"https://www.notion.so/" + c * 32 for c in "bc"})
+        self.read_text.assert_not_called()
 
     def test_local_selection_only_uses_saved_text_and_safe_ui_urls(self):
         self.save(LocalFileSource(kind="local_file", binding_id=str(uuid4()), filename="private.md"))

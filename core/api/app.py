@@ -78,6 +78,7 @@ from core.retrieval import RetrievalService, RetrievalStore, set_retrieval_servi
 from core.portfolio.demo import utc_now as portfolio_utc_now
 from core.portfolio.service import PortfolioRefreshService
 from core.portfolio.notion import NotionService
+from core.portfolio.project_briefing import ProjectBriefings
 from core.portfolio.store import PortfolioStore
 from core.mcp import load_mcp_config, set_mcp_manager
 from core.mcp.manager import MCPClientManager
@@ -267,6 +268,7 @@ async def _app_lifespan(_app: FastAPI):
     knowledge_store: KnowledgeStore | None = None
     activity_store: ActivityStore | None = None
     portfolio_store: PortfolioStore | None = None
+    project_briefings = ProjectBriefings()
     portfolio_refresh: PortfolioRefreshService | None = None
     activity_report_folder: ActivityReportFolder | None = None
     activity_report_folder_stop: asyncio.Event | None = None
@@ -316,6 +318,7 @@ async def _app_lifespan(_app: FastAPI):
         if DEMO_MODE or is_dev_mode():
             portfolio_store.seed_synthetic(portfolio_utc_now())
         _app.state.portfolio_store = portfolio_store
+        _app.state.project_briefings = project_briefings
         _app.state.portfolio_notion = await asyncio.to_thread(
             NotionService, portfolio_store, None if DEMO_MODE else os.getenv("APEX_NOTION_TOKEN"),
         )
@@ -577,6 +580,9 @@ async def _app_lifespan(_app: FastAPI):
         def _remaining_shutdown_seconds() -> float:
             return max(0.0, shutdown_deadline - asyncio.get_running_loop().time())
 
+        _app.state.project_briefings = None
+        if not await asyncio.to_thread(project_briefings.close, _remaining_shutdown_seconds()):
+            raise RuntimeError("Project briefing shutdown timed out. Application dependencies remain open.")
         if briefing_speech_service is not None:
             await asyncio.to_thread(briefing_speech_service.request_shutdown)
         if run_coordinator is not None:

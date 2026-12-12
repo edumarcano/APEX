@@ -52,6 +52,7 @@ export const projectChoiceUrls = (projectId: string) => {
     choices: `${projectUrl}/choices`,
     references: `${projectUrl}/references`,
     notion: `${projectUrl}/notion`,
+    briefing: `${projectUrl}/briefing`,
     candidates: `${projectUrl}/reference-candidates`,
     reference: (id: string) => `${projectUrl}/references/${encodeURIComponent(id)}`,
   }

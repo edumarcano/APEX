@@ -5,6 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal
+from urllib.parse import urlsplit
 
 from clients.github_client import is_github_item_url
 from core.portfolio.models import PortfolioMode, PortfolioScope
@@ -24,6 +25,7 @@ class Candidate(ProjectContract):
     title: str
     kind: Kind
     remote: bool
+    location: str | None = None
 
 
 class Evidence(ProjectContract):
@@ -47,13 +49,14 @@ def _scope(mode: PortfolioMode) -> PortfolioScope:
 
 
 def _cached_work(row: sqlite3.Row) -> str:
-    for field, label in (("published_at", "Release published"), ("merged_at", "Pull request merged"),
-                         ("closed_at", "Pull request closed")):
+    for field, label in (("published_at", "Release published"), ("merged_at", "Pull request merged")):
         if row[field]:
             return f"{label} {row[field]}: {row['title']}"
     if row["confirmed"]:
         label = "Draft pull request" if row["draft"] else "Open pull request"
         return f"{label}, last updated {row['updated_at']}: {row['title']}"
+    if row["closed_at"]:
+        return f"Pull request closed {row['closed_at']}: {row['title']}"
     return f"Pull request, current status unknown: {row['title']}"
 
 
@@ -65,7 +68,8 @@ def _sources(store: PortfolioStore, mode: PortfolioMode, project_id: str) -> lis
     def add(kind: Kind, version: tuple, title: str, text: str, url: str | None = None,
             remote_id: str | None = None) -> _Source:
         digest = sha256(json.dumps([mode, project_id, kind, version]).encode()).hexdigest()
-        candidate = Candidate(key=digest, title=title, kind=kind, remote=remote_id is not None)
+        location = urlsplit(url)._replace(query="", fragment="").geturl() if url and remote_id else None
+        candidate = Candidate(key=digest, title=title, kind=kind, remote=remote_id is not None, location=location)
         source = _Source(candidate, text, url, remote_id)
         sources.append(source)
         return source
@@ -105,7 +109,7 @@ def _sources(store: PortfolioStore, mode: PortfolioMode, project_id: str) -> lis
             kind, value, title = row["source_kind"], row["source_value"], row["title"]
             if kind != "link":
                 target = targets.get((kind, value))
-                if target:
+                if target and title != target.candidate.title:
                     add(target.candidate.kind, (*row, target.candidate.key), title, target.text,
                         target.url, target.remote_id)
                 continue
