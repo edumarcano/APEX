@@ -225,3 +225,47 @@
 .orbit-project .orbit-context > button:hover { text-decoration: underline; }
 .orbit-project .orbit-context > button:has(+ span), .orbit-project .orbit-context > a + button { flex: none; }
 .orbit-more .orbit-rank { order: -1; color: #a4bfdf; font: 0.85rem monospace; }
+
+.portfolio .orbit-open[aria-disabled="false"] {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.portfolio .orbit-open:active { cursor: grabbing; }
+
+[data-orbit-current] {
+  outline: 1px dashed #a4bfdf;
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+[data-orbit-current="true"] {
+  outline: 2px solid #e2edff;
+  background: #6ea8ff24;
+}
+
+#orbit-heading[data-orbit-current] {
+  padding: 0.8rem;
+  z-index: 1;
+}
+
+section[data-orbit-drop="deck"] { min-height: 3rem; }
+
+.portfolio .orbit-preview {
+  position: fixed;
+  z-index: 5;
+  inset: auto 1rem 1rem;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  padding: 0.65rem 1rem;
+  border: 1px solid #7eb3ff80;
+  border-radius: 0.65rem;
+  color: #f1f6ff;
+  background: #0d182af5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.orbit-preview[data-above="true"] { top: 1rem; bottom: auto; }

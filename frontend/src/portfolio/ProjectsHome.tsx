@@ -9,6 +9,7 @@ import {
 } from './projectChoices'
 import { ReferenceAction } from './ReferenceAction'
 import type { Portfolio, RepositoryLinks } from './types'
+import { exchangePreview, useOrbitDrag, type OrbitHandle } from './useOrbitDrag'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
 
 const noLinks: RepositoryLinks = {}
@@ -116,9 +117,12 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
     }), snapshot.mode, { onConflict: () => setConflict(true) })
     if (saved && !undoing) setUndo(inverseMove(snapshot, id, choice))
     if (!saved) focusTarget.current = 'projects-error'
-    else if (panel.current || undoing) focusTarget.current = focusId
+    else focusTarget.current = focusId
     return saved
   }
+
+  const scope = snapshot && !blocked && !showing ? `${snapshot.mode}:${snapshot.revision}` : null
+  const drag = useOrbitDrag(scope, shortlist, ranks, save)
 
   const feedback = <>
     {conflict && !pending && !problem && <p role="alert" id="projects-error" tabIndex={-1}>
@@ -146,8 +150,10 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   function item(project: ProjectHomeEntry, surface: Surface) {
     if (!snapshot) return null
     const rank = ranks.get(project.id) ?? 0
-    return <li key={project.id} className={surface === 'star' ? 'orbit-star' : undefined}>
-      <OrbitProject project={project} mode={snapshot.mode} rank={rank} isBottom={rank === shortlist.length}
+    return <li key={project.id}
+      {...(surface === 'star' || surface === 'more' ? drag.dropZone(rank) : {})} className={surface === 'star' ? 'orbit-star' : undefined}>
+      <OrbitProject project={project} mode={snapshot.mode} rank={rank} shortlist={shortlist}
+        revision={snapshot.revision} handle={drag.handle(project)}
         surface={surface} expanded={drawer?.expanded?.includes(project.id) ?? false}
         blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
         onOptions={(trigger) => {
@@ -182,12 +188,13 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
       </nav>}
     </header>
     {!showing && feedback}
+    {drag.message && <p className="orbit-preview" data-above={drag.above} role="status">{drag.message}</p>}
     {snapshot && <>
       <section className="orbit-field" aria-labelledby="orbit-heading">
-        <h2 id="orbit-heading">In focus</h2>
+        <h2 id="orbit-heading" {...drag.dropZone('enter')}>In focus</h2>
         <span className="orbit-core" aria-hidden="true"><ApexLogo status="idle" /></span>
         {shortlist.length ? <ol className="orbit-stars">{shortlist.slice(0, 3).map((project) => item(project, 'star'))}</ol> :
-          projects.length ? <button className="orbit-empty" type="button" id="projects-choose" aria-haspopup="dialog"
+          projects.length ? <button className="orbit-empty" {...drag.dropZone('enter')} type="button" id="projects-choose" aria-haspopup="dialog"
             onClick={() => setDrawer({ trigger: 'projects-choose', query: '', mode: snapshot.mode })}>Choose a project</button> :
             <button className="orbit-empty" type="button" id="projects-enroll" aria-disabled={blocked}
               onClick={() => open({ kind: 'manage' }, 'projects-enroll')}>Enroll your first project</button>}
@@ -196,7 +203,7 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
         <h2>More in focus</h2>
         <ol className="orbit-more" start={4} ref={more}>{shortlist.slice(3).map((project) => item(project, 'more'))}</ol>
       </section>}
-      {!!onDeck.length && <section aria-label="On deck">
+      {(!!onDeck.length || drag.showDeck) && <section aria-label="On deck" {...drag.dropZone('deck')}>
         <h2>On deck</h2>
         <ul className="orbit-deck" ref={deck}>{onDeck.map((project) => item(project, 'deck'))}</ul>
       </section>}
@@ -229,12 +236,14 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   </>
 }
 
-function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, expanded }: {
+function OrbitProject({ project, mode, blocked, rank, shortlist, revision, handle, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, expanded }: {
   project: ProjectHomeEntry
   mode: Portfolio['mode']
   blocked: boolean
   rank: number
-  isBottom: boolean
+  shortlist: ProjectHomeEntry[]
+  revision: number
+  handle: OrbitHandle
   surface: Surface
   expanded: boolean
   onOpen: (entry: ActivityEntry, trigger: string, repairId?: string) => void
@@ -271,7 +280,7 @@ function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, 
 
   const title = (
     <h3><button type="button" id={headingId} className={editing ? 'projects-title' : 'orbit-open'}
-      aria-disabled={blocked} onClick={() => open()}>
+      aria-disabled={blocked} {...(!editing && handle)} onClick={() => open()}>
       {surface === 'star' && <span className="orbit-light" aria-hidden="true" />}
       <span className="orbit-name">{name}</span>
       {rank > 0 && <span className="orbit-rank" aria-hidden="true">{rank}</span>}
@@ -294,13 +303,16 @@ function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, 
         {choiceButton(shortlisted ? 'Leave focus' : 'Bring into focus', { action: shortlisted ? 'leave' : 'enter' })}
         {!paused && shortlisted && <>
           {choiceButton('Move up', { action: 'move_up' }, rank === 1, `project-up-${id}`)}
-          {choiceButton('Move down', { action: 'move_down' }, isBottom, `project-down-${id}`)}
+          {choiceButton('Move down', { action: 'move_down' }, rank === shortlist.length, `project-down-${id}`)}
         </>}
         {choiceButton(paused ? 'Resume project' : 'Pause project', { action: 'focus', focus: paused ? 'active' : 'paused' })}
         <button id={waitButton} type="button" aria-expanded={editingWait} aria-disabled={blocked}
           onClick={() => { if (!blocked) setEditingWait((open) => !open) }}>{waiting ? 'Edit waiting' : 'Set waiting'}</button>
         {waiting && choiceButton('Clear waiting', { action: 'waiting', waiting: null })}
       </div>
+      {!paused && shortlist.length > (rank ? 1 : 0) && <RankOptions key={`${mode}:${revision}`}
+        project={project} rank={rank} shortlist={shortlist} blocked={blocked}
+        onChoose={(choice) => void onSave(id, choice, headingId)} />}
       {editingWait && <WaitEditor project={project} mode={mode} blocked={blocked} linkPolicy={linkPolicy} onClose={() => {
         setEditingWait(false)
         document.getElementById(waitButton)?.focus()
@@ -320,6 +332,37 @@ function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, 
       {expanded && contents}
     </> : <>{title}{contents}</>}
   </article>
+}
+
+function RankOptions({ project, rank, shortlist, blocked, onChoose }: {
+  project: ProjectHomeEntry; rank: number; shortlist: ProjectHomeEntry[]; blocked: boolean
+  onChoose: (choice: ProjectChoice) => void
+}) {
+  const [destination, setDestination] = useState(0)
+  const target = shortlist[destination - 1]
+  return <div className="projects-form">
+    <label>Destination rank
+      <select disabled={blocked} value={destination} onChange={(event) => setDestination(Number(event.currentTarget.value))}>
+        <option value={0}>Choose a rank</option>
+        {shortlist.map(({ id, name }, index) => id !== project.id &&
+          <option key={id} value={index + 1}>#{index + 1} · {name}</option>)}
+      </select>
+    </label>
+    {target && <>
+      <div role="status">
+        <p>{rank ? '' : 'Replace: '}{exchangePreview(project, rank, target, destination)}</p>
+        {!rank && <p>Insert: {project.name} → #{destination} · {target.name} → #{destination + 1}</p>}
+      </div>
+      <div className="projects-actions">
+        <button type="button" disabled={blocked} onClick={() => onChoose({ action: 'exchange', target_id: target.id })}>
+          {rank ? 'Swap ranks' : `Replace ${target.name}`}
+        </button>
+        {!rank && <button type="button" disabled={blocked} onClick={() => onChoose({ action: 'insert', target_id: target.id })}>
+          Insert before {target.name}
+        </button>}
+      </div>
+    </>}
+  </div>
 }
 
 function WaitEditor({ project, mode, blocked, onClose, onSave, linkPolicy }: {
