@@ -34,6 +34,12 @@ def run_id_scope(run_id: str) -> Iterator[str]:
         _RUN_ID.reset(token)
 
 
+def _omit_notion_locators(record: logging.LogRecord) -> bool:
+    """Keep private page IDs out of HTTP client and loopback access logs."""
+    message = record.getMessage()
+    return "https://api.notion.com/" not in message and "/notion/notes/" not in message
+
+
 def configure_logging(level: int = logging.INFO) -> None:
     """
     Configure a single stderr handler for APEX modules.
@@ -58,5 +64,7 @@ def configure_logging(level: int = logging.INFO) -> None:
         for handler in root.handlers:
             handler.addFilter(RunIdFilter())
 
+    for name in ("httpx", "uvicorn.access"):
+        logging.getLogger(name).addFilter(_omit_notion_locators)
     root.setLevel(level)
     _BOOTSTRAPPED = True

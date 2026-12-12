@@ -63,7 +63,9 @@ The choice revision is per partition. It advances on choice and reference writes
 
 Use `/api/v1/portfolio/projects/{project_id}/notion` with the displayed `X-APEX-Portfolio-Mode`. Each operation returns a local snapshot with the mapped source, connection status, last successful read, pending notes and a `truncated` flag. Responses use `Cache-Control: no-store`.
 
-Only `POST /refresh` reads Notion. Pass the pending note's opaque `version` in the JSON body of Keep or Dismiss. Keep saves an ordinary project link. Read references again for the current project-choice revision before selecting Start here.
+Connect with `PUT` only when no page is mapped. Send the displayed `source.generation` in `X-APEX-Notion-Generation` for refresh and disconnect. If another window changed the mapping, reload the local snapshot after `409`. Only `POST /refresh` reads Notion.
+
+Pass the pending note's opaque `version` in the JSON body of Keep or Dismiss. Keep saves an ordinary project link. Read references again for the current project-choice revision before selecting Start here.
 
 ### Catch up on shipping
 
