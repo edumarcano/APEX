@@ -1,10 +1,11 @@
 """Local Portfolio reads, enrollment, refresh, catch-up, and private pins."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import datetime
 from math import ceil
+from threading import Event
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
@@ -13,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
 from clients.github_client import GitHubError, GitHubOpenKind
-from core.briefings.project import ProjectBriefingError
+from core.briefings.project import ProjectBriefingError, describe_model
 from core.config import DEMO_MODE, is_dev_mode
 from core.portfolio import project_evidence
 from core.portfolio.demo import utc_now
@@ -471,15 +472,41 @@ def briefing_sources(project_id: str, store: Store, mode: RequiredWriteMode) -> 
         return SourceList(sources=project_evidence.candidates(store, mode, project_id))
 
 
+@asynccontextmanager
+async def _watch_disconnect(request: Request, cancel: Callable[[], None]) -> AsyncIterator[None]:
+    async def watch() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        cancel()
+
+    watcher = asyncio.create_task(watch())
+    try:
+        yield
+    except asyncio.CancelledError:
+        cancel()
+        raise
+    finally:
+        watcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await watcher
+
+
 @_private_router.post(_BRIEFING + "/preview")
-def preview_briefing(
-    project_id: str, payload: Selection, store: Store, mode: RequiredWriteMode, service: Briefings,
+async def preview_briefing(
+    request: Request, project_id: str, payload: Selection, store: Store, mode: RequiredWriteMode, service: Briefings,
     refresh: Annotated[PortfolioRefreshService, Depends(_refresh_service)], notion: Notion,
 ) -> Preview:
     with _choice_errors():
         try:
-            sources = project_evidence.resolve(store, mode, project_id, payload.keys, refresh, notion)
-            return service.preview((mode, project_id), payload.keys, sources)
+            cancelled = Event()
+            async with _watch_disconnect(request, cancelled.set):
+                sources = await asyncio.to_thread(
+                    project_evidence.resolve, store, mode, project_id, payload.keys, refresh, notion, cancelled,
+                )
+                model = await asyncio.to_thread(describe_model, mode)
+            if cancelled.is_set():
+                raise HTTPException(409, "Preview cancelled.")
+            return service.preview((mode, project_id), payload.keys, sources, model)
         except (ValueError, PortfolioRepositoryNotFoundError) as exc:
             raise HTTPException(409, "Reload the project and choose sources again.") from exc
         except RefreshDeferred as exc:
@@ -495,28 +522,16 @@ async def generate_briefing(
 ) -> Recap:
     scope = (mode, project_id)
 
-    async def watch_disconnect() -> None:
-        while (await request.receive())["type"] != "http.disconnect":
-            pass
-        service.cancel(scope, payload.token)
-
-    watcher = asyncio.create_task(watch_disconnect())
     with _choice_errors():
         try:
-            return await asyncio.to_thread(service.generate, store, scope, payload.token)
-        except asyncio.CancelledError:
-            service.cancel(scope, payload.token)
-            raise
+            async with _watch_disconnect(request, lambda: service.cancel(scope, payload.token)):
+                return await asyncio.to_thread(service.generate, store, scope, payload.token)
         except PreviewConflict as exc:
             raise HTTPException(409, "Preview the current sources and model again.") from exc
         except BriefingBusy as exc:
             raise HTTPException(423, "A project briefing is already running.") from exc
         except ProjectBriefingError as exc:
             raise HTTPException(503, str(exc)) from exc
-        finally:
-            watcher.cancel()
-            with suppress(asyncio.CancelledError):
-                await watcher
 
 
 @_private_router.post(_BRIEFING + "/cancel", status_code=status.HTTP_204_NO_CONTENT)

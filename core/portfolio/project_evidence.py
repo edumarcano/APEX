@@ -5,6 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+from threading import Event
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -133,6 +134,7 @@ def candidates(store: PortfolioStore, mode: PortfolioMode, project_id: str) -> l
 def resolve(
     store: PortfolioStore, mode: PortfolioMode, project_id: str, keys: list[str],
     refresh: PortfolioRefreshService, notion: NotionService,
+    cancelled: Event | None = None,
 ) -> list[Evidence]:
     if not 1 <= len(keys) <= MAX_SOURCES or len(set(keys)) != len(keys):
         raise ValueError("Select one to six distinct sources.")
@@ -145,6 +147,8 @@ def resolve(
     issues = {}
     pages = {}
     for index, key in enumerate(keys, 1):
+        if cancelled is not None and cancelled.is_set():
+            raise ValueError("Preview cancelled.")
         source = available[key]
         candidate = source.candidate
         title, text, more = candidate.title, source.text, False

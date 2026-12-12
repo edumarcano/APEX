@@ -72,9 +72,9 @@ class ProjectBriefings:
         self._running: _Running | None = None
         self._closed = False
 
-    def preview(self, scope: Scope, keys: list[str], sources: list[Evidence]) -> Preview:
+    def preview(self, scope: Scope, keys: list[str], sources: list[Evidence], model: project.ModelInfo) -> Preview:
         token = token_urlsafe(32)
-        result = Preview(token=token, model=project.describe_model(scope[0]), sources=sources)
+        result = Preview(token=token, model=model, sources=sources)
         timer = Timer(_TTL, self._expire, args=(token,))
         timer.daemon = True
         with self._lock:
