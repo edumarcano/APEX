@@ -165,6 +165,8 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 
 Open on Projects with the APEX mark and calm glass. Show the ordered shortlist first, then other active projects and paused projects. Keep project choices on each row, allow long titles to wrap, and return focus to the opening row after viewing a project. Keep motion off in reduced-motion mode.
 
+Keep **Brief me** scoped to one project. Start with an empty selection and identify sources that require a network read before preview. Show excerpts and the receiving model before generation. Keep citations next to their claims and distinguish recorded intent, inference and conflicting evidence in text.
+
 In project detail, put **In flight** before **Shipped** in reading order. Use adjacent columns when space allows, then stack them at narrow widths. Show the latest release by name and keep individual merges above counted maintenance groups. Disclose the group's items with their source dates.
 
 Use the same local calendar weeks for the Timeline grid and compact activity list. Label the observed date range separately so the partial first and last weeks have clear cutoffs. Keep release names visible and maintenance merges expandable within their weeks.

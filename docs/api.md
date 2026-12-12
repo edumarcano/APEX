@@ -63,9 +63,22 @@ The choice revision is per partition. It advances on choice and reference writes
 
 Use `/api/v1/portfolio/projects/{project_id}/notion` with the displayed `X-APEX-Portfolio-Mode`. Each operation returns a local snapshot with the mapped source, connection status, last successful read, pending notes and a `truncated` flag. Responses use `Cache-Control: no-store`.
 
-Connect with `PUT` only when no page is mapped. Send the displayed `source.generation` in `X-APEX-Notion-Generation` for refresh and disconnect. If another window changed the mapping, reload the local snapshot after `409`. Only `POST /refresh` reads Notion.
+Connect with `PUT` only when no page is mapped. Send the displayed `source.generation` in `X-APEX-Notion-Generation` for refresh and disconnect. If another window changed the mapping, reload the local snapshot after `409`. Within intake, only `POST /refresh` reads Notion. A [project briefing preview](#project-briefings) can separately read a saved page without changing intake.
 
 Pass the pending note's opaque `version` in the JSON body of Keep or Dismiss. Keep saves an ordinary project link. Read references again for the current project-choice revision before selecting Start here.
+
+### Project briefings
+
+Use `/api/v1/portfolio/projects/{project_id}/briefing` with the displayed `X-APEX-Portfolio-Mode`. All four operations use `Cache-Control: no-store`.
+
+| Operation | Behavior |
+| --- | --- |
+| `GET /sources` | Lists local candidates with opaque keys. A `remote` flag identifies selections that need a connector read for preview. |
+| `POST /preview` | Supply one to six distinct keys in `{"keys":[...]}`. Returns the selected model and availability, numbered sources with excerpts, and a single-use token valid for up to five minutes. |
+| `POST /generate` | Supply `{"token":"..."}` from the preview. Returns temporary claims with `kind`, `text` and `citations` referring to the preview's source IDs. |
+| `POST /cancel` | Supply the same token to discard the preview or signal cancellation of an active request. Returns `204`. |
+
+Generation accepts no client-supplied text or model override. A stale selection, changed model or expired preview requires a fresh preview after `409`. Only one project recap can run at a time. A concurrent request receives `423`. A mode mismatch returns `412`.
 
 ### Catch up on shipping
 
@@ -151,6 +164,10 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | DELETE | `/api/v1/portfolio/projects/{project_id}/notion` | Disconnect the page and clear intake |
 | POST | `/api/v1/portfolio/projects/{project_id}/notion/refresh` | Read direct child pages and update previews |
 | POST | `/api/v1/portfolio/projects/{project_id}/notion/notes/{note_id}/{action}` | Use `keep` to save a link or `dismiss` to hide this version |
+| GET | `/api/v1/portfolio/projects/{project_id}/briefing/sources` | List eligible project evidence |
+| POST | `/api/v1/portfolio/projects/{project_id}/briefing/preview` | Preview selected excerpts and the Agent model |
+| POST | `/api/v1/portfolio/projects/{project_id}/briefing/generate` | Generate a recap from the displayed preview |
+| POST | `/api/v1/portfolio/projects/{project_id}/briefing/cancel` | Discard a preview or cancel a recap |
 | POST | `/api/v1/portfolio/projects/{project_id}/catch-up` | Acknowledge a batch of local shipped item IDs |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |

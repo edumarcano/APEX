@@ -195,6 +195,12 @@ Portfolio v9 adds project choices, saved references, and a project-choice revisi
 
 On shutdown, FastAPI signals speech cancellation and closes run admission. It drains active runs and application-owned tasks, then the speech worker, before releasing stores, connectors, and other dependencies. A failed drain leaves dependencies open, avoiding cleanup underneath a running worker. The [backend host](#backend-hosting) enforces the overall shutdown deadline and retains profile ownership until it can release safely or the process exits.
 
+### Project briefings
+
+Projects resolves selected evidence from one tracked project. The backend holds up to 16 pending previews in memory. Each token binds the mode, project, selected source versions, model and excerpts. Generation consumes the token and rechecks local versions and model availability without fetching the excerpts again. Closing the backend clears previews and signals cancellation of an active recap.
+
+The [project briefing API](api.md#project-briefings) uses the Agent model configuration independently of Classic's Daily collection and saved briefing sessions. The model receives numbered evidence. The interface resolves citations against the preview.
+
 ### Notion project notes
 
 Portfolio v11 adds a page mapping and a note table keyed by partition and project. An explicit refresh reads Notion outside the database transaction. A refresh ID prevents a late response from replacing a newer read or restoring a disconnected source. Each review action checks the note version within the current mapping. Keep saves a standard link and records the decision in one transaction. See [retention and access removal](privacy.md#local-storage-and-credentials).

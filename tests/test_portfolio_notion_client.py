@@ -85,6 +85,16 @@ class NotionClientTests(unittest.TestCase):
         self.responses.extend(responses)
         return self.client.read(_PARENT)
 
+    def test_selected_page_text_never_follows_child_pages_or_cursors(self):
+        paragraph = _block("d" * 32, _PARENT, "paragraph", rich_text=[
+            {"plain_text": "Selected", "href": "https://private.invalid"},
+        ])
+        self.responses.extend([_PAGE, _children(paragraph, _NOTE, more=True)])
+        self.assertEqual(self.client.read_text(_PARENT), ("Selected", True))
+        self.assertEqual([request.url.path for request in self.requests], [
+            f"/v1/pages/{_PARENT}", f"/v1/blocks/{_PARENT}/children",
+        ])
+
     def test_only_direct_child_pages_and_plain_text(self):
         link = _block("d" * 32, _PARENT, "link_to_page", page_id="e" * 32)
         media = _block("e" * 32, _CHILD, "image", external={"url": "https://private.invalid"})

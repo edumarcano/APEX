@@ -72,6 +72,8 @@ Open a project to save a link or select a cached GitHub item or a private pin. U
 
 With [Notion project notes](configuration.md#notion-project-notes) connected, refresh the project's saved references to review notes from its selected page. **Keep** saves a link and **Dismiss** hides that version. Both leave the original note, project order and Start here selection unchanged.
 
+Choose **Brief me** on a project and select up to six sources. Preview the excerpts and check which model will receive them. Previewing a selected GitHub issue or saved Notion page can contact that service. **Generate** asks the APEX Agent to recap where you left off and what still matters. Follow a citation to check the evidence behind a claim. Closing the recap leaves your project choices unchanged.
+
 In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or on the home row to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
 
 The project detail shows **In flight**, **Shipped**, and private pins. Use **Show more** to inspect the rest of a cached feed. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Open **Timeline** to inspect dates by Monday–Sunday week in your local time zone.

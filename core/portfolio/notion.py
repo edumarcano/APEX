@@ -1,4 +1,4 @@
-"""Project-scoped Notion snapshots. Only an explicit refresh uses the network."""
+"""Project-scoped Notion snapshots. Explicit refresh and saved page reads use the network."""
 
 import sqlite3
 from hashlib import sha256
@@ -104,6 +104,14 @@ class NotionService:
         self.client = NotionClient(token) if token and token.strip() else None
         if self.client is None:
             store.clear_notion_credentials_cache()
+
+    def read_text(self, scope: PortfolioScope, page_id: str) -> tuple[str, bool]:
+        """Read a selected saved page without updating the mapped notebook."""
+        if scope == "sandbox":
+            return _synthetic_page(page_id).notes[0].preview, False
+        if self.client is None:
+            raise NotionError("denied")
+        return self.client.read_text(page_id)
 
     def _configured(self, keys: Keys) -> bool:
         return keys[0] == "sandbox" or self.client is not None

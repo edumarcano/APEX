@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 
+import { DeferredPresentation } from '../components/DeferredPresentation'
 import type { ActivityEntry } from './PortfolioActivity'
 import {
   guardReferenceLink, parseProjectReferences, parseProjectsHome, projectChoiceUrls, projectsHomeUrl, projectWrite,
@@ -10,6 +11,7 @@ import type { Portfolio, RepositoryLinks } from './types'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
 
 const noLinks: RepositoryLinks = {}
+const loadBriefing = () => import('./ProjectBriefing')
 
 export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], trigger: string, repairId?: string) => void
 
@@ -20,6 +22,7 @@ type RowProps = {
   isTop: boolean
   isBottom: boolean
   onOpen: OpenProjectView
+  onBrief: (trigger: HTMLButtonElement) => void
   onSave: (id: string, choice: ProjectChoice, focusId?: string) => Promise<boolean>
   repositoryLinks: RepositoryLinks
   linkPolicy?: ReferenceLinkPolicy
@@ -36,6 +39,11 @@ export function ProjectsHome({ onOpen, returnFocus, linkPolicy, onHomeReady }: {
     return result
   })
   const focusTarget = useRef(returnFocus)
+  const [brief, setBrief] = useState<{ project: ProjectHomeEntry; trigger: HTMLButtonElement } | null>(null)
+  function closeBrief() {
+    setBrief(null)
+    brief?.trigger.focus()
+  }
   const { snapshot, problem, pending } = home
   const mode = snapshot?.mode
   const links = mode ? linkPolicy?.repositoryLinksByMode[mode] ?? noLinks : noLinks
@@ -74,6 +82,7 @@ export function ProjectsHome({ onOpen, returnFocus, linkPolicy, onHomeReady }: {
       <h2>{title}</h2>
       {members.length ? <List className="projects-list">{members.map((project, index) => <li key={project.id}>
         <ProjectRow project={project} mode={snapshot.mode} onOpen={onOpen} onSave={save} blocked={blocked}
+          onBrief={trigger => setBrief({ project, trigger })}
           repositoryLinks={links} linkPolicy={linkPolicy} isTop={index === 0} isBottom={index === members.length - 1} />
       </li>)}</List> : <p>{empty}</p>}
     </section>
@@ -108,10 +117,19 @@ export function ProjectsHome({ onOpen, returnFocus, linkPolicy, onHomeReady }: {
       {renderGroup('Other tracked projects', projects.filter((project) => project.focus === 'active' && project.shortlist_position === null))}
       {renderGroup('Paused projects', projects.filter((project) => project.focus === 'paused'))}
     </> : <p>Enroll your first project in Manage projects.</p>)}
+    {brief && mode && projects.includes(brief.project) && <DeferredPresentation load={loadBriefing}
+      componentProps={{ project: brief.project, mode, close: closeBrief, reload: () => {
+        setBrief(null)
+        focusTarget.current = 'projects-heading'
+        home.reload()
+      } }}
+      fallback={<p role="status">Opening briefing… <button onClick={closeBrief}>Cancel</button></p>}
+      renderError={retry => <p role="alert">Could not open briefing. <button onClick={retry}>Retry</button>
+        <button onClick={closeBrief}>Close</button></p>} />}
   </>
 }
 
-function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave, repositoryLinks, linkPolicy }: RowProps) {
+function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onBrief, onSave, repositoryLinks, linkPolicy }: RowProps) {
   const [editingWait, setEditingWait] = useState(false)
   const { id, name, focus, shortlist_position: position, start_here: start, next_up: next, waiting, waiting_reference: waitRef } = project
   const headingId = `project-row-${id}`
@@ -150,6 +168,7 @@ function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave, r
       {waitRef && referenceAction(waitRef, 'waiting')}
     </div>}
     <div className="projects-actions">
+      <button type="button" aria-haspopup="dialog" disabled={blocked} onClick={event => onBrief(event.currentTarget)}>Brief me</button>
       {choiceButton(shortlisted ? 'Leave focus' : 'Bring into focus', { action: shortlisted ? 'leave' : 'enter' })}
       {!paused && shortlisted && <>
         {choiceButton('Move up', { action: 'move_up' }, isTop, `project-up-${id}`)}
