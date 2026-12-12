@@ -1,4 +1,4 @@
-"""Read a mapped Notion page and bounded previews of its direct child pages."""
+"""Read bounded Notion page text or previews of a mapped page's direct children."""
 
 import asyncio
 import hashlib
@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -145,20 +146,41 @@ async def _children(client: httpx.AsyncClient, page_id: str) -> tuple[list, bool
     return visible, more
 
 
+def _block_text(blocks: list) -> str:
+    return "\n".join(
+        _plain(block[kind]["rich_text"]) for block in blocks if (kind := block["type"]) in _TEXT_BLOCKS
+    ).strip()
+
+
 async def _note(client: httpx.AsyncClient, child: dict) -> tuple[NotionNote, bool]:
     note_id = _id(child["id"])
     title = _text(child["child_page"]["title"])
     blocks, more = await _children(client, note_id)
-    lines = []
-    for block in blocks:
-        kind = block["type"]
-        if kind in _TEXT_BLOCKS:
-            lines.append(_plain(block[kind]["rich_text"]))
-    text = "\n".join(lines).strip()
+    text = _block_text(blocks)
     # Include edits beyond the visible excerpt, excluding expiring URLs and media.
     content = json.dumps([title, text])
     version = hashlib.sha256(content.encode()).hexdigest()
     return NotionNote(note_id, title, text[:_MAX_PREVIEW], version), more or len(text) > _MAX_PREVIEW
+
+
+async def _snapshot(client: httpx.AsyncClient, page_id: str, title: str, blocks: list, truncated: bool) -> NotionPage:
+    notes = []
+    children = [block for block in blocks if block["type"] == "child_page"]
+    # Notion returns blocks in page order. New notes may be appended at the bottom.
+    children.sort(key=lambda block: _text(block["last_edited_time"]), reverse=True)
+    truncated |= len(children) > _MAX_NOTES
+    for block in children[:_MAX_NOTES]:
+        note, clipped = await _note(client, block)
+        notes.append(note)
+        truncated |= clipped
+    return NotionPage(page_id, title, tuple(notes), truncated)
+
+
+async def _page_text(client: httpx.AsyncClient, page_id: str, title: str, blocks: list, truncated: bool) -> tuple[str, bool]:
+    return _block_text(blocks) or title, truncated
+
+
+type _Extract[T] = Callable[[httpx.AsyncClient, str, str, list, bool], Awaitable[T]]
 
 
 class NotionClient:
@@ -166,11 +188,17 @@ class NotionClient:
         self._token = token
 
     def read(self, page_id: str) -> NotionPage:
+        return self._run(page_id, _snapshot)
+
+    def read_text(self, page_id: str) -> tuple[str, bool]:
+        return self._run(page_id, _page_text)
+
+    def _run[T](self, page_id: str, extract: _Extract[T]) -> T:
         """Call from a synchronous worker. One deadline covers all requests and pacing."""
         if not isinstance(self._token, str) or not re.fullmatch(r"[!-~]+", self._token):
             raise NotionError("denied")
         try:
-            return asyncio.run(self._read(_id(page_id)))
+            return asyncio.run(self._read(_id(page_id), extract))
         except (httpx.TransportError, OSError, TimeoutError):
             status = "offline"
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -178,7 +206,7 @@ class NotionClient:
         # Discard upstream exceptions, which can contain private headers or content.
         raise NotionError(status)
 
-    async def _read(self, page_id: str) -> NotionPage:
+    async def _read[T](self, page_id: str, extract: _Extract[T]) -> T:
         async with asyncio.timeout(_READ_SECONDS), httpx.AsyncClient(
             base_url="https://api.notion.com/v1/",
             headers={"Authorization": f"Bearer {self._token}", "Notion-Version": "2025-09-03"},
@@ -194,13 +222,4 @@ class NotionClient:
                 raise NotionError("error")
             title = _plain(titles[0]["title"])
             blocks, truncated = await _children(client, page_id)
-            notes = []
-            children = [block for block in blocks if block["type"] == "child_page"]
-            # Notion returns blocks in page order. New notes may be appended at the bottom.
-            children.sort(key=lambda block: _text(block["last_edited_time"]), reverse=True)
-            truncated |= len(children) > _MAX_NOTES
-            for block in children[:_MAX_NOTES]:
-                note, clipped = await _note(client, block)
-                notes.append(note)
-                truncated |= clipped
-            return NotionPage(page_id, title, tuple(notes), truncated)
+            return await extract(client, page_id, title, blocks, truncated)
