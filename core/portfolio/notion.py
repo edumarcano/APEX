@@ -171,25 +171,22 @@ class NotionService:
                 raise NotionError("error")
             status = "ready"
         except NotionError as exc:
+            if exc.status == "denied":
+                self.store.deny_notion_access(*keys, generation)
+                with self.store.project_transaction(*keys) as conn:
+                    _require_source(conn, keys, generation)
+                    return self._snapshot(conn, keys)
             page = None
             status = exc.status
 
         with self.store.project_transaction(*keys, write=True) as conn:
-            # Denial invalidates every in-flight read of this mapping, even a newer one.
             changed = conn.execute(
                 """UPDATE portfolio_notion_sources SET status = ?, refresh_id = NULL
-                   WHERE (partition, project_id, generation) = (?, ?, ?)
-                   AND (refresh_id = ? OR ? = 'denied')""",
-                (status, *keys, source["generation"], refresh_id, status),
+                   WHERE (partition, project_id, refresh_id) = (?, ?, ?)""",
+                (status, *keys, refresh_id),
             )
             if not changed.rowcount:
                 raise PortfolioConflictError("Notion source or refresh changed.")
-            if status == "denied":
-                _clear_pending(conn, keys)
-                conn.execute(
-                    "UPDATE portfolio_notion_sources SET title = '', truncated = 0 WHERE (partition, project_id) = (?, ?)",
-                    keys,
-                )
             if page:
                 self._replace_pending(conn, keys, source["generation"], page)
             return self._snapshot(conn, keys)

@@ -749,6 +749,21 @@ class PortfolioStore:
         )
         PortfolioStore._advance_home_revision(conn, scope)
 
+    def deny_notion_access(self, scope: PortfolioScope, project_id: str, generation: str) -> None:
+        """Purge the affected mapping even if untracked while Notion was responding."""
+        with self._transaction(write=True) as conn:
+            changed = conn.execute(
+                """UPDATE portfolio_notion_sources SET status = 'denied', refresh_id = NULL,
+                       title = '', truncated = 0 WHERE (partition, project_id, generation) = (?, ?, ?)""",
+                (scope, project_id, generation),
+            )
+            if not changed.rowcount:
+                raise PortfolioConflictError("Notion source changed.")
+            conn.execute(
+                "DELETE FROM portfolio_notion_notes WHERE (partition, project_id) = (?, ?) AND state = 'pending'",
+                (scope, project_id),
+            )
+
     def clear_notion_credentials_cache(self) -> None:
         """Apply credential removal to every production project, including inactive ones."""
         with self._transaction(write=True) as conn:

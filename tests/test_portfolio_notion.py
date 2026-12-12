@@ -196,6 +196,20 @@ class NotionTests(unittest.TestCase):
         rows = self.conn.execute("SELECT id, title, preview FROM portfolio_notion_notes ORDER BY id")
         self.assertEqual([tuple(row) for row in rows], [(f"{n:032x}", None, None) for n in (2, 3)])
 
+    def test_denial_during_untrack_clears_previews_before_restore(self):
+        self.mapped()
+        self.assertTrue(self.request("POST", "/refresh")["notes"])
+
+        def untrack(page_id):
+            self.store.update(*KEYS, PortfolioProjectPatch(tracked=False))
+            raise NotionError("denied")
+
+        self.read.side_effect = untrack
+        self.request("POST", "/refresh", code=404)
+        self.store.update(*KEYS, PortfolioProjectPatch(tracked=True))
+        restored = self.request("GET")
+        self.assertEqual((restored["status"], restored["notes"], restored["source"]["title"]), ("denied", [], ""))
+
     def test_denial_purges_previews_even_when_an_overlapping_refresh_was_offline(self):
         self.mapped()
         self.request("POST", "/refresh")
