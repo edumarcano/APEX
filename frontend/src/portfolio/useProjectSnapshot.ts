@@ -58,7 +58,7 @@ export function useProjectSnapshot<T>(
   }
 
   async function save(destination: string, init: RequestInit, expectedMode: Portfolio['mode'],
-    options?: { returnsSnapshot: true; deadline?: number }) {
+    options?: { returnsSnapshot?: true; deadline?: number; onConflict?: () => void }) {
     if (operation.current || (problem && problem !== 'invalid')) return false
     const controller = new AbortController()
     operation.current = controller
@@ -73,8 +73,20 @@ export function useProjectSnapshot<T>(
       setSnapshot(value)
       return true
     } catch (error) {
+      let failure = projectProblem(error)
+      if (!wrote && !controller.signal.aborted && options?.onConflict && failure === 'stale') {
+        try {
+          const latest = await read(controller, expectedMode)
+          if (!controller.signal.aborted) {
+            setSnapshot(latest)
+            options.onConflict()
+          }
+          return false
+        } catch (reloadError) {
+          failure = projectProblem(reloadError)
+        }
+      }
       if (!controller.signal.aborted) {
-        const failure = projectProblem(error)
         setProblem(wrote && failure === 'invalid' ? 'unavailable' : failure)
         if (failure === 'mode') setSnapshot(null)
       }

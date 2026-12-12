@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
+import { inverseMove, type OrbitUndo } from './orbitUndo'
 import type { ActivityEntry } from './PortfolioActivity'
 import {
   guardReferenceLink, parseProjectReferences, parseProjectsHome, projectChoiceUrls, projectsHomeUrl, projectWrite,
@@ -46,6 +47,8 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   }, [snapshot, onHomeReady])
 
   const [drawer, setDrawer] = useState<Drawer | null>(returnPosition?.drawer ?? null)
+  const [undo, setUndo] = useState<OrbitUndo | null>(null)
+  const [conflict, setConflict] = useState(false)
   const panel = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const header = useRef<HTMLElement>(null)
@@ -104,17 +107,29 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
     setDrawer(null)
   }
 
-  async function save(id: string, choice: ProjectChoice, focusId: string) {
+  async function save(id: string, choice: ProjectChoice, focusId: string, undoing = false) {
     if (!snapshot || blocked) return false
+    setConflict(false)
+    setUndo(null)
     const saved = await home.save(projectChoiceUrls(id).choices, projectWrite('PATCH', {
       ...choice, expected_revision: snapshot.revision,
-    }), snapshot.mode)
+    }), snapshot.mode, { onConflict: () => setConflict(true) })
+    if (saved && !undoing) setUndo(inverseMove(snapshot, id, choice))
     if (!saved) focusTarget.current = 'projects-error'
-    else if (panel.current) focusTarget.current = focusId
+    else if (panel.current || undoing) focusTarget.current = focusId
     return saved
   }
 
   const feedback = <>
+    {conflict && !pending && !problem && <p role="alert" id="projects-error" tabIndex={-1}>
+      Projects changed elsewhere. The latest choices are shown. Your edit wasn’t applied.
+    </p>}
+    {undo && !blocked && snapshot?.mode === undo.mode && snapshot.revision === undo.revision &&
+      <div className="projects-actions orbit-undo">
+        <span role="status">Moved {undo.name}</span>
+        <button type="button" onClick={() => void save(undo.id, undo.choice,
+          `${showing ? 'drawer' : 'project'}-row-${undo.id}`, true)}>Undo</button>
+      </div>}
     {pending && <p role="status">{snapshot ? 'Updating project choices…' : 'Loading projects…'}</p>}
     {problem && <div className="projects-feedback">
       <p role="alert" tabIndex={-1} id="projects-error">{problem === 'mode' ? 'The Portfolio mode changed.' : problem === 'stale' || problem === 'missing'

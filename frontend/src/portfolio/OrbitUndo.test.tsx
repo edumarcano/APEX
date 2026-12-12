@@ -1,0 +1,56 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { installDialogStub } from '../test/portfolioFixture'
+import { ProjectsHome } from './ProjectsHome'
+import { projectChoiceUrls } from './projectChoices'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function home(revision: number, position: number | null) {
+  return Response.json({ revision, mode: 'sandbox', projects: [{
+    id: 'atlas', name: 'Atlas', focus: 'active', shortlist_position: position,
+    start_here: null, waiting: null, waiting_reference: null, next_up: null,
+  }] })
+}
+
+async function leave(revision: number) {
+  installDialogStub()
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(home(7, 12))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(home(revision, null))
+  vi.stubGlobal('fetch', fetch)
+  render(<ProjectsHome onOpen={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Options for Atlas' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Leave focus' }))
+  await screen.findByRole('button', { name: 'Bring into focus' })
+  return fetch
+}
+
+it('restores the saved slot even when the visible rank was first', async () => {
+  const fetch = await leave(8)
+  fetch.mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(home(9, 12))
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  await screen.findByRole('button', { name: 'Leave focus' })
+  const [url, init] = fetch.mock.calls[3]
+  expect(url).toBe(projectChoiceUrls('atlas').choices)
+  expect(init?.headers).toMatchObject({ 'X-APEX-Portfolio-Mode': 'sandbox' })
+  expect(JSON.parse(String(init?.body))).toEqual({ action: 'restore', position: 12, expected_revision: 8 })
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('withholds Undo when another edit lands before the confirmation read', async () => {
+  await leave(9)
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('reloads a conflicting Undo once and shows the winning choice without retrying the write', async () => {
+  const fetch = await leave(8)
+  fetch.mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(home(9, 2))
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(await screen.findByRole('alert')).toHaveFocus()
+  expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave focus' })).toBeEnabled()
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(2)
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})

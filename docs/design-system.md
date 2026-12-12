@@ -167,6 +167,8 @@ Open Projects on Orbit. Use the Classic APEX celestial background across the ful
 
 Keep further focused projects in rank order and other active projects **On deck**. Include paused projects in **All projects**. Reveal editing actions on request. At narrow widths, use an ordered layout that lets long names wrap. Restore focus and position on return. Keep motion off in reduced-motion mode.
 
+Show valid destinations when a project is picked up. Preview where both projects will land before an exchange. Dropping an **On deck** project on a rank sends the displaced project to **On deck**. Offer insertion in **All projects** to keep both in focus. Escape or releasing outside a destination cancels the move. Provide the same choices by keyboard and tap, and offer **Undo** while the saved revision is current.
+
 In project detail, put **In flight** before **Shipped** in reading order. Use adjacent columns when space allows, then stack them at narrow widths. Show the latest release by name and keep individual merges above counted maintenance groups. Disclose the group's items with their source dates.
 
 Use the same local calendar weeks for the Timeline grid and compact activity list. Label the observed date range separately so the partial first and last weeks have clear cutoffs. Keep release names visible and maintenance merges expandable within their weeks.

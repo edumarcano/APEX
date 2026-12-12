@@ -126,6 +126,18 @@
 .projects-detail-header { justify-content: start; }
 .projects-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; min-width: 0; }
 .projects-actions button { background: #13253d; overflow-wrap: anywhere; }
+.orbit-undo {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 2;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 0.25rem 0.4rem 0.25rem 0.8rem;
+  border-radius: 0.75rem;
+  background: #0b1b32f5;
+  overflow-wrap: anywhere;
+}
 .projects-shell :is(h1, h3):focus-visible { outline: 2px solid #93c5fd; outline-offset: 4px; }
 .projects-shell button:not([aria-disabled="true"], :disabled):hover { border-color: #93b5df; }
 .projects-shell:has(> .orbit-sky) {
