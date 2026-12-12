@@ -14,22 +14,22 @@ function home(revision: number, position: number | null) {
   }] })
 }
 
-async function leave(revision: number) {
+async function leave(revision: number, open = vi.fn()) {
   installDialogStub()
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(home(7, 12))
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(home(revision, null))
   vi.stubGlobal('fetch', fetch)
-  render(<ProjectsHome onOpen={vi.fn()} />)
+  const view = render(<ProjectsHome onOpen={open} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Options for Atlas' }))
   fireEvent.click(screen.getByRole('button', { name: 'Leave focus' }))
   await screen.findByRole('button', { name: 'Bring into focus' })
-  return fetch
+  return { fetch, view }
 }
 
 it('restores the saved slot even when the visible rank was first', async () => {
-  const fetch = await leave(8)
+  const { fetch } = await leave(8)
   fetch.mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(home(9, 12))
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   await screen.findByRole('button', { name: 'Leave focus' })
@@ -45,8 +45,19 @@ it('withholds Undo when another edit lands before the confirmation read', async 
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
 })
 
+it.each([8, 9])('revalidates Undo after returning from detail at revision %i', async revision => {
+  const open = vi.fn()
+  const { fetch, view } = await leave(8, open)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Atlas' }))
+  view.unmount()
+  fetch.mockResolvedValueOnce(home(revision, null))
+  render(<ProjectsHome onOpen={open} returnPosition={open.mock.calls[0][2]} />)
+  await screen.findByRole('dialog')
+  expect(!!screen.queryByRole('button', { name: 'Undo' })).toBe(revision === 8)
+})
+
 it('reloads a conflicting Undo once and shows the winning choice without retrying the write', async () => {
-  const fetch = await leave(8)
+  const { fetch } = await leave(8)
   fetch.mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(home(9, 2))
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   expect(await screen.findByRole('alert')).toHaveFocus()

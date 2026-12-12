@@ -32,7 +32,10 @@ export function useOrbitDrag(scope: string | null, shortlist: ProjectHomeEntry[]
   const pressed = !!gesture
   useEffect(() => {
     if (!pressed) return
-    function cancel() { setGesture(null) }
+    function cancel() {
+      suppressClick.current = true
+      setGesture(null)
+    }
     function escape(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault()

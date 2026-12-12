@@ -17,6 +17,7 @@ const noLinks: RepositoryLinks = {}
 type Drawer = { mode: Portfolio['mode']; trigger: string; projectId?: string; query: string; expanded?: string[] }
 type Surface = 'star' | 'more' | 'deck' | 'drawer' | 'options'
 export type HomePosition = {
+  undo?: OrbitUndo
   mode: Portfolio['mode']
   trigger: string
   top: number
@@ -48,7 +49,7 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   }, [snapshot, onHomeReady])
 
   const [drawer, setDrawer] = useState<Drawer | null>(returnPosition?.drawer ?? null)
-  const [undo, setUndo] = useState<OrbitUndo | null>(null)
+  const [undo, setUndo] = useState<OrbitUndo | null>(returnPosition?.undo ?? null)
   const [conflict, setConflict] = useState(false)
   const panel = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -65,6 +66,7 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   const onDeck = projects.filter((project) => project.focus === 'active' && project.shortlist_position === null)
   const paused = projects.filter((project) => project.focus === 'paused')
   const selected = projects.find(({ id }) => id === drawer?.projectId)
+  const currentUndo = undo && snapshot?.mode === undo.mode && snapshot.revision === undo.revision ? undo : undefined
   const showing = !!snapshot && !!drawer && (!drawer.projectId || !!selected) && drawer.mode === mode
 
   useLayoutEffect(() => {
@@ -95,7 +97,7 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   function open(entry: ActivityEntry, trigger: string, repairId?: string) {
     if (!snapshot || blocked) return
     onOpen(entry, snapshot.mode, {
-      mode: snapshot.mode, trigger,
+      mode: snapshot.mode, trigger, undo: currentUndo,
       drawer: showing ? drawer : null,
       top: header.current?.closest('.projects-shell')?.scrollTop ?? 0,
       deck: deck.current?.scrollLeft ?? 0, more: more.current?.scrollLeft ?? 0, drawerTop: body.current?.scrollTop ?? 0,
@@ -128,11 +130,11 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
     {conflict && !pending && !problem && <p role="alert" id="projects-error" tabIndex={-1}>
       Projects changed elsewhere. The latest choices are shown. Your edit wasn’t applied.
     </p>}
-    {undo && !blocked && snapshot?.mode === undo.mode && snapshot.revision === undo.revision &&
+    {currentUndo && !blocked &&
       <div className="projects-actions orbit-undo">
-        <span role="status">Moved {undo.name}</span>
-        <button type="button" onClick={() => void save(undo.id, undo.choice,
-          `${showing ? 'drawer' : 'project'}-row-${undo.id}`, true)}>Undo</button>
+        <span role="status">Moved {currentUndo.name}</span>
+        <button type="button" onClick={() => void save(currentUndo.id, currentUndo.choice,
+          `${showing ? 'drawer' : 'project'}-row-${currentUndo.id}`, true)}>Undo</button>
       </div>}
     {pending && <p role="status">{snapshot ? 'Updating project choices…' : 'Loading projects…'}</p>}
     {problem && <div className="projects-feedback">
@@ -300,7 +302,7 @@ function OrbitProject({ project, mode, blocked, rank, shortlist, revision, handl
     {!editing ? <button type="button" className="orbit-options" id={`options-${id}`} aria-label={`Options for ${name}`}
       aria-haspopup="dialog" onClick={(event) => onOptions(event.currentTarget.id)}>…</button> : <>
       <div className="projects-actions">
-        {choiceButton(shortlisted ? 'Leave focus' : 'Bring into focus', { action: shortlisted ? 'leave' : 'enter' })}
+        {!paused && choiceButton(shortlisted ? 'Leave focus' : 'Bring into focus', { action: shortlisted ? 'leave' : 'enter' })}
         {!paused && shortlisted && <>
           {choiceButton('Move up', { action: 'move_up' }, rank === 1, `project-up-${id}`)}
           {choiceButton('Move down', { action: 'move_down' }, rank === shortlist.length, `project-down-${id}`)}
