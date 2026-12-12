@@ -48,6 +48,7 @@ from core.portfolio.models import (
     portfolio_window,
 )
 from core.portfolio.project_choices import (
+    MAX_POSITION,
     AttachmentContext,
     FocusAction,
     GitHubSource,
@@ -55,6 +56,7 @@ from core.portfolio.project_choices import (
     LocalFileSource,
     NextUp,
     PinSource,
+    PlacementAction,
     ProjectChoiceAction,
     ProjectHomeEntry,
     ProjectReference,
@@ -64,6 +66,8 @@ from core.portfolio.project_choices import (
     ReferenceCandidates,
     ReferenceRepository,
     ReferenceWrite,
+    RestoreAction,
+    ShortlistAction,
     StartHereAction,
     WaitingAction,
     WaitingChoice,
@@ -895,42 +899,67 @@ class PortfolioStore:
                         (reference_id, reason, *keys),
                     )
                 else:
-                    self._change_shortlist(conn, keys, change.action)
+                    self._change_shortlist(conn, keys, change)
             return self._advance_home_revision(conn, scope)
 
     @staticmethod
-    def _change_shortlist(conn: sqlite3.Connection, keys: tuple[str, str], action: str) -> None:
+    def _change_shortlist(
+        conn: sqlite3.Connection, keys: tuple[str, str], change: ShortlistAction | PlacementAction | RestoreAction,
+    ) -> None:
         scope, project_id = keys
-        if action == "enter":
-            conn.execute(
-                """UPDATE portfolio_project_choices
-                    SET shortlist_position = (SELECT COALESCE(MAX(shortlist_position) + 1, 0)
-                                               FROM portfolio_project_choices WHERE partition = ?)
-                    WHERE (partition, project_id) = (?, ?) AND shortlist_position IS NULL""",
-                (scope, *keys),
-            )
+        assign = "UPDATE portfolio_project_choices SET shortlist_position = ? WHERE (partition, project_id) = (?, ?)"
+        if change.action == "leave":
+            conn.execute(assign, (None, *keys))
             return
-        clear = "UPDATE portfolio_project_choices SET shortlist_position = NULL WHERE (partition, project_id) = (?, ?)"
-        if action == "leave":
-            conn.execute(clear, keys)
-            return
+
         rows = conn.execute(
-            """SELECT c.project_id, c.shortlist_position FROM portfolio_project_choices c
+            """SELECT c.project_id, c.shortlist_position, p.tracked AND p.focus = 'active' AS active
+                FROM portfolio_project_choices c
                 JOIN portfolio_projects p ON (p.partition, p.id) = (c.partition, c.project_id)
-                WHERE c.partition = ? AND c.shortlist_position IS NOT NULL AND p.tracked = 1 AND p.focus = 'active'
+                WHERE c.partition = ? AND (c.shortlist_position IS NOT NULL OR c.project_id = ?)
                 ORDER BY c.shortlist_position""",
-            (scope,),
+            keys,
         ).fetchall()
-        index = next((index for index, row in enumerate(rows) if row["project_id"] == project_id), -1)
-        neighbor = index + (-1 if action == "move_up" else 1)
-        if index < 0 or not 0 <= neighbor < len(rows):
-            raise PortfolioConflictError("This project cannot move in the current shortlist. Reload projects.")
-        conn.execute(clear, keys)
-        conn.executemany(
-            "UPDATE portfolio_project_choices SET shortlist_position = ? WHERE (partition, project_id) = (?, ?)",
-            [(rows[index]["shortlist_position"], scope, rows[neighbor]["project_id"]),
-             (rows[neighbor]["shortlist_position"], *keys)],
-        )
+        saved = {row["project_id"]: row["shortlist_position"] for row in rows if row["shortlist_position"] is not None}
+        source = saved.get(project_id)
+        if change.action == "enter":
+            if source is None:
+                position = max(saved.values(), default=-1) + 1
+                if position > MAX_POSITION:
+                    raise PortfolioConflictError("No space at the end of the shortlist.")
+                conn.execute(assign, (position, *keys))
+            return
+
+        active = [row["project_id"] for row in rows if row["active"]]
+        if project_id not in active:
+            raise PortfolioConflictError("Resume this project before moving it.")
+        if isinstance(change, RestoreAction):
+            if source is not None or change.position in saved.values():
+                raise PortfolioConflictError("Cannot restore this shortlist position.")
+            conn.execute(assign, (change.position, *keys))
+            return
+
+        if isinstance(change, PlacementAction):
+            target = change.target_id
+            if target == project_id or target not in active or target not in saved:
+                raise PortfolioConflictError("Choose another active ranked project.")
+        else:
+            neighbor = active.index(project_id) + (-1 if change.action == "move_up" else 1)
+            if source is None or not 0 <= neighbor < len(active):
+                raise PortfolioConflictError("This project cannot move in the current shortlist. Reload projects.")
+            target = active[neighbor]
+
+        if change.action == "insert":
+            if source is not None or max(saved.values()) >= MAX_POSITION:
+                raise PortfolioConflictError("Cannot insert this project into the shortlist.")
+            # Shift hidden positions too, highest first to preserve SQLite's unique constraint.
+            conn.executemany(assign, (
+                (position + 1, scope, id_) for id_, position in reversed(saved.items()) if position >= saved[target]
+            ))
+        else:
+            conn.execute(assign, (None, *keys))
+            conn.execute(assign, (source, scope, target))
+        conn.execute(assign, (saved[target], *keys))
 
     def read_references(self, scope: PortfolioScope, project_id: str) -> ProjectReferences:
         with self._transaction() as conn:
