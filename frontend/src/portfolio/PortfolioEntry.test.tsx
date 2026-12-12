@@ -71,6 +71,23 @@ it('renders the narrow home before collecting due repositories once across view 
   }
 })
 
+it('keeps the drawer and its search open when Escape cancels a nested issue preview', async () => {
+  installDialogStub()
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(home(reference))
+    .mockReturnValue(deferred<Response>().promise))
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'All projects' }))
+  const drawer = within(screen.getByRole('dialog'))
+  fireEvent.change(drawer.getByRole('searchbox'), { target: { value: 'Example' } })
+  fireEvent.click(drawer.getByRole('button', { name: 'Options for Example project' }))
+  fireEvent.click(drawer.getAllByRole('button', { name: /Read issue/ })[0])
+  const issue = await screen.findByRole('dialog', { name: reference.title })
+  fireEvent(issue, new Event('cancel', { cancelable: true }))
+  expect(issue).not.toBeInTheDocument()
+  expect(screen.getByRole('searchbox')).toHaveValue('Example')
+})
+
 it('retires a Waiting issue read when a newer projection blocks the Start here and Waiting links', async () => {
   installDialogStub()
   const projection = deferred<Response>()

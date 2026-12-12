@@ -12,7 +12,7 @@ import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapsh
 
 const noLinks: RepositoryLinks = {}
 
-type Drawer = { mode: Portfolio['mode']; trigger: string; projectId?: string; query: string; expandedProject?: string }
+type Drawer = { mode: Portfolio['mode']; trigger: string; projectId?: string; query: string; expanded?: string[] }
 type Surface = 'star' | 'more' | 'deck' | 'drawer' | 'options'
 export type HomePosition = {
   mode: Portfolio['mode']
@@ -92,9 +92,7 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
     if (!snapshot || blocked) return
     onOpen(entry, snapshot.mode, {
       mode: snapshot.mode, trigger,
-      drawer: showing && drawer ? {
-        ...drawer, expandedProject: entry.kind === 'project' ? entry.projectId : undefined,
-      } : null,
+      drawer: showing ? drawer : null,
       top: header.current?.closest('.projects-shell')?.scrollTop ?? 0,
       deck: deck.current?.scrollLeft ?? 0, more: more.current?.scrollLeft ?? 0, drawerTop: body.current?.scrollTop ?? 0,
     }, repairId)
@@ -135,8 +133,16 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
     const rank = ranks.get(project.id) ?? 0
     return <li key={project.id} className={surface === 'star' ? 'orbit-star' : undefined}>
       <OrbitProject project={project} mode={snapshot.mode} rank={rank} isBottom={rank === shortlist.length}
-        surface={surface} initiallyExpanded={drawer?.expandedProject === project.id} blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
-        onOptions={(trigger) => setDrawer({ trigger, projectId: project.id, query: '', mode: snapshot.mode })} />
+        surface={surface} expanded={drawer?.expanded?.includes(project.id) ?? false}
+        blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
+        onOptions={(trigger) => {
+          if (surface === 'drawer' && drawer) {
+            const ids = drawer.expanded ?? []
+            setDrawer({ ...drawer, expanded: ids.includes(project.id) ? ids.filter(id => id !== project.id) : [...ids, project.id] })
+          } else {
+            setDrawer({ trigger, projectId: project.id, query: '', mode: snapshot.mode })
+          }
+        }} />
     </li>
   }
 
@@ -181,7 +187,11 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
       </section>}
     </>}
     {showing && drawer && <dialog ref={panel} className="portfolio-management orbit-drawer" aria-labelledby="orbit-drawer-title"
-      onCancel={(event) => { event.preventDefault(); closeDrawer() }}>
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return
+        event.preventDefault()
+        closeDrawer()
+      }}>
       <div className="portfolio-management-header projects-actions">
         <h2 id="orbit-drawer-title">{selected ? 'Project options' : 'All projects'}</h2>
         <button type="button" onClick={closeDrawer}>Close</button>
@@ -204,21 +214,20 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   </>
 }
 
-function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, initiallyExpanded }: {
+function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, expanded }: {
   project: ProjectHomeEntry
   mode: Portfolio['mode']
   blocked: boolean
   rank: number
   isBottom: boolean
   surface: Surface
-  initiallyExpanded: boolean
+  expanded: boolean
   onOpen: (entry: ActivityEntry, trigger: string, repairId?: string) => void
   onSave: (id: string, choice: ProjectChoice, focusId: string) => Promise<boolean>
   onOptions: (trigger: string) => void
   repositoryLinks: RepositoryLinks
   linkPolicy?: ReferenceLinkPolicy
 }) {
-  const [expanded, setExpanded] = useState(initiallyExpanded)
   const [editingWait, setEditingWait] = useState(false)
   const { id, name, focus, shortlist_position: position, start_here: start, next_up: next, waiting, waiting_reference: waitRef } = project
   const editing = surface === 'drawer' || surface === 'options'
@@ -291,7 +300,7 @@ function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, 
       <div className="orbit-entry-header">
         {title}
         <button type="button" aria-label={`Options for ${name}`} aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}>Options</button>
+          onClick={() => onOptions(headingId)}>Options</button>
       </div>
       {expanded && contents}
     </> : <>{title}{contents}</>}

@@ -8,7 +8,7 @@ import { projectChoiceUrls, projectsHomeUrl, type ProjectHomeEntry } from './pro
 afterEach(() => vi.unstubAllGlobals())
 
 it('restores the seventh priority after a detail visit without counting paused ranks', async () => {
-  const entries = Array.from({ length: 8 }, (_, index) => project(`Priority ${index}`, index))
+  const entries = Array.from({ length: 8 }, (_, index) => ({ ...project(`p${index}`, index), name: `Priority ${index}` }))
   entries[2].focus = 'paused'
   vi.stubGlobal('fetch', vi.fn(async () => response(7, [...entries].reverse())))
   const open = vi.fn()
@@ -18,7 +18,7 @@ it('restores the seventh priority after a detail visit without counting paused r
   expect(stars.getAllByRole('article')[2]).toHaveAccessibleName('Priority 3')
   const more = within(screen.getByRole('region', { name: 'More in focus' }))
   fireEvent.click(more.getByRole('button', { name: 'Priority 7' }))
-  expect(open.mock.calls[0][0]).toMatchObject({ projectId: 'Priority 7' })
+  expect(open.mock.calls[0][0]).toMatchObject({ projectId: 'p7' })
   home.unmount()
   render(<ProjectsHome onOpen={open} returnPosition={open.mock.calls[0][2]} />)
   expect(await screen.findByRole('button', { name: 'Priority 7' })).toHaveFocus()
@@ -113,4 +113,23 @@ it('finds a paused project by name without changing its saved rank or resuming i
   fireEvent.click(drawer.getByRole('button', { name: 'Atlas' }))
   expect(open.mock.calls[0][0]).toMatchObject({ kind: 'project', projectId: 'Atlas' })
   expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('returns to the same search and expanded choices after opening a different project', async () => {
+  installDialogStub()
+  vi.stubGlobal('fetch', vi.fn(async () => response(1, [project('Atlas', 0), project('Beacon', 1)])))
+  const open = vi.fn()
+  const home = render(<ProjectsHome onOpen={open} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'All projects' }))
+  const drawer = within(screen.getByRole('dialog'))
+  fireEvent.change(drawer.getByRole('searchbox'), { target: { value: 'a' } })
+  fireEvent.click(drawer.getByRole('button', { name: 'Options for Atlas' }))
+  fireEvent.click(drawer.getByRole('button', { name: 'Beacon' }))
+  home.unmount()
+  render(<ProjectsHome onOpen={open} returnPosition={open.mock.calls[0][2]} />)
+  const restored = within(await screen.findByRole('dialog'))
+  expect(restored.getByRole('searchbox')).toHaveValue('a')
+  expect(restored.getByRole('button', { name: 'Options for Atlas' })).toHaveAttribute('aria-expanded', 'true')
+  expect(restored.getByRole('button', { name: 'Options for Beacon' })).toHaveAttribute('aria-expanded', 'false')
+  expect(restored.getByRole('button', { name: 'Beacon' })).toHaveFocus()
 })
