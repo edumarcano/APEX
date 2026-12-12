@@ -128,11 +128,17 @@
 .projects-actions button { background: #13253d; overflow-wrap: anywhere; }
 .projects-shell :is(h1, h3):focus-visible { outline: 2px solid #93c5fd; outline-offset: 4px; }
 .projects-shell button:not([aria-disabled="true"], :disabled):hover { border-color: #93b5df; }
-.projects-shell:has(.orbit-field) {
-  background:
-    radial-gradient(ellipse at 48% 40%, #10264780, transparent 65%),
-    linear-gradient(155deg, #081425, var(--hud-bg) 70%);
+.projects-shell:has(> .orbit-sky) {
+  isolation: isolate;
+  flex: 1;
 }
+.orbit-sky + .projects-frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  width: min(100%, 96rem);
+}
+.orbit-sky + .projects-frame > .orbit-field { flex: 1; }
 .projects-header:not(.projects-detail-header) .projects-actions button {
   background: transparent;
   border-color: transparent;
@@ -184,9 +190,7 @@
 .orbit-drawer .projects-title { display: flex; gap: 0.6rem; align-items: center; }
 .orbit-drawer .orbit-rank { color: #9db7dc; font-size: 0.85rem; }
 .projects-frame > section:has(.orbit-deck, .orbit-more) {
-  margin-block: 1rem;
-  padding-block-start: 0.9rem;
-  border-block-start: 1px solid var(--hud-border-color);
+  margin-block-start: 1rem;
 }
 .orbit-deck, .orbit-more {
   display: flex;

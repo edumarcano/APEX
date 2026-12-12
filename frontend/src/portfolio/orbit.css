@@ -1,3 +1,11 @@
+.orbit-sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, #0c2144, #020611 75%);
+}
+
 .orbit-field {
   container: orbit / inline-size;
   position: relative;
@@ -5,23 +13,6 @@
   display: grid;
   align-items: center;
   min-width: 0;
-  border-radius: 1.25rem;
-  background:
-    radial-gradient(ellipse at center, #16448a55, transparent 46%),
-    linear-gradient(165deg, transparent 28%, #15366340 50%, transparent 68%),
-    #030916;
-}
-
-.orbit-field::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background:
-    radial-gradient(circle at 26% 23%, #e4f2ff99 0.7px, transparent 1.3px) 0 0 / 197px 163px,
-    radial-gradient(circle at 63% 71%, #9ac4ff80 0.6px, transparent 1px) 0 0 / 113px 127px,
-    radial-gradient(circle at 14% 56%, #93bcff52 0.5px, transparent 1px) 0 0 / 71px 83px;
 }
 
 .orbit-core,
@@ -202,11 +193,10 @@
     grid-area: auto;
     margin: 0;
     padding-block: 1rem 0.5rem;
-    border-top: 1px solid #7eb3ff29;
   }
 }
 
-#orbit-heading { position: absolute; top: 1rem; left: 1.25rem; }
+#orbit-heading { position: absolute; top: 1rem; left: 0; }
 .orbit-field:has(.orbit-empty) { justify-items: center; padding: 3rem 1rem; gap: 1rem; }
 .orbit-empty { background: #132a48; color: #e2edff; }
 .orbit-project, .orbit-project h3 { min-width: 0; max-width: 100%; }

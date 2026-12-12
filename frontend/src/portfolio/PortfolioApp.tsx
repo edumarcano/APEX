@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
+import { CelestialBackground } from '../components/CelestialBackground'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import { IssueLinkContext } from './issueDetail'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
@@ -49,6 +50,7 @@ export default function PortfolioApp() {
   }
 
   return <main className="portfolio projects-shell">
+    {!destination && <div className="orbit-sky"><CelestialBackground isLaunch /></div>}
     <div className="projects-frame">
       {destination && <div className="projects-identity">
         <span className="projects-mark" aria-hidden="true"><ApexLogo status="idle" /></span>
