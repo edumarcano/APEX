@@ -25,7 +25,7 @@ export type ReferenceLinkPolicy = {
 export type WaitingChoice = { reference_id: string | null; reason: string | null }
 export type ProjectChoice =
   | { action: 'enter' | 'leave' | 'move_up' | 'move_down' }
-  | { action: 'exchange' | 'insert'; target_id: string }
+  | { action: 'exchange' | 'insert' | 'undo_insert'; target_id: string }
   | { action: 'restore'; position: number }
   | { action: 'focus'; focus: ProjectFocus }
   | { action: 'waiting'; waiting: WaitingChoice | null }

@@ -949,6 +949,14 @@ class PortfolioStore:
                 raise PortfolioConflictError("This project cannot move in the current shortlist. Reload projects.")
             target = active[neighbor]
 
+        if change.action == "undo_insert":
+            if source is None or source + 1 != saved[target]:
+                raise PortfolioConflictError("The inserted project no longer precedes its target.")
+            conn.execute(assign, (None, *keys))
+            conn.executemany(assign, (
+                (position - 1, scope, id_) for id_, position in saved.items() if position > source
+            ))
+            return
         if change.action == "insert":
             if source is not None or max(saved.values()) >= MAX_POSITION:
                 raise PortfolioConflictError("Cannot insert this project into the shortlist.")

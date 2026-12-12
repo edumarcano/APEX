@@ -131,7 +131,7 @@ class ShortlistAction(ProjectContract):
 
 
 class PlacementAction(ProjectContract):
-    action: Literal["exchange", "insert"]
+    action: Literal["exchange", "insert", "undo_insert"]
     expected_revision: Revision
     target_id: PortfolioItemId
 

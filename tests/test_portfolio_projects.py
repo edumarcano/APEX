@@ -55,17 +55,17 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.store.update("production", "beacon", PortfolioProjectPatch(tracked=False))
         self.choose("cedar", "insert", target_id=extra)
         self.assertEqual([p.shortlist_position for p in self.home().projects], [2, 0, 1])
-        self.choose("cedar", "leave")
-        self.assertEqual([p.shortlist_position for p in self.home().projects], [2, None, 1])
+        self.choose("cedar", "undo_insert", target_id=extra)
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [1, None, 0])
         self.choose(extra, "leave")
-        self.choose(extra, "restore", position=1)
+        self.choose(extra, "restore", position=0)
         self.choose("atlas", "focus", focus="active")
         self.store.update("production", "beacon", PortfolioProjectPatch(tracked=True))
         self.store.close()
         with closing(PortfolioStore(sqlite3.connect(self.path))) as reopened:
             home = reopened.read_home("production", "production")
             self.assertEqual([(p.id, p.shortlist_position) for p in home.projects],
-                             [("beacon", 3), ("atlas", 2), ("cedar", None), (extra, 1)])
+                             [("beacon", 2), ("atlas", 1), ("cedar", None), (extra, 0)])
             self.assertEqual(home.projects[1].focus, "active")
 
     def test_insert_uses_saved_target_slot_and_leaves_earlier_slots_untouched(self) -> None:
@@ -73,6 +73,14 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.choose("beacon", "enter")
         self.choose("cedar", "insert", target_id="beacon")
         self.assertEqual([p.shortlist_position for p in self.home().projects], [6, 4, 5])
+
+    def test_undo_insert_restores_the_last_available_slot(self) -> None:
+        last = (1 << 53) - 1
+        self.choose("atlas", "restore", position=last - 1)
+        self.choose("beacon", "insert", target_id="atlas")
+        self.choose("beacon", "undo_insert", target_id="atlas")
+        self.choose("cedar", "enter")
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [None, last - 1, last])
 
     def test_invalid_placements_leave_revision_and_saved_positions_intact(self) -> None:
         self.choose("beacon", "enter")
