@@ -144,7 +144,7 @@
   font-size: clamp(1.375rem, 2.3cqi, 2rem);
 }
 
-.orbit-open > :is(.orbit-rank, small) {
+.orbit-star .orbit-rank {
   position: absolute;
   top: 2rem;
   right: calc(50% + 3.5rem);
@@ -163,13 +163,11 @@
 }
 
 .orbit-field .orbit-context {
-  display: block;
+  display: flex;
   min-height: 2.75rem;
   color: #aacdff;
   font-size: 0.925rem;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+
 }
 
 .orbit-open:is(:hover, :focus-visible) .orbit-light {
@@ -207,3 +205,33 @@
     border-top: 1px solid #7eb3ff29;
   }
 }
+
+#orbit-heading { position: absolute; top: 1rem; left: 1.25rem; }
+.orbit-field:has(.orbit-empty) { justify-items: center; padding: 3rem 1rem; gap: 1rem; }
+.orbit-empty { background: #132a48; color: #e2edff; }
+.orbit-project, .orbit-project h3 { min-width: 0; max-width: 100%; }
+.orbit-star .orbit-project { width: 100%; }
+.orbit-star .orbit-open { margin-inline: auto; }
+.orbit-project .orbit-context {
+  flex-wrap: nowrap;
+  align-items: center;
+  margin: 0;
+  font-size: 0.85rem;
+  gap: 0.4rem;
+}
+.orbit-star .orbit-context { justify-content: center; }
+.orbit-project .orbit-context strong { flex: none; font-size: 0.78rem; }
+.orbit-project .orbit-context > :is(button, a, span) {
+  display: block;
+  min-width: 0;
+  padding: 0.35rem 0.1rem;
+  border: 0;
+  background: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.orbit-project .orbit-context > button { color: #c0ddff; }
+.orbit-project .orbit-context > button:hover { text-decoration: underline; }
+.orbit-project .orbit-context > button:has(+ span), .orbit-project .orbit-context > a + button { flex: none; }
+.orbit-more .orbit-rank { order: -1; color: #a4bfdf; font: 0.85rem monospace; }

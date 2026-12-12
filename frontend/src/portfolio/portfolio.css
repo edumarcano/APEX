@@ -128,15 +128,112 @@
 .projects-actions button { background: #13253d; overflow-wrap: anywhere; }
 .projects-shell :is(h1, h3):focus-visible { outline: 2px solid #93c5fd; outline-offset: 4px; }
 .projects-shell button:not([aria-disabled="true"], :disabled):hover { border-color: #93b5df; }
+.projects-shell:has(.orbit-field) {
+  background:
+    radial-gradient(ellipse at 48% 40%, #10264780, transparent 65%),
+    linear-gradient(155deg, #081425, var(--hud-bg) 70%);
+}
+.projects-header:not(.projects-detail-header) .projects-actions button {
+  background: transparent;
+  border-color: transparent;
+  color: #bdd1ed;
+  font-size: 0.9rem;
+  padding-inline: 0.75rem;
+  min-height: 2.75rem;
+}
+.projects-header:not(.projects-detail-header) .projects-actions button:is(:hover, :focus-visible) {
+  background: #172d49;
+  color: #f1f7ff;
+}
+.projects-shell .orbit-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 32rem);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+  background: linear-gradient(155deg, #101f37, #080f1f 65%);
+  color: var(--hud-text);
+  border: 0;
+  border-inline-start: 1px solid var(--hud-border-color);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.orbit-drawer::backdrop { background: #020817b8; backdrop-filter: blur(5px); }
+.orbit-drawer :is(button, input, select) { min-height: 2.75rem; max-width: 100%; }
+.orbit-drawer button { overflow-wrap: anywhere; }
+.orbit-drawer input[type="search"] { margin-block: 0.5rem 1rem; padding: 0.6rem 0.8rem; }
+.orbit-drawer :is(ol, ul) { list-style: none; padding: 0; }
+.orbit-drawer li { border-block-end: 1px solid var(--hud-border-color); padding-block: 0.65rem; }
+.orbit-drawer h2 { font-size: 1.45rem; }
+.orbit-drawer section > h3, .projects-frame > section:has(.orbit-deck, .orbit-more) > h2, .portfolio #orbit-heading {
+  color: #abbfdc;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+.orbit-drawer .portfolio-management-header { justify-content: space-between; }
+.orbit-drawer .portfolio-management-body { padding-inline: 0; }
+.orbit-entry-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.orbit-entry-header h3 { min-width: 0; }
+.orbit-entry-header > button { font-size: 0.85rem; border-color: transparent; color: #b9d1f7; }
+.orbit-drawer .projects-title { display: flex; gap: 0.6rem; align-items: center; }
+.orbit-drawer .orbit-rank { color: #9db7dc; font-size: 0.85rem; }
+.projects-frame > section:has(.orbit-deck, .orbit-more) {
+  margin-block: 1rem;
+  padding-block-start: 0.9rem;
+  border-block-start: 1px solid var(--hud-border-color);
+}
+.orbit-deck, .orbit-more {
+  display: flex;
+  gap: 1rem;
+  list-style: none;
+  overflow-x: auto;
+  padding: 0.5rem;
+  margin: 0 -0.5rem;
+}
+:is(.orbit-deck, .orbit-more) li { flex: 0 0 auto; max-width: min(100%, 20rem); }
+:is(.orbit-deck, .orbit-more) .orbit-project {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-items: center;
+  column-gap: 0.35rem;
+}
+:is(.orbit-deck, .orbit-more) .orbit-open {
+  display: flex;
+  align-items: center;
+  padding: 0.4rem;
+  min-height: 2.75rem;
+  border: 0;
+  gap: 0.6rem;
+  text-align: start;
+}
+:is(.orbit-deck, .orbit-more) .orbit-name, .orbit-drawer .orbit-name { font-size: 1rem; }
+:is(.orbit-deck, .orbit-more) .orbit-options { grid-area: 1 / 2; }
+:is(.orbit-deck, .orbit-more) .orbit-context { grid-column: 1 / -1; }
+.portfolio .orbit-options {
+  padding: 0.25rem;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  background: transparent;
+  border-color: transparent;
+  color: #a4bcda;
+}
+.portfolio .orbit-options:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: #1e3756;
+  color: white;
+}
 .projects-group + .projects-group { margin-block-start: 1.35rem; }
-.projects-group h2 { margin-bottom: 0.5rem; }
 .projects-list { display: grid; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
 .projects-list > li { min-width: 0; }
 .projects-card { border: 1px solid #415471; border-radius: 0.7rem; padding: clamp(0.7rem, 2vw, 1.15rem); overflow-wrap: anywhere; }
-.projects-row-heading { min-width: 0; }
 .projects-shell .projects-title { padding: 0; border: 0; color: #dbeafe; font-size: 1.15rem; text-align: start; }
 .projects-title:hover { text-decoration: underline; text-underline-offset: 0.22em; }
-.projects-card > .projects-actions { margin-block-start: 0.7rem; }
+.orbit-entry .projects-actions { margin-block-start: 0.7rem; }
 .projects-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.3rem 0.6rem; margin-block-start: 0.5rem; min-width: 0; }
 .projects-context > * { max-width: 100%; }
 .projects-context strong { color: #bbd6f9; font-size: 0.85rem; }

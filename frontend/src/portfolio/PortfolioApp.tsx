@@ -10,6 +10,7 @@ import type { ProjectsHome as HomeSnapshot } from './projectChoices'
 import type { Portfolio } from './types'
 import { usePortfolio } from './usePortfolio'
 import './portfolio.css'
+import './orbit.css'
 
 const loadActivity = () => import('./PortfolioActivity')
 

@@ -12,8 +12,8 @@ import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapsh
 
 const noLinks: RepositoryLinks = {}
 
-type Drawer = { mode: Portfolio['mode']; trigger: string; projectId?: string; query: string }
-type Surface = 'star' | 'more' | 'deck' | 'drawer'
+type Drawer = { mode: Portfolio['mode']; trigger: string; projectId?: string; query: string; expandedProject?: string }
+type Surface = 'star' | 'more' | 'deck' | 'drawer' | 'options'
 export type HomePosition = {
   mode: Portfolio['mode']
   trigger: string
@@ -91,7 +91,10 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   function open(entry: ActivityEntry, trigger: string, repairId?: string) {
     if (!snapshot || blocked) return
     onOpen(entry, snapshot.mode, {
-      mode: snapshot.mode, trigger, drawer: showing ? drawer : null,
+      mode: snapshot.mode, trigger,
+      drawer: showing && drawer ? {
+        ...drawer, expandedProject: entry.kind === 'project' ? entry.projectId : undefined,
+      } : null,
       top: header.current?.closest('.projects-shell')?.scrollTop ?? 0,
       deck: deck.current?.scrollLeft ?? 0, more: more.current?.scrollLeft ?? 0, drawerTop: body.current?.scrollTop ?? 0,
     }, repairId)
@@ -132,7 +135,7 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
     const rank = ranks.get(project.id) ?? 0
     return <li key={project.id} className={surface === 'star' ? 'orbit-star' : undefined}>
       <OrbitProject project={project} mode={snapshot.mode} rank={rank} isBottom={rank === shortlist.length}
-        surface={surface} blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
+        surface={surface} initiallyExpanded={drawer?.expandedProject === project.id} blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
         onOptions={(trigger) => setDrawer({ trigger, projectId: project.id, query: '', mode: snapshot.mode })} />
     </li>
   }
@@ -185,7 +188,7 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
       </div>
       <div className="portfolio-management-body" ref={body}>
         {feedback}
-        {selected ? <ul className="projects-list">{item(selected, 'drawer')}</ul> : <>
+        {selected ? <ul className="projects-list">{item(selected, 'options')}</ul> : <>
           <label>Search projects<input type="search" value={drawer.query}
             onChange={(event) => setDrawer({ ...drawer, query: event.currentTarget.value })} /></label>
           {groups.every(({ members }) => !members.length) && <p role="status">No matching projects.</p>}
@@ -201,22 +204,24 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   </>
 }
 
-function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions }: {
+function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, initiallyExpanded }: {
   project: ProjectHomeEntry
   mode: Portfolio['mode']
   blocked: boolean
   rank: number
   isBottom: boolean
   surface: Surface
+  initiallyExpanded: boolean
   onOpen: (entry: ActivityEntry, trigger: string, repairId?: string) => void
   onSave: (id: string, choice: ProjectChoice, focusId: string) => Promise<boolean>
   onOptions: (trigger: string) => void
   repositoryLinks: RepositoryLinks
   linkPolicy?: ReferenceLinkPolicy
 }) {
+  const [expanded, setExpanded] = useState(initiallyExpanded)
   const [editingWait, setEditingWait] = useState(false)
   const { id, name, focus, shortlist_position: position, start_here: start, next_up: next, waiting, waiting_reference: waitRef } = project
-  const editing = surface === 'drawer'
+  const editing = surface === 'drawer' || surface === 'options'
   const prefix = editing ? 'drawer' : 'project'
   const headingId = `${prefix}-row-${id}`
   const waitButton = `project-wait-${id}`
@@ -240,13 +245,15 @@ function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, 
     }}>{label}</button>
   }
 
-  return <article className={editing ? 'projects-card hud-glass' : 'orbit-project'} aria-labelledby={headingId}>
+  const title = (
     <h3><button type="button" id={headingId} className={editing ? 'projects-title' : 'orbit-open'}
       aria-disabled={blocked} onClick={() => open()}>
       {surface === 'star' && <span className="orbit-light" aria-hidden="true" />}
       <span className="orbit-name">{name}</span>
       {rank > 0 && <span className="orbit-rank" aria-hidden="true">{rank}</span>}
     </button></h3>
+  )
+  const contents = <>
     {waiting && <div className="projects-context orbit-context projects-waiting"><strong>Waiting</strong>
       {editing && waiting.reason && <span>{waiting.reason}</span>}
       {waitRef ? referenceAction(waitRef, 'waiting') : !editing && <button type="button" id={`reason-${id}`}
@@ -278,6 +285,16 @@ function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, 
         if (saved) setEditingWait(false)
       }} />}
     </>}
+  </>
+  return <article className={editing ? 'orbit-entry' : 'orbit-project'} aria-labelledby={headingId}>
+    {surface === 'drawer' ? <>
+      <div className="orbit-entry-header">
+        {title}
+        <button type="button" aria-label={`Options for ${name}`} aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}>Options</button>
+      </div>
+      {expanded && contents}
+    </> : <>{title}{contents}</>}
   </article>
 }
 

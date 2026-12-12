@@ -66,13 +66,15 @@ The default Classic experience opens on Launch. Use the [frontend experience set
 
 In production, open **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
-Portfolio opens on **Projects**. Use **Bring into focus** to add a project to the shortlist, then **Move up** or **Move down** to set its order. Other tracked projects stay in enrollment order. Paused projects are listed below and keep their spot in the shortlist for when you resume them. **Set waiting** records a short reason, a saved reference, or both.
+Portfolio opens on **Projects**. Orbit shows your first three active priorities as stars. Select a star or its name to open the project. Further priorities follow in order. Other active projects appear **On deck**. Search **All projects** to find a paused project.
 
-Open a project to save a link or select a cached GitHub item or a private pin. Use **Set as Start here** to put one saved reference on the home row. A thread locator for a coding app can be copied. Use **Repair source** if a saved target is unavailable. When no reference is selected, the row can still show its **Next up** pin.
+Open a project's options and choose **Bring into focus** to add it to the shortlist. Use **Move up** or **Move down** to change its rank. Pausing preserves its place for when you resume it. **Set waiting** records a short reason, a saved reference, or both.
+
+Open a project to save a link or select a cached GitHub item or a private pin. Use **Set as Start here** to choose a shortcut. **Waiting** takes priority on Orbit while the project is blocked. You can still open the saved reference in project detail. Without either choice, Orbit shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
 
 With [Notion project notes](configuration.md#notion-project-notes) connected, refresh the project's saved references to review notes from its selected page. **Keep** saves a link and **Dismiss** hides that version. Both leave the original note, project order and Start here selection unchanged.
 
-In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or on the home row to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
+In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or in Orbit to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
 
 The project detail shows **In flight**, **Shipped**, and private pins. Use **Show more** to inspect the rest of a cached feed. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Open **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
 
