@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 
+import { ApexLogo } from '../components/ApexLogo'
 import type { ActivityEntry } from './PortfolioActivity'
 import {
   guardReferenceLink, parseProjectReferences, parseProjectsHome, projectChoiceUrls, projectsHomeUrl, projectWrite,
@@ -11,22 +12,21 @@ import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapsh
 
 const noLinks: RepositoryLinks = {}
 
-export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], trigger: string, repairId?: string) => void
-
-type RowProps = {
-  project: ProjectHomeEntry
+type Drawer = { mode: Portfolio['mode']; trigger: string; projectId?: string; query: string; expanded?: string[] }
+type Surface = 'star' | 'more' | 'deck' | 'drawer' | 'options'
+export type HomePosition = {
   mode: Portfolio['mode']
-  blocked: boolean
-  isTop: boolean
-  isBottom: boolean
-  onOpen: OpenProjectView
-  onSave: (id: string, choice: ProjectChoice, focusId?: string) => Promise<boolean>
-  repositoryLinks: RepositoryLinks
-  linkPolicy?: ReferenceLinkPolicy
+  trigger: string
+  top: number
+  deck: number
+  more: number
+  drawer: Drawer | null
+  drawerTop: number
 }
+export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], position: HomePosition, repairId?: string) => void
 
-export function ProjectsHome({ onOpen, returnFocus, linkPolicy, onHomeReady }: {
-  onOpen: OpenProjectView; returnFocus?: string; linkPolicy?: ReferenceLinkPolicy; onHomeReady?: (home: HomeSnapshot) => void
+export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }: {
+  onOpen: OpenProjectView; returnPosition?: HomePosition; linkPolicy?: ReferenceLinkPolicy; onHomeReady?: (home: HomeSnapshot) => void
 }) {
   const home = useProjectSnapshot(projectsHomeUrl, undefined, (value) => {
     const result = parseProjectsHome(value)
@@ -35,7 +35,6 @@ export function ProjectsHome({ onOpen, returnFocus, linkPolicy, onHomeReady }: {
     ))
     return result
   })
-  const focusTarget = useRef(returnFocus)
   const { snapshot, problem, pending } = home
   const mode = snapshot?.mode
   const links = mode ? linkPolicy?.repositoryLinksByMode[mode] ?? noLinks : noLinks
@@ -45,86 +44,205 @@ export function ProjectsHome({ onOpen, returnFocus, linkPolicy, onHomeReady }: {
   useEffect(() => {
     if (snapshot) onHomeReady?.(snapshot)
   }, [snapshot, onHomeReady])
+
+  const [drawer, setDrawer] = useState<Drawer | null>(returnPosition?.drawer ?? null)
+  const panel = useRef<HTMLDialogElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const header = useRef<HTMLElement>(null)
+  const deck = useRef<HTMLUListElement>(null)
+  const more = useRef<HTMLOListElement>(null)
+  const restore = useRef(returnPosition)
+  const focusTarget = useRef<string | undefined>(undefined)
   const blocked = pending || (problem !== null && problem !== 'invalid')
   const projects = snapshot?.projects ?? []
   const shortlist = projects.filter((project) => project.focus === 'active' && project.shortlist_position !== null)
     .sort((left, right) => (left.shortlist_position ?? 0) - (right.shortlist_position ?? 0))
+  const ranks = new Map(shortlist.map(({ id }, index) => [id, index + 1]))
+  const onDeck = projects.filter((project) => project.focus === 'active' && project.shortlist_position === null)
+  const paused = projects.filter((project) => project.focus === 'paused')
+  const selected = projects.find(({ id }) => id === drawer?.projectId)
+  const showing = !!snapshot && !!drawer && (!drawer.projectId || !!selected) && drawer.mode === mode
 
   useLayoutEffect(() => {
-    if (!pending && focusTarget.current) {
-      const target = document.getElementById(focusTarget.current) ?? document.getElementById('projects-heading')
+    const dialog = panel.current
+    if (dialog && !dialog.open) {
+      dialog.showModal()
+      dialog.querySelector<HTMLElement>('input, .projects-title')?.focus()
+    }
+    if (pending) return
+    const position = restore.current
+    restore.current = undefined
+    if (position && position.mode === mode) {
+      const shell = header.current?.closest<HTMLElement>('.projects-shell')
+      if (shell) shell.scrollTop = position.top
+      if (deck.current) deck.current.scrollLeft = position.deck
+      if (more.current) more.current.scrollLeft = position.more
+      if (body.current) body.current.scrollTop = position.drawerTop
+      focusTarget.current = position.trigger
+    }
+    if (focusTarget.current) {
+      const target = document.getElementById(focusTarget.current) ??
+        dialog?.querySelector<HTMLElement>('input, .projects-title') ?? document.getElementById('projects-heading')
       focusTarget.current = undefined
       target?.focus()
     }
-  }, [pending, snapshot])
+  }, [pending, snapshot, showing, mode])
 
-  async function save(id: string, choice: ProjectChoice, focusId?: string) {
+  function open(entry: ActivityEntry, trigger: string, repairId?: string) {
+    if (!snapshot || blocked) return
+    onOpen(entry, snapshot.mode, {
+      mode: snapshot.mode, trigger,
+      drawer: showing ? drawer : null,
+      top: header.current?.closest('.projects-shell')?.scrollTop ?? 0,
+      deck: deck.current?.scrollLeft ?? 0, more: more.current?.scrollLeft ?? 0, drawerTop: body.current?.scrollTop ?? 0,
+    }, repairId)
+  }
+
+  function closeDrawer() {
+    panel.current?.close()
+    focusTarget.current = drawer?.trigger
+    setDrawer(null)
+  }
+
+  async function save(id: string, choice: ProjectChoice, focusId: string) {
     if (!snapshot || blocked) return false
     const saved = await home.save(projectChoiceUrls(id).choices, projectWrite('PATCH', {
       ...choice, expected_revision: snapshot.revision,
     }), snapshot.mode)
-    if (focusId) focusTarget.current = saved ? focusId : 'projects-reload'
+    if (!saved) focusTarget.current = 'projects-error'
+    else if (panel.current) focusTarget.current = focusId
     return saved
   }
 
-  function renderGroup(title: string, members: ProjectHomeEntry[], empty?: string) {
-    if (!snapshot || (!members.length && !empty)) return null
-    const List = title === 'In focus' ? 'ol' : 'ul'
-    return <section className="projects-group" aria-label={title}>
-      <h2>{title}</h2>
-      {members.length ? <List className="projects-list">{members.map((project, index) => <li key={project.id}>
-        <ProjectRow project={project} mode={snapshot.mode} onOpen={onOpen} onSave={save} blocked={blocked}
-          repositoryLinks={links} linkPolicy={linkPolicy} isTop={index === 0} isBottom={index === members.length - 1} />
-      </li>)}</List> : <p>{empty}</p>}
-    </section>
-  }
-
-  return <>
-    <header className="projects-header">
-      <div>
-        <h1 id="projects-heading" tabIndex={-1}>Projects</h1>
-        {snapshot?.mode === 'sandbox' && <p>Sandbox data</p>}
-        {snapshot?.mode === 'demo' && <p>Synthetic demo data. Changes reset when the backend restarts.</p>}
-      </div>
-      {snapshot && <nav className="projects-actions" aria-label="Project views">
-        {(['resume', 'timeline', 'manage'] as const).map((kind) => <button key={kind} id={`projects-${kind}`}
-          type="button" aria-disabled={blocked} onClick={(event) => {
-            if (!blocked) onOpen({ kind }, snapshot.mode, event.currentTarget.id)
-          }}>{kind === 'manage' ? 'Manage projects' : kind === 'resume' ? 'Resume' : 'Timeline'}</button>)}
-      </nav>}
-    </header>
+  const feedback = <>
     {pending && <p role="status">{snapshot ? 'Updating project choices…' : 'Loading projects…'}</p>}
     {problem && <div className="projects-feedback">
-      <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' : problem === 'stale' || problem === 'missing'
+      <p role="alert" tabIndex={-1} id="projects-error">{problem === 'mode' ? 'The Portfolio mode changed.' : problem === 'stale' || problem === 'missing'
         ? 'Projects changed since this view was loaded.' : problem === 'invalid'
           ? 'Check the project choices and try again.' : 'APEX could not confirm the current project choices.'}</p>
       {problem !== 'invalid' && <button id="projects-reload" type="button" onClick={() => {
+        setDrawer(null)
         focusTarget.current = 'projects-heading'
         home.reload()
       }}>Reload projects</button>}
     </div>}
-    {snapshot && (projects.length ? <>
-      {renderGroup('In focus', shortlist, 'Bring a tracked project into focus to start your list.')}
-      {renderGroup('Other tracked projects', projects.filter((project) => project.focus === 'active' && project.shortlist_position === null))}
-      {renderGroup('Paused projects', projects.filter((project) => project.focus === 'paused'))}
-    </> : <p>Enroll your first project in Manage projects.</p>)}
+  </>
+
+  function item(project: ProjectHomeEntry, surface: Surface) {
+    if (!snapshot) return null
+    const rank = ranks.get(project.id) ?? 0
+    return <li key={project.id} className={surface === 'star' ? 'orbit-star' : undefined}>
+      <OrbitProject project={project} mode={snapshot.mode} rank={rank} isBottom={rank === shortlist.length}
+        surface={surface} expanded={drawer?.expanded?.includes(project.id) ?? false}
+        blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
+        onOptions={(trigger) => {
+          if (surface === 'drawer' && drawer) {
+            const ids = drawer.expanded ?? []
+            setDrawer({ ...drawer, expanded: ids.includes(project.id) ? ids.filter(id => id !== project.id) : [...ids, project.id] })
+          } else {
+            setDrawer({ trigger, projectId: project.id, query: '', mode: snapshot.mode })
+          }
+        }} />
+    </li>
+  }
+
+  const query = drawer?.query.trim().toLocaleLowerCase() ?? ''
+  const groups = [
+    { title: 'In focus', members: shortlist }, { title: 'On deck', members: onDeck }, { title: 'Paused projects', members: paused },
+  ].map(({ title, members }) => ({ title, members: members.filter(({ name }) => name.toLocaleLowerCase().includes(query)) }))
+
+  return <>
+    <header ref={header} className="projects-header">
+      <div>
+        <h1 id="projects-heading" tabIndex={-1}>Projects</h1>
+        {mode === 'sandbox' && <p>Sandbox data</p>}
+        {mode === 'demo' && <p>Synthetic demo data. Changes reset when the backend restarts.</p>}
+      </div>
+      {snapshot && <nav className="projects-actions" aria-label="Project views">
+        {!!projects.length && <button type="button" id="projects-all" aria-haspopup="dialog"
+          onClick={() => setDrawer({ trigger: 'projects-all', query: '', mode: snapshot.mode })}>All projects</button>}
+        {(['resume', 'timeline', 'manage'] as const).map((kind) => <button key={kind} id={`projects-${kind}`}
+          type="button" aria-disabled={blocked} onClick={(event) => open({ kind }, event.currentTarget.id)}>
+          {kind === 'manage' ? 'Manage projects' : kind === 'resume' ? 'Resume' : 'Timeline'}</button>)}
+      </nav>}
+    </header>
+    {!showing && feedback}
+    {snapshot && <>
+      <section className="orbit-field" aria-labelledby="orbit-heading">
+        <h2 id="orbit-heading">In focus</h2>
+        <span className="orbit-core" aria-hidden="true"><ApexLogo status="idle" /></span>
+        {shortlist.length ? <ol className="orbit-stars">{shortlist.slice(0, 3).map((project) => item(project, 'star'))}</ol> :
+          projects.length ? <button className="orbit-empty" type="button" id="projects-choose" aria-haspopup="dialog"
+            onClick={() => setDrawer({ trigger: 'projects-choose', query: '', mode: snapshot.mode })}>Choose a project</button> :
+            <button className="orbit-empty" type="button" id="projects-enroll" aria-disabled={blocked}
+              onClick={() => open({ kind: 'manage' }, 'projects-enroll')}>Enroll your first project</button>}
+      </section>
+      {shortlist.length > 3 && <section aria-label="More in focus">
+        <h2>More in focus</h2>
+        <ol className="orbit-more" start={4} ref={more}>{shortlist.slice(3).map((project) => item(project, 'more'))}</ol>
+      </section>}
+      {!!onDeck.length && <section aria-label="On deck">
+        <h2>On deck</h2>
+        <ul className="orbit-deck" ref={deck}>{onDeck.map((project) => item(project, 'deck'))}</ul>
+      </section>}
+    </>}
+    {showing && drawer && <dialog ref={panel} className="portfolio-management orbit-drawer" aria-labelledby="orbit-drawer-title"
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return
+        event.preventDefault()
+        closeDrawer()
+      }}>
+      <div className="portfolio-management-header projects-actions">
+        <h2 id="orbit-drawer-title">{selected ? 'Project options' : 'All projects'}</h2>
+        <button type="button" onClick={closeDrawer}>Close</button>
+      </div>
+      <div className="portfolio-management-body" ref={body}>
+        {feedback}
+        {selected ? <ul className="projects-list">{item(selected, 'options')}</ul> : <>
+          <label>Search projects<input type="search" value={drawer.query}
+            onChange={(event) => setDrawer({ ...drawer, query: event.currentTarget.value })} /></label>
+          {groups.every(({ members }) => !members.length) && <p role="status">No matching projects.</p>}
+          {groups.map(({ title, members }) => members.length > 0 && <section key={title} aria-label={title} className="projects-group">
+            <h3>{title}</h3>
+            <ul className="projects-list">{members.map((project) => item(project, 'drawer'))}</ul>
+          </section>)}
+          <button type="button" id="drawer-manage" aria-disabled={blocked}
+            onClick={() => open({ kind: 'manage' }, 'drawer-manage')}>Manage projects</button>
+        </>}
+      </div>
+    </dialog>}
   </>
 }
 
-function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave, repositoryLinks, linkPolicy }: RowProps) {
+function OrbitProject({ project, mode, blocked, rank, isBottom, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, expanded }: {
+  project: ProjectHomeEntry
+  mode: Portfolio['mode']
+  blocked: boolean
+  rank: number
+  isBottom: boolean
+  surface: Surface
+  expanded: boolean
+  onOpen: (entry: ActivityEntry, trigger: string, repairId?: string) => void
+  onSave: (id: string, choice: ProjectChoice, focusId: string) => Promise<boolean>
+  onOptions: (trigger: string) => void
+  repositoryLinks: RepositoryLinks
+  linkPolicy?: ReferenceLinkPolicy
+}) {
   const [editingWait, setEditingWait] = useState(false)
   const { id, name, focus, shortlist_position: position, start_here: start, next_up: next, waiting, waiting_reference: waitRef } = project
-  const headingId = `project-row-${id}`
+  const editing = surface === 'drawer' || surface === 'options'
+  const prefix = editing ? 'drawer' : 'project'
+  const headingId = `${prefix}-row-${id}`
   const waitButton = `project-wait-${id}`
   const paused = focus === 'paused'
   const shortlisted = position !== null
 
   function open(pinId?: string, repairId?: string, trigger = headingId) {
-    if (!blocked) onOpen({ kind: 'project', projectId: id, name, pinRequest: pinId ? { id: pinId } : undefined }, mode, trigger, repairId)
+    onOpen({ kind: 'project', projectId: id, name, pinRequest: pinId ? { id: pinId } : undefined }, trigger, repairId)
   }
 
   function referenceAction(reference: NonNullable<ProjectHomeEntry['start_here']>, context: 'start' | 'waiting') {
-    const actionId = `project-${context}-source-${id}`
+    const actionId = `${prefix}-${context}-source-${id}`
     return <ReferenceAction key={JSON.stringify([mode, reference.source])} reference={guardReferenceLink(reference, repositoryLinks)}
       mode={mode} blocked={blocked} actionId={actionId} onPin={(pinId) => open(pinId, undefined, actionId)}
       onRepair={() => open(undefined, reference.id, actionId)} onRelink={() => open(undefined, reference.id, actionId)} />
@@ -136,37 +254,56 @@ function ProjectRow({ project, mode, blocked, isTop, isBottom, onOpen, onSave, r
     }}>{label}</button>
   }
 
-  return <article className="projects-card hud-glass" aria-labelledby={headingId}>
-    <div className="projects-row-heading">
-      <h3><button type="button" id={headingId} className="projects-title" aria-disabled={blocked} onClick={() => open()}>{name}</button></h3>
-    </div>
-    {start ? <div className="projects-context"><strong>Start here</strong>{referenceAction(start, 'start')}</div> :
-      next && <div className="projects-context"><strong>Next up</strong>
-        <button className="projects-next" type="button" aria-disabled={blocked} onClick={() => open(next.id, undefined, `project-next-${id}`)}
-          id={`project-next-${id}`}>{next.text}</button>
-      </div>}
-    {waiting && <div className="projects-context projects-waiting"><strong>Waiting</strong>
-      {waiting.reason && <span>{waiting.reason}</span>}
-      {waitRef && referenceAction(waitRef, 'waiting')}
+  const title = (
+    <h3><button type="button" id={headingId} className={editing ? 'projects-title' : 'orbit-open'}
+      aria-disabled={blocked} onClick={() => open()}>
+      {surface === 'star' && <span className="orbit-light" aria-hidden="true" />}
+      <span className="orbit-name">{name}</span>
+      {rank > 0 && <span className="orbit-rank" aria-hidden="true">{rank}</span>}
+    </button></h3>
+  )
+  const contents = <>
+    {waiting && <div className="projects-context orbit-context projects-waiting"><strong>Waiting</strong>
+      {editing && waiting.reason && <span>{waiting.reason}</span>}
+      {waitRef ? referenceAction(waitRef, 'waiting') : !editing && <button type="button" id={`reason-${id}`}
+        aria-haspopup="dialog" onClick={(event) => onOptions(event.currentTarget.id)}>{waiting.reason}</button>}
     </div>}
-    <div className="projects-actions">
-      {choiceButton(shortlisted ? 'Leave focus' : 'Bring into focus', { action: shortlisted ? 'leave' : 'enter' })}
-      {!paused && shortlisted && <>
-        {choiceButton('Move up', { action: 'move_up' }, isTop, `project-up-${id}`)}
-        {choiceButton('Move down', { action: 'move_down' }, isBottom, `project-down-${id}`)}
-      </>}
-      {choiceButton(paused ? 'Resume project' : 'Pause project', { action: 'focus', focus: paused ? 'active' : 'paused' })}
-      <button id={waitButton} type="button" aria-expanded={editingWait} aria-disabled={blocked}
-        onClick={() => { if (!blocked) setEditingWait((open) => !open) }}>{waiting ? 'Edit waiting' : 'Set waiting'}</button>
-      {waiting && choiceButton('Clear waiting', { action: 'waiting', waiting: null })}
-    </div>
-    {editingWait && <WaitEditor project={project} mode={mode} blocked={blocked} linkPolicy={linkPolicy} onClose={() => {
-      setEditingWait(false)
-      document.getElementById(waitButton)?.focus()
-    }} onSave={async (choice) => {
-      const saved = await onSave(id, choice, waitButton)
-      if (saved) setEditingWait(false)
-    }} />}
+    {(!waiting || editing) && (start ? <div className="projects-context orbit-context"><strong>Start here</strong>
+      {referenceAction(start, 'start')}</div> : next && <div className="projects-context orbit-context"><strong>Next up</strong>
+        <button className="projects-next" type="button" aria-disabled={blocked} onClick={() => open(next.id, undefined, `${prefix}-next-${id}`)}
+          id={`${prefix}-next-${id}`}>{next.text}</button>
+      </div>)}
+    {!editing ? <button type="button" className="orbit-options" id={`options-${id}`} aria-label={`Options for ${name}`}
+      aria-haspopup="dialog" onClick={(event) => onOptions(event.currentTarget.id)}>…</button> : <>
+      <div className="projects-actions">
+        {choiceButton(shortlisted ? 'Leave focus' : 'Bring into focus', { action: shortlisted ? 'leave' : 'enter' })}
+        {!paused && shortlisted && <>
+          {choiceButton('Move up', { action: 'move_up' }, rank === 1, `project-up-${id}`)}
+          {choiceButton('Move down', { action: 'move_down' }, isBottom, `project-down-${id}`)}
+        </>}
+        {choiceButton(paused ? 'Resume project' : 'Pause project', { action: 'focus', focus: paused ? 'active' : 'paused' })}
+        <button id={waitButton} type="button" aria-expanded={editingWait} aria-disabled={blocked}
+          onClick={() => { if (!blocked) setEditingWait((open) => !open) }}>{waiting ? 'Edit waiting' : 'Set waiting'}</button>
+        {waiting && choiceButton('Clear waiting', { action: 'waiting', waiting: null })}
+      </div>
+      {editingWait && <WaitEditor project={project} mode={mode} blocked={blocked} linkPolicy={linkPolicy} onClose={() => {
+        setEditingWait(false)
+        document.getElementById(waitButton)?.focus()
+      }} onSave={async (choice) => {
+        const saved = await onSave(id, choice, waitButton)
+        if (saved) setEditingWait(false)
+      }} />}
+    </>}
+  </>
+  return <article className={editing ? 'orbit-entry' : 'orbit-project'} aria-labelledby={headingId}>
+    {surface === 'drawer' ? <>
+      <div className="orbit-entry-header">
+        {title}
+        <button type="button" aria-label={`Options for ${name}`} aria-expanded={expanded}
+          onClick={() => onOptions(headingId)}>Options</button>
+      </div>
+      {expanded && contents}
+    </> : <>{title}{contents}</>}
   </article>
 }
 

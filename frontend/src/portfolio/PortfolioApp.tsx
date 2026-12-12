@@ -1,28 +1,30 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
+import { CelestialBackground } from '../components/CelestialBackground'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import { IssueLinkContext } from './issueDetail'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
 import { ProjectReferences } from './ProjectReferences'
-import { ProjectsHome, type OpenProjectView } from './ProjectsHome'
+import { ProjectsHome, type HomePosition, type OpenProjectView } from './ProjectsHome'
 import type { ProjectsHome as HomeSnapshot } from './projectChoices'
 import type { Portfolio } from './types'
 import { usePortfolio } from './usePortfolio'
 import './portfolio.css'
+import './orbit.css'
 
 const loadActivity = () => import('./PortfolioActivity')
 
 type Destination = {
   entry: ActivityEntry
   mode: Portfolio['mode']
-  trigger: string
+  position: HomePosition
   repairId?: string
 }
 
 export default function PortfolioApp() {
   const [destination, setDestination] = useState<Destination | null>(null)
-  const [returnFocus, setReturnFocus] = useState<string>()
+  const [returnPosition, setReturnPosition] = useState<HomePosition>()
   const [homeMode, setHomeMode] = useState<Portfolio['mode']>()
   const [openingCollection, setOpeningCollection] = useState(false)
   const [activityRequested, setActivityRequested] = useState(false)
@@ -32,13 +34,13 @@ export default function PortfolioApp() {
     setOpeningCollection(home.mode === 'production' && home.projects.length > 0)
   }, [])
 
-  const open: OpenProjectView = (entry, mode, trigger, repairId) => {
+  const open: OpenProjectView = (entry, mode, position, repairId) => {
     setActivityRequested(true)
-    setDestination({ entry, mode, trigger, repairId })
+    setDestination({ entry, mode, position, repairId })
     if (portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === mode) portfolio.syncProjection()
   }
   const back = () => {
-    setReturnFocus(destination?.trigger)
+    setReturnPosition(destination?.position)
     setDestination(null)
   }
 
@@ -48,14 +50,15 @@ export default function PortfolioApp() {
   }
 
   return <main className="portfolio projects-shell">
+    {!destination && <div className="orbit-sky"><CelestialBackground isLaunch /></div>}
     <div className="projects-frame">
-      <div className="projects-identity">
+      {destination && <div className="projects-identity">
         <span className="projects-mark" aria-hidden="true"><ApexLogo status="idle" /></span>
         <span>APEX</span>
-      </div>
+      </div>}
       <IssueLinkContext value={portfolio.recordRepositoryLinks}>
         {destination ? <ProjectView destination={destination} portfolio={portfolio} onBack={back} onPin={openPin} /> :
-          <ProjectsHome onOpen={open} returnFocus={returnFocus} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+          <ProjectsHome onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
       </IssueLinkContext>
     </div>
   </main>

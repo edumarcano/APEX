@@ -28,7 +28,7 @@ const reference = {
 function home(referenceResponse: typeof reference | null = null) {
   return Response.json({
     mode: 'production', revision: 0, projects: cached.projects.map(({ id, name, focus }, index) => ({
-      id, name, focus, shortlist_position: null, start_here: index === 0 ? referenceResponse : null,
+      id, name, focus, shortlist_position: index, start_here: index === 0 ? referenceResponse : null,
       waiting: index === 0 && referenceResponse ? { reference_id: referenceResponse.id, reason: null } : null,
       waiting_reference: index === 0 ? referenceResponse : null, next_up: null,
     })),
@@ -71,6 +71,23 @@ it('renders the narrow home before collecting due repositories once across view 
   }
 })
 
+it('keeps the drawer and its search open when Escape cancels a nested issue preview', async () => {
+  installDialogStub()
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(home(reference))
+    .mockReturnValue(deferred<Response>().promise))
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'All projects' }))
+  const drawer = within(screen.getByRole('dialog'))
+  fireEvent.change(drawer.getByRole('searchbox'), { target: { value: 'Example' } })
+  fireEvent.click(drawer.getByRole('button', { name: 'Options for Example project' }))
+  fireEvent.click(drawer.getAllByRole('button', { name: /Read issue/ })[0])
+  const issue = await screen.findByRole('dialog', { name: reference.title })
+  fireEvent(issue, new Event('cancel', { cancelable: true }))
+  expect(issue).not.toBeInTheDocument()
+  expect(screen.getByRole('searchbox')).toHaveValue('Example')
+})
+
 it('retires a Waiting issue read when a newer projection blocks the Start here and Waiting links', async () => {
   installDialogStub()
   const projection = deferred<Response>()
@@ -81,10 +98,9 @@ it('retires a Waiting issue read when a newer projection blocks the Start here a
     .mockReturnValueOnce(issue.promise)
   vi.stubGlobal('fetch', fetch)
   render(<PortfolioApp />)
-  const triggers = await screen.findAllByRole('button', { name: /Read issue/ })
-  expect(triggers).toHaveLength(2)
+  const trigger = await screen.findByRole('button', { name: /Read issue/ })
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-  fireEvent.click(triggers[1])
+  fireEvent.click(trigger)
   expect(screen.getByRole('dialog')).toBeVisible()
   const signal = fetch.mock.calls[2][1]?.signal
   const blocked = { ...repo, url: null, link_revision: 1, last_usable_at: new Date().toISOString() }
@@ -144,7 +160,7 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   expect(saved.queryByRole('button', { name: /Read issue/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Back to Projects' }))
   const card = within(await screen.findByRole('article', { name: 'Example project' }))
-  expect(card.getAllByText('Source unavailable')).toHaveLength(2)
+  expect(card.getByText('Source unavailable')).toBeVisible()
   expect(card.queryByRole('link', { name: reference.title })).toBeNull()
 
   fireEvent.click(card.getByRole('button', { name: 'Example project' }))
@@ -177,7 +193,7 @@ it.each([409, 200])('retires shared issue links after an identity change (HTTP %
   await act(async () => fireEvent.click(triggers[0]))
   expect(screen.queryByRole('link', { name: reference.title })).toBeNull()
   expect(screen.queryByRole('button', { name: /Read issue/ })).toBeNull()
-  expect(screen.getAllByText(reference.title)).toHaveLength(2)
+  expect(screen.getByText(reference.title)).toBeVisible()
   expect(screen.getByRole('button', { name: 'Example project' })).toHaveFocus()
   if (status === 200) {
     const url = `https://github.com/${repository}`
@@ -202,5 +218,5 @@ it('keeps managed-owner links available while issue collection is busy', async (
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
   fireEvent.click(screen.getAllByRole('button', { name: /Read issue/ })[0])
   expect(await screen.findByRole('alert')).toHaveTextContent(/busy/i)
-  expect(screen.getAllByRole('link', { name: reference.title })).toHaveLength(2)
+  expect(screen.getByRole('link', { name: reference.title })).toHaveAttribute('href', managed.url)
 })

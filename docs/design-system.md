@@ -163,7 +163,9 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 
 ### Portfolio
 
-Open on Projects with the APEX mark and calm glass. Show the ordered shortlist first, then other active projects and paused projects. Keep project choices on each row, allow long titles to wrap, and return focus to the opening row after viewing a project. Keep motion off in reduced-motion mode.
+Open Projects on Orbit. Use the Classic APEX celestial background across the full viewport. Float the header, project stars and lower project rows over one continuous sky. Place the first three active projects in focus around the APEX mark. Give each star a white core, a soft halo, a visible rank and a name below the glow. Keep positions stable across activity refreshes. Show one shortcut per project, giving **Waiting** precedence over **Start here**, then **Next up**.
+
+Keep further focused projects in rank order and other active projects **On deck**. Include paused projects in **All projects**. Reveal editing actions on request. At narrow widths, use an ordered layout that lets long names wrap. Restore focus and position on return. Keep motion off in reduced-motion mode.
 
 In project detail, put **In flight** before **Shipped** in reading order. Use adjacent columns when space allows, then stack them at narrow widths. Show the latest release by name and keep individual merges above counted maintenance groups. Disclose the group's items with their source dates.
 
