@@ -147,6 +147,10 @@
   background: #162943; text-align: start; overflow-wrap: anywhere;
 }
 .projects-reference-panel { margin-block-end: 1.2rem; }
+.projects-notion { margin-block-start: 0.7rem; overflow-wrap: anywhere; font-size: 0.9rem; }
+.projects-notion :is(.projects-actions, .projects-list) { margin-block-start: 0.55rem; }
+.projects-notion :is(input, label) { max-width: 100%; }
+.projects-notion li p { white-space: pre-wrap; }
 .projects-reference-row { border-block-end: 1px solid var(--hud-border-color); padding-block-end: 0.65rem; }
 .projects-reference-row .projects-actions, .projects-reference-panel > .projects-list + button { margin-block-start: 0.55rem; }
 :is(.projects-file-preview, .projects-issue) .portfolio-management-header { justify-content: space-between; }

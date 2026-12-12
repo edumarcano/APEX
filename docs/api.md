@@ -59,6 +59,14 @@ A `local_file` source contains a `filename` and an opaque `binding_id` from the 
 
 The choice revision is per partition. It advances on choice and reference writes and on changes through the enrollment and project-management routes. It excludes cache refreshes and pin edits. A stale write returns `409` with the previous state intact. Read the current home or reference list and reapply the intended change after review. A mismatched mode returns `412`, an invalid request or missing required header returns `422`, and an unknown or cross-project target returns `404`. Validation responses omit the submitted content.
 
+### Notion project notes
+
+Use `/api/v1/portfolio/projects/{project_id}/notion` with the displayed `X-APEX-Portfolio-Mode`. Each operation returns a local snapshot with the mapped source, connection status, last successful read, pending notes and a `truncated` flag. Responses use `Cache-Control: no-store`.
+
+Connect with `PUT` only when no page is mapped. Send the displayed `source.generation` in `X-APEX-Notion-Generation` for refresh and disconnect. If another window changed the mapping, reload the local snapshot after `409`. Only `POST /refresh` reads Notion.
+
+Pass the pending note's opaque `version` in the JSON body of Keep or Dismiss. Keep saves an ordinary project link. Read references again for the current project-choice revision before selecting Start here.
+
 ### Catch up on shipping
 
 Each cached project includes `has_caught_up`, which is true after its first saved acknowledgement, even when the acknowledged items have aged out of the eight-week window. Timeline items and routine merge details include `acknowledged` for each local item ID. Profiles upgrading from a schema before v8 start without acknowledgements.
@@ -138,6 +146,11 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/portfolio/projects/{project_id}/references` | Save a new project reference |
 | PUT | `/api/v1/portfolio/projects/{project_id}/references/{reference_id}` | Replace the source of a saved reference |
 | DELETE | `/api/v1/portfolio/projects/{project_id}/references/{reference_id}` | Remove a saved reference |
+| GET | `/api/v1/portfolio/projects/{project_id}/notion` | Read local intake and connection status |
+| PUT | `/api/v1/portfolio/projects/{project_id}/notion` | Map a parent page using `page_url` |
+| DELETE | `/api/v1/portfolio/projects/{project_id}/notion` | Disconnect the page and clear intake |
+| POST | `/api/v1/portfolio/projects/{project_id}/notion/refresh` | Read direct child pages and update previews |
+| POST | `/api/v1/portfolio/projects/{project_id}/notion/notes/{note_id}/{action}` | Use `keep` to save a link or `dismiss` to hide this version |
 | POST | `/api/v1/portfolio/projects/{project_id}/catch-up` | Acknowledge a batch of local shipped item IDs |
 | POST | `/api/v1/portfolio/repositories/{repository_id}/refresh` | Collect GitHub activity for a tracked repository |
 | GET | `/api/v1/portfolio/projects/{project_id}/open-work` | List cached open pull requests or issues |

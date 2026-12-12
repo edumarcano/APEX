@@ -195,6 +195,10 @@ Portfolio v9 adds project choices, saved references, and a project-choice revisi
 
 On shutdown, FastAPI signals speech cancellation and closes run admission. It drains active runs and application-owned tasks, then the speech worker, before releasing stores, connectors, and other dependencies. A failed drain leaves dependencies open, avoiding cleanup underneath a running worker. The [backend host](#backend-hosting) enforces the overall shutdown deadline and retains profile ownership until it can release safely or the process exits.
 
+### Notion project notes
+
+Portfolio v11 adds a page mapping and a note table keyed by partition and project. An explicit refresh reads Notion outside the database transaction. A refresh ID prevents a late response from replacing a newer read or restoring a disconnected source. Each review action checks the note version within the current mapping. Keep saves a standard link and records the decision in one transaction. See [retention and access removal](privacy.md#local-storage-and-credentials).
+
 ### Persistence compatibility
 
 The v2.0.0-beta.6 database schema is the supported upgrade floor. Before bootstrap or recovery, startup checks core persistence versions and required table shapes through a read-only connection. Fresh databases receive the current schema. A supported profile with no Portfolio tables gains the new domain at startup. A partial or unsupported core domain stops startup before bootstrap writes.

@@ -33,6 +33,7 @@ from core.portfolio.models import (
     PortfolioScope,
     RoutineMergePage,
 )
+from core.portfolio.notion import NotionDecision, NotionMapping, NotionService, NotionSnapshot
 from core.portfolio.project_choices import (
     AttachmentContext,
     ProjectChoiceAction,
@@ -201,6 +202,55 @@ def get_project_issue(
         if exc.reason_code in ("not_found", "invalid_response"):
             raise HTTPException(404, "Issue unavailable.") from exc
         raise HTTPException(503, "GitHub unavailable.") from exc
+
+
+def _notion_service(request: Request) -> NotionService:
+    service = getattr(request.app.state, "portfolio_notion", None)
+    if service is None:
+        raise HTTPException(503, "Notion storage is unavailable.")
+    return service
+
+
+Notion = Annotated[NotionService, Depends(_notion_service)]
+NotionGeneration = Annotated[str, Header(alias="X-APEX-Notion-Generation")]
+_NOTION_PATH = "/projects/{project_id}/notion"
+
+
+@_private_router.get(_NOTION_PATH)
+def get_notion(project_id: str, mode: RequiredWriteMode, service: Notion) -> NotionSnapshot:
+    with _choice_errors():
+        return service.read((_partition(mode), project_id))
+
+
+@_private_router.put(_NOTION_PATH)
+def map_notion(project_id: str, payload: NotionMapping, mode: RequiredWriteMode, service: Notion) -> NotionSnapshot:
+    with _choice_errors():
+        return service.map_page((_partition(mode), project_id), payload.page_url)
+
+
+@_private_router.delete(_NOTION_PATH)
+def disconnect_notion(
+    project_id: str, mode: RequiredWriteMode, service: Notion, generation: NotionGeneration,
+) -> NotionSnapshot:
+    with _choice_errors():
+        return service.disconnect((_partition(mode), project_id), generation)
+
+
+@_private_router.post(_NOTION_PATH + "/refresh")
+def refresh_notion(
+    project_id: str, mode: RequiredWriteMode, service: Notion, generation: NotionGeneration,
+) -> NotionSnapshot:
+    with _choice_errors():
+        return service.refresh((_partition(mode), project_id), generation)
+
+
+@_private_router.post(_NOTION_PATH + "/notes/{note_id}/{action}")
+def decide_notion_note(
+    project_id: str, note_id: str, action: Literal["keep", "dismiss"], payload: NotionDecision,
+    mode: RequiredWriteMode, service: Notion,
+) -> NotionSnapshot:
+    with _choice_errors():
+        return service.decide((_partition(mode), project_id), note_id, payload.version, action)
 
 
 @_private_router.get("/projects/{project_id}/references", response_model=ProjectReferences)

@@ -26,6 +26,8 @@ from core.data_import.engine import ImportEngine, ImportOperationError
 from core.data_import.v2_0_0_config import V2_0_0_CONFIG
 from core.knowledge.store import KnowledgeStore
 from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioProjectPatch
+from core.portfolio.notion import NotionService
+from core.portfolio.notion_client import NotionClient, NotionNote, NotionPage
 from core.portfolio.project_choices import LocalFileSource, ReferenceWrite, ShortlistAction, StartHereAction, WaitingAction, WaitingChoice
 from core.portfolio.store import PortfolioStore
 from core.retrieval.store import RetrievalStore
@@ -158,13 +160,38 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 10)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 11)
             self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
             self.assertEqual(
                 dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
                 {pin_id: bytes(32), "deleted": None},
             )
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_import_notebook_preserves_kept_link_and_purges_previews_without_credentials(self) -> None:
+        page_id = "a" * 32
+        page = NotionPage(page_id, "Source", (
+            NotionNote("b" * 32, "Saved", "One", "v1"), NotionNote("c" * 32, "Pending", "Two", "v1"),
+        ), False)
+        with closing(PortfolioStore(sqlite3.connect(self.database))) as store:
+            project = store.enroll("production", PortfolioEnrollment(name="Atlas", repository="example/atlas"))
+            keys = ("production", project.id)
+            notion = NotionService(store, "fixture")
+            mapped = notion.map_page(keys, "https://www.notion.so/" + page_id)
+            with mock.patch.object(NotionClient, "read", return_value=page):
+                note = notion.refresh(keys, mapped.source.generation).notes[0]
+            notion.decide(keys, note.id, note.version, "keep")
+
+        before = self.database.read_bytes()
+        preview = self.engine.preview(str(self.source))
+        self.assertTrue(preview["can_import"], preview["blockers"])
+        result = self.engine.import_data(str(self.source), str(preview["preview_id"]))
+        self.assertEqual(result["phase"], "ready")
+        with closing(PortfolioStore(sqlite3.connect(self.destination / self.database.name))) as store:
+            snapshot = NotionService(store, None).read(keys)
+            self.assertEqual((snapshot.source.id, snapshot.status, snapshot.notes), (page_id, "unconfigured", []))
+            self.assertEqual([ref.url for ref in store.read_references(*keys).references], [note.url])
+        self.assertEqual(self.database.read_bytes(), before)
 
     def test_import_preserves_saved_portfolio_focus_pin_status_and_catch_up(self) -> None:
         now = datetime.now(UTC)
@@ -240,7 +267,7 @@ class DataImportTests(unittest.TestCase):
             self.assertEqual(home.projects[0].next_up.id, "beacon-pin")
             self.assertTrue(all(p.shortlist_position is None and p.start_here is None for p in home.projects))
         with closing(sqlite3.connect(path)) as copied:
-            self.assertEqual(PortfolioStore.validate_schema(copied), 10)
+            self.assertEqual(PortfolioStore.validate_schema(copied), 11)
             self.assertEqual({table: copied.execute(f"SELECT rowid, * FROM {table} ORDER BY rowid").fetchall()
                               for table in tables}, baseline)
             self.assertEqual(copied.execute("PRAGMA foreign_key_check").fetchall(), [])

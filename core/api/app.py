@@ -77,6 +77,7 @@ from core.knowledge.reconciliation import (
 from core.retrieval import RetrievalService, RetrievalStore, set_retrieval_service
 from core.portfolio.demo import utc_now as portfolio_utc_now
 from core.portfolio.service import PortfolioRefreshService
+from core.portfolio.notion import NotionService
 from core.portfolio.store import PortfolioStore
 from core.mcp import load_mcp_config, set_mcp_manager
 from core.mcp.manager import MCPClientManager
@@ -315,6 +316,9 @@ async def _app_lifespan(_app: FastAPI):
         if DEMO_MODE or is_dev_mode():
             portfolio_store.seed_synthetic(portfolio_utc_now())
         _app.state.portfolio_store = portfolio_store
+        _app.state.portfolio_notion = await asyncio.to_thread(
+            NotionService, portfolio_store, None if DEMO_MODE else os.getenv("APEX_NOTION_TOKEN"),
+        )
         portfolio_refresh = PortfolioRefreshService(
             portfolio_store, None if DEMO_MODE else GitHubClient(os.getenv("APEX_PORTFOLIO_GITHUB_TOKEN")),
         )
@@ -635,6 +639,7 @@ async def _app_lifespan(_app: FastAPI):
             raise RuntimeError(
                 "HTTP request shutdown drain timed out; application dependencies remain open."
             )
+        _app.state.portfolio_notion = None
         _app.state.portfolio_refresh = None
         if portfolio_refresh is not None:
             refresh_drained = await _cleanup(

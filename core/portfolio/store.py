@@ -72,7 +72,7 @@ from core.portfolio.project_choices import (
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 10
+_SCHEMA_VERSION = 11
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -276,6 +276,35 @@ _V9_PROJECT_CHOICES = {
 _V10_REFERENCES = _V9_PROJECT_CHOICES["portfolio_references"].replace(
     "('link', 'github', 'pin')", "('link', 'github', 'pin', 'local_file')",
 )
+
+_V11_NOTION = {
+    "portfolio_notion_sources": """CREATE TABLE portfolio_notion_sources (
+        partition TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        page_id TEXT NOT NULL CHECK(length(page_id) = 32 AND page_id NOT GLOB '*[^0-9a-f]*'),
+        generation TEXT NOT NULL,
+        refresh_id TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        last_success_at TEXT,
+        status TEXT NOT NULL CHECK(status IN ('ready', 'offline', 'denied', 'unconfigured', 'limited', 'error')),
+        truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0, 1)),
+        PRIMARY KEY (partition, project_id),
+        FOREIGN KEY (partition, project_id) REFERENCES portfolio_projects(partition, id) ON DELETE CASCADE
+    )""",
+    "portfolio_notion_notes": """CREATE TABLE portfolio_notion_notes (
+        partition TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        id TEXT NOT NULL CHECK(length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+        version TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending', 'kept', 'dismissed')),
+        title TEXT,
+        preview TEXT,
+        CHECK((state = 'pending' AND title IS NOT NULL AND preview IS NOT NULL)
+           OR (state != 'pending' AND title IS NULL AND preview IS NULL)),
+        PRIMARY KEY (partition, project_id, id),
+        FOREIGN KEY (partition, project_id) REFERENCES portfolio_notion_sources(partition, project_id) ON DELETE CASCADE
+    )""",
+}
 
 _REPOSITORY_LINK_SLUG = "CASE WHEN NOT r.links_blocked THEN COALESCE(r.canonical_slug, r.enrollment_slug) END"
 _REPOSITORY_URL = f"'https://github.com/' || ({_REPOSITORY_LINK_SLUG})"
@@ -565,6 +594,9 @@ class PortfolioStore:
                         conn.execute(_V10_REFERENCES if name == "portfolio_references" else statement)
                 if version == 9:
                     self._migrate_attachment_references(conn)
+                if version is None or version < 11:
+                    for statement in _V11_NOTION.values():
+                        conn.execute(statement)
                 if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
@@ -583,13 +615,14 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9}),
+            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
                 **{name: () for name, sql in _V5_OPEN_SCHEMA.items() if sql.startswith("CREATE TABLE")},
                 "portfolio_acknowledgements": (),
                 **dict.fromkeys(_V9_PROJECT_CHOICES, ()),
+                **dict.fromkeys(_V11_NOTION, ()),
             },
             error_type=PortfolioStoreError,
         )
@@ -615,6 +648,8 @@ class PortfolioStore:
             expected_schema.update(_V9_PROJECT_CHOICES)
         if version is not None and version >= 10:
             expected_schema["portfolio_references"] = _V10_REFERENCES
+        if version is not None and version >= 11:
+            expected_schema.update(_V11_NOTION)
         if version is not None and version >= 2:
             for table, (column, before) in _REFRESH_COLUMNS.items():
                 if version >= 5 and table == "portfolio_items":
@@ -626,7 +661,7 @@ class PortfolioStore:
                 expected_schema[table] = expected_schema[table].replace(f"        {before}", f"        {column}, {before}", 1)
         owned_names = (
             *_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA,
-            "idx_portfolio_pins_next_up", "portfolio_acknowledgements", *_V9_PROJECT_CHOICES,
+            "idx_portfolio_pins_next_up", "portfolio_acknowledgements", *_V9_PROJECT_CHOICES, *_V11_NOTION,
         )
         placeholders = ", ".join("?" for _ in owned_names)
         objects = {
@@ -695,6 +730,48 @@ class PortfolioStore:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 raise
+
+    @contextmanager
+    def project_transaction(
+        self, scope: PortfolioScope, project_id: str, *, write: bool = False,
+    ) -> Iterator[sqlite3.Connection]:
+        with self._transaction(write=write) as conn:
+            self._require_project(conn, scope, project_id, tracked=True)
+            yield conn
+
+    @staticmethod
+    def insert_project_link(
+        conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, title: str, locator: str,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, 'link', ?)",
+            (scope, project_id, str(uuid4()), title[:512], locator),
+        )
+        PortfolioStore._advance_home_revision(conn, scope)
+
+    def deny_notion_access(self, scope: PortfolioScope, project_id: str, generation: str) -> None:
+        """Purge the affected mapping even if untracked while Notion was responding."""
+        with self._transaction(write=True) as conn:
+            changed = conn.execute(
+                """UPDATE portfolio_notion_sources SET status = 'denied', refresh_id = NULL,
+                       title = '', truncated = 0 WHERE (partition, project_id, generation) = (?, ?, ?)""",
+                (scope, project_id, generation),
+            )
+            if not changed.rowcount:
+                raise PortfolioConflictError("Notion source changed.")
+            conn.execute(
+                "DELETE FROM portfolio_notion_notes WHERE (partition, project_id) = (?, ?) AND state = 'pending'",
+                (scope, project_id),
+            )
+
+    def clear_notion_credentials_cache(self) -> None:
+        """Apply credential removal to every production project, including inactive ones."""
+        with self._transaction(write=True) as conn:
+            conn.execute("DELETE FROM portfolio_notion_notes WHERE partition = 'production' AND state = 'pending'")
+            conn.execute(
+                """UPDATE portfolio_notion_sources SET title = '', truncated = 0, refresh_id = NULL,
+                       status = 'unconfigured' WHERE partition = 'production'""",
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -1244,6 +1321,11 @@ class PortfolioStore:
             )
             if cursor.rowcount != 1:
                 raise PortfolioProjectNotFoundError("Portfolio project was not found.")
+            if request.tracked is False:
+                conn.execute(
+                    "UPDATE portfolio_notion_sources SET refresh_id = NULL WHERE (partition, project_id) = (?, ?)",
+                    (scope, project_id),
+                )
             self._advance_home_revision(conn, scope)
             return self._read_projects(conn, scope, include_inactive=True, project_id=project_id)[0]
 
