@@ -192,6 +192,7 @@ function reportFixture() {
         'src/platform/DesktopAdmission.tsx',
         'src/platform/tauri.ts',
         'src/portfolio/PortfolioActivity.tsx',
+        'src/portfolio/ProjectDesk.tsx',
         'node_modules/@tauri-apps/api/core.js',
         ...sourceBoundaries,
         'node_modules/react-markdown/index.js',

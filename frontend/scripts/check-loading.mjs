@@ -154,6 +154,7 @@ function assertLoadingBoundaries(build) {
     'src/App.tsx',
     'src/portfolio/PortfolioApp.tsx',
     'src/portfolio/PortfolioActivity.tsx',
+    'src/portfolio/ProjectDesk.tsx',
     'src/components/SettingsPanel.tsx',
     'src/components/CortexWorkspace.tsx',
     'src/components/ActivityReportsWorkspace.tsx',
@@ -179,6 +180,9 @@ function assertLoadingBoundaries(build) {
   const portfolioModules = staticModules(build.chunks, 'src/portfolio/PortfolioApp.tsx')
   if (portfolioModules.has('src/portfolio/PortfolioActivity.tsx')) {
     fail('Portfolio activity is in the Projects home static import closure')
+  }
+  if (portfolioModules.has('src/portfolio/ProjectDesk.tsx')) {
+    fail('Desk is in the Projects home static import closure')
   }
   const forbiddenPortfolio = (moduleId) =>
     moduleId === 'src/App.tsx' ||
