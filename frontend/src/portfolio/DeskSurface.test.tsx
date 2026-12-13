@@ -63,6 +63,11 @@ it('cancels escaped, outside and outdated drops without applying a preview', () 
   const stale = dragTo(button('Plan'))
   desk.rerender(<DeskSurface {...props} items={[...props.items].reverse()} />)
   stale()
+  desk.rerender(<DeskSurface {...props} />)
+  const shortened = dragTo(button('Notes'))
+  desk.rerender(<DeskSurface {...props} items={props.items.slice(0, 2)} />)
+  shortened()
+  expect(screen.queryByRole('status')).toBeNull()
   expect(props.onChange).not.toHaveBeenCalled()
 })
 
@@ -99,6 +104,18 @@ it('requires confirmation to clear both roles on removal and restores focus on c
   await user.click(button('Return to Library'))
   await user.click(button('Clear and return to Library'))
   expect(props.onChange).toHaveBeenCalledWith(['Review', 'Notes'], null, null)
+})
+
+it('moves focus to a surviving object or the Library invitation after a removal saves', () => {
+  const props = { ...setup(), startHereId: null, waiting: null }
+  const desk = render(<DeskSurface {...props} />)
+  for (const [index, item] of props.items.entries()) {
+    fireEvent.click(button('Actions for ' + item.title))
+    fireEvent.click(button('Return to Library'))
+    const remaining = props.items.slice(index + 1)
+    desk.rerender(<DeskSurface {...props} items={remaining} />)
+    expect(button(remaining[0]?.title ?? 'Open Library')).toHaveFocus()
+  }
 })
 
 it('clears just the waiting reference and shows an independent reason even on an empty Desk', async () => {

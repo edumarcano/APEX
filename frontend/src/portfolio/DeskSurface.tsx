@@ -40,15 +40,31 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
   const waitingId = waiting?.reference_id ?? null
   const assigned = { 'Start here': startHereId, Waiting: waitingId }
   const scope = JSON.stringify([ids, startHereId, waiting])
-  const [interaction, setInteraction] = useState<Interaction | null>(null)
-  if (interaction && (busy || scope !== interaction.scope)) setInteraction(null)
+  const [active, setInteraction] = useState<Interaction | null>(null)
+  const interaction = !busy && active?.scope === scope ? active : null
+  if (active && !interaction) setInteraction(null)
   const drag = interaction?.mode === 'drag' ? interaction : null
   const selected = interaction && items[interaction.index]
   const target = drag?.target
   const surface = useRef<HTMLElement>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const located = useRef<string | null>(null)
+  const removed = useRef<{ id: string; index: number } | null>(null)
   const locate = locateId ? ids.indexOf(locateId) : -1
+
+  useEffect(() => {
+    if (removed.current && !busy) {
+      const { id, index } = removed.current
+      removed.current = null
+      if (!items.some(item => item.id === id)) {
+        const slots = surface.current?.querySelectorAll<HTMLElement>('.desk-slot')
+        const neighbor = slots?.[Math.min(index, items.length - 1)]
+        const next = neighbor?.querySelector<HTMLElement>('button:enabled, a[href]') ??
+          surface.current?.querySelector<HTMLElement>('.desk-invite')
+        next?.focus()
+      }
+    }
+  }, [items, busy])
 
   useEffect(() => {
     if (!locateId) located.current = null
@@ -158,6 +174,7 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
       setInteraction({ ...interaction, mode: 'remove' })
       return
     }
+    removed.current = { id: selected.id, index: interaction.index }
     close()
     onChange(ids.filter(id => id !== selected.id), startHereId === selected.id ? null : startHereId,
       waitingId === selected.id ? null : waitingId)
