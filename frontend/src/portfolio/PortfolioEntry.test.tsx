@@ -121,6 +121,50 @@ it('uses the saved Desk revisions for Undo and reloads a concurrent edit without
   for (const write of writes) expect(write.headers).toMatchObject({ 'X-APEX-Portfolio-Mode': 'sandbox' })
 })
 
+it('discards the old Desk when a pin preview reports a mode switch', async () => {
+  installDialogStub()
+  const pin = { ...reference, title: 'Private pin', source: { kind: 'pin', pin_id: 'pin-1' }, repository: null, url: null }
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return Response.json({ revision: 4, desk_revision: 1, waiting: null, start_here_id: null, items: [pin] })
+    if (url === API_ENDPOINTS.portfolio + '/pins/pin-1') return new Response(null, { status: 412 })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  fireEvent.click(await screen.findByRole('button', { name: pin.title }))
+  await screen.findByRole('button', { name: 'Example project' })
+  expect(screen.queryByRole('region', { name: 'Desk' })).toBeNull()
+  expect(screen.queryByText(pin.title)).toBeNull()
+})
+
+it('undoes placement and assignment together when Start here is chosen in the Library', async () => {
+  installDialogStub()
+  const plan = { ...reference, title: 'Plan', source: { kind: 'link', locator: issueUrl }, repository: null }
+  const empty = { revision: 4, desk_revision: 0, waiting: null, start_here_id: null, items: [] }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.references) return Response.json({ revision: 4, start_here_id: null, references: [plan] })
+    if (url !== urls.desk) throw new Error(`Unexpected request ${url}`)
+    if (init?.method !== 'PUT') return Response.json(empty)
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json(writes.length === 1 ?
+      { ...empty, revision: 5, desk_revision: 1, start_here_id: plan.id, items: [plan] } :
+      { ...empty, revision: 6, desk_revision: 2 })
+  }))
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Library' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Set as Start here' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+  await screen.findByRole('button', { name: 'Open Library' })
+  expect(writes).toMatchObject([
+    { revision: 4, desk_revision: 0, items: [plan.id], start_here_id: plan.id },
+    { revision: 5, desk_revision: 1, items: [], start_here_id: null },
+  ])
+})
+
 it('keeps the drawer and its search open when Escape cancels a nested issue preview', async () => {
   installDialogStub()
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
@@ -206,7 +250,10 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   await act(async () => initialProjection.resolve(Response.json(projection)))
   await act(async () => references.resolve(referenceList(reference)))
   const saved = within(screen.getByRole('region', { name: 'Desk' }))
-  expect(await saved.findByText(reference.title, { exact: false })).toBeVisible()
+  expect(await saved.findByRole('button', { name: 'Repair source' })).toBeVisible()
+  expect(saved.queryByText(reference.title, { exact: false })).toBeNull()
+  expect(saved.queryByTitle(reference.title)).toBeNull()
+  expect(saved.queryByRole('button', { name: 'Actions for ' + reference.title })).toBeNull()
   expect(saved.queryByRole('link', { name: reference.title })).toBeNull()
   expect(saved.getByRole('link', { name: pasted.title })).toHaveAttribute('href', issueUrl)
   expect(saved.queryByRole('button', { name: /Read issue/ })).toBeNull()

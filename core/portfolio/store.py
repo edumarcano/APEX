@@ -923,11 +923,17 @@ class PortfolioStore:
     def _desk_snapshot(self, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str) -> dict:
         keys = scope, project_id
         row = self._desk_choices(conn, keys)
-        items = [self._reference(item) for item in conn.execute(
+        rows = conn.execute(
             f"""{_REFERENCE_ROWS} JOIN portfolio_desk_items d
                 ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
                 WHERE (d.partition, d.project_id) = (?, ?) ORDER BY d.position""", keys,
-        )]
+        )
+        items = []
+        for row_item in rows:
+            item = self._reference(row_item)
+            if not item.available:
+                item = item.model_copy(update={"title": "Unavailable reference", "url": None})
+            items.append(item)
         waiting = None
         if row["waiting_reference_id"] or row["waiting_reason"]:
             waiting = WaitingChoice(reference_id=row["waiting_reference_id"], reason=row["waiting_reason"])
@@ -1264,8 +1270,12 @@ class PortfolioStore:
                 ).fetchone()
                 if existing and reference_id is None and (change.title is None or existing["title"] == change.title):
                     return self._reference(existing)
-                if existing and reference_id is not None and existing["id"] != reference_id:
-                    raise PortfolioConflictError("That pin already has a saved reference.")
+                if existing and reference_id is not None and existing["id"] != reference_id and conn.execute(
+                    """SELECT COUNT(*) FROM portfolio_desk_items WHERE (partition, project_id) = (?, ?)
+                       AND reference_id IN (?, ?)""",
+                    (*keys, existing["id"], reference_id),
+                ).fetchone()[0] == 2:
+                    raise PortfolioConflictError("That pin is already on the Desk.")
             title = change.title or default_title[:512]
             if reference_id is None:
                 # A retry of the same picker selection must never create a second row.

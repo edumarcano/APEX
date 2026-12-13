@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { ProjectRequestError } from './projectChoices'
+import { ProjectModeConflict } from './useProjectSnapshot'
 import { IssueLinkContext, IssueRepositoryChanged, issueNumber, issueProblem, readIssue, type IssueDetail, type IssueSource } from './issueDetail'
 
 const loadContent = () => import('./ProjectFileContent')
@@ -21,6 +22,7 @@ export function IssueAction({ source, title, blocked, number }: {
 
 function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: string; blocked?: boolean }) {
   const recordLinks = useContext(IssueLinkContext)
+  const invalidate = useContext(ProjectModeConflict)
   const [view, setView] = useState<View | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -65,6 +67,7 @@ function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: 
       if (!controller.signal.aborted) setView({ phase: 'ready', issue })
     } catch (error) {
       if (controller.signal.aborted) return
+      if (error instanceof ProjectRequestError && error.status === 412) invalidate?.()
       if (error instanceof ProjectRequestError && error.status === 409) {
         const { id, link } = source.repository
         const observed = error instanceof IssueRepositoryChanged ? error.link : { revision: link.revision, url: null }

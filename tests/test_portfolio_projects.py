@@ -154,6 +154,24 @@ class PortfolioProjectsTests(unittest.TestCase):
         missing, = self.store.project_desk(*keys)["items"]
         self.assertEqual(missing.id, ref.id)
         self.assertFalse(missing.available)
+        self.assertNotIn(pin.text, missing.title)
+
+    def test_repair_uses_an_off_desk_pin_without_moving_the_assigned_object(self) -> None:
+        keys = "production", "atlas"
+        original = self.store.project_desk(*keys)["items"][0]
+        pin = self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="Replacement"), now=self.now)
+        source = PinSource(kind="pin", pin_id=pin.id)
+        self.store.save_reference(*keys, ReferenceWrite(expected_revision=self.home().revision, source=source))
+        self.store.change_project_choice(*keys, StartHereAction(
+            action="start_here", expected_revision=self.home().revision, reference_id=original.id,
+        ))
+        self.store.delete_pin("production", original.source.pin_id, 1)
+        repaired = self.store.save_reference(*keys, ReferenceWrite(
+            expected_revision=self.home().revision, source=source,
+        ), original.id)
+        desk = self.store.project_desk(*keys)
+        self.assertEqual(desk["items"], [repaired])
+        self.assertEqual(desk["start_here_id"], original.id)
 
     def test_exchange_insert_and_undo_preserve_hidden_order_after_restart(self) -> None:
         extra = self.store.enroll("production", PortfolioEnrollment(name="Delta", repository="example/delta")).id

@@ -19,6 +19,7 @@ type Props = Scope & {
   items: ProjectReference[]
   busy: boolean
   onPlace: (source: Source) => void
+  onStart: (reference: ProjectReference | null) => void
   onRefresh: () => void
   repairId: string | null
 }
@@ -92,7 +93,7 @@ function Visit(props: Props) {
 
 type Search = { saved: string; pins: string; showPins: boolean; nextUp: boolean }
 
-function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onRefresh, onClose, search, onSearch }:
+function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
   Props & { search: Search; onSearch: (search: Search) => void }) {
   const panel = useModal()
   const [preview, setPreview] = useState<string | null>(null)
@@ -128,7 +129,11 @@ function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, o
   }
 
   return <dialog ref={panel} className="portfolio-management orbit-drawer desk-library" aria-label="Library"
-    onCancel={event => { event.preventDefault(); onClose() }}>
+    onCancel={event => {
+      if (event.currentTarget !== event.target) return
+      event.preventDefault()
+      onClose()
+    }}>
     <div className="portfolio-management-header projects-actions">
       <h2>Library</h2>
       <button type="button" onClick={onClose}>Close Library</button>
@@ -143,7 +148,7 @@ function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, o
           onChange={event => onSearch({ ...search, saved: event.currentTarget.value })} /></label>
         <ProjectReferences projectId={projectId} mode={mode} linkPolicy={linkPolicy} repairId={repairId ?? undefined}
           onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
-          library={{ query: search.saved, busy, onRefresh, placement: (ref, disabled) => {
+          library={{ query: search.saved, busy, onRefresh, onStart, placement: (ref, disabled) => {
             if (!ref.available) return null
             return placement(ref.source.kind === 'pin' ? { pinId: ref.source.pin_id } : { referenceId: ref.id }, disabled)
           } }} />

@@ -25,6 +25,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     query: string
     busy: boolean
     onRefresh: () => void
+    onStart: (reference: ProjectReference | null) => void
     placement: (reference: ProjectReference, disabled: boolean) => ReactNode
   }
 }) {
@@ -189,7 +190,11 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
           </div>
           <div className="projects-actions">
             {library?.placement(reference, blocked || showEditor || confirm !== null || !!draft)}
-            <button type="button" aria-disabled={blocked} onClick={() => selectStartHere(isStart ? null : reference.id)}>
+            <button type="button" aria-disabled={blocked} onClick={() => {
+              if (blocked) return
+              if (library) library.onStart(isStart ? null : reference)
+              else selectStartHere(isStart ? null : reference.id)
+            }}>
               {isStart ? 'Clear Start here' : 'Set as Start here'}
             </button>
             {desktop && reference.source.kind === 'local_file' &&

@@ -72,7 +72,7 @@ Drag one star onto another to swap their ranks. Drag an **On deck** project onto
 
 For keyboard or touch, open the project's options. Choose **Bring into focus** to append it or use **Move up** and **Move down** to adjust its rank. Pausing preserves its place for when you resume it. **Set waiting** records a short reason, a saved reference, or both.
 
-Select a star to open its **Desk**. The first visit brings in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. After that, the Desk remembers your arrangement, even if you clear every slot.
+Select a star to open its **Desk**. When you upgrade, existing projects bring in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. New projects start empty. The Desk remembers your arrangement, even if you clear every slot.
 
 Open **Library** to place a saved reference or pin, attach a file, save a link or choose a cached GitHub item. Drag objects to rearrange them or assign either role. You can also use the object's controls. Returning an object to the Library keeps the source. If it holds a role, confirm which assignments will clear. A separate Waiting reason stays in place.
 

@@ -1,9 +1,11 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { ProjectRequestError, projectRequest, type ProjectReference } from './projectChoices'
 import type { Portfolio, RepositoryLinks } from './types'
 
 type Problem = 'mode' | 'stale' | 'missing' | 'invalid' | 'unavailable'
+
+export const ProjectModeConflict = createContext<(() => void) | null>(null)
 
 function projectProblem(error: unknown): Problem {
   if (error instanceof ProjectRequestError) {
@@ -20,6 +22,10 @@ export function useProjectSnapshot<T>(
 ) {
   const [snapshot, setSnapshot] = useState<T | null>(null)
   const [problem, setProblem] = useState<Problem | null>(null)
+  const invalidate = useContext(ProjectModeConflict)
+  useEffect(() => {
+    if (problem === 'mode') invalidate?.()
+  }, [problem, invalidate])
   const [pending, setPending] = useState(true)
   const [attempt, setAttempt] = useState(0)
   const operation = useRef<AbortController | null>(null)

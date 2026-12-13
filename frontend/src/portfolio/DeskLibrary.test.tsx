@@ -17,7 +17,7 @@ const pin = {
 }
 const props = {
   projectId: 'alpha', mode: 'demo' as const, linkPolicy: { repositoryLinksByMode: {}, recordRepositoryLinks: () => ({}) },
-  onPlace: vi.fn(), onClose: vi.fn(), onRefresh: vi.fn(), items: [savedPin], busy: false, repairId: null,
+  onPlace: vi.fn(), onStart: vi.fn(), onClose: vi.fn(), onRefresh: vi.fn(), items: [savedPin], busy: false, repairId: null,
 }
 const refs = (...references: ProjectReference[]) => Response.json({ references, revision: 2, start_here_id: null })
 const fetchMock = vi.fn<typeof fetch>()
@@ -80,6 +80,16 @@ it('never displays a stale GitHub title or destination and refreshes the Desk af
   await waitFor(() => expect(props.onRefresh).toHaveBeenCalledTimes(1))
   expect(fetchMock.mock.calls[1][0]).toBe(projectChoiceUrls('alpha').reference(stale.id))
   expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({ expected_revision: 2, source: link.source })
+})
+
+it('keeps the Library open when Escape dismisses a nested pin preview', async () => {
+  fetchMock.mockResolvedValueOnce(refs(savedPin)).mockResolvedValueOnce(Response.json(pin))
+  render(<DeskLibrary {...props} open />)
+  fireEvent.click(await screen.findByRole('button', { name: savedPin.title }))
+  await screen.findByText(pin.text)
+  fireEvent(screen.getByRole('dialog', { name: 'Private pin' }), new Event('cancel', { cancelable: true }))
+  expect(screen.queryByRole('dialog', { name: 'Private pin' })).toBeNull()
+  expect(props.onClose).not.toHaveBeenCalled()
 })
 
 it('opens the exact private pin on demand and rejects a cross-project preview', async () => {
