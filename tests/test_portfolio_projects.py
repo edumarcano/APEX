@@ -328,7 +328,11 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertIsNone(self.home().projects[0].next_up)
         self.store.delete_pin("production", source.pin_id, 1)
         missing = self.home().projects[0].start_here
-        self.assertEqual((missing.id, missing.title, missing.source, missing.available), (pin_ref.id, pin_ref.title, source, False))
+        self.assertEqual((missing.id, missing.source, missing.available), (pin_ref.id, source, False))
+        self.assertNotIn(pin_ref.title, missing.title)
+        references = self.store.read_references("production", "beacon").references
+        self.assertEqual(next(ref for ref in references if ref.id == missing.id), missing)
+        self.assertIn(missing, self.store.project_desk("production", "beacon")["items"])
         repaired = self.store.save_reference("production", "beacon", ReferenceWrite(
             expected_revision=self.home().revision, source=issue, title=missing.title,
         ), missing.id)

@@ -850,7 +850,8 @@ class PortfolioStore:
         else:
             source = PinSource(kind="pin", pin_id=value)
             available = row["matched_pin"] is not None
-        return ProjectReference(id=row["id"], project_id=row["project_id"], title=row["title"],
+        title = "Unavailable reference" if isinstance(source, PinSource) and not available else row["title"]
+        return ProjectReference(id=row["id"], project_id=row["project_id"], title=title,
                                 source=source, available=available, url=url, repository=repository)
 
     @staticmethod
@@ -931,7 +932,7 @@ class PortfolioStore:
         items = []
         for row_item in rows:
             item = self._reference(row_item)
-            if not item.available:
+            if not item.available and isinstance(item.source, GitHubSource):
                 item = item.model_copy(update={"title": "Unavailable reference", "url": None})
             items.append(item)
         waiting = None
