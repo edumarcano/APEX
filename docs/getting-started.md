@@ -72,13 +72,17 @@ Drag one star onto another to swap their ranks. Drag an **On deck** project onto
 
 For keyboard or touch, open the project's options. Choose **Bring into focus** to append it or use **Move up** and **Move down** to adjust its rank. Pausing preserves its place for when you resume it. **Set waiting** records a short reason, a saved reference, or both.
 
-Open a project to save a link or select a cached GitHub item or a private pin. Use **Set as Start here** to choose a shortcut. **Waiting** takes priority on Orbit while the project is blocked. You can still open the saved reference in project detail. Without either choice, Orbit shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
+Select a star to open its **Desk**. The first visit brings in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. After that, the Desk remembers your arrangement, even if you clear every slot.
+
+Open **Library** to place a saved reference or pin, attach a file, save a link or choose a cached GitHub item. Drag objects to rearrange them or assign either role. You can also use the object's controls. Returning an object to the Library keeps the source. If it holds a role, confirm which assignments will clear. A separate Waiting reason stays in place.
+
+**Waiting** takes priority on Orbit while the project is blocked. **Start here** remains available on the Desk. Without either choice, Orbit shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
 
 With [Notion project notes](configuration.md#notion-project-notes) connected, refresh the project's saved references to review notes from its selected page. **Keep** saves a link and **Dismiss** hides that version. Both leave the original note, project order and Start here selection unchanged.
 
 In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or in Orbit to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
 
-The project detail shows **In flight**, **Shipped**, and private pins. Use **Show more** to inspect the rest of a cached feed. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Open **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
+Open **Activity** from the Desk for **In flight**, **Shipped**, and private pins. Use **Show more** to inspect the rest of a cached feed. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Open **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
 
 Use the catch-up action in **Shipped** to acknowledge the visible work for that project, including merges counted in a visible group. The latest release stays named and earlier work remains available within the eight-week range. After your first acknowledgement, newly discovered shipping stands out, even when its source date is older than your last visit. Opening or refreshing Portfolio leaves your acknowledgements as they are.
 

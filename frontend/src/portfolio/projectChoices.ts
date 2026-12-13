@@ -52,6 +52,7 @@ export const projectChoiceUrls = (projectId: string) => {
   const projectUrl = `${API_ENDPOINTS.portfolio}/projects/${encodeURIComponent(projectId)}`
   return {
     choices: `${projectUrl}/choices`,
+    desk: `${projectUrl}/desk`,
     references: `${projectUrl}/references`,
     notion: `${projectUrl}/notion`,
     candidates: `${projectUrl}/reference-candidates`,
@@ -149,6 +150,21 @@ export function parseProjectReferences(
   }
   linkPolicy?.recordRepositoryLinks(mode, referenceRepositoryLinks(value.references))
   return { revision: value.revision, start_here_id: value.start_here_id, references: value.references }
+}
+
+export function parseDesk(value: unknown, projectId: string, mode: Portfolio['mode'], policy: ReferenceLinkPolicy) {
+  if (!isRecord(value) || !isIndex(value.desk_revision) || !isIndex(value.revision) ||
+    !isNullableString(value.start_here_id) || !Array.isArray(value.items) ||
+    !value.items.every((item: unknown) => isReference(item, projectId)) ||
+    !(value.waiting === null || isRecord(value.waiting) && isNullableString(value.waiting.reference_id) &&
+      isNullableString(value.waiting.reason))) throw new Error('Invalid Desk')
+  const items: ProjectReference[] = value.items
+  const ids = new Set(items.map(({ id }) => id))
+  const waiting = value.waiting as WaitingChoice | null
+  if (ids.size !== items.length || (value.start_here_id !== null && !ids.has(value.start_here_id)) ||
+    (waiting?.reference_id && !ids.has(waiting.reference_id))) throw new Error('Invalid placements')
+  policy.recordRepositoryLinks(mode, referenceRepositoryLinks(items))
+  return { revision: value.revision, desk_revision: value.desk_revision, items, start_here_id: value.start_here_id, waiting }
 }
 
 export function parseReferenceCandidates(value: unknown): ReferenceCandidates {

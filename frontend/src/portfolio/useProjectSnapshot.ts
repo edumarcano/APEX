@@ -58,7 +58,7 @@ export function useProjectSnapshot<T>(
   }
 
   async function save(destination: string, init: RequestInit, expectedMode: Portfolio['mode'],
-    options?: { returnsSnapshot?: true; deadline?: number; onConflict?: () => void }) {
+    options?: { returnsSnapshot?: true; deadline?: number; onConflict?: () => void; onSaved?: (value: T) => void }) {
     if (operation.current || (problem && problem !== 'invalid')) return false
     const controller = new AbortController()
     operation.current = controller
@@ -71,6 +71,7 @@ export function useProjectSnapshot<T>(
       const value = options?.returnsSnapshot ? parse(await response.json()) : await read(controller, expectedMode)
       if (controller.signal.aborted) return false
       setSnapshot(value)
+      options?.onSaved?.(value)
       return true
     } catch (error) {
       let failure = projectProblem(error)

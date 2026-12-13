@@ -151,6 +151,20 @@
   width: min(100%, 96rem);
 }
 .orbit-sky + .projects-frame > .orbit-field { flex: 1; }
+.project-desk { width: min(100%, 76rem); margin-inline: auto; }
+.project-desk > .projects-actions { margin-block-end: 1rem; }
+.project-desk > .projects-actions h2 {
+  margin: 0 auto 0 0;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: #b9d7ff;
+}
+.project-desk > .projects-actions button {
+  border-radius: 2rem;
+  background: #112341b3;
+  border-color: #88bcff59;
+}
 .projects-header:not(.projects-detail-header) .projects-actions button {
   background: transparent;
   border-color: transparent;

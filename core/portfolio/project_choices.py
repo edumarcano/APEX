@@ -125,6 +125,32 @@ class WaitingChoice(ProjectContract):
         return self
 
 
+class ProjectDesk(ProjectContract):
+    revision: Revision
+    desk_revision: Revision
+    items: list[ProjectReference]
+    start_here_id: PortfolioItemId | None
+    waiting: WaitingChoice | None
+
+
+class DeskWrite(ProjectContract):
+    revision: Revision
+    desk_revision: Revision
+    items: list[PortfolioItemId]
+    start_here_id: PortfolioItemId | None
+    waiting_id: PortfolioItemId | None
+    pin_id: PortfolioItemId | None = None
+
+    @model_validator(mode="after")
+    def validate_placements(self) -> Self:
+        placed = set(self.items)
+        if len(placed) != len(self.items) or any(
+            role is not None and role not in placed for role in (self.start_here_id, self.waiting_id)
+        ):
+            raise ValueError("Desk roles require distinct placed objects")
+        return self
+
+
 class ShortlistAction(ProjectContract):
     action: Literal["enter", "leave", "move_up", "move_down"]
     expected_revision: Revision

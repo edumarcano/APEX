@@ -71,6 +71,22 @@ it('renders the narrow home before collecting due repositories once across view 
   }
 })
 
+it('opens only the selected local Desk in sandbox and rejects a mode change before showing saved material', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async (url) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return new Response(null, { status: 412 })
+    throw new Error(`Unexpected request ${url}`)
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/mode changed/i)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectsHomeUrl, urls.desk])
+  expect(fetch.mock.calls[1][1]).toMatchObject({ cache: 'no-store', headers: { 'X-APEX-Portfolio-Mode': 'sandbox' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Reload Projects' }))
+  expect(await screen.findByRole('button', { name: 'Example project' })).toHaveFocus()
+})
+
 it('keeps the drawer and its search open when Escape cancels a nested issue preview', async () => {
   installDialogStub()
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
@@ -130,17 +146,20 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   const pasted = {
     ...reference, id: 'pasted-link', title: 'Explicitly saved URL', source: { kind: 'link', locator: issueUrl }, repository: null,
   }
-  const referenceList = (entry: unknown) => Response.json({ revision: 0, start_here_id: reference.id, references: [entry, pasted] })
+  const referenceList = (entry: unknown) => Response.json({
+    revision: 0, desk_revision: 1, waiting: null, start_here_id: reference.id, items: [entry, pasted],
+  })
   let projections = 0
   let referenceReads = 0
   const fetch = vi.fn<typeof globalThis.fetch>((url) => {
     if (url === projectsHomeUrl) return Promise.resolve(home(reference))
     if (url === API_ENDPOINTS.portfolio) return ++projections === 1 ? initialProjection.promise :
       Promise.resolve(Response.json({ ...cached, projects: [{ ...cached.projects[0], repositories: [recovered] }, cached.projects[1]] }))
-    if (url === urls.references) {
+    if (url === urls.desk) {
       referenceReads += 1
       if (referenceReads === 1) return references.promise
-      if (referenceReads === 2) return blockedReferences.promise
+      if (referenceReads === 2) return deferred<Response>().promise
+      if (referenceReads === 3) return blockedReferences.promise
       return Promise.resolve(referenceList(newReference))
     }
     throw new Error(`Unexpected request ${url}`)
@@ -149,11 +168,10 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   render(<PortfolioApp />)
   await screen.findAllByRole('link', { name: reference.title })
   fireEvent.click(screen.getByRole('button', { name: 'Example project' }))
-  await screen.findByRole('region', { name: 'Saved references' })
+  await screen.findByRole('region', { name: 'Desk' })
   await act(async () => initialProjection.resolve(Response.json(projection)))
-  await screen.findByRole('button', { name: /Check failed for example\/project-a/ })
   await act(async () => references.resolve(referenceList(reference)))
-  const saved = within(screen.getByRole('region', { name: 'Saved references' }))
+  const saved = within(screen.getByRole('region', { name: 'Desk' }))
   expect(await saved.findByText(reference.title, { exact: false })).toBeVisible()
   expect(saved.queryByRole('link', { name: reference.title })).toBeNull()
   expect(saved.getByRole('link', { name: pasted.title })).toHaveAttribute('href', issueUrl)
@@ -165,13 +183,17 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
 
   fireEvent.click(card.getByRole('button', { name: 'Example project' }))
   await waitFor(() => expect(referenceReads).toBe(2))
+  fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
+  await waitFor(() => expect(projections).toBe(2))
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Desk' }))
+  await waitFor(() => expect(referenceReads).toBe(3))
   await act(async () => blockedReferences.resolve(referenceList({
     ...reference, url: null, available: false, repository: { id: repo.id, link: { url: null, revision: 1 } },
   })))
-  const recoveredPanel = within(screen.getByRole('region', { name: 'Saved references' }))
+  const recoveredPanel = within(await screen.findByRole('region', { name: 'Desk' }))
   expect(await recoveredPanel.findByRole('link', { name: reference.title })).toHaveAttribute('href', newReference.url)
   expect(recoveredPanel.getByRole('button', { name: /Read issue/ })).toHaveAccessibleName(expect.stringContaining(reference.title))
-  expect(referenceReads).toBe(3)
+  expect(referenceReads).toBe(4)
 })
 
 it.each([409, 200])('retires shared issue links after an identity change (HTTP %i)', async (status) => {

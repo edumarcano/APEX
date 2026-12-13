@@ -110,6 +110,31 @@ class PortfolioRouteTests(unittest.TestCase):
         stack.callback(setattr, app.state, "portfolio_store", prior)
         return stack
 
+    def test_private_desk_requires_mode_and_both_current_revisions(self) -> None:
+        project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
+        endpoint = f"{ROOT}/projects/{project.id}/desk"
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        pin = self.database.create_pin("production", project.id, PortfolioPinCreate(
+            id=UUID(int=1), text="Private draft",
+        ), now=self.anchor)
+        with self._use_mode():
+            self.assertEqual(self.client.get(endpoint).status_code, 422)
+            initial = self.client.get(endpoint, headers=headers)
+            self.assertEqual(initial.headers["cache-control"], "no-store")
+            desk = initial.json()
+            payload = dict(revision=desk["revision"], desk_revision=desk["desk_revision"], items=[],
+                           start_here_id=None, waiting_id=None, pin_id=pin.id)
+            invalid = self.client.put(endpoint, headers=headers, json={**payload, "waiting_id": "Private draft"})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertNotIn("Private draft", invalid.text)
+            saved = self.client.put(endpoint, headers=headers, json=payload)
+            self.assertEqual(saved.headers["cache-control"], "no-store")
+            self.assertEqual(saved.json()["items"][0]["source"]["pin_id"], pin.id)
+            self.assertEqual(self.client.put(endpoint, headers=headers, json=payload).status_code, 409)
+        with self._use_mode(dev=True):
+            self.assertEqual(self.client.put(endpoint, headers=headers, json=payload).status_code, 412)
+            self.assertEqual(self.client.get(endpoint, headers=headers).status_code, 412)
+
     def test_shortlist_placement_payloads(self) -> None:
         project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
         target = self.database.enroll("production", PortfolioEnrollment(name="B", repository="sample/b"))
