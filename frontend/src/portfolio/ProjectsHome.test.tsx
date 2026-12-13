@@ -1,11 +1,17 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { installDialogStub } from '../test/portfolioFixture'
 import { ProjectsHome } from './ProjectsHome'
 import { projectChoiceUrls, projectsHomeUrl, type ProjectHomeEntry } from './projectChoices'
 
-afterEach(() => vi.unstubAllGlobals())
+const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+afterEach(() => {
+  vi.unstubAllGlobals()
+  if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest)
+  else Reflect.deleteProperty(document, 'elementFromPoint')
+})
 
 it('restores the seventh priority after a detail visit without counting paused ranks', async () => {
   const entries = Array.from({ length: 8 }, (_, index) => ({ ...project(`p${index}`, index), name: `Priority ${index}` }))
@@ -110,6 +116,9 @@ it('finds a paused project by name without changing its saved rank or resuming i
   const drawer = within(screen.getByRole('dialog'))
   fireEvent.change(drawer.getByRole('searchbox'), { target: { value: 'tLa' } })
   expect(drawer.queryByRole('button', { name: 'Beacon' })).toBeNull()
+  fireEvent.click(drawer.getByRole('button', { name: 'Options for Atlas' }))
+  expect(drawer.queryByRole('button', { name: 'Leave focus' })).toBeNull()
+  expect(drawer.getByRole('button', { name: 'Resume project' })).toBeEnabled()
   fireEvent.click(drawer.getByRole('button', { name: 'Atlas' }))
   expect(open.mock.calls[0][0]).toMatchObject({ kind: 'project', projectId: 'Atlas' })
   expect(fetch).toHaveBeenCalledTimes(1)
@@ -132,4 +141,131 @@ it('returns to the same search and expanded choices after opening a different pr
   expect(restored.getByRole('button', { name: 'Options for Atlas' })).toHaveAttribute('aria-expanded', 'true')
   expect(restored.getByRole('button', { name: 'Options for Beacon' })).toHaveAttribute('aria-expanded', 'false')
   expect(restored.getByRole('button', { name: 'Beacon' })).toHaveFocus()
+})
+
+function pointAt(source: HTMLElement, destination: Element) {
+  // jsdom has no layout or pointer capture. Dispatch captured events to the source.
+  source.setPointerCapture = vi.fn()
+  const hit = vi.fn(() => destination)
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit })
+  const pointer = { pointerId: 1, isPrimary: true, button: 0 }
+  fireEvent.pointerDown(source, pointer)
+  fireEvent.pointerMove(source, { ...pointer, clientX: 50 })
+  return (release = destination) => {
+    hit.mockReturnValue(release)
+    fireEvent.pointerUp(source, { ...pointer, clientX: 50 })
+    fireEvent.click(source, { detail: 1 })
+  }
+}
+
+const priorities = [
+  project('Atlas', 0), { ...project('Paused', 1), focus: 'paused' as const },
+  project('Beacon', 2), project('Cedar', 3), project('Delta', 4), project('Echo', null),
+]
+
+it.each([
+  ['Delta', /Delta.*#1.*Atlas.*#4/, 4],
+  ['Echo', /Echo.*#1.*Atlas.*On deck/, null],
+] as const)('previews both positions before exchanging %s with the first star', async (id, preview, displaced) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response(3, priorities))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(response(4, priorities.map(entry =>
+      entry.id === id ? project(id, 0) : entry.id === 'Atlas' ? project('Atlas', displaced) : entry)))
+  vi.stubGlobal('fetch', fetch)
+  const open = vi.fn()
+  render(<ProjectsHome onOpen={open} />)
+  const release = pointAt(await screen.findByRole('button', { name: id }), screen.getByText('Atlas'))
+  expect(screen.getByRole('status')).toHaveTextContent(preview)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  release()
+  const stars = within(screen.getByRole('region', { name: 'In focus' }))
+  await waitFor(() => expect(stars.getByRole('button', { name: id })).toHaveFocus())
+  expect(open).not.toHaveBeenCalled()
+  expect(fetch.mock.calls[1][0]).toBe(projectChoiceUrls(id).choices)
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ action: 'exchange', target_id: 'Atlas', expected_revision: 3 })
+})
+
+it('cancels with Escape or an outside release without opening the project or saving', async () => {
+  const fetch = vi.fn(async () => response(3, priorities))
+  vi.stubGlobal('fetch', fetch)
+  const open = vi.fn()
+  render(<ProjectsHome onOpen={open} />)
+  const atlas = await screen.findByRole('button', { name: 'Atlas' })
+  const release = pointAt(atlas, screen.getByText('On deck'))
+  expect(screen.getByRole('status')).toHaveTextContent(/Atlas.*On deck/)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.queryByRole('status')).toBeNull()
+  release()
+  fireEvent.pointerDown(atlas, { pointerId: 2, isPrimary: true, button: 0 })
+  fireEvent.keyDown(window, { key: 'Escape' })
+  fireEvent.pointerUp(atlas, { pointerId: 2 })
+  fireEvent.click(atlas, { detail: 1 })
+  pointAt(atlas, screen.getByText('Delta'))(document.body)
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(atlas)
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it('inserts from a filtered All projects drawer using the full active order', async () => {
+  installDialogStub()
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response(3, priorities))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(response(4, [...priorities.slice(0, 4), project('Echo', 4), project('Delta', 5)]))
+  vi.stubGlobal('fetch', fetch)
+  render(<ProjectsHome onOpen={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'All projects' }))
+  const drawer = within(screen.getByRole('dialog'))
+  fireEvent.change(drawer.getByRole('searchbox'), { target: { value: 'Echo' } })
+  fireEvent.click(drawer.getByRole('button', { name: 'Options for Echo' }))
+  fireEvent.change(drawer.getByRole('combobox', { name: /Destination rank/ }), { target: { value: '4' } })
+  fireEvent.click(drawer.getByRole('button', { name: /Insert before Delta/ }))
+  await waitFor(() => expect(drawer.getByRole('button', { name: 'Echo' })).toHaveFocus())
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ action: 'insert', target_id: 'Delta', expected_revision: 3 })
+  expect(drawer.getByRole('combobox')).toHaveValue('0')
+})
+
+it('swaps ranks from the keyboard and restores focus to the options trigger', async () => {
+  installDialogStub()
+  const user = userEvent.setup()
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response(3, priorities))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(response(4, [project('Delta', 0), ...priorities.slice(1, 4), project('Atlas', 4), project('Echo', null)]))
+  vi.stubGlobal('fetch', fetch)
+  render(<ProjectsHome onOpen={vi.fn()} />)
+  const trigger = await screen.findByRole('button', { name: 'Options for Atlas' })
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const drawer = within(screen.getByRole('dialog'))
+  await user.selectOptions(drawer.getByRole('combobox'), '4')
+  expect(drawer.getByRole('status')).toHaveTextContent(/Atlas.*#4.*Delta.*#1/)
+  await user.tab()
+  expect(drawer.getByRole('button', { name: 'Swap ranks' })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(drawer.getByRole('button', { name: 'Atlas' })).toHaveFocus())
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({ action: 'exchange', target_id: 'Delta' })
+  fireEvent.click(drawer.getByRole('button', { name: 'Close' }))
+  expect(screen.getByRole('button', { name: 'Options for Atlas' })).toHaveFocus()
+})
+
+it.each([
+  ['Atlas', 'On deck', 'leave', null],
+  ['Echo', 'In focus', 'enter', 5],
+] as const)('moves %s across the focus boundary with one edit', async (id, label, action, position) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response(7, priorities))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(response(8, priorities.map(entry => entry.id === id ? project(id, position) : entry)))
+  vi.stubGlobal('fetch', fetch)
+  render(<ProjectsHome onOpen={vi.fn()} />)
+  const release = pointAt(await screen.findByRole('button', { name: id }), screen.getByRole('heading', { name: label }))
+  expect(screen.getByRole('status')).toHaveTextContent(position ? /Echo.*#5/ : /Atlas.*On deck/)
+  release()
+  await waitFor(() => expect(screen.getByRole('button', { name: id })).toHaveFocus())
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ action, expected_revision: 7 })
 })

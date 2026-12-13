@@ -3,16 +3,19 @@
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Barrier
 from uuid import uuid4
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from core.portfolio.models import PortfolioProjectPatch
+from core.portfolio.models import PortfolioEnrollment, PortfolioProjectPatch
 from core.portfolio.project_choices import (
-    FocusAction, GitHubSource, LinkSource, LocalFileSource, PinSource, ReferenceWrite, ShortlistAction, StartHereAction,
+    FocusAction, GitHubSource, LinkSource, LocalFileSource, PinSource, PlacementAction, ProjectChoiceAction,
+    ReferenceWrite, ShortlistAction, StartHereAction,
     WaitingAction, WaitingChoice,
 )
 from core.portfolio.store import PortfolioConflictError, PortfolioReferenceNotFoundError, PortfolioStore
@@ -33,6 +36,98 @@ class PortfolioProjectsTests(unittest.TestCase):
 
     def home(self):
         return self.store.read_home("production", "production")
+
+    def choose(self, project_id, action, **fields):
+        change = TypeAdapter(ProjectChoiceAction).validate_python({
+            "action": action, "expected_revision": self.home().revision, **fields,
+        })
+        return self.store.change_project_choice("production", project_id, change)
+
+    def test_exchange_insert_and_undo_preserve_hidden_order_after_restart(self) -> None:
+        extra = self.store.enroll("production", PortfolioEnrollment(name="Delta", repository="example/delta")).id
+        for project in ("beacon", "atlas", "cedar"):
+            self.choose(project, "enter")
+        self.choose("cedar", "exchange", target_id="beacon")
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [2, 1, 0, None])
+        self.choose(extra, "exchange", target_id="cedar")
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [2, 1, None, 0])
+        self.choose("atlas", "focus", focus="paused")
+        self.store.update("production", "beacon", PortfolioProjectPatch(tracked=False))
+        self.choose("cedar", "insert", target_id=extra)
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [2, 0, 1])
+        self.choose("cedar", "undo_insert", target_id=extra)
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [1, None, 0])
+        self.choose(extra, "leave")
+        self.choose(extra, "restore", position=0)
+        self.choose("atlas", "focus", focus="active")
+        self.store.update("production", "beacon", PortfolioProjectPatch(tracked=True))
+        self.store.close()
+        with closing(PortfolioStore(sqlite3.connect(self.path))) as reopened:
+            home = reopened.read_home("production", "production")
+            self.assertEqual([(p.id, p.shortlist_position) for p in home.projects],
+                             [("beacon", 2), ("atlas", 1), ("cedar", None), (extra, 0)])
+            self.assertEqual(home.projects[1].focus, "active")
+
+    def test_insert_uses_saved_target_slot_and_leaves_earlier_slots_untouched(self) -> None:
+        self.choose("atlas", "restore", position=4)
+        self.choose("beacon", "enter")
+        self.choose("cedar", "insert", target_id="beacon")
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [6, 4, 5])
+
+    def test_undo_insert_restores_the_last_available_slot(self) -> None:
+        last = (1 << 53) - 1
+        self.choose("atlas", "restore", position=last - 1)
+        self.choose("beacon", "insert", target_id="atlas")
+        self.choose("beacon", "undo_insert", target_id="atlas")
+        self.choose("cedar", "enter")
+        self.assertEqual([p.shortlist_position for p in self.home().projects], [None, last - 1, last])
+
+    def test_invalid_placements_leave_revision_and_saved_positions_intact(self) -> None:
+        self.choose("beacon", "enter")
+        self.choose("atlas", "enter")
+        self.choose("atlas", "focus", focus="paused")
+        before = self.home()
+        for project, action, fields in [
+            ("beacon", "exchange", {"target_id": "beacon"}),
+            ("cedar", "exchange", {"target_id": "atlas"}),
+            ("atlas", "exchange", {"target_id": "beacon"}),
+            ("beacon", "exchange", {"target_id": "cedar"}),
+            ("cedar", "restore", {"position": 1}),
+            ("beacon", "restore", {"position": 2}),
+        ]:
+            with self.subTest(project=project, action=action, fields=fields), self.assertRaises(PortfolioConflictError):
+                self.choose(project, action, **fields)
+        self.assertEqual(self.home(), before)
+        self.choose("atlas", "focus", focus="active")
+        with self.assertRaises(PortfolioConflictError):
+            self.choose("atlas", "insert", target_id="beacon")
+        self.store.update("production", "atlas", PortfolioProjectPatch(tracked=False))
+        with self.assertRaises(PortfolioConflictError):
+            self.choose("cedar", "insert", target_id="atlas")
+        with self.assertRaises(PortfolioConflictError):
+            self.choose("cedar", "restore", position=1)
+
+    def test_only_one_concurrent_exchange_commits(self) -> None:
+        revision = self.choose("beacon", "enter")
+        start = Barrier(2, timeout=10)
+
+        def exchange(project):
+            with closing(PortfolioStore(sqlite3.connect(self.path))) as client:
+                change = PlacementAction(action="exchange", expected_revision=revision, target_id="beacon")
+                start.wait()
+                try:
+                    client.change_project_choice("production", project, change)
+                except PortfolioConflictError:
+                    return None
+                return project
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(exchange, ["atlas", "cedar"]))
+        self.assertEqual(results.count(None), 1)
+        home = self.home()
+        self.assertEqual(home.revision, revision + 1)
+        self.assertEqual([p.id for p in home.projects if p.shortlist_position is not None],
+                         [winner for winner in results if winner])
 
     def test_shortlist_conflict_and_restore_keeps_saved_choices_and_legacy_order(self) -> None:
         original = self.home()

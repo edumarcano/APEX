@@ -110,6 +110,25 @@ class PortfolioRouteTests(unittest.TestCase):
         stack.callback(setattr, app.state, "portfolio_store", prior)
         return stack
 
+    def test_shortlist_placement_payloads(self) -> None:
+        project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
+        target = self.database.enroll("production", PortfolioEnrollment(name="B", repository="sample/b"))
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+
+        def patch_choice(project_id, **fields):
+            revision = self.client.get(f"{ROOT}/home").json()["revision"]
+            return self.client.patch(f"{ROOT}/projects/{project_id}/choices", headers=headers,
+                                     json={"expected_revision": revision, **fields}).status_code
+
+        with self._use_mode():
+            for invalid in ({"action": "insert"}, {"action": "exchange", "target_id": ""},
+                            {"action": "restore", "position": -1}, {"action": "restore", "position": True}):
+                self.assertEqual(patch_choice(project.id, **invalid), 422)
+            self.assertEqual(patch_choice(target.id, action="restore", position=0), 204)
+            self.assertEqual(patch_choice(project.id, action="insert", target_id=target.id), 204)
+            self.assertEqual(patch_choice(project.id, action="exchange", target_id=target.id), 204)
+            self.assertEqual(patch_choice(project.id, action="restore", position=0), 409)
+
     def test_project_choices_fence_modes_and_keep_invalid_request_contents_private(self) -> None:
         project = self.database.enroll("production", PortfolioEnrollment(name="Private project", repository="sample/private"))
         endpoint = f"{ROOT}/projects/{project.id}"

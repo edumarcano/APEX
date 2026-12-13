@@ -41,6 +41,15 @@ Each repository exposes a persistent `link_revision` starting at zero. It increa
 
 The following paths are relative to `/api/v1/portfolio/projects/{project_id}`. Reference operations are scoped to a tracked project. Reads and writes in this table require `X-APEX-Portfolio-Mode` from the displayed home. The home read can discover the active mode without a header, or check the supplied mode. These routes use local storage and return `Cache-Control: no-store`.
 
+Orbit supports these additional `PATCH /choices` actions for active, tracked projects. Each operation commits once against `expected_revision`. A stale revision returns `409`. Undo submits the inverse against the revision immediately following the move.
+
+| Action | Result |
+| --- | --- |
+| `exchange` with `target_id` | Swap ranks with the focused target. If the source is On deck, the target moves to On deck. |
+| `insert` with `target_id` | Place an On deck project immediately before the focused target, keeping both in focus. |
+| `undo_insert` with `target_id` | Return the inserted project to On deck and shift the target and all later saved positions back by one. The target must occupy the next saved slot. |
+| `restore` with `position` | Return an On deck project to a vacant saved `shortlist_position` after leaving focus. Use the stored value, which can differ from the visible rank. |
+
 | Operation | Behavior |
 | --- | --- |
 | `PATCH /choices` | Accepts `expected_revision` and an `action`. Use `enter`, `leave`, `move_up`, or `move_down` for the shortlist. A move swaps positions with the neighboring active, tracked shortlist row. Use `focus` with `focus: "active"` or `"paused"`, `start_here` with a nullable `reference_id`, or `waiting` with a nullable `waiting` object. Waiting requires a same-project `reference_id`, a 1–200 character `reason`, or both. Returns `204`. |

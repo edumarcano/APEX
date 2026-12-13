@@ -68,7 +68,9 @@ In production, open **Manage projects** and enroll a project with a display name
 
 Portfolio opens on **Projects**. Orbit shows your first three active priorities as stars. Select a star or its name to open the project. Further priorities follow in order. Other active projects appear **On deck**. Search **All projects** to find a paused project.
 
-Open a project's options and choose **Bring into focus** to add it to the shortlist. Use **Move up** or **Move down** to change its rank. Pausing preserves its place for when you resume it. **Set waiting** records a short reason, a saved reference, or both.
+Drag one star onto another to swap their ranks. Drag an **On deck** project onto a star to take its place, or use **All projects** to insert it before another priority and keep both in focus. Drag a priority to **On deck** to remove it from focus. Press Escape or release outside a destination to cancel. **Undo** reverses the last move while its revision is current.
+
+For keyboard or touch, open the project's options. Choose **Bring into focus** to append it or use **Move up** and **Move down** to adjust its rank. Pausing preserves its place for when you resume it. **Set waiting** records a short reason, a saved reference, or both.
 
 Open a project to save a link or select a cached GitHub item or a private pin. Use **Set as Start here** to choose a shortcut. **Waiting** takes priority on Orbit while the project is blocked. You can still open the saved reference in project detail. Without either choice, Orbit shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
 

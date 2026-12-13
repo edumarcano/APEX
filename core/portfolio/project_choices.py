@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, T
 
 from core.portfolio.models import PortfolioItemId, PortfolioMode, ProjectFocus, RepositoryLink
 
+MAX_POSITION = (1 << 53) - 1
 Revision = Annotated[int, Field(strict=True, ge=0, le=(1 << 53) - 1)]
 ReferenceTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512, pattern=r"^[^\x00]+$")]
 WaitReason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]+$")]
@@ -129,6 +130,18 @@ class ShortlistAction(ProjectContract):
     expected_revision: Revision
 
 
+class PlacementAction(ProjectContract):
+    action: Literal["exchange", "insert", "undo_insert"]
+    expected_revision: Revision
+    target_id: PortfolioItemId
+
+
+class RestoreAction(ProjectContract):
+    action: Literal["restore"]
+    expected_revision: Revision
+    position: Annotated[int, Field(strict=True, ge=0, le=MAX_POSITION)]
+
+
 class FocusAction(ProjectContract):
     action: Literal["focus"]
     expected_revision: Revision
@@ -147,7 +160,10 @@ class StartHereAction(ProjectContract):
     reference_id: PortfolioItemId | None
 
 
-ProjectChoiceAction = Annotated[ShortlistAction | FocusAction | WaitingAction | StartHereAction, Field(discriminator="action")]
+ProjectChoiceAction = Annotated[
+    ShortlistAction | PlacementAction | RestoreAction | FocusAction | WaitingAction | StartHereAction,
+    Field(discriminator="action"),
+]
 
 
 class NextUp(ProjectContract):
