@@ -1,0 +1,11 @@
+.desk-library::backdrop { background: #02081766; backdrop-filter: none; }
+.desk-library .portfolio-management-header { padding-inline: 0; }
+.desk-library .projects-reference-panel { background: none; border: 0; padding: 0; }
+.desk-library label { display: block; margin-block-start: 1rem; }
+.desk-library :is(.desk-place, button[aria-pressed="true"]) {
+  background: #1c395e;
+  border-color: #88b8ec;
+  color: var(--hud-text);
+}
+.desk-pin-preview { overflow-wrap: anywhere; }
+.desk-pin-preview .portfolio-management-header { justify-content: space-between; }
