@@ -87,6 +87,35 @@ it('opens only the selected local Desk in sandbox and rejects a mode change befo
   expect(await screen.findByRole('button', { name: 'Example project' })).toHaveFocus()
 })
 
+it('uses the saved Desk revisions for Undo and reloads a concurrent edit without retrying the write', async () => {
+  installDialogStub()
+  const plan = { ...reference, title: 'Plan', repository: null, source: { kind: 'link', locator: issueUrl } }
+  const initial = { revision: 4, desk_revision: 2, waiting: null, start_here_id: null, items: [plan] }
+  const saved = { ...initial, revision: 5, desk_revision: 3, start_here_id: plan.id }
+  const latest = { ...initial, revision: 6, desk_revision: 4, waiting: { reason: 'Awaiting review', reference_id: null } }
+  const writes: RequestInit[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url !== urls.desk) throw new Error(`Unexpected request ${url}`)
+    if (init?.method !== 'PUT') return Response.json(writes.length ? latest : initial)
+    writes.push(init)
+    return writes.length === 1 ? Response.json(saved) : new Response(null, { status: 409 })
+  }))
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Plan' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Set as Start here' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/changed elsewhere/)
+  expect(screen.getByText('Awaiting review')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  expect(writes.map(write => JSON.parse(String(write.body)))).toEqual([
+    { revision: 4, desk_revision: 2, items: [plan.id], start_here_id: plan.id, waiting_id: null, pin_id: null },
+    { revision: 5, desk_revision: 3, items: [plan.id], start_here_id: null, waiting_id: null, pin_id: null },
+  ])
+  for (const write of writes) expect(write.headers).toMatchObject({ 'X-APEX-Portfolio-Mode': 'sandbox' })
+})
+
 it('keeps the drawer and its search open when Escape cancels a nested issue preview', async () => {
   installDialogStub()
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()

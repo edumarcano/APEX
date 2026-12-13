@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
 import { installDialogStub } from '../test/portfolioFixture'
 import { DeskSurface } from './DeskSurface'
@@ -21,12 +21,20 @@ function setup() {
 
 const button = (name: string) => screen.getByRole('button', { name })
 
+const originalHit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+afterEach(() => {
+  if (originalHit) Object.defineProperty(document, 'elementFromPoint', originalHit)
+  else Reflect.deleteProperty(document, 'elementFromPoint')
+})
+
 function dragTo(destination: HTMLElement) {
-  const dataTransfer = { setData: vi.fn(), clearData: vi.fn() }
   const source = button('Review')
-  fireEvent.dragStart(source, { dataTransfer })
-  fireEvent.dragOver(destination, { dataTransfer })
-  return () => fireEvent.drop(destination, { dataTransfer })
+  source.setPointerCapture = vi.fn()
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => destination })
+  const pointer = { pointerId: 1, isPrimary: true, button: 0 }
+  fireEvent.pointerDown(source, pointer)
+  fireEvent.pointerMove(source, { ...pointer, clientX: 40 })
+  return () => fireEvent.pointerUp(source, { ...pointer, clientX: 40 })
 }
 
 it.each(['Start here', 'Waiting'])('previews replacement before assigning %s without moving either object', role => {
@@ -50,7 +58,7 @@ it('cancels escaped, outside and outdated drops without applying a preview', () 
   escaped()
   expect(screen.queryByRole('status')).toBeNull()
   dragTo(button('Plan'))
-  fireEvent.dragEnd(button('Review'))
+  fireEvent.pointerCancel(button('Review'), { pointerId: 1 })
   expect(screen.queryByRole('status')).toBeNull()
   const stale = dragTo(button('Plan'))
   desk.rerender(<DeskSurface {...props} items={[...props.items].reverse()} />)

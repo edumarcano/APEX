@@ -68,6 +68,7 @@
 }
 
 .desk-object {
+  touch-action: none;
   --light: #94c6ff;
   position: relative;
   display: grid;
@@ -144,7 +145,8 @@
   text-shadow: 0 1px 4px #000;
 }
 
-.desk-open > :is(button, a)::after { content: ''; position: absolute; inset: 0; }
+.desk-open > :is(button, a):first-child::after { content: ''; position: absolute; inset: 0; }
+.desk-open > :is(button, a):not(:first-child) { position: relative; }
 .desk-slot:has(.desk-open :focus-visible) { outline: 2px solid #93c5fd; }
 .desk-object:has(.desk-open :is(:hover, :focus-visible)) .desk-art { filter: drop-shadow(0 0 1.25rem var(--light)); }
 .desk-surface .desk-options {

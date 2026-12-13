@@ -1,5 +1,5 @@
 import { CircleDot, Compass, Ellipsis, FileText, GitPullRequest, Hourglass, Link2, NotebookPen, Pin, Plus } from 'lucide-react'
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import { isNotionUrl } from './notion'
 import type { ProjectReference, WaitingChoice } from './projectChoices'
@@ -33,7 +33,7 @@ const roles = ['Start here', 'Waiting'] as const
 type Place = number | typeof roles[number]
 type Interaction =
   | { scope: string; index: number; mode: 'actions' | 'remove' }
-  | { scope: string; index: number; mode: 'drag'; target: Place | null }
+  | { scope: string; index: number; mode: 'drag'; pointer: number; x: number; y: number; target?: Place | null }
 
 export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLibrary, renderOpen, locateId }: DeskProps) {
   const ids = items.map(item => item.id)
@@ -59,10 +59,11 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
     }
   }, [locate, locateId, busy])
 
+  const suppressClick = useRef(false)
   const dragging = !!drag
   useEffect(() => {
     if (!dragging) return
-    function cancel() { setInteraction(null) }
+    function cancel() { suppressClick.current = true; setInteraction(null) }
     function escape(event: KeyboardEvent) {
       if (event.key === 'Escape') cancel()
     }
@@ -100,21 +101,52 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
   function dropZone(destination: Place) {
     if (!drag || (typeof destination === 'number' ? destination === drag.index : assigned[destination] === selected?.id)) return {}
     return {
-      'data-destination': target === destination ? 'current' : 'valid',
-      onDragOver(event: DragEvent) {
-        event.preventDefault()
-        event.dataTransfer.dropEffect = 'move'
+      'data-desk-drop': destination,
+      'data-destination': target === undefined ? undefined : target === destination ? 'current' : 'valid',
+    }
+  }
+
+  function hit(event: PointerEvent): Place | null {
+    const node = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-desk-drop]')
+    if (!node || !surface.current?.contains(node)) return null
+    const value = node.dataset.deskDrop
+    return value === 'Start here' || value === 'Waiting' ? value : Number(value)
+  }
+
+  function handle(index: number) {
+    return {
+      onDragStart: (event: React.DragEvent) => event.preventDefault(),
+      onPointerDown(event: PointerEvent<HTMLDivElement>) {
+        if (busy || interaction || !event.isPrimary || event.button !== 0 ||
+          (event.target as Element).closest('dialog, input, textarea')) return
+        suppressClick.current = false
+        const handle = (event.target as Element).closest('button, a') ?? event.currentTarget
+        handle.setPointerCapture(event.pointerId)
+        setInteraction({ mode: 'drag', index, scope, pointer: event.pointerId, x: event.clientX, y: event.clientY })
+      },
+      onPointerMove(event: PointerEvent) {
+        if (!drag || drag.pointer !== event.pointerId) return
+        if (target === undefined && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return
+        suppressClick.current = true
+        const destination = hit(event)
         if (target !== destination) setInteraction({ ...drag, target: destination })
       },
-      onDragLeave(event: DragEvent) {
-        if (target === destination && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          setInteraction({ ...drag, target: null })
-        }
+      onPointerUp(event: PointerEvent) {
+        if (!drag || drag.pointer !== event.pointerId) return
+        setInteraction(null)
+        if (target != null && hit(event) === target) place(target)
       },
-      onDrop(event: DragEvent) {
-        event.preventDefault()
-        if (target === destination) place(destination)
-        else setInteraction(null)
+      onLostPointerCapture(event: PointerEvent) {
+        if (drag?.pointer === event.pointerId) setInteraction(null)
+      },
+      onPointerCancel(event: PointerEvent) {
+        if (drag?.pointer === event.pointerId) setInteraction(null)
+      },
+      onClickCapture(event: React.MouseEvent) {
+        if (event.detail && suppressClick.current) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
       },
     }
   }
@@ -153,27 +185,21 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
       {items.map((item, index) => {
         const { icon: Icon, shape, label } = artwork(item)
         return <li key={item.id} className="desk-slot" {...dropZone(index)}>
-          <div className="desk-object" data-shape={shape} draggable={!busy}
-            onDragStart={event => {
-              if (busy) return event.preventDefault()
-              event.dataTransfer.clearData()
-              event.dataTransfer.effectAllowed = 'move'
-              event.dataTransfer.setData('application/x-apex-desk', String(index))
-              setInteraction({ scope, index, mode: 'drag', target: null })
-            }} onDragEnd={() => setInteraction(null)}>
+          <div className="desk-object" data-shape={shape} {...handle(index)}>
             <div className="desk-art" aria-hidden><Icon strokeWidth={1.5} /></div>
             <small>{label}{!item.available && ' · Unavailable'}</small>
             <div className="desk-open" title={item.title}>{renderOpen(item)}</div>
           </div>
-          <button className="desk-options" type="button" disabled={busy} aria-label={`Actions for ${item.title}`}
+          <button className="desk-options" type="button" aria-disabled={busy} aria-label={`Actions for ${item.title}`}
             aria-haspopup="dialog" onClick={event => {
+              if (busy) return
               trigger.current = event.currentTarget
               setInteraction({ mode: 'actions', index, scope })
             }}><Ellipsis aria-hidden size={20} /></button>
         </li>
       })}
     </ol>}
-    {drag && selected && <div className="desk-preview" role="status">
+    {drag && target !== undefined && selected && <div className="desk-preview" role="status">
       {typeof target === 'number'
         ? <>{selected.title} → #{target + 1} · {items[target].title} → #{target + (target > drag.index ? 0 : 2)}</>
         : target ? <>{selected.title} → {target}
