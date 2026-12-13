@@ -96,8 +96,9 @@ it('uses the saved Desk revisions for Undo and reloads a concurrent edit without
   const writes: RequestInit[] = []
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === API_ENDPOINTS.portfolio) return Response.json({ ...cached, mode: 'sandbox' })
     if (url !== urls.desk) throw new Error(`Unexpected request ${url}`)
-    if (init?.method !== 'PUT') return Response.json(writes.length ? latest : initial)
+    if (init?.method !== 'PUT') return Response.json([initial, saved, latest][writes.length])
     writes.push(init)
     return writes.length === 1 ? Response.json(saved) : new Response(null, { status: 409 })
   }))
@@ -105,6 +106,10 @@ it('uses the saved Desk revisions for Undo and reloads a concurrent edit without
   fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Actions for Plan' }))
   fireEvent.click(screen.getByRole('button', { name: 'Set as Start here' }))
+  await screen.findByRole('button', { name: 'Undo' })
+  fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Back to Desk' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Activity' })).toHaveFocus())
   fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(/changed elsewhere/)
   expect(screen.getByText('Awaiting review')).toBeVisible()

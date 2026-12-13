@@ -5,7 +5,7 @@ import { CelestialBackground } from '../components/CelestialBackground'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import { IssueLinkContext } from './issueDetail'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
-import type { DeskProps } from './ProjectDesk'
+import type { DeskProps, DeskUndo } from './ProjectDesk'
 import { ProjectsHome, type HomePosition, type OpenProjectView } from './ProjectsHome'
 import type { ProjectsHome as HomeSnapshot } from './projectChoices'
 import type { Portfolio } from './types'
@@ -77,10 +77,12 @@ function ProjectView({ destination: { entry, mode, repairId, activity }, portfol
   destination: Destination; portfolio: ActivityProps['portfolio']; onBack: () => void; onActivity: () => void
 }) {
   const backButton = useRef<HTMLButtonElement>(null)
+  const [undo, setUndo] = useState<DeskUndo | null>(null)
   useLayoutEffect(() => backButton.current?.focus(), [activity])
   const props: ActivityProps = { entry, expectedMode: mode, onBack, portfolio }
   const desk: DeskProps | null = entry.kind === 'project' && !entry.pinRequest && !activity
-    ? { projectId: entry.projectId, mode, repairId, linkPolicy: portfolio, onActivity, onBack } : null
+    ? { projectId: entry.projectId, mode, repairId, linkPolicy: portfolio, onActivity, onBack,
+      returning: activity === false, undo, setUndo } : null
 
   return <>
     <header className="projects-header projects-detail-header">

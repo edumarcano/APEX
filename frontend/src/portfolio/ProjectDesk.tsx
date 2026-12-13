@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { DeskLibrary, DeskOpen } from './DeskLibrary'
 import { DeskSurface } from './DeskSurface'
@@ -13,11 +13,14 @@ export type DeskProps = {
   linkPolicy: ReferenceLinkPolicy
   onActivity: () => void
   onBack: () => void
+  returning: boolean
+  undo: DeskUndo | null
+  setUndo: (value: DeskUndo | null) => void
 }
 
 type Desk = ReturnType<typeof parseDesk>
 type Layout = { items: string[]; start_here_id: string | null; waiting_id: string | null }
-type Undo = Layout & Pick<Desk, 'revision' | 'desk_revision'>
+export type DeskUndo = Layout & Pick<Desk, 'revision' | 'desk_revision'>
 type Placement = { referenceId: string } | { pinId: string }
 
 function layout(desk: Desk): Layout {
@@ -29,7 +32,7 @@ function locate(desk: Desk, source: Placement) {
     ? id === source.referenceId : saved.kind === 'pin' && saved.pin_id === source.pinId)?.id
 }
 
-export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onActivity, onBack }: DeskProps) {
+export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onActivity, onBack, returning, undo, setUndo }: DeskProps) {
   const url = projectChoiceUrls(projectId).desk
   const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy))
   const { snapshot, pending, problem } = request
@@ -37,12 +40,16 @@ export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onA
   useRefreshReferenceLinks(mode, snapshot?.items ?? [], links, request)
   const [library, setLibrary] = useState<string | null>(repairId ?? null)
   const [locateId, setLocateId] = useState<string | null>(null)
-  const [undo, setUndo] = useState<Undo | null>(null)
+  const activity = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (returning) activity.current?.focus()
+  }, [returning])
   const [conflict, setConflict] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLElement | null>(null)
   const currentUndo = snapshot && undo?.revision === snapshot.revision && undo.desk_revision === snapshot.desk_revision ? undo : null
 
   function openLibrary(id = '') {
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setLocateId(null)
     setLibrary(id)
   }
@@ -87,9 +94,9 @@ export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onA
   return <section aria-label="Desk" className="project-desk">
     <div className="projects-actions">
       <h2>Desk</h2>
-      {snapshot && items.length > 0 && <button ref={trigger} aria-haspopup="dialog" disabled={!!problem || pending}
+      {snapshot && items.length > 0 && <button aria-haspopup="dialog" disabled={!!problem || pending}
         onClick={() => openLibrary()}>Library</button>}
-      <button onClick={onActivity}>Activity</button>
+      <button ref={activity} onClick={onActivity}>Activity</button>
       {currentUndo && !problem && <button disabled={pending} onClick={() => save(currentUndo, undefined, true)}>Undo</button>}
     </div>
     {pending && <p role="status">{snapshot ? 'Updating Desk…' : 'Opening Desk…'}</p>}
@@ -106,7 +113,12 @@ export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onA
         renderOpen={(item) => <DeskOpen reference={item} mode={mode} linkPolicy={linkPolicy} onRepair={() => openLibrary(item.id)} />} />
       <DeskLibrary open={library !== null} repairId={library || null} projectId={projectId} mode={mode}
         linkPolicy={linkPolicy} items={items} busy={pending} onPlace={place} onRefresh={() => request.reload(true)}
-        onClose={() => { setLibrary(null); trigger.current?.focus() }} />
+        onClose={() => {
+          setLibrary(null)
+          const opener = trigger.current
+          if (opener?.isConnected && !opener.matches(':disabled')) opener.focus()
+          else activity.current?.focus()
+        }} />
     </>}
   </section>
 }
