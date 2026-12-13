@@ -86,7 +86,7 @@ class NotionTests(unittest.TestCase):
                 self.request("DELETE", headers={GENERATION: generation})
 
     def test_populated_upgrade_local_reads_and_private_mode_fence(self):
-        self.assertEqual(PortfolioStore.validate_schema(self.conn), 11)
+        self.assertEqual(PortfolioStore.validate_schema(self.conn), 12)
         self.assertEqual(self.conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         home = self.store.read_home("production", "production")
         self.assertEqual((home.revision, home.projects[0].start_here.id), (12, "saved-plan"))
