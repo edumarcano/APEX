@@ -1,0 +1,198 @@
+.desk-surface {
+  container: desk / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(1rem, 4vh, 3rem);
+  padding-block: 1.5rem;
+  min-width: 0;
+}
+
+.desk-roles {
+  width: min(100%, 48rem);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.85rem;
+}
+
+.desk-role {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+  padding: 0.85rem 1.2rem;
+  border: 1px solid #88b7ff44;
+  border-radius: 1rem;
+  background: linear-gradient(110deg, #29548c52, #07132694);
+  color: #9ecaff;
+}
+
+.desk-role:last-child { color: #ffda86; }
+.desk-role h3, .desk-object small {
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.desk-role span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e2eeff;
+}
+
+.desk-role small { color: #d2deee; overflow-wrap: anywhere; }
+
+.desk-slots {
+  display: grid;
+  width: min(100%, 67rem);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  margin-block: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.desk-slot {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 21rem);
+  min-width: 0;
+  border-radius: 1.25rem;
+  padding: 1rem 0.4rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.desk-object {
+  --light: #94c6ff;
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.35rem;
+  color: var(--light);
+  user-select: none;
+}
+
+.desk-art {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 6rem;
+  height: 6rem;
+  margin-bottom: 0.55rem;
+  filter: drop-shadow(0 0.85rem 1rem #0009) drop-shadow(0 0 1rem color-mix(in srgb, var(--light) 24%, transparent));
+}
+
+.desk-art::before {
+  content: '';
+  position: absolute;
+  inset: 0 10%;
+  border-radius: 0.5rem;
+  background: linear-gradient(145deg, var(--light), color-mix(in srgb, var(--light) 44%, #0c203f) 42%, #10203d);
+  box-shadow: inset 0 0 0 1px var(--light), inset 0 0.25rem 0.6rem #ffffff30;
+}
+
+.desk-art svg {
+  position: relative;
+  color: #fff;
+  width: 2.65rem;
+  height: 2.65rem;
+  filter: drop-shadow(0 2px 3px #02081975);
+}
+
+[data-shape='document'] .desk-art::before {
+  clip-path: polygon(0 0, 68% 0, 100% 26%, 100% 100%, 0 100%);
+}
+
+[data-shape='document'] .desk-art::after {
+  content: '';
+  position: absolute;
+  inset: 0 10% 74% 64%;
+  background: #c5e4ff;
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+}
+
+.desk-object[data-shape='issue'] { --light: #77efbe; }
+[data-shape='issue'] .desk-art::before { inset: 4%; border-radius: 50%; outline: 1px solid #77efbe66; outline-offset: 4px; }
+.desk-object[data-shape='pull'] { --light: #d3a9ff; }
+[data-shape='pull'] .desk-art::before { inset: 0; clip-path: polygon(50% 0, 95% 24%, 95% 76%, 50% 100%, 5% 76%, 5% 24%); }
+.desk-object[data-shape='note'] { --light: #ffdc88; }
+[data-shape='note'] .desk-art::before { inset: 5%; transform: rotate(-6deg); border-radius: 0.25rem 0.25rem 1.5rem 0.25rem; }
+.desk-object[data-shape='pin'] { --light: #ffad94; }
+[data-shape='pin'] .desk-art::before { inset: 0 16%; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%); }
+[data-shape='pin'] svg { margin-bottom: 1rem; }
+.desk-object[data-shape='link'] { --light: #81e7ff; }
+[data-shape='link'] .desk-art::before { inset: 17% 0; border-radius: 4rem; transform: rotate(-28deg); }
+
+.desk-open { min-width: 0; max-width: 100%; }
+.desk-slot .desk-open > :is(button, a) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f1f6ff;
+  font-size: 1.05rem;
+  line-height: 1.4;
+  text-decoration: none;
+  text-shadow: 0 1px 4px #000;
+}
+
+.desk-open > :is(button, a)::after { content: ''; position: absolute; inset: 0; }
+.desk-slot:has(.desk-open :focus-visible) { outline: 2px solid #93c5fd; }
+.desk-object:has(.desk-open :is(:hover, :focus-visible)) .desk-art { filter: drop-shadow(0 0 1.25rem var(--light)); }
+.desk-surface .desk-options {
+  position: absolute;
+  top: 0.5rem;
+  right: 0;
+  padding: 0.7rem;
+  border-color: transparent;
+  color: #bed5f8;
+  background: #10274570;
+  border-radius: 50%;
+}
+
+.desk-surface .desk-invite {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block: auto;
+  padding: 1.5rem;
+  border: 1px dashed #93c5fd;
+  background: #10274588;
+}
+
+.desk-surface [data-destination] { outline: 1px dashed #93c5fd; }
+.desk-surface [data-destination='current'] { outline: 2px solid #eff6ff; background: #224e8c91; }
+@media (prefers-reduced-motion: no-preference) {
+  .desk-art { transition: transform 150ms ease-out; }
+  .desk-slot[data-destination='current'] .desk-art { transform: translateY(-0.4rem); }
+}
+.desk-preview {
+  position: fixed;
+  z-index: 4;
+  bottom: 1.5rem;
+  pointer-events: none;
+  max-width: min(90%, 44rem);
+  background: #0b1b32;
+  border: 1px solid #78b8ff;
+  border-radius: 0.8rem;
+  padding: 0.75rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.desk-actions { width: min(23rem, 90%); overflow-wrap: anywhere; }
+.desk-actions .portfolio-management-body { display: grid; gap: 0.75rem; }
+.desk-actions form { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.desk-actions select { padding: 0.5rem; background: #172e4f; }
+.desk-actions button { background: #162d4c; min-height: 2.75rem; }
+
+@container desk (max-width: 22rem) {
+  .desk-surface .desk-options { position: relative; margin-top: 0.4rem; }
+}
