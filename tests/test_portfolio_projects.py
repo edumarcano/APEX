@@ -215,6 +215,32 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertIsNone(unavailable.url)
         self.assertIsNone(unavailable.number)
         self.assertNotEqual(unavailable.title, "Review")
+        before = self.store.project_desk(*keys)
+        for target in (None, before["items"][0].id):
+            with self.assertRaises(PortfolioConflictError):
+                self.store.save_reference(*keys, ReferenceWrite(
+                    expected_revision=before["revision"], source=unavailable.source,
+                ), target)
+            self.assertEqual(self.store.project_desk(*keys), before)
+
+    def test_blocked_pin_anchor_stays_hidden_when_placed_or_previewed(self) -> None:
+        keys = "production", "beacon"
+        pin = self.store.create_pin(*keys, PortfolioPinCreate(
+            id=uuid4(), text="Private reminder", item_id="beacon-issue",
+        ), now=self.now)
+        self.assertTrue(pin.anchor_title)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE id = 'beacon-repo'")
+        preview = self.store.get_pin("production", pin.id)
+        self.assertIsNone(preview.anchor_title)
+        self.assertEqual(preview.text, pin.text)
+        desk = self.store.project_desk(*keys)
+        placed = self.store.update_project_desk(
+            *keys, revision=desk["revision"], desk_revision=desk["desk_revision"],
+            items=[ref.id for ref in desk["items"]], start_here_id=None, waiting_id=None, pin_id=pin.id,
+        )
+        self.assertEqual(placed["items"][-1].title, pin.text)
+        self.assertNotIn(pin.anchor_title, [ref.title for ref in placed["items"]])
 
     def test_pin_candidates_search_note_and_anchor_and_prioritize_next_up(self) -> None:
         keys = "production", "beacon"

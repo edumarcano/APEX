@@ -165,7 +165,8 @@ function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, o
       {(section === 'pin' || section === 'github') && <LibraryCandidates
         key={JSON.stringify([section, query, offset, search.nextUp])} projectId={projectId} mode={mode}
         linkPolicy={linkPolicy} kind={section} query={query} offset={offset} nextUp={search.nextUp}
-        onPage={next => { setOffset(next); input.current?.focus() }} placement={placement} />}
+        onPage={next => { setOffset(next); input.current?.focus() }} action={(source, disabled) =>
+          placement(source.kind === 'pin' ? { pinId: source.pin_id } : { githubItemId: source.item_id }, disabled)} />}
     </div>
     <LibraryDropTarget />
     {preview && <PinPreview id={preview} projectId={projectId} mode={mode} onClose={() => setPreview(null)} />}

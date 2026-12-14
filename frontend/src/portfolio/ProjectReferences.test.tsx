@@ -22,6 +22,21 @@ function open(references: ProjectReference[]) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('prevents replacing a saved source with a blocked GitHub candidate', async () => {
+  const { fetch } = open([link('a', 'example.org')])
+  fetch.mockResolvedValueOnce(Response.json({
+    candidates: [{ title: 'Restricted title', source: { kind: 'github', item_id: 'blocked' },
+      available: false, repository: null, url: null }], has_more: false, coverage: {},
+  }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Replace source' }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Source' }), { target: { value: 'github' } })
+  expect(await screen.findByText('Source unavailable')).toBeVisible()
+  expect(screen.queryByText('Restricted title')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Use this source' })).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
 it('groups sources, distinguishes same-host links and discloses management for the selected row', async () => {
   const first = link('a', 'example.org')
   const second = link('b', 'example.org')

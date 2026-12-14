@@ -47,9 +47,6 @@ export type ProjectHomeEntry = {
 
 export type ProjectsHome = { mode: Portfolio['mode']; revision: number; projects: ProjectHomeEntry[] }
 export type ProjectReferences = { revision: number; start_here_id: string | null; references: ProjectReference[] }
-export type ReferenceCandidate = { source: CachedSource; title: string }
-export type ReferenceCandidates = { candidates: ReferenceCandidate[]; has_more: boolean }
-
 export const projectsHomeUrl = `${API_ENDPOINTS.portfolio}/home`
 export const projectChoiceUrls = (projectId: string) => {
   const projectUrl = `${API_ENDPOINTS.portfolio}/projects/${encodeURIComponent(projectId)}`
@@ -172,12 +169,4 @@ export function parseDesk(value: unknown, projectId: string, mode: Portfolio['mo
     (waiting?.reference_id && !ids.has(waiting.reference_id))) throw new Error('Invalid placements')
   policy.recordRepositoryLinks(mode, referenceRepositoryLinks(items))
   return { revision: value.revision, desk_revision: value.desk_revision, items, start_here_id: value.start_here_id, waiting }
-}
-
-export function parseReferenceCandidates(value: unknown): ReferenceCandidates {
-  if (!isRecord(value) || typeof value.has_more !== 'boolean' || !Array.isArray(value.candidates) ||
-      !value.candidates.every((candidate: unknown) => isRecord(candidate) && typeof candidate.title === 'string' && isCachedSource(candidate.source))) {
-    throw new Error('Invalid reference candidates')
-  }
-  return { candidates: value.candidates, has_more: value.has_more }
 }

@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { isOpenCoverage, isRecord } from './data'
-import type { Placement } from './DeskLibrary'
 import { guardReferenceLink, isReference, projectChoiceUrls, projectWrite, referenceRepositoryLinks,
-  type ReferenceLinkPolicy } from './projectChoices'
+  type ReferenceLinkPolicy, type ReferenceSource } from './projectChoices'
 import { ReferenceAction } from './ReferenceAction'
 import type { Portfolio } from './types'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
@@ -17,7 +16,7 @@ type Props = {
   offset: number
   nextUp: boolean
   onPage: (offset: number) => void
-  placement: (source: Placement, disabled: boolean) => ReactNode
+  action: (source: Extract<ReferenceSource, { kind: 'github' | 'pin' }>, disabled: boolean) => ReactNode
 }
 
 function readPage(value: unknown, { projectId, mode, linkPolicy, kind }: Props) {
@@ -41,7 +40,7 @@ function readPage(value: unknown, { projectId, mode, linkPolicy, kind }: Props) 
 }
 
 export function LibraryCandidates(props: Props) {
-  const { projectId, mode, linkPolicy, kind, query, nextUp, offset, onPage, placement } = props
+  const { projectId, mode, linkPolicy, kind, query, nextUp, offset, onPage, action } = props
   const page = useProjectSnapshot(projectChoiceUrls(projectId).candidates, mode, value => readPage(value, props),
     projectWrite('POST', { kind, query, offset, next_up_only: kind === 'pin' ? nextUp : undefined }))
   const { snapshot, pending, problem } = page
@@ -60,7 +59,7 @@ export function LibraryCandidates(props: Props) {
       if (source.kind === 'pin') return <li key={source.pin_id}>
         <small>{pinLabel}</small>
         <p className="portfolio-pin-text">{reference.title}</p>
-        {placement({ pinId: source.pin_id }, pending || !reference.available)}
+        {action(source, pending || !reference.available)}
       </li>
       if (source.kind !== 'github') return null
       const checked = guardReferenceLink(reference, links)
@@ -69,7 +68,7 @@ export function LibraryCandidates(props: Props) {
         {checked.available ? <>
           <small>{checked.repository?.full_name} · {label}{checked.number && ' #' + checked.number} · {checked.state ?? 'State unknown'}</small>
           <ReferenceAction reference={checked} mode={mode} onPin={() => {}} />
-          {placement({ githubItemId: source.item_id }, pending)}
+          {action(source, pending)}
         </> : <span>Source unavailable</span>}
       </li>
     })}</ul>

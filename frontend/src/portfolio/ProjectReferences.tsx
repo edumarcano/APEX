@@ -4,9 +4,10 @@ import { loadDesktopPlatform } from '../platform'
 import type { DesktopFileSource } from '../platform/contracts'
 import { isNativeDesktop } from '../platform/services'
 import {
-  guardReferenceLink, parseProjectReferences, parseReferenceCandidates, projectChoiceUrls, projectWrite,
+  guardReferenceLink, parseProjectReferences, projectChoiceUrls, projectWrite,
   type ProjectChoice, type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource,
 } from './projectChoices'
+import { LibraryCandidates } from './LibraryCandidates'
 import { ReferenceAction } from './ReferenceAction'
 import { ProjectNotion } from './ProjectNotion'
 import type { Portfolio, RepositoryLinks } from './types'
@@ -276,7 +277,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
           onClick={() => changePage(index + 1)}>Next references</button>
       </div>}
       {snapshot && editingId && !target && editingId !== 'new' && <p role="status">That reference is no longer saved.</p>}
-      {showEditor ? <ReferenceEditor key={editingId} mode={mode} candidateUrl={urls.candidates} target={library && target && !target.available ? { ...target, title: '' } : target} blocked={blocked}
+      {showEditor ? <ReferenceEditor key={editingId} mode={mode} projectId={projectId} linkPolicy={linkPolicy} target={library && target && !target.available ? { ...target, title: '' } : target} blocked={blocked}
         onSave={saveSource} onClose={closeEditor} /> :
         <div className="projects-actions">
           <button type="button" disabled={blocked || confirm !== null} onClick={() => setEditor('new')}>Add reference</button>
@@ -291,8 +292,8 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   </section>
 }
 
-function ReferenceEditor({ mode, candidateUrl, target, blocked, onSave, onClose }: {
-  mode: Portfolio['mode']; candidateUrl: string; target?: ProjectReference; blocked: boolean
+function ReferenceEditor({ mode, projectId, linkPolicy, target, blocked, onSave, onClose }: {
+  mode: Portfolio['mode']; projectId: string; linkPolicy: ReferenceLinkPolicy; target?: ProjectReference; blocked: boolean
   onSave: (source: ReferenceSource, title: string | undefined) => Promise<void>
   onClose: () => void
 }) {
@@ -327,14 +328,14 @@ function ReferenceEditor({ mode, candidateUrl, target, blocked, onSave, onClose 
       <label>Address<input value={locator} maxLength={2048} required spellCheck={false} autoCapitalize="none"
         onChange={(event) => setLocator(event.currentTarget.value)} /></label>
       <div className="projects-actions"><button type="submit" disabled={blocked || !locator.trim()}>Save reference</button></div>
-    </form> : <CandidatePicker key={kind} mode={mode} candidateUrl={candidateUrl} kind={kind} blocked={blocked}
+    </form> : <CandidatePicker key={kind} mode={mode} projectId={projectId} linkPolicy={linkPolicy} kind={kind} blocked={blocked}
       onSelect={(source) => void onSave(source, title.trim() || undefined)} />}
     <div className="projects-actions"><button type="button" onClick={onClose}>Cancel</button></div>
   </div>
 }
 
-function CandidatePicker({ mode, candidateUrl, kind, blocked, onSelect }: {
-  mode: Portfolio['mode']; candidateUrl: string; kind: 'pin' | 'github'; blocked: boolean
+function CandidatePicker({ mode, projectId, linkPolicy, kind, blocked, onSelect }: {
+  mode: Portfolio['mode']; projectId: string; linkPolicy: ReferenceLinkPolicy; kind: 'pin' | 'github'; blocked: boolean
   onSelect: (source: ReferenceSource) => void
 }) {
   const [search, setSearch] = useState({ query: '', offset: 0 })
@@ -349,29 +350,9 @@ function CandidatePicker({ mode, candidateUrl, kind, blocked, onSelect }: {
       <input id={searchInput} name="query" maxLength={200} />
       <button type="submit">Search</button>
     </form>
-    <CandidatePage key={JSON.stringify(search)} url={candidateUrl} sourceQuery={{ kind, ...search }} mode={mode} blocked={blocked}
-      onSelect={onSelect} onNext={() => setSearch({ ...search, offset: search.offset + 25 })}
-      onPrevious={search.offset > 0 ? () => setSearch({ ...search, offset: search.offset - 25 }) : undefined} />
-  </>
-}
-
-function CandidatePage({ url, sourceQuery, mode, blocked, onSelect, onNext, onPrevious }: {
-  url: string; mode: Portfolio['mode']; blocked: boolean; onSelect: (source: ReferenceSource) => void
-  sourceQuery: { kind: 'github' | 'pin'; query: string; offset: number }
-  onNext: () => void; onPrevious?: () => void
-}) {
-  const page = useProjectSnapshot(url, mode, parseReferenceCandidates, projectWrite('POST', sourceQuery))
-  if (page.pending) return <p role="status">Loading sources…</p>
-  if (!page.snapshot) return <p role="alert">{page.problem === 'mode' ? 'The Portfolio mode changed. Return to Projects to reload.'
-    : 'Saved sources could not be loaded.'}</p>
-  return <>
-    {page.snapshot.candidates.length ? <ul className="projects-list">{page.snapshot.candidates.map(({ source, title }) =>
-      <li key={source.kind === 'pin' ? source.pin_id : source.item_id}>
-        <button type="button" disabled={blocked} onClick={() => onSelect(source)}>{title}</button>
-      </li>)}</ul> : <p>No matching sources.</p>}
-    <div className="projects-actions">
-      {onPrevious && <button type="button" onClick={onPrevious}>Previous sources</button>}
-      {page.snapshot.has_more && <button type="button" onClick={onNext}>More sources</button>}
-    </div>
+    <LibraryCandidates key={JSON.stringify(search)} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
+      kind={kind} {...search} nextUp={false} onPage={offset => setSearch({ ...search, offset })}
+      action={(source, disabled) => <button type="button" disabled={blocked || disabled}
+        onClick={() => onSelect(source)}>Use this source</button>} />
   </>
 }

@@ -347,7 +347,7 @@ _PROVIDER_COOLDOWN = """
 """
 
 _PIN_FIELDS = f"""
-    p.id, p.project_id, p.item_id, i.title AS anchor_title,
+    p.id, p.project_id, p.item_id, CASE WHEN NOT r.links_blocked THEN i.title END AS anchor_title,
     p.text, p.status, p.created_at, p.updated_at, p.revision,
     {_REPOSITORY_LINK_SLUG} AS slug, i.kind AS source_kind, i.url AS cached_url
 """
@@ -377,13 +377,18 @@ _SAVED_SOURCES = """
     )
 """
 _REFERENCE_ROWS = f"""
-    SELECT ref.*, p.id AS matched_pin, {_GITHUB_FIELDS}
+    SELECT ref.*, p.id AS matched_pin, CASE WHEN pin_repo.links_blocked THEN p.text END AS private_pin_text,
+           {_GITHUB_FIELDS}
     FROM portfolio_references ref
     LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
         AND (i.partition, i.project_id, i.id) = (ref.partition, ref.project_id, ref.source_value)
     {_GITHUB_JOINS}
     LEFT JOIN portfolio_pins p ON ref.source_kind = 'pin'
         AND (p.partition, p.project_id, p.id) = (ref.partition, ref.project_id, ref.source_value)
+    LEFT JOIN portfolio_items anchor
+        ON (anchor.partition, anchor.project_id, anchor.id) = (p.partition, p.project_id, p.item_id)
+    LEFT JOIN portfolio_repositories pin_repo
+        ON (pin_repo.partition, pin_repo.project_id, pin_repo.id) = (anchor.partition, anchor.project_id, anchor.repository_id)
 """
 
 _IS_PINNED = """EXISTS (
@@ -879,8 +884,21 @@ class PortfolioStore:
             state = "open"
         else:
             state = None
+        number = None if kind == "release" else int(url.rsplit("/", 1)[1])
         return dict(available=True, repository=repository, url=url, item_kind=kind, state=state,
-                    number=None if kind == "release" else int(url.rsplit("/", 1)[1]))
+                    number=number if number is not None and number <= (1 << 53) - 1 else None)
+
+    @classmethod
+    def _github_source_title(cls, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, item_id: str) -> str:
+        item = conn.execute(
+            f"""SELECT i.title, {_GITHUB_FIELDS} FROM portfolio_items i {_GITHUB_JOINS}
+                WHERE (i.partition, i.project_id, i.id) = (?, ?, ?)""", (scope, project_id, item_id),
+        ).fetchone()
+        if item is None:
+            raise PortfolioReferenceNotFoundError("GitHub item was not found for this project.")
+        if not cls._github_context(item)["available"]:
+            raise PortfolioConflictError("GitHub link is unresolved.")
+        return item["title"]
 
     @staticmethod
     def _reference(row: sqlite3.Row) -> ProjectReference:
@@ -901,7 +919,9 @@ class PortfolioStore:
         else:
             source = PinSource(kind="pin", pin_id=value)
             available = row["matched_pin"] is not None
-        title = "Unavailable reference" if isinstance(source, PinSource) and not available else row["title"]
+        title = row["title"]
+        if isinstance(source, PinSource):
+            title = (row["private_pin_text"] or title)[:512] if available else "Unavailable reference"
         return ProjectReference(id=row["id"], project_id=row["project_id"], title=title,
                                 source=source, available=available, url=url)
 
@@ -1062,20 +1082,13 @@ class PortfolioStore:
                     created = True
                 ordered.append(ref)
             if github_item_id is not None and all(refs[ref] != ("github", github_item_id) for ref in items):
-                item = conn.execute(
-                    f"""SELECT i.title, {_GITHUB_FIELDS} FROM portfolio_items i {_GITHUB_JOINS}
-                        WHERE (i.partition, i.project_id, i.id) = (?, ?, ?)""", (*keys, github_item_id),
-                ).fetchone()
-                if item is None:
-                    raise PortfolioReferenceNotFoundError("GitHub item was not found for this project.")
-                if not self._github_context(item)["available"]:
-                    raise PortfolioConflictError("GitHub link is unresolved.")
+                title = self._github_source_title(conn, *keys, github_item_id)
                 ref = next((ref for ref, value in refs.items() if value == ("github", github_item_id)), None)
                 if ref is None:
                     ref = str(uuid4())
                     conn.execute(
                         "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, 'github', ?)",
-                        (*keys, ref, item["title"], github_item_id),
+                        (*keys, ref, title, github_item_id),
                     )
                     created = True
                 ordered.append(ref)
@@ -1349,20 +1362,15 @@ class PortfolioStore:
                     ).fetchone()
                     if existing_file is not None:
                         default_title = existing_file["title"]
+            elif isinstance(source, GitHubSource):
+                value = source.item_id
+                default_title = self._github_source_title(conn, *keys, value)
             else:
-                if isinstance(source, GitHubSource):
-                    value = source.item_id
-                    row = conn.execute(
-                        "SELECT title FROM portfolio_items WHERE (partition, project_id, id) = (?, ?, ?)", (*keys, value),
-                    ).fetchone()
-                else:
-                    value = source.pin_id
-                    row = self._pin_row(conn, scope, value)
-                    if row and row["project_id"] != project_id:
-                        row = None
-                if row is None:
+                value = source.pin_id
+                row = self._pin_row(conn, scope, value)
+                if row is None or row["project_id"] != project_id:
                     raise PortfolioReferenceNotFoundError("Reference source was not found for this project.")
-                default_title = row["title"] if isinstance(source, GitHubSource) else row["anchor_title"] or row["text"]
+                default_title = row["anchor_title"] or row["text"]
             if isinstance(source, PinSource):
                 existing = conn.execute(
                     f"""{_REFERENCE_ROWS} LEFT JOIN portfolio_desk_items d
