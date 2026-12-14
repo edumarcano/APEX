@@ -10,6 +10,7 @@ import { useProjectSnapshot } from './useProjectSnapshot'
 type Props = {
   url: string
   mode: Portfolio['mode']
+  search?: string
   blocked: boolean
   onBack: () => void
   onKeeping: (active: boolean) => void
@@ -18,6 +19,9 @@ type Props = {
 
 export function ProjectNotion(props: Props) {
   const [opened, setOpened] = useState(false)
+  if (props.search !== undefined) return <section className="projects-notion" aria-label="Notion notes">
+    <NotionPanel {...props} />
+  </section>
   return <details className="projects-notion" onToggle={event => {
     if (event.currentTarget.open) setOpened(true)
   }}>
@@ -26,7 +30,7 @@ export function ProjectNotion(props: Props) {
   </details>
 }
 
-function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
+function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: Props) {
   const { snapshot, pending, problem, save, reload } = useProjectSnapshot(url, mode, parseNotion)
   const [invalid, setInvalid] = useState(false)
   const disabled = blocked || pending
@@ -41,6 +45,14 @@ function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
   if (!snapshot) return <p role="status">Loading saved notes…</p>
 
   const { source, status, configured, notes, last_success_at, truncated } = snapshot
+  const query = search?.trim().toLowerCase()
+  const matches = notes.map(({ id, title, url, preview, version }, index) => {
+    const name = title.trim() || 'Untitled note'
+    const label = notes.some(other => other.id !== id && (other.title.trim() || 'Untitled note') === name)
+      ? `${name} · Note ${index + 1}` : name
+    const excerpt = preview.length > 600 ? preview.slice(0, 600) + '…' : preview
+    return { id, label, url, excerpt, version }
+  }).filter(({ label, excerpt }) => !query || label.toLowerCase().includes(query) || excerpt.toLowerCase().includes(query))
   const headers = source ? { 'X-APEX-Notion-Generation': source.generation } : undefined
   async function review(id: string, version: string, action: 'keep' | 'dismiss') {
     if (disabled) return
@@ -69,7 +81,7 @@ function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
       <button type="submit" disabled={disabled}>Connect page</button>
     </form> : <>
       <div className="projects-context">
-        <ExternalAnchor href={source.url} target="_blank" rel="noreferrer">{source.title || source.url}</ExternalAnchor>
+        <ExternalAnchor href={source.url} target="_blank" rel="noreferrer">{source.title || 'Parent page'}</ExternalAnchor>
         <small>Last successful read {last_success_at ? <LocalTime value={last_success_at} /> : 'never'}</small>
       </div>
       <div className="projects-actions">
@@ -86,13 +98,14 @@ function NotionPanel({ url, mode, blocked, onBack, onKeeping, onKept }: Props) {
       {status === 'error' && <p role="alert">The read failed. Saved previews may be out of date.</p>}
       {truncated && <p role="status">Only part of the available content is shown.</p>}
       {!notes.length && status === 'ready' && <p>{last_success_at ? 'No notes to review.' : 'Refresh to read notes.'}</p>}
-      {notes.length > 0 && <>
+      {notes.length > 0 && !matches.length && <p role="status">No matching pending notes.</p>}
+      {matches.length > 0 && <>
         <p>Keep saves a link. Dismissed notes return when their content changes.</p>
-        <ul className="projects-list">{notes.map(({ id, title, url: href, preview, version }) =>
+        <ul className="projects-list">{matches.map(({ id, label, url: href, excerpt, version }) =>
           <li key={id} className="projects-reference-row">
-            <ExternalAnchor href={href} target="_blank" rel="noreferrer">{title || href}</ExternalAnchor>
-            <p>{preview.length > 600 ? preview.slice(0, 600) + '…' : preview}</p>
-            <div className="projects-actions" role="group" aria-label={title || href}>
+            <ExternalAnchor href={href} target="_blank" rel="noreferrer">{label}</ExternalAnchor>
+            <p>{excerpt}</p>
+            <div className="projects-actions" role="group" aria-label={label}>
               <button type="button" disabled={disabled} onClick={() => void review(id, version, 'keep')}>Keep</button>
               <button type="button" disabled={disabled} onClick={() => void review(id, version, 'dismiss')}>Dismiss</button>
             </div>
