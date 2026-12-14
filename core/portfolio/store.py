@@ -358,7 +358,7 @@ _PIN_FROM = """
         ON (r.partition, r.project_id, r.id) = (i.partition, i.project_id, i.repository_id)
 """
 _GITHUB_FIELDS = f"""
-    i.kind AS item_kind, i.url AS cached_url, i.merged_at, i.closed_at, w.confirmed,
+    i.kind AS item_kind, i.url AS cached_url, i.merged_at, i.closed_at, w.confirmed, w.updated_at AS open_updated_at,
     {_REPOSITORY_LINK_SLUG} AS slug, r.id AS repository_id,
     COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name, r.link_revision
 """
@@ -867,14 +867,16 @@ class PortfolioStore:
             )
         if not available:
             return dict(available=False, repository=repository)
+        closed = datetime.fromisoformat(row["closed_at"]) if row["closed_at"] else None
+        updated = datetime.fromisoformat(row["open_updated_at"]) if row["open_updated_at"] else None
         if kind == "release":
             state = "published"
         elif row["merged_at"]:
             state = "merged"
-        elif row["confirmed"]:
-            state = "open"
-        elif row["closed_at"]:
+        elif closed and (not updated or closed > updated):
             state = "closed"
+        elif row["confirmed"] and updated and (not closed or updated > closed):
+            state = "open"
         else:
             state = None
         return dict(available=True, repository=repository, url=url, item_kind=kind, state=state,

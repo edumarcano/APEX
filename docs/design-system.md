@@ -171,6 +171,8 @@ Show valid destinations when a project is picked up. Preview where both projects
 
 Open a star onto its **Desk** over the same sky. Give each object a recognizable source shape and a title. Keep **Start here** and **Waiting** visible as destinations. Preserve object order when slots wrap. An empty Desk offers a single invitation to open the **Library**. Show which roles would clear before returning an assigned object to the Library. Keep moving, assigning and removing objects available by keyboard and tap.
 
+Keep the **Library** beside the Desk when space allows. Offer a visible drop target and an explicit placement action. On compact screens use a sheet. Keep searches separate by collection during a visit. Show repository, item kind, number and known state beside GitHub results. Keep pending Notion notes separate from saved links.
+
 In **Activity**, put **In flight** before **Shipped** in reading order. Use adjacent columns when space allows, then stack them at narrow widths. Show the latest release by name and keep individual merges above counted maintenance groups. Disclose the group's items with their source dates.
 
 Use the same local calendar weeks for the Timeline grid and compact activity list. Label the observed date range separately so the partial first and last weeks have clear cutoffs. Keep release names visible and maintenance merges expandable within their weeks.

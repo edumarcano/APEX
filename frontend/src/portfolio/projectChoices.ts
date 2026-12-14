@@ -14,7 +14,10 @@ export type ProjectReference = {
   source: ReferenceSource
   available: boolean
   url: string | null
-  repository: { id: string; link: RepositoryLink } | null
+  repository: { id: string; full_name?: string; link: RepositoryLink } | null
+  item_kind?: 'issue' | 'pull_request' | 'release' | null
+  number?: number | null
+  state?: 'open' | 'closed' | 'merged' | 'published' | null
 }
 
 export type ReferenceLinkPolicy = {
@@ -92,11 +95,15 @@ function isCachedSource(source: unknown): source is CachedSource {
     source.kind === 'pin' && typeof source.pin_id === 'string')
 }
 
-function isReference(value: unknown, projectId: string): value is ProjectReference {
+export function isReference(value: unknown, projectId: string): value is ProjectReference {
   return isRecord(value) && value.project_id === projectId && typeof value.id === 'string' && typeof value.title === 'string' &&
     typeof value.available === 'boolean' && isNullableString(value.url) &&
     (value.repository === null || isRecord(value.repository) && typeof value.repository.id === 'string' &&
+      (value.repository.full_name === undefined || typeof value.repository.full_name === 'string') &&
       isRepositoryLink(value.repository.link)) &&
+    (value.number == null || isIndex(value.number)) &&
+    (value.item_kind == null || typeof value.item_kind === 'string' && ['issue', 'pull_request', 'release'].includes(value.item_kind)) &&
+    (value.state == null || typeof value.state === 'string' && ['open', 'closed', 'merged', 'published'].includes(value.state)) &&
     (isCachedSource(value.source) || isRecord(value.source) && (
       value.source.kind === 'link' && typeof value.source.locator === 'string' ||
       value.source.kind === 'local_file' && typeof value.source.binding_id === 'string' &&

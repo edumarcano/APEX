@@ -166,6 +166,28 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertEqual((retained.id, retained.number, retained.state), (ref.id, 11, None))
         self.assertEqual(self.store.project_desk(*keys)["items"], [pin, retained])
 
+    def test_library_reconciles_reopened_pull_requests_with_partial_coverage(self) -> None:
+        def state():
+            item, = self.store.reference_candidates("production", "beacon", "github", "#909", 0).candidates
+            return item.state
+
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                conn.execute("""INSERT INTO portfolio_items
+                    (partition, id, project_id, repository_id, kind, source_id, title, url, created_at, closed_at)
+                    VALUES ('production','pr','beacon','beacon-repo','pull_request','909','Review docs',
+                    'https://github.com/example/beacon/pull/909','2026-12-01T00:00:00Z','2026-12-02T00:00:00Z')""")
+                conn.execute("""INSERT INTO portfolio_open_work VALUES
+                    ('production','beacon','beacon-repo','pull_request','pr',909,'2026-12-03T00:00:00Z',0,1)""")
+            self.assertEqual(state(), "open")
+            with conn:
+                conn.execute("UPDATE portfolio_open_work SET confirmed = 0 WHERE item_id = 'pr'")
+            self.assertIsNone(state())
+            with conn:
+                conn.execute("UPDATE portfolio_open_work SET confirmed = 1 WHERE item_id = 'pr'")
+                conn.execute("UPDATE portfolio_items SET closed_at = '2026-12-04T00:00:00Z' WHERE id = 'pr'")
+            self.assertEqual(state(), "closed")
+
     def test_library_search_pages_scoped_sources_and_hides_disputed_links(self) -> None:
         keys = "production", "beacon"
         with closing(sqlite3.connect(self.path)) as conn, conn:

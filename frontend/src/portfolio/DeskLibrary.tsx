@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { isPin } from './data'
 import { guardReferenceLink, type ProjectReference, type ReferenceLinkPolicy } from './projectChoices'
@@ -6,19 +6,23 @@ import { ProjectReferences } from './ProjectReferences'
 import { ReferenceAction } from './ReferenceAction'
 import { pinUrl } from './requests'
 import type { Portfolio, PortfolioPin } from './types'
-import { useProjectPins } from './useProjectPins'
+import { LibraryCandidates } from './LibraryCandidates'
+import { LibraryDropTarget, LibraryPlacement } from './LibraryPlacement'
+import { ProjectNotion } from './ProjectNotion'
+import { projectChoiceUrls } from './projectChoices'
 import { useProjectSnapshot } from './useProjectSnapshot'
 import './deskLibrary.css'
 
 type Scope = { projectId: string; mode: Portfolio['mode'] }
-type Source = { referenceId: string } | { pinId: string }
+export type Placement = { referenceId: string } | { pinId: string } | { githubItemId: string }
 type Props = Scope & {
   open: boolean
   onClose: () => void
   linkPolicy: ReferenceLinkPolicy
   items: ProjectReference[]
   busy: boolean
-  onPlace: (source: Source) => void
+  onActivity: () => void
+  onPlace: (source: Placement) => void
   onStart: (reference: ProjectReference | null) => void
   onRefresh: () => void
   repairId: string | null
@@ -86,51 +90,47 @@ export function DeskLibrary(props: Props) {
   return <Visit key={props.mode + ':' + props.projectId} {...props} />
 }
 
+const sections = { saved: 'Saved', github: 'GitHub', pin: 'Private pins', notion: 'Notion' }
+type Section = keyof typeof sections
+type Search = { section: Section; queries: Record<Section, string>; nextUp: boolean }
+
 function Visit(props: Props) {
-  const [search, setSearch] = useState({ saved: '', pins: '', showPins: false, nextUp: false })
+  const [search, setSearch] = useState<Search>({
+    section: 'saved', queries: { saved: '', github: '', pin: '', notion: '' }, nextUp: false,
+  })
   return props.open ? <Drawer {...props} search={search} onSearch={setSearch} /> : null
 }
 
-type Search = { saved: string; pins: string; showPins: boolean; nextUp: boolean }
-
-function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
+function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, onActivity, search, onSearch }:
   Props & { search: Search; onSearch: (search: Search) => void }) {
   const panel = useModal()
   const [preview, setPreview] = useState<string | null>(null)
-  const [showPins, setShowPins] = useState(search.showPins && !repairId)
-  const [savedOpened, setSavedOpened] = useState(!showPins)
-  const pins = useProjectPins({
-    projectId, mode, readVersion: '', visible: showPins,
-    onMarker: () => {}, onResumeChanged: onRefresh, onPinObserved: () => {},
-  })
-  const loadPins = useEffectEvent(() => { void pins.load(search.nextUp ? 'next_up' : 'all') })
-  useEffect(() => {
-    if (!showPins) return
-    let cancelled = false
-    queueMicrotask(() => { if (!cancelled) loadPins() })
-    return () => { cancelled = true }
-  }, [showPins, search.nextUp])
-  const { page, filter, failure } = pins.list
-  const query = search.pins.trim().toLowerCase()
-  const matches = page?.pins.filter(pin => [pin.text, pin.anchor_title].some(text => text?.toLowerCase().includes(query)))
+  const [section, setSection] = useState<Section>(repairId ? 'saved' : search.section)
+  const [offset, setOffset] = useState(0)
+  const [keeping, setKeeping] = useState(false)
+  const [kept, setKept] = useState(false)
+  const query = search.queries[section]
+  const input = useRef<HTMLInputElement>(null)
 
-  function selectSection(showPins: boolean) {
-    if (!showPins) setSavedOpened(true)
-    setShowPins(showPins)
-    onSearch({ ...search, showPins })
+  function selectSection(next: Section) {
+    setSection(next)
+    setOffset(0)
+    onSearch({ ...search, section: next })
+    input.current?.focus()
   }
 
-  function placement(source: Source, disabled: boolean) {
-    const placed = items.some(item => 'referenceId' in source ? item.id === source.referenceId :
-      item.source.kind === 'pin' && item.source.pin_id === source.pinId)
-    return <button type="button" className="desk-place" disabled={busy || disabled} onClick={() => onPlace(source)}>
-      {placed ? 'Locate on Desk' : 'Place on Desk'}
-    </button>
+  function placement(source: Placement, disabled: boolean) {
+    const placed = items.some(item => {
+      if ('referenceId' in source) return item.id === source.referenceId
+      if ('githubItemId' in source) return item.source.kind === 'github' && item.source.item_id === source.githubItemId
+      return item.source.kind === 'pin' && item.source.pin_id === source.pinId
+    })
+    return <LibraryPlacement placed={placed} disabled={busy || disabled} onPlace={() => onPlace(source)} />
   }
 
   return <dialog ref={panel} className="portfolio-management orbit-drawer desk-library" aria-label="Library"
     onCancel={event => {
-      if (event.currentTarget !== event.target) return
+      if (event.currentTarget !== event.target || event.defaultPrevented) return
       event.preventDefault()
       onClose()
     }}>
@@ -139,39 +139,35 @@ function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, o
       <button type="button" onClick={onClose}>Close Library</button>
     </div>
     <div className="portfolio-management-body">
-      <div className="projects-actions">
-        <button type="button" aria-pressed={!showPins} onClick={() => selectSection(false)}>Saved</button>
-        <button type="button" aria-pressed={showPins} onClick={() => selectSection(true)}>Private pins</button>
-      </div>
-      {savedOpened && <div hidden={showPins}>
-        <label>Search saved references<input type="search" value={search.saved}
-          onChange={event => onSearch({ ...search, saved: event.currentTarget.value })} /></label>
-        <ProjectReferences projectId={projectId} mode={mode} linkPolicy={linkPolicy} repairId={repairId ?? undefined}
-          onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
-          library={{ query: search.saved, busy, onRefresh, onStart, placement: (ref, disabled) => {
-            if (!ref.available) return null
-            return placement(ref.source.kind === 'pin' ? { pinId: ref.source.pin_id } : { referenceId: ref.id }, disabled)
-          } }} />
-      </div>}
-      {showPins && <div>
-        <label>Search loaded pins<input type="search" value={search.pins}
-          onChange={event => onSearch({ ...search, pins: event.currentTarget.value })} /></label>
-        <button type="button" aria-pressed={filter === 'next_up'} disabled={pins.modeChanged}
-          onClick={() => onSearch({ ...search, nextUp: !search.nextUp })}>Next up</button>
-        {pins.pending && <p role="status">Loading pins…</p>}
-        {pins.modeChanged ? <p role="alert">Portfolio mode changed. Reload Projects.</p> : <>
-          {failure && <><p role="alert">Could not load pins.</p>
-            <button type="button" onClick={() => void pins.load(filter, failure.cursor, failure.depth)}>Retry</button></>}
-          {!pins.pending && matches?.length === 0 && <p>No matching pins loaded.</p>}
-          <ul className="projects-list">{matches?.map(pin => <li key={pin.id}>
-            <PinText pin={pin} />
-            {placement({ pinId: pin.id }, !!pins.pending)}
-          </li>)}</ul>
-          {page?.next_cursor && !failure && <button type="button" disabled={!!pins.pending}
-            onClick={() => void pins.load(filter, page.next_cursor)}>More pins</button>}
-        </>}
-      </div>}
+      <nav className="projects-actions" aria-label="Collections">
+        {(Object.keys(sections) as Section[]).map(key => <button key={key} type="button" disabled={keeping}
+          aria-pressed={section === key} onClick={() => selectSection(key)}>{sections[key]}</button>)}
+        <button type="button" disabled={busy || keeping} onClick={onActivity}>Activity</button>
+      </nav>
+      <label>Search {section === 'saved' ? 'saved references' : sections[section]}
+        <input ref={input} type="search" maxLength={200} value={query} onChange={event => {
+          setOffset(0)
+          onSearch({ ...search, queries: { ...search.queries, [section]: event.currentTarget.value } })
+        }} /></label>
+      {section === 'saved' && <ProjectReferences projectId={projectId} mode={mode} linkPolicy={linkPolicy}
+        repairId={repairId ?? undefined} onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
+        library={{ query, busy, onRefresh, onStart, placement: (ref, disabled) => {
+          if (!ref.available) return null
+          return placement(ref.source.kind === 'pin' ? { pinId: ref.source.pin_id } : { referenceId: ref.id }, disabled)
+        } }} />}
+      {section === 'notion' && <>
+        <ProjectNotion url={projectChoiceUrls(projectId).notion} mode={mode} search={query}
+          blocked={busy} onBack={onClose} onKeeping={setKeeping} onKept={() => { setKept(true); onRefresh() }} />
+        {kept && <p role="status">Link added to Saved.</p>}
+      </>}
+      {section === 'pin' && <button type="button" aria-pressed={search.nextUp}
+        onClick={() => { setOffset(0); onSearch({ ...search, nextUp: !search.nextUp }) }}>Next up</button>}
+      {(section === 'pin' || section === 'github') && <LibraryCandidates
+        key={JSON.stringify([section, query, offset, search.nextUp])} projectId={projectId} mode={mode}
+        linkPolicy={linkPolicy} kind={section} query={query} offset={offset} nextUp={search.nextUp}
+        onPage={next => { setOffset(next); input.current?.focus() }} placement={placement} />}
     </div>
+    <LibraryDropTarget />
     {preview && <PinPreview id={preview} projectId={projectId} mode={mode} onClose={() => setPreview(null)} />}
   </dialog>
 }

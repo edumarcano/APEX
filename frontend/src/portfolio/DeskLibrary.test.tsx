@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installDialogStub } from '../test/portfolioFixture'
 import { DeskLibrary, DeskOpen } from './DeskLibrary'
 import { projectChoiceUrls, type ProjectReference } from './projectChoices'
-import { pinUrl, projectPinsUrl } from './requests'
+import { pinUrl } from './requests'
 
 const link: ProjectReference = {
   project_id: 'alpha', id: 'source', source: { kind: 'link', locator: 'https://example.org/?private=yes' },
@@ -17,7 +17,7 @@ const pin = {
 }
 const props = {
   projectId: 'alpha', mode: 'demo' as const, linkPolicy: { repositoryLinksByMode: {}, recordRepositoryLinks: () => ({}) },
-  onPlace: vi.fn(), onStart: vi.fn(), onClose: vi.fn(), onRefresh: vi.fn(), items: [savedPin], busy: false, repairId: null,
+  onActivity: vi.fn(), onPlace: vi.fn(), onStart: vi.fn(), onClose: vi.fn(), onRefresh: vi.fn(), items: [savedPin], busy: false, repairId: null,
 }
 const refs = (...references: ProjectReference[]) => Response.json({ references, revision: 2, start_here_id: null })
 const fetchMock = vi.fn<typeof fetch>()
@@ -53,13 +53,18 @@ it('reads only requested sections and retains the filtered placement list for th
 })
 
 it('locates one placement for a pin and its saved reference, including after filtering by status', async () => {
-  fetchMock.mockResolvedValueOnce(refs(savedPin)).mockImplementation(async () => Response.json({ pins: [pin], next_cursor: null }))
+  fetchMock.mockResolvedValueOnce(refs(savedPin)).mockImplementation(async () => Response.json({
+    candidates: [{ ...savedPin, title: pin.text, pin_status: pin.status }], coverage: {}, has_more: false,
+  }))
   render(<DeskLibrary {...props} open />)
   fireEvent.click(await screen.findByRole('button', { name: 'Locate on Desk' }))
   fireEvent.click(screen.getByRole('button', { name: 'Private pins' }))
   await screen.findByText(pin.text)
   fireEvent.click(screen.getByRole('button', { name: 'Next up' }))
-  await waitFor(() => expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(projectPinsUrl('alpha') + '?status=next_up'))
+  await waitFor(() => expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+    kind: 'pin', next_up_only: true,
+  }))
+  await screen.findByText(pin.text)
   fireEvent.click(screen.getByRole('button', { name: 'Locate on Desk' }))
   expect(props.onPlace.mock.calls).toEqual([[{ pinId: pin.id }], [{ pinId: pin.id }]])
 })

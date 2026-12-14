@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { DeskLibrary, DeskOpen } from './DeskLibrary'
+import { DeskLibrary, DeskOpen, type Placement } from './DeskLibrary'
 import { DeskSurface } from './DeskSurface'
 import { guardReferenceLink, parseDesk, projectChoiceUrls, projectWrite, type ProjectReference, type ReferenceLinkPolicy } from './projectChoices'
 import type { Portfolio } from './types'
@@ -21,7 +21,6 @@ export type DeskProps = {
 type Desk = ReturnType<typeof parseDesk>
 type Layout = { items: string[]; start_here_id: string | null; waiting_id: string | null }
 export type DeskUndo = Layout & Pick<Desk, 'revision' | 'desk_revision'>
-type Placement = { referenceId: string } | { pinId: string }
 
 function layout(desk: Desk): Layout {
   return { items: desk.items.map(({ id }) => id), start_here_id: desk.start_here_id, waiting_id: desk.waiting?.reference_id ?? null }
@@ -29,7 +28,9 @@ function layout(desk: Desk): Layout {
 
 function locate(desk: Desk, source: Placement) {
   return desk.items.find(({ id, source: saved }) => 'referenceId' in source
-    ? id === source.referenceId : saved.kind === 'pin' && saved.pin_id === source.pinId)?.id
+    ? id === source.referenceId
+    : 'githubItemId' in source ? saved.kind === 'github' && saved.item_id === source.githubItemId
+    : saved.kind === 'pin' && saved.pin_id === source.pinId)?.id
 }
 
 export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onActivity, onBack, returning, undo, setUndo }: DeskProps) {
@@ -59,7 +60,9 @@ export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onA
     const { revision, desk_revision } = snapshot
     setConflict(false)
     void request.save(url, projectWrite('PUT', {
-      ...next, revision, desk_revision, pin_id: placement && 'pinId' in placement ? placement.pinId : null,
+      ...next, revision, desk_revision,
+      github_item_id: placement && 'githubItemId' in placement ? placement.githubItemId : undefined,
+      pin_id: placement && 'pinId' in placement ? placement.pinId : null,
     }), mode, {
       returnsSnapshot: true,
       onConflict: () => {
@@ -127,7 +130,7 @@ export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, onA
         onChange={(ids, start, waiting) => save({ items: ids, start_here_id: start, waiting_id: waiting })}
         renderOpen={(item) => <DeskOpen reference={item} mode={mode} linkPolicy={linkPolicy} onRepair={() => openLibrary(item.id)} />} />
       <DeskLibrary open={library !== null} repairId={library || null} projectId={projectId} mode={mode}
-        linkPolicy={linkPolicy} items={items} busy={pending} onPlace={place} onStart={assignStart} onRefresh={() => request.reload(true)}
+        linkPolicy={linkPolicy} items={items} busy={pending} onActivity={onActivity} onPlace={place} onStart={assignStart} onRefresh={() => request.reload(true)}
         onClose={() => {
           setLibrary(null)
           const opener = trigger.current
