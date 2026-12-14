@@ -69,6 +69,22 @@ it('locates one placement for a pin and its saved reference, including after fil
   expect(props.onPlace.mock.calls).toEqual([[{ pinId: pin.id }], [{ pinId: pin.id }]])
 })
 
+it('distinguishes oversized historical numbers without rounding or offering numeric detail reads', async () => {
+  const repository = { id: 'repo', full_name: 'example/atlas', link: { url: 'https://github.com/example/atlas', revision: 1 } }
+  const numbers = ['9007199254740992', '9007199254740993']
+  fetchMock.mockResolvedValueOnce(refs()).mockResolvedValueOnce(Response.json({
+    candidates: numbers.map(id => ({ title: 'Review', source: { kind: 'github', item_id: id },
+      available: true, repository, url: repository.link.url + '/issues/' + id, item_kind: 'issue', number: null })),
+    has_more: false, coverage: {},
+  }))
+  render(<DeskLibrary {...props} open linkPolicy={{ ...props.linkPolicy,
+    repositoryLinksByMode: { demo: { repo: repository.link } } }} />)
+  fireEvent.click(screen.getByRole('button', { name: 'GitHub' }))
+  await screen.findAllByRole('link', { name: 'Review' })
+  for (const id of numbers) expect(screen.getByText(new RegExp('#' + id))).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Read issue/ })).toBeNull()
+})
+
 it('never displays a stale GitHub title or destination and refreshes the Desk after repair', async () => {
   const stale: ProjectReference = { ...link, source: { kind: 'github', item_id: 'old' }, title: 'Restricted' }
   const repair = vi.fn()

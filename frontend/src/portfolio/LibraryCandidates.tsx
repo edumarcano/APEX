@@ -64,9 +64,10 @@ export function LibraryCandidates(props: Props) {
       if (source.kind !== 'github') return null
       const checked = guardReferenceLink(reference, links)
       const label = checked.item_kind === 'issue' ? 'Issue' : checked.item_kind === 'pull_request' ? 'PR' : 'Release'
+      const number = checked.number ?? checked.url?.match(/\/(?:issues|pull)\/([1-9]\d*)$/)?.[1]
       return <li key={source.item_id}>
         {checked.available ? <>
-          <small>{checked.repository?.full_name} · {label}{checked.number && ' #' + checked.number} · {checked.state ?? 'State unknown'}</small>
+          <small>{checked.repository?.full_name} · {label}{number && ' #' + number} · {checked.state ?? 'State unknown'}</small>
           <ReferenceAction reference={checked} mode={mode} onPin={() => {}} />
           {action(source, pending)}
         </> : <span>Source unavailable</span>}

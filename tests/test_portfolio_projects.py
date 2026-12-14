@@ -229,12 +229,16 @@ class PortfolioProjectsTests(unittest.TestCase):
             id=uuid4(), text="Private reminder", item_id="beacon-issue",
         ), now=self.now)
         self.assertTrue(pin.anchor_title)
+        existing, = self.store.project_desk(*keys)["items"]
+        self.assertEqual(existing.title, pin.anchor_title)
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE id = 'beacon-repo'")
         preview = self.store.get_pin("production", pin.id)
         self.assertIsNone(preview.anchor_title)
         self.assertEqual(preview.text, pin.text)
         desk = self.store.project_desk(*keys)
+        self.assertEqual(desk["items"][0].id, existing.id)
+        self.assertEqual(desk["items"][0].title, self.store.get_pin("production", existing.source.pin_id).text)
         placed = self.store.update_project_desk(
             *keys, revision=desk["revision"], desk_revision=desk["desk_revision"],
             items=[ref.id for ref in desk["items"]], start_here_id=None, waiting_id=None, pin_id=pin.id,
