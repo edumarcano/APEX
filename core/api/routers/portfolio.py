@@ -287,7 +287,7 @@ def list_reference_candidates(
     project_id: str, payload: ReferenceCandidateSearch, store: Store, mode: RequiredWriteMode,
 ) -> ReferenceCandidates:
     with _choice_errors():
-        return store.reference_candidates(_partition(mode), project_id, payload.kind, payload.query, payload.offset)
+        return store.reference_candidates(_partition(mode), project_id, **payload.model_dump())
 
 
 @_private_router.post("/projects/{project_id}/references", response_model=ProjectReference, status_code=status.HTTP_201_CREATED)

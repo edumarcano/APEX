@@ -128,6 +128,84 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertEqual(after["waiting"], WaitingChoice(reason="Approval"))
         self.assertGreater(after["desk_revision"], result["desk_revision"])
 
+    def test_github_placement_is_atomic_and_reuses_the_saved_reference(self) -> None:
+        keys = "production", "beacon"
+        desk = self.store.project_desk(*keys)
+        pin, = desk["items"]
+        issue = "beacon-issue"
+        change = dict(revision=desk["revision"], desk_revision=desk["desk_revision"], items=[pin.id],
+                      start_here_id=None, waiting_id=None, github_item_id=issue)
+        with self.assertRaises(PortfolioConflictError):
+            self.store.update_project_desk(*keys, **{**change, "waiting_id": "invalid"})
+        self.assertEqual(self.store.read_references(*keys).references, [pin])
+        atlas = self.store.project_desk("production", "atlas")
+        with self.assertRaises(PortfolioReferenceNotFoundError):
+            self.store.update_project_desk("production", "atlas", **{
+                **change, "items": [], "desk_revision": atlas["desk_revision"],
+            })
+        placed = self.store.update_project_desk(*keys, **change)
+        pinned, ref = placed["items"]
+        self.assertEqual(pinned, pin)
+        self.assertEqual((ref.number, ref.state, ref.item_kind), (11, "open", "issue"))
+        self.assertGreater(placed["revision"], desk["revision"])
+        candidate, = self.store.reference_candidates(*keys, "github", "EXAMPLE/Beacon#11", 0).candidates
+        self.assertEqual(candidate.reference_id, ref.id)
+        again = self.store.update_project_desk(*keys, **{
+            **change, "revision": placed["revision"], "desk_revision": placed["desk_revision"],
+        })
+        self.assertEqual(again["items"], [pin, ref])
+        self.assertEqual(again["revision"], placed["revision"])
+        self.store.update_project_desk(*keys, **{
+            **change, "items": [pin.id, ref.id], "revision": again["revision"],
+            "desk_revision": again["desk_revision"], "waiting_id": ref.id,
+        })
+        self.assertEqual(self.home().projects[0].waiting_reference, ref)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("DELETE FROM portfolio_open_work WHERE item_id = ?", (issue,))
+        retained = self.home().projects[0].waiting_reference
+        self.assertEqual((retained.id, retained.number, retained.state), (ref.id, 11, None))
+        self.assertEqual(self.store.project_desk(*keys)["items"], [pin, retained])
+
+    def test_library_search_pages_scoped_sources_and_hides_disputed_links(self) -> None:
+        keys = "production", "beacon"
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.executemany(
+                """INSERT INTO portfolio_items(partition, id, project_id, repository_id, kind, source_id, title, url,
+                        created_at, merged_at)
+                    VALUES ('production', ?, 'beacon', 'beacon-repo', 'pull_request', ?, 'Review', ?, ?, ?)""",
+                [(f"review-{i}", str(i), f"https://github.com/example/beacon/pull/{i}",
+                  self.now.isoformat(), self.now.isoformat()) for i in range(20, 46)],
+            )
+        first = self.store.reference_candidates(*keys, "github", "review", 0)
+        last = self.store.reference_candidates(*keys, "github", "review", 25)
+        self.assertTrue(first.has_more)
+        self.assertFalse(last.has_more)
+        self.assertEqual({item.number for item in first.candidates + last.candidates}, set(range(20, 46)))
+        self.assertTrue(all(item.state == "merged" for item in first.candidates))
+        self.assertEqual(first.coverage["beacon-repo"]["pull_request"].status, "never_checked")
+        self.assertFalse(self.store.reference_candidates("production", "atlas", "github", "review", 0).candidates)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE id = 'beacon-repo'")
+        self.assertFalse(self.store.reference_candidates(*keys, "github", "review", 0).candidates)
+        unavailable = self.store.reference_candidates(*keys, "github", "", 0).candidates[0]
+        self.assertFalse(unavailable.available)
+        self.assertIsNone(unavailable.repository.link.url)
+        self.assertIsNone(unavailable.url)
+        self.assertIsNone(unavailable.number)
+        self.assertNotEqual(unavailable.title, "Review")
+
+    def test_pin_candidates_search_note_and_anchor_and_prioritize_next_up(self) -> None:
+        keys = "production", "beacon"
+        self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="Another note"), now=self.now)
+        pin, = self.store.reference_candidates(*keys, "pin", "", 0, next_up_only=True).candidates
+        self.assertEqual(pin.pin_status, "next_up")
+        self.assertEqual(pin.reference_id, self.store.project_desk(*keys)["items"][0].id)
+        self.assertEqual(self.store.reference_candidates(*keys, "pin", "", 0).candidates[0], pin)
+        self.assertNotEqual(pin.title, pin.anchor_title)
+        for query in (pin.title, pin.anchor_title):
+            self.assertEqual(self.store.reference_candidates(*keys, "pin", query, 0).candidates, [pin])
+        self.assertFalse(self.store.reference_candidates(*keys, "pin", "Atlas", 0).candidates)
+
     def test_pin_placement_rollback_ownership_and_source_lifecycle(self) -> None:
         project = self.store.enroll("production", PortfolioEnrollment(name="New", repository="example/new"))
         keys = "production", project.id

@@ -357,15 +357,31 @@ _PIN_FROM = """
     LEFT JOIN portfolio_repositories r
         ON (r.partition, r.project_id, r.id) = (i.partition, i.project_id, i.repository_id)
 """
+_GITHUB_FIELDS = f"""
+    i.kind AS item_kind, i.url AS cached_url, i.merged_at, i.closed_at, w.confirmed,
+    {_REPOSITORY_LINK_SLUG} AS slug, r.id AS repository_id,
+    COALESCE(r.canonical_slug, r.enrollment_slug) AS full_name, r.link_revision
+"""
+_GITHUB_JOINS = """
+    LEFT JOIN portfolio_repositories r
+        ON (r.partition, r.project_id, r.id) = (i.partition, i.project_id, i.repository_id)
+    LEFT JOIN portfolio_open_work w ON (w.partition, w.item_id) = (i.partition, i.id)
+"""
+_SAVED_SOURCES = """
+    WITH saved AS (
+        SELECT ref.source_value, COALESCE(MIN(d.reference_id), MIN(ref.id)) AS reference_id
+        FROM portfolio_references ref LEFT JOIN portfolio_desk_items d
+            ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
+        WHERE (ref.partition, ref.project_id, ref.source_kind) = (:scope, :project_id, :kind)
+        GROUP BY ref.source_value
+    )
+"""
 _REFERENCE_ROWS = f"""
-    SELECT ref.*, i.id AS matched_item, i.kind AS item_kind, i.url AS cached_url,
-           {_REPOSITORY_LINK_SLUG} AS slug, p.id AS matched_pin, r.id AS repository_id,
-           {_REPOSITORY_URL} AS repository_url, r.link_revision
+    SELECT ref.*, p.id AS matched_pin, {_GITHUB_FIELDS}
     FROM portfolio_references ref
     LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
         AND (i.partition, i.project_id, i.id) = (ref.partition, ref.project_id, ref.source_value)
-    LEFT JOIN portfolio_repositories r
-        ON (r.partition, r.project_id, r.id) = (i.partition, i.project_id, i.repository_id)
+    {_GITHUB_JOINS}
     LEFT JOIN portfolio_pins p ON ref.source_kind = 'pin'
         AND (p.partition, p.project_id, p.id) = (ref.partition, ref.project_id, ref.source_value)
 """
@@ -570,6 +586,16 @@ def _next_work_cursor(rows: list[sqlite3.Row], limit: int, timestamp_column: str
     return urlsafe_b64encode(f"{last[timestamp_column]}\n{last['id']}".encode("utf-8")).decode("ascii")
 
 
+def _github_search_text(title: str, url: str, slug: str | None, kind: str) -> str:
+    if not is_github_item_url(url, slug, kind):
+        return ""
+    if kind == "release":
+        return f"{slug} release {title}".casefold()
+    number = "#" + url.rsplit("/", 1)[1]
+    label = "issue" if kind == "issue" else f"PR {number} pull request"
+    return f"{slug}{number} {label} {number} {title}".casefold()
+
+
 class PortfolioStore:
     """Owns an idle SQLite connection opened with check_same_thread=False."""
 
@@ -578,6 +604,7 @@ class PortfolioStore:
         self._connection: sqlite3.Connection | None = connection
         try:
             connection.row_factory = sqlite3.Row
+            connection.create_function("github_search_text", 4, _github_search_text, deterministic=True)
             connection.execute("PRAGMA foreign_keys = ON")
             if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
                 raise PortfolioStoreError("Portfolio requires SQLite foreign key enforcement.")
@@ -828,22 +855,44 @@ class PortfolioStore:
             raise PortfolioConflictError("Projects changed. Reload projects before saving.")
 
     @staticmethod
+    def _github_context(row: sqlite3.Row) -> dict:
+        kind, url, slug = row["item_kind"], row["cached_url"], row["slug"]
+        available = is_github_item_url(url, slug, kind)
+        repository = None
+        if row["repository_id"] and is_github_repository_slug(row["full_name"]):
+            repository = ReferenceRepository(
+                id=row["repository_id"], full_name=row["full_name"],
+                link=RepositoryLink(url=f"https://github.com/{slug}" if available else None,
+                                    revision=row["link_revision"]),
+            )
+        if not available:
+            return dict(available=False, repository=repository)
+        if kind == "release":
+            state = "published"
+        elif row["merged_at"]:
+            state = "merged"
+        elif row["confirmed"]:
+            state = "open"
+        elif row["closed_at"]:
+            state = "closed"
+        else:
+            state = None
+        return dict(available=True, repository=repository, url=url, item_kind=kind, state=state,
+                    number=None if kind == "release" else int(url.rsplit("/", 1)[1]))
+
+    @staticmethod
     def _reference(row: sqlite3.Row) -> ProjectReference:
         value = row["source_value"]
         url = None
-        repository = None
         if row["source_kind"] == "link":
             source = LinkSource(kind="link", locator=value)
             url, available = source.url, True
         elif row["source_kind"] == "github":
-            source = GitHubSource(kind="github", item_id=value)
-            if row["repository_id"] is not None:
-                repository = ReferenceRepository(
-                    id=row["repository_id"], link=RepositoryLink(url=row["repository_url"], revision=row["link_revision"]),
-                )
-            available = bool(row["matched_item"] and is_github_item_url(row["cached_url"], row["slug"], row["item_kind"]))
-            if available:
-                url = row["cached_url"]
+            context = PortfolioStore._github_context(row)
+            return ProjectReference(
+                id=row["id"], project_id=row["project_id"], source=GitHubSource(kind="github", item_id=value),
+                title=row["title"] if context["available"] else "Unavailable reference", **context,
+            )
         elif row["source_kind"] == "local_file":
             source = LocalFileSource.model_validate_json(value)
             available = True
@@ -852,7 +901,7 @@ class PortfolioStore:
             available = row["matched_pin"] is not None
         title = "Unavailable reference" if isinstance(source, PinSource) and not available else row["title"]
         return ProjectReference(id=row["id"], project_id=row["project_id"], title=title,
-                                source=source, available=available, url=url, repository=repository)
+                                source=source, available=available, url=url)
 
     @staticmethod
     def _create_pin_reference(conn: sqlite3.Connection, pin: sqlite3.Row) -> str:
@@ -929,12 +978,7 @@ class PortfolioStore:
                 ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
                 WHERE (d.partition, d.project_id) = (?, ?) ORDER BY d.position""", keys,
         )
-        items = []
-        for row_item in rows:
-            item = self._reference(row_item)
-            if not item.available and isinstance(item.source, GitHubSource):
-                item = item.model_copy(update={"title": "Unavailable reference", "url": None})
-            items.append(item)
+        items = [self._reference(row_item) for row_item in rows]
         waiting = None
         if row["waiting_reference_id"] or row["waiting_reason"]:
             waiting = WaitingChoice(reference_id=row["waiting_reference_id"], reason=row["waiting_reason"])
@@ -975,7 +1019,8 @@ class PortfolioStore:
 
     def update_project_desk(
         self, scope: PortfolioScope, project_id: str, *, revision: int, desk_revision: int,
-        items: list[str], start_here_id: str | None, waiting_id: str | None, pin_id: str | None,
+        items: list[str], start_here_id: str | None, waiting_id: str | None, pin_id: str | None = None,
+        github_item_id: str | None = None,
     ) -> dict:
         keys = scope, project_id
         with self.project_transaction(*keys, write=True) as conn:
@@ -983,27 +1028,53 @@ class PortfolioStore:
             current = self._desk_choices(conn, keys)
             if current["revision"] != desk_revision:
                 raise PortfolioConflictError("Desk changed. Reload the project before saving.")
-            refs = dict(conn.execute(
-                """SELECT id, CASE WHEN source_kind = 'pin' THEN source_value END
-                   FROM portfolio_references WHERE (partition, project_id) = (?, ?) ORDER BY id""", keys,
-            ))
+            if pin_id is not None and github_item_id is not None:
+                raise PortfolioConflictError("Choose one source to place.")
+            refs = {
+                row["id"]: (row["source_kind"], row["source_value"]) for row in conn.execute(
+                    """SELECT ref.id, ref.source_kind,
+                              CASE WHEN ref.source_kind IN ('pin', 'github') THEN ref.source_value END AS source_value
+                       FROM portfolio_references ref
+                       LEFT JOIN portfolio_desk_items d
+                           ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
+                       WHERE (ref.partition, ref.project_id) = (?, ?) ORDER BY d.position IS NULL, ref.id""", keys,
+                )
+            }
             if set(items) - refs.keys():
                 raise PortfolioReferenceNotFoundError("Project reference was not found.")
-            placed_pins = [refs[ref] for ref in items if refs[ref] is not None]
+            placed_pins = [refs[ref] for ref in items if refs[ref][0] == "pin"]
             if len(set(items)) != len(items) or len(set(placed_pins)) != len(placed_pins):
                 raise PortfolioConflictError("An object can only appear once on the Desk.")
             ordered = list(items)
             created = False
-            if pin_id is not None and pin_id not in placed_pins:
+            if pin_id is not None and ("pin", pin_id) not in placed_pins:
                 pin = conn.execute(
                     f"""SELECT p.partition, {_PIN_FIELDS} {_PIN_FROM}
                         WHERE (p.partition, p.project_id, p.id) = (?, ?, ?)""", (*keys, pin_id),
                 ).fetchone()
                 if pin is None:
                     raise PortfolioReferenceNotFoundError("Pin was not found for this project.")
-                ref = next((ref for ref, value in refs.items() if value == pin_id), None)
+                ref = next((ref for ref, value in refs.items() if value == ("pin", pin_id)), None)
                 if ref is None:
                     ref = self._create_pin_reference(conn, pin)
+                    created = True
+                ordered.append(ref)
+            if github_item_id is not None and all(refs[ref] != ("github", github_item_id) for ref in items):
+                item = conn.execute(
+                    f"""SELECT i.title, {_GITHUB_FIELDS} FROM portfolio_items i {_GITHUB_JOINS}
+                        WHERE (i.partition, i.project_id, i.id) = (?, ?, ?)""", (*keys, github_item_id),
+                ).fetchone()
+                if item is None:
+                    raise PortfolioReferenceNotFoundError("GitHub item was not found for this project.")
+                if not self._github_context(item)["available"]:
+                    raise PortfolioConflictError("GitHub link is unresolved.")
+                ref = next((ref for ref, value in refs.items() if value == ("github", github_item_id)), None)
+                if ref is None:
+                    ref = str(uuid4())
+                    conn.execute(
+                        "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, 'github', ?)",
+                        (*keys, ref, item["title"], github_item_id),
+                    )
                     created = True
                 ordered.append(ref)
             if any(role is not None and role not in ordered for role in (start_here_id, waiting_id)):
@@ -1185,32 +1256,60 @@ class PortfolioStore:
 
     def reference_candidates(
         self, scope: PortfolioScope, project_id: str, kind: Literal["github", "pin"], query: str, offset: int,
+        next_up_only: bool = False,
     ) -> ReferenceCandidates:
+        params = dict(scope=scope, project_id=project_id, kind=kind, query=query.strip(), offset=offset,
+                      next_up_only=next_up_only)
+        coverage = {}
         with self._transaction() as conn:
             self._require_project(conn, scope, project_id, tracked=True)
             if kind == "github":
+                feeds = self._open_coverage(conn, "WHERE p.partition = :scope AND p.id = :project_id", params)
+                for repo_id, in conn.execute(
+                    "SELECT id FROM portfolio_repositories WHERE (partition, project_id) = (?, ?)", (scope, project_id),
+                ):
+                    coverage[repo_id] = {
+                        feed: feeds[repo_id].get(feed, OpenWorkCoverage()) for feed in OPEN_WORK_KINDS
+                    }
+                params["query"] = params["query"].casefold()
                 rows = conn.execute(
-                    """SELECT id, title FROM portfolio_items
-                        WHERE (partition, project_id) = (?, ?) AND instr(lower(title), lower(?)) > 0
-                        ORDER BY created_at DESC, id DESC LIMIT 26 OFFSET ?""",
-                    (scope, project_id, query, offset),
+                    f"""{_SAVED_SOURCES}
+                        SELECT i.id, i.title, saved.reference_id, {_GITHUB_FIELDS}
+                        FROM portfolio_items i {_GITHUB_JOINS}
+                        LEFT JOIN saved ON saved.source_value = i.id
+                        WHERE (i.partition, i.project_id) = (:scope, :project_id)
+                          AND (:query = '' OR instr(github_search_text(i.title, i.url, {_REPOSITORY_LINK_SLUG}, i.kind),
+                                                    :query) > 0)
+                        ORDER BY i.created_at DESC, i.id DESC LIMIT 26 OFFSET :offset""", params,
                 ).fetchall()
+                candidates = []
+                for row in rows[:25]:
+                    context = self._github_context(row)
+                    candidates.append(ReferenceCandidate(
+                        source=GitHubSource(kind="github", item_id=row["id"]), reference_id=row["reference_id"],
+                        title=row["title"] if context["available"] else "Unavailable reference", **context,
+                    ))
             else:
                 rows = conn.execute(
-                    """SELECT p.id, COALESCE(i.title, p.text) AS title FROM portfolio_pins p
-                        LEFT JOIN portfolio_items i ON (i.partition, i.project_id, i.id) = (p.partition, p.project_id, p.item_id)
-                        WHERE (p.partition, p.project_id) = (?, ?) AND instr(lower(COALESCE(i.title, p.text)), lower(?)) > 0
-                        ORDER BY p.updated_at DESC, p.id DESC LIMIT 26 OFFSET ?""",
-                    (scope, project_id, query, offset),
+                    f"""{_SAVED_SOURCES}
+                        SELECT p.id, p.text, p.status, saved.reference_id,
+                               CASE WHEN NOT r.links_blocked THEN i.title END AS anchor_title
+                        {_PIN_FROM}
+                        LEFT JOIN saved ON saved.source_value = p.id
+                        WHERE (p.partition, p.project_id) = (:scope, :project_id)
+                          AND (NOT :next_up_only OR p.status = 'next_up')
+                          AND (instr(lower(p.text), lower(:query)) > 0 OR instr(lower(anchor_title), lower(:query)) > 0)
+                        ORDER BY p.status = 'next_up' DESC, p.updated_at DESC, p.id DESC LIMIT 26 OFFSET :offset""",
+                    params,
                 ).fetchall()
-        return ReferenceCandidates(
-            candidates=[
-                ReferenceCandidate(source=GitHubSource(kind="github", item_id=row["id"]) if kind == "github"
-                                   else PinSource(kind="pin", pin_id=row["id"]), title=row["title"][:512])
-                for row in rows[:25]
-            ],
-            has_more=len(rows) > 25,
-        )
+                candidates = [
+                    ReferenceCandidate(
+                        source=PinSource(kind="pin", pin_id=row["id"]), reference_id=row["reference_id"],
+                        title=row["text"], anchor_title=row["anchor_title"], pin_status=row["status"], available=True,
+                    )
+                    for row in rows[:25]
+                ]
+        return ReferenceCandidates(candidates=candidates, has_more=len(rows) > 25, coverage=coverage)
 
     def attachment_context(self, scope: PortfolioScope, project_id: str, reference_id: str | None) -> AttachmentContext:
         with self._transaction() as conn:
