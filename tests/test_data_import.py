@@ -160,7 +160,7 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 11)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 12)
             self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
             self.assertEqual(
                 dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
@@ -238,6 +238,28 @@ class DataImportTests(unittest.TestCase):
             self.assertEqual([item.id for item in imported.items if item.acknowledged], [shipped.id])
         self.assertEqual(self.database.read_bytes(), before)
 
+    def test_import_preserves_emptied_desk_and_saved_pin(self) -> None:
+        with closing(sqlite3.connect(self.database)) as source, source:
+            seed_version_eight_projects(source, datetime.now(UTC))
+        keys = "production", "beacon"
+        with closing(PortfolioStore(sqlite3.connect(self.database))) as store:
+            initial = store.project_desk(*keys)
+            saved, = initial["items"]
+            empty = store.update_project_desk(
+                *keys, revision=initial["revision"], desk_revision=initial["desk_revision"], items=[],
+                start_here_id=None, waiting_id=None, pin_id=None,
+            )
+            self.assertEqual(empty["items"], [])
+        with closing(PortfolioStore(sqlite3.connect(self.database))) as store:
+            self.assertEqual(store.project_desk(*keys), empty)
+        preview = self.engine.preview(str(self.source))
+        result = self.engine.import_data(str(self.source), str(preview["preview_id"]))
+        self.assertEqual(result["phase"], "ready")
+        with closing(PortfolioStore(sqlite3.connect(self.destination / self.database.name))) as store:
+            self.assertEqual(store.project_desk(*keys), empty)
+            self.assertEqual(store.read_references(*keys).references, [saved])
+            self.assertEqual(store.get_pin("production", saved.source.pin_id).status, "next_up")
+
     def test_populated_v8_profile_import_and_upgrade_preserve_portfolio_and_classic_rows(self) -> None:
         now = datetime.now(UTC)
         conversations = ConversationStore(self.database)
@@ -267,7 +289,7 @@ class DataImportTests(unittest.TestCase):
             self.assertEqual(home.projects[0].next_up.id, "beacon-pin")
             self.assertTrue(all(p.shortlist_position is None and p.start_here is None for p in home.projects))
         with closing(sqlite3.connect(path)) as copied:
-            self.assertEqual(PortfolioStore.validate_schema(copied), 11)
+            self.assertEqual(PortfolioStore.validate_schema(copied), 12)
             self.assertEqual({table: copied.execute(f"SELECT rowid, * FROM {table} ORDER BY rowid").fetchall()
                               for table in tables}, baseline)
             self.assertEqual(copied.execute("PRAGMA foreign_key_check").fetchall(), [])

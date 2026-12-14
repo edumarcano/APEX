@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 
 import { loadDesktopPlatform } from '../platform'
 import type { DesktopFileSource } from '../platform/contracts'
@@ -17,10 +17,17 @@ const noReferences: ProjectReference[] = []
 
 type AttachmentDraft = { source: DesktopFileSource; target?: ProjectReference }
 
-export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, linkPolicy }: {
+export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, linkPolicy, library }: {
   projectId: string; mode: Portfolio['mode']; repairId?: string
   onPin: (id: string) => void; onBack: () => void
   linkPolicy: ReferenceLinkPolicy
+  library?: {
+    query: string
+    busy: boolean
+    onRefresh: () => void
+    onStart: (reference: ProjectReference | null) => void
+    placement: (reference: ProjectReference, disabled: boolean) => ReactNode
+  }
 }) {
   const urls = projectChoiceUrls(projectId)
   const refs = useProjectSnapshot(urls.references, mode, (value) => parseProjectReferences(value, projectId, mode, linkPolicy))
@@ -39,7 +46,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   const links = linkPolicy.repositoryLinksByMode[mode] ?? noLinks
   const desktop = isNativeDesktop()
   useRefreshReferenceLinks(mode, snapshot?.references ?? noReferences, links, { ...refs, pending: pending || keeping })
-  const blocked = keeping || fileBusy || pending || (problem !== null && problem !== 'invalid')
+  const blocked = !!library?.busy || keeping || fileBusy || pending || (problem !== null && problem !== 'invalid')
   const editingId = editor ?? repairTarget
   const editing = snapshot?.references.find(({ id }) => id === editingId)
   const target = editing && guardReferenceLink(editing, links)
@@ -52,6 +59,13 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     ? savedDraft?.title === draft.target.title && savedDraft?.source.kind === 'local_file' &&
       draft.target.source.kind === 'local_file' && savedDraft.source.binding_id === draft.target.source.binding_id
     : !savedDraft)
+
+  const query = library?.query.trim().toLowerCase()
+  const visible = snapshot?.references.map(saved => {
+    const reference = guardReferenceLink(saved, links)
+    return library && !reference.available ? { ...reference, title: 'Unavailable reference' } : reference
+  }).filter(reference => !query || reference.id === editingId || reference.id === confirm ||
+    reference.title.toLowerCase().includes(query))
 
   if (draftConfirmed) setDraft(null)
 
@@ -74,31 +88,37 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     setRepairTarget(undefined)
   }
 
+  async function save(url: string, init: RequestInit) {
+    const saved = await refs.save(url, init, mode)
+    if (saved) library?.onRefresh()
+    return saved
+  }
+
   function selectStartHere(referenceId: string | null) {
     if (!snapshot || blocked || fileOperation.current) return
     const choice: ProjectChoice = { action: 'start_here', reference_id: referenceId }
-    void refs.save(urls.choices, projectWrite('PATCH', { ...choice, expected_revision: snapshot.revision }), mode)
+    void save(urls.choices, projectWrite('PATCH', { ...choice, expected_revision: snapshot.revision }))
   }
 
   async function saveSource(source: ReferenceSource, title: string | undefined) {
     if (!snapshot || blocked || fileOperation.current) return
-    const saved = await refs.save(target ? urls.reference(target.id) : urls.references, projectWrite(target ? 'PUT' : 'POST', {
+    const saved = await save(target ? urls.reference(target.id) : urls.references, projectWrite(target ? 'PUT' : 'POST', {
       source, title, expected_revision: snapshot.revision,
-    }), mode)
+    }))
     if (saved) closeEditor()
   }
 
   async function remove(id: string) {
     if (!snapshot || blocked || fileOperation.current) return
     focusRequest.current = true
-    if (await refs.save(`${urls.reference(id)}?expected_revision=${snapshot.revision}`, { method: 'DELETE' }, mode)) setConfirm(null)
+    if (await save(`${urls.reference(id)}?expected_revision=${snapshot.revision}`, { method: 'DELETE' })) setConfirm(null)
   }
 
   async function saveAttachment(selection: AttachmentDraft, revision: number, signal: AbortSignal) {
     const { target, source } = selection
-    const saved = await refs.save(target ? urls.reference(target.id) : urls.references, projectWrite(target ? 'PUT' : 'POST', {
+    const saved = await save(target ? urls.reference(target.id) : urls.references, projectWrite(target ? 'PUT' : 'POST', {
       source, expected_revision: revision,
-    }), mode)
+    }))
     if (saved && !signal.aborted) {
       setDraft(null)
       focusRequest.current = true
@@ -159,8 +179,8 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     </div>}
     {snapshot && <>
       {snapshot.references.length === 0 && <p>No references saved.</p>}
-      <ul className="projects-list">{snapshot.references.map((savedReference) => {
-        const reference = guardReferenceLink(savedReference, links)
+      {snapshot.references.length > 0 && !visible?.length && <p>No matching references.</p>}
+      <ul className="projects-list">{visible?.map((reference) => {
         const isStart = reference.id === snapshot.start_here_id
         return <li key={reference.id} className="projects-reference-row">
           <div className="projects-context">
@@ -169,7 +189,12 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
               onPin={onPin} onRelink={draft || showEditor || confirm ? undefined : () => void attach(reference)} />
           </div>
           <div className="projects-actions">
-            <button type="button" aria-disabled={blocked} onClick={() => selectStartHere(isStart ? null : reference.id)}>
+            {library?.placement(reference, blocked || showEditor || confirm !== null || !!draft)}
+            <button type="button" aria-disabled={blocked} onClick={() => {
+              if (blocked) return
+              if (library) library.onStart(isStart ? null : reference)
+              else selectStartHere(isStart ? null : reference.id)
+            }}>
               {isStart ? 'Clear Start here' : 'Set as Start here'}
             </button>
             {desktop && reference.source.kind === 'local_file' &&
@@ -187,7 +212,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
         </li>
       })}</ul>
       {snapshot && editingId && !target && editingId !== 'new' && <p role="status">That reference is no longer saved.</p>}
-      {showEditor ? <ReferenceEditor key={editingId} mode={mode} candidateUrl={urls.candidates} target={target} blocked={blocked}
+      {showEditor ? <ReferenceEditor key={editingId} mode={mode} candidateUrl={urls.candidates} target={library && target && !target.available ? { ...target, title: '' } : target} blocked={blocked}
         onSave={saveSource} onClose={closeEditor} /> :
         <div className="projects-actions">
           <button type="button" disabled={blocked || confirm !== null} onClick={() => setEditor('new')}>Add reference</button>
@@ -197,7 +222,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
         </div>}
       <ProjectNotion url={urls.notion} mode={mode} onBack={onBack}
         blocked={blocked || showEditor || confirm !== null || draft !== null}
-        onKeeping={setKeeping} onKept={() => refs.reload(true)} />
+        onKeeping={setKeeping} onKept={() => { refs.reload(true); library?.onRefresh() }} />
     </>}
   </section>
 }

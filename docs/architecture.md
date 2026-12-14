@@ -199,6 +199,12 @@ On shutdown, FastAPI signals speech cancellation and closes run admission. It dr
 
 Portfolio v11 adds a page mapping and a note table keyed by partition and project. An explicit refresh reads Notion outside the database transaction. A refresh ID prevents a late response from replacing a newer read or restoring a disconnected source. Each review action checks the note version within the current mapping. Keep saves a standard link and records the decision in one transaction. See [retention and access removal](privacy.md#local-storage-and-credentials).
 
+### Project Desks
+
+Portfolio v12 gives each project a persistent Desk in its own partition. The upgrade places Start here, the Waiting reference and all Next up pins in that order. Pins sort newest first with a stable ID tie-break. A saved pin reference and its pin share a placement. New projects start with an empty Desk. The initialization record survives removal of the last object, so reopening an empty Desk leaves it empty.
+
+Layout records contain ordered identities. Saved references supply the displayed sources, and project choices own both roles and the independent Waiting reason. Edits check the displayed choice and Desk revisions in one transaction. Undo submits the previous layout against the revisions returned by the successful edit.
+
 ### Persistence compatibility
 
 The v2.0.0-beta.6 database schema is the supported upgrade floor. Before bootstrap or recovery, startup checks core persistence versions and required table shapes through a read-only connection. Fresh databases receive the current schema. A supported profile with no Portfolio tables gains the new domain at startup. A partial or unsupported core domain stops startup before bootstrap writes.

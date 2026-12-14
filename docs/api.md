@@ -53,6 +53,8 @@ Orbit supports these additional `PATCH /choices` actions for active, tracked pro
 | Operation | Behavior |
 | --- | --- |
 | `PATCH /choices` | Accepts `expected_revision` and an `action`. Use `enter`, `leave`, `move_up`, or `move_down` for the shortlist. A move swaps positions with the neighboring active, tracked shortlist row. Use `focus` with `focus: "active"` or `"paused"`, `start_here` with a nullable `reference_id`, or `waiting` with a nullable `waiting` object. Waiting requires a same-project `reference_id`, a 1–200 character `reason`, or both. Returns `204`. |
+| `GET /desk` | Returns the project-choice `revision`, project `desk_revision`, ordered reference objects in `items`, nullable `start_here_id` and nullable `waiting` choice. |
+| `PUT /desk` | Send both displayed revisions, the complete ordered list of reference IDs in `items`, and nullable `start_here_id` and `waiting_id`. An optional `pin_id` places a project pin. Returns the saved Desk. |
 | `GET /references` | Returns the current `revision`, nullable `start_here_id`, and saved reference objects. |
 | `GET /attachment-context` | Returns the current revision and desktop attachment metadata for an optional same-project `reference_id`. The source is null when the reference uses another kind or the request omits its ID. |
 | `POST /reference-candidates` | Searches the cache using a JSON body such as `{"kind":"github","query":"review","offset":0}`. Use `kind: "pin"` for private pins. The optional `query` filters by title and `offset` advances by 25. Returns `candidates` with `title` and `source`, and a `has_more` flag. |
@@ -149,6 +151,8 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
 | PATCH | `/api/v1/portfolio/projects/{project_id}/choices` | Save project choices against the displayed revision |
+| GET | `/api/v1/portfolio/projects/{project_id}/desk` | Read the saved Desk for a tracked project |
+| PUT | `/api/v1/portfolio/projects/{project_id}/desk` | Save placements and roles against both displayed revisions |
 | GET | `/api/v1/portfolio/projects/{project_id}/references` | Read saved references and the current revision |
 | GET | `/api/v1/portfolio/projects/{project_id}/attachment-context` | Check the desktop attachment revision and metadata |
 | POST | `/api/v1/portfolio/projects/{project_id}/reference-candidates` | Search cached items or pins using a JSON body |

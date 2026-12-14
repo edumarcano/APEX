@@ -36,7 +36,9 @@ from core.portfolio.models import (
 from core.portfolio.notion import NotionDecision, NotionMapping, NotionService, NotionSnapshot
 from core.portfolio.project_choices import (
     AttachmentContext,
+    DeskWrite,
     ProjectChoiceAction,
+    ProjectDesk,
     ProjectReference,
     ProjectReferences,
     ProjectsHome,
@@ -251,6 +253,19 @@ def decide_notion_note(
 ) -> NotionSnapshot:
     with _choice_errors():
         return service.decide((_partition(mode), project_id), note_id, payload.version, action)
+
+
+@_private_router.get("/projects/{project_id}/desk", response_model=ProjectDesk)
+def get_project_desk(project_id: str, store: Store, mode: RequiredWriteMode) -> ProjectDesk:
+    with _choice_errors():
+        return ProjectDesk.model_validate(store.project_desk(_partition(mode), project_id))
+
+
+@_private_router.put("/projects/{project_id}/desk", response_model=ProjectDesk)
+def update_project_desk(project_id: str, payload: DeskWrite, store: Store, mode: RequiredWriteMode) -> ProjectDesk:
+    with _choice_errors():
+        result = store.update_project_desk(_partition(mode), project_id, **payload.model_dump())
+        return ProjectDesk.model_validate(result)
 
 
 @_private_router.get("/projects/{project_id}/references", response_model=ProjectReferences)

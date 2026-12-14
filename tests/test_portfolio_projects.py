@@ -12,13 +12,13 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 
-from core.portfolio.models import PortfolioEnrollment, PortfolioProjectPatch
+from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioPinPatch, PortfolioProjectPatch
 from core.portfolio.project_choices import (
     FocusAction, GitHubSource, LinkSource, LocalFileSource, PinSource, PlacementAction, ProjectChoiceAction,
     ReferenceWrite, ShortlistAction, StartHereAction,
     WaitingAction, WaitingChoice,
 )
-from core.portfolio.store import PortfolioConflictError, PortfolioReferenceNotFoundError, PortfolioStore
+from core.portfolio.store import _V11_NOTION, PortfolioConflictError, PortfolioReferenceNotFoundError, PortfolioStore
 from tests.support.portfolio import add_version_nine_project_choices, seed_version_eight_projects
 
 
@@ -42,6 +42,136 @@ class PortfolioProjectsTests(unittest.TestCase):
             "action": action, "expected_revision": self.home().revision, **fields,
         })
         return self.store.change_project_choice("production", project_id, change)
+
+    def test_seed_paused_project_with_shared_roles_and_tied_next_up_pins(self) -> None:
+        path = self.path.with_name("choices.db")
+        with closing(sqlite3.connect(path)) as conn, conn:
+            seed_version_eight_projects(conn, self.now)
+            add_version_nine_project_choices(conn)
+            conn.execute("UPDATE portfolio_projects SET focus = 'paused' WHERE id = 'beacon'")
+            conn.execute("UPDATE portfolio_project_choices SET waiting_reference_id = start_here_id")
+            conn.execute("INSERT INTO portfolio_references VALUES ('production','beacon','saved','Pin','pin','beacon-pin')")
+            conn.executemany(
+                """INSERT INTO portfolio_pins
+                   SELECT partition, ?, project_id, NULL, text, created_at, ?, revision, status
+                   FROM portfolio_pins WHERE id = 'beacon-pin'""", [(pin, self.now.isoformat()) for pin in ("a", "b")],
+            )
+        with closing(PortfolioStore(sqlite3.connect(path))) as store:
+            desk = store.project_desk("production", "beacon")
+            plan, newest, next_pin, saved = desk["items"]
+            self.assertEqual((plan.id, saved.id), ("saved-plan", "saved"))
+            self.assertEqual((newest.source.pin_id, next_pin.source.pin_id), ("b", "a"))
+            self.assertEqual(desk["start_here_id"], plan.id)
+            self.assertEqual(desk["waiting"], WaitingChoice(reference_id=plan.id, reason="Review pending"))
+
+    def test_v11_upgrade_keeps_unbound_file_and_deduplicates_assigned_pin(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        file = LocalFileSource(kind="local_file", binding_id=str(uuid4()), filename="Missing.md")
+        with conn:
+            seed_version_eight_projects(conn, self.now)
+            add_version_nine_project_choices(conn)
+            PortfolioStore._migrate_attachment_references(conn)
+            for statement in _V11_NOTION.values():
+                conn.execute(statement)
+            conn.execute("UPDATE schema_versions SET version = 11 WHERE domain = 'portfolio'")
+            conn.execute(
+                "UPDATE portfolio_references SET source_kind='local_file', source_value=? WHERE id='saved-plan'",
+                (file.model_dump_json(),),
+            )
+            conn.execute("UPDATE portfolio_references SET source_kind='pin', source_value='beacon-pin' WHERE id='saved-review'")
+            conn.execute("INSERT INTO portfolio_references VALUES ('production','beacon','alias','Other','pin','beacon-pin')")
+        self.assertEqual(PortfolioStore.validate_schema(conn), 11)
+        with closing(PortfolioStore(conn)) as store:
+            keys = "production", "beacon"
+            desk = store.project_desk(*keys)
+            plan, pin = desk["items"]
+            self.assertEqual((plan.source, pin.id), (file, "saved-review"))
+            self.assertEqual(desk["waiting"].reference_id, pin.id)
+            with self.assertRaises(PortfolioConflictError):
+                store.update_project_desk(
+                    *keys, revision=desk["revision"], desk_revision=desk["desk_revision"],
+                    items=[pin.id, "alias"], start_here_id=None, waiting_id=None, pin_id=None,
+                )
+            emptied = store.update_project_desk(
+                *keys, revision=desk["revision"], desk_revision=desk["desk_revision"],
+                items=[], start_here_id=None, waiting_id=None, pin_id=None,
+            )
+            self.assertEqual(emptied["waiting"], WaitingChoice(reason="Review pending"))
+            self.assertIsNone(store.read_home("production", "production").projects[0].start_here)
+            self.assertEqual(store.attachment_context(*keys, plan.id).source, file)
+
+    def test_desk_reorder_stale_writes_and_independent_reason(self) -> None:
+        keys = "production", "beacon"
+        pin = self.store.project_desk(*keys)["items"][0]
+        plan = self.store.save_reference(*keys, ReferenceWrite(
+            expected_revision=self.home().revision, source=LinkSource(kind="link", locator="https://example.org/plan"),
+        ))
+        self.choose("beacon", "waiting", waiting={"reference_id": plan.id, "reason": "Approval"})
+        initial = self.store.project_desk(*keys)
+        self.assertEqual(initial["items"], [pin, plan])
+        change = dict(revision=initial["revision"], desk_revision=initial["desk_revision"],
+                      items=[plan.id, pin.id], start_here_id=pin.id, waiting_id=pin.id, pin_id=None)
+        result = self.store.update_project_desk(*keys, **change)
+        self.assertEqual(result["items"], [plan, pin])
+        self.assertEqual(result["waiting"], WaitingChoice(reference_id=pin.id, reason="Approval"))
+        self.assertEqual(self.home().projects[0].start_here, pin)
+        with closing(PortfolioStore(sqlite3.connect(self.path))) as second:
+            self.assertEqual(second.project_desk(*keys), result)
+            for field in ("revision", "desk_revision"):
+                with self.subTest(field=field), self.assertRaises(PortfolioConflictError):
+                    second.update_project_desk(*keys, **{**change, field: result[field]})
+            self.assertEqual(second.project_desk(*keys), result)
+        self.store.delete_reference(*keys, pin.id, result["revision"])
+        after = self.store.project_desk(*keys)
+        self.assertEqual(after["items"], [plan])
+        self.assertIsNone(after["start_here_id"])
+        self.assertEqual(after["waiting"], WaitingChoice(reason="Approval"))
+        self.assertGreater(after["desk_revision"], result["desk_revision"])
+
+    def test_pin_placement_rollback_ownership_and_source_lifecycle(self) -> None:
+        project = self.store.enroll("production", PortfolioEnrollment(name="New", repository="example/new"))
+        keys = "production", project.id
+        pin = self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="Later", status="next_up"), now=self.now)
+        desk = self.store.project_desk(*keys)
+        self.assertEqual(desk["items"], [])
+        change = dict(revision=desk["revision"], desk_revision=desk["desk_revision"], items=[],
+                      start_here_id=None, waiting_id=None, pin_id=pin.id)
+        foreign = self.store.project_desk("production", "atlas")["items"][0]
+        for invalid in ({"pin_id": "atlas-pin"}, {"items": [foreign.id]}):
+            with self.assertRaises(PortfolioReferenceNotFoundError):
+                self.store.update_project_desk(*keys, **{**change, **invalid})
+        with self.assertRaises(PortfolioConflictError):
+            self.store.update_project_desk(*keys, **{**change, "waiting_id": foreign.id})
+        self.assertEqual(self.store.read_references(*keys).references, [])
+        placed = self.store.update_project_desk(*keys, **change)
+        ref, = placed["items"]
+        self.store.update_pin("production", pin.id, PortfolioPinPatch(expected_revision=1, status="done"), now=self.now)
+        again = self.store.update_project_desk(*keys, **{
+            **change, "items": [ref.id], "revision": placed["revision"], "desk_revision": placed["desk_revision"],
+        })
+        self.assertEqual(again["items"], [ref])
+        self.store.delete_pin("production", pin.id, 2)
+        missing, = self.store.project_desk(*keys)["items"]
+        self.assertEqual(missing.id, ref.id)
+        self.assertFalse(missing.available)
+        self.assertNotIn(pin.text, missing.title)
+
+    def test_repair_uses_an_off_desk_pin_without_moving_the_assigned_object(self) -> None:
+        keys = "production", "atlas"
+        original = self.store.project_desk(*keys)["items"][0]
+        pin = self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="Replacement"), now=self.now)
+        source = PinSource(kind="pin", pin_id=pin.id)
+        self.store.save_reference(*keys, ReferenceWrite(expected_revision=self.home().revision, source=source))
+        self.store.change_project_choice(*keys, StartHereAction(
+            action="start_here", expected_revision=self.home().revision, reference_id=original.id,
+        ))
+        self.store.delete_pin("production", original.source.pin_id, 1)
+        repaired = self.store.save_reference(*keys, ReferenceWrite(
+            expected_revision=self.home().revision, source=source,
+        ), original.id)
+        desk = self.store.project_desk(*keys)
+        self.assertEqual(desk["items"], [repaired])
+        self.assertEqual(desk["start_here_id"], original.id)
 
     def test_exchange_insert_and_undo_preserve_hidden_order_after_restart(self) -> None:
         extra = self.store.enroll("production", PortfolioEnrollment(name="Delta", repository="example/delta")).id
@@ -198,7 +328,11 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertIsNone(self.home().projects[0].next_up)
         self.store.delete_pin("production", source.pin_id, 1)
         missing = self.home().projects[0].start_here
-        self.assertEqual((missing.id, missing.title, missing.source, missing.available), (pin_ref.id, pin_ref.title, source, False))
+        self.assertEqual((missing.id, missing.source, missing.available), (pin_ref.id, source, False))
+        self.assertNotIn(pin_ref.title, missing.title)
+        references = self.store.read_references("production", "beacon").references
+        self.assertEqual(next(ref for ref in references if ref.id == missing.id), missing)
+        self.assertIn(missing, self.store.project_desk("production", "beacon")["items"])
         repaired = self.store.save_reference("production", "beacon", ReferenceWrite(
             expected_revision=self.home().revision, source=issue, title=missing.title,
         ), missing.id)
@@ -231,6 +365,7 @@ class PortfolioProjectsTests(unittest.TestCase):
     def test_attachment_revision_retry_and_relink_keep_original_id_and_choices(self) -> None:
         project = "beacon"
         scope = "production"
+        original = self.store.read_references(scope, project).references
         source = LocalFileSource(kind="local_file", binding_id=str(uuid4()), filename="Plan résumé.md")
         write = ReferenceWrite(expected_revision=self.home().revision, source=source)
         saved = self.store.save_reference(scope, project, write)
@@ -254,7 +389,7 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertEqual(beacon.start_here, saved_again)
         self.assertEqual(beacon.waiting_reference, saved_again)
         self.assertEqual(self.store.attachment_context(scope, project, saved.id).source, replacement)
-        self.assertEqual(self.store.read_references(scope, project).references, [saved_again])
+        self.assertCountEqual(self.store.read_references(scope, project).references, [*original, saved_again])
 
     def test_attachment_migration_preserves_populated_v9_choices_and_references(self) -> None:
         path = self.path.with_name("version-nine.db")
@@ -270,6 +405,10 @@ class PortfolioProjectsTests(unittest.TestCase):
             self.assertEqual((home.revision, beacon.shortlist_position), (12, 0))
             self.assertEqual((beacon.start_here.id, beacon.waiting_reference.id), ("saved-plan", "saved-review"))
         with closing(sqlite3.connect(path)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 11)
-            self.assertEqual([conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables], before)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 12)
+            after = [conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables]
+            self.assertEqual(after[1:], before[1:])
+            self.assertEqual(after[0][:len(before[0])], before[0])
+            self.assertCountEqual([row[4:] for row in after[0][len(before[0]):]],
+                                  [("pin", "beacon-pin"), ("pin", "atlas-pin")])
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])

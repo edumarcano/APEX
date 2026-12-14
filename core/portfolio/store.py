@@ -76,7 +76,7 @@ from core.portfolio.project_choices import (
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 11
+_SCHEMA_VERSION = 12
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -307,6 +307,26 @@ _V11_NOTION = {
            OR (state != 'pending' AND title IS NULL AND preview IS NULL)),
         PRIMARY KEY (partition, project_id, id),
         FOREIGN KEY (partition, project_id) REFERENCES portfolio_notion_sources(partition, project_id) ON DELETE CASCADE
+    )""",
+}
+
+_V12_DESK = {
+    "portfolio_desks": f"""CREATE TABLE portfolio_desks (
+        partition TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 0 CHECK(typeof(revision) = 'integer' AND revision BETWEEN 0 AND {MAX_LINK_REVISION}),
+        PRIMARY KEY (partition, project_id),
+        FOREIGN KEY (partition, project_id) REFERENCES portfolio_projects(partition, id)
+    )""",
+    "portfolio_desk_items": """CREATE TABLE portfolio_desk_items (
+        partition TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        reference_id TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK(typeof(position) = 'integer' AND position >= 0),
+        PRIMARY KEY (partition, project_id, reference_id),
+        UNIQUE (partition, project_id, position),
+        FOREIGN KEY (partition, project_id) REFERENCES portfolio_desks(partition, project_id),
+        FOREIGN KEY (partition, project_id, reference_id) REFERENCES portfolio_references(partition, project_id, id)
     )""",
 }
 
@@ -601,6 +621,10 @@ class PortfolioStore:
                 if version is None or version < 11:
                     for statement in _V11_NOTION.values():
                         conn.execute(statement)
+                if version is None or version < 12:
+                    for statement in _V12_DESK.values():
+                        conn.execute(statement)
+                    self._seed_desks(conn)
                 if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
@@ -619,7 +643,7 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}),
+            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
@@ -627,6 +651,7 @@ class PortfolioStore:
                 "portfolio_acknowledgements": (),
                 **dict.fromkeys(_V9_PROJECT_CHOICES, ()),
                 **dict.fromkeys(_V11_NOTION, ()),
+                **dict.fromkeys(_V12_DESK, ()),
             },
             error_type=PortfolioStoreError,
         )
@@ -654,6 +679,8 @@ class PortfolioStore:
             expected_schema["portfolio_references"] = _V10_REFERENCES
         if version is not None and version >= 11:
             expected_schema.update(_V11_NOTION)
+        if version is not None and version >= 12:
+            expected_schema.update(_V12_DESK)
         if version is not None and version >= 2:
             for table, (column, before) in _REFRESH_COLUMNS.items():
                 if version >= 5 and table == "portfolio_items":
@@ -665,7 +692,7 @@ class PortfolioStore:
                 expected_schema[table] = expected_schema[table].replace(f"        {before}", f"        {column}, {before}", 1)
         owned_names = (
             *_OWNED_SCHEMA, "portfolio_pin_receipts", *_V5_OPEN_SCHEMA,
-            "idx_portfolio_pins_next_up", "portfolio_acknowledgements", *_V9_PROJECT_CHOICES, *_V11_NOTION,
+            "idx_portfolio_pins_next_up", "portfolio_acknowledgements", *_V9_PROJECT_CHOICES, *_V11_NOTION, *_V12_DESK,
         )
         placeholders = ", ".join("?" for _ in owned_names)
         objects = {
@@ -823,8 +850,179 @@ class PortfolioStore:
         else:
             source = PinSource(kind="pin", pin_id=value)
             available = row["matched_pin"] is not None
-        return ProjectReference(id=row["id"], project_id=row["project_id"], title=row["title"],
+        title = "Unavailable reference" if isinstance(source, PinSource) and not available else row["title"]
+        return ProjectReference(id=row["id"], project_id=row["project_id"], title=title,
                                 source=source, available=available, url=url, repository=repository)
+
+    @staticmethod
+    def _create_pin_reference(conn: sqlite3.Connection, pin: sqlite3.Row) -> str:
+        reference_id = str(uuid4())
+        title = (pin["anchor_title"] or pin["text"])[:512]
+        conn.execute(
+            "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, 'pin', ?)",
+            (pin["partition"], pin["project_id"], reference_id, title, pin["id"]),
+        )
+        return reference_id
+
+    @classmethod
+    def _seed_desks(cls, conn: sqlite3.Connection) -> None:
+        conn.execute("INSERT INTO portfolio_desks(partition, project_id) SELECT partition, id FROM portfolio_projects")
+        # Older profiles can have several saved references to a single pin.
+        # Prefer the assigned one, then a stable saved ID, before creating one.
+        pins = {}
+        saved = {}
+        for scope, project, ref, pin in conn.execute(
+            """SELECT partition, project_id, id, source_value FROM portfolio_references
+               WHERE source_kind = 'pin' ORDER BY id"""
+        ):
+            pins[scope, project, ref] = pin
+            saved.setdefault((scope, project, pin), ref)
+
+        placements = defaultdict(dict)
+        assigned = {}
+        for scope, project, start, waiting in conn.execute(
+            "SELECT partition, project_id, start_here_id, waiting_reference_id FROM portfolio_project_choices"
+        ):
+            for ref in (start, waiting):
+                if ref is None:
+                    continue
+                pin = pins.get((scope, project, ref))
+                if pin is not None:
+                    canonical = assigned.setdefault((scope, project, pin), ref)
+                    if canonical != ref:
+                        conn.execute(
+                            """UPDATE portfolio_project_choices SET waiting_reference_id = ?
+                               WHERE (partition, project_id) = (?, ?)""", (canonical, scope, project),
+                        )
+                        continue
+                placements[scope, project][ref] = None
+
+        for pin in conn.execute(
+            f"""SELECT p.partition, {_PIN_FIELDS} {_PIN_FROM} WHERE p.status = 'next_up'
+                ORDER BY p.partition, p.project_id, p.updated_at DESC, p.id DESC"""
+        ):
+            keys = pin["partition"], pin["project_id"]
+            identity = (*keys, pin["id"])
+            ref = assigned.get(identity) or saved.get(identity) or cls._create_pin_reference(conn, pin)
+            placements[keys][ref] = None
+        conn.executemany(
+            "INSERT INTO portfolio_desk_items VALUES (?, ?, ?, ?)",
+            ((*keys, ref, i) for keys, refs in placements.items() for i, ref in enumerate(refs)),
+        )
+
+    @staticmethod
+    def _desk_choices(conn: sqlite3.Connection, keys: tuple[str, str]) -> sqlite3.Row:
+        row = conn.execute(
+            """SELECT d.revision, c.start_here_id, c.waiting_reference_id, c.waiting_reason
+               FROM portfolio_desks d LEFT JOIN portfolio_project_choices c USING (partition, project_id)
+               WHERE (d.partition, d.project_id) = (?, ?)""", keys,
+        ).fetchone()
+        if row is None:
+            raise PortfolioStoreError("Missing project Desk.")
+        return row
+
+    def _desk_snapshot(self, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str) -> dict:
+        keys = scope, project_id
+        row = self._desk_choices(conn, keys)
+        rows = conn.execute(
+            f"""{_REFERENCE_ROWS} JOIN portfolio_desk_items d
+                ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
+                WHERE (d.partition, d.project_id) = (?, ?) ORDER BY d.position""", keys,
+        )
+        items = []
+        for row_item in rows:
+            item = self._reference(row_item)
+            if not item.available and isinstance(item.source, GitHubSource):
+                item = item.model_copy(update={"title": "Unavailable reference", "url": None})
+            items.append(item)
+        waiting = None
+        if row["waiting_reference_id"] or row["waiting_reason"]:
+            waiting = WaitingChoice(reference_id=row["waiting_reference_id"], reason=row["waiting_reason"])
+        return {
+            "revision": self._home_revision(conn, scope), "desk_revision": row["revision"],
+            "items": items, "start_here_id": row["start_here_id"], "waiting": waiting,
+        }
+
+    def project_desk(self, scope: PortfolioScope, project_id: str) -> dict:
+        with self.project_transaction(scope, project_id) as conn:
+            return self._desk_snapshot(conn, scope, project_id)
+
+    @staticmethod
+    def _advance_desk(conn: sqlite3.Connection, keys: tuple[str, str]) -> None:
+        conn.execute("UPDATE portfolio_desks SET revision = revision + 1 WHERE (partition, project_id) = (?, ?)", keys)
+
+    @classmethod
+    def _reveal_reference(cls, conn: sqlite3.Connection, keys: tuple[str, str], reference_id: str) -> str:
+        cls._require_reference(conn, keys, reference_id)
+        existing = conn.execute(
+            """SELECT d.reference_id FROM portfolio_desk_items d
+               JOIN portfolio_references placed ON (placed.partition, placed.project_id, placed.id)
+                   = (d.partition, d.project_id, d.reference_id)
+               JOIN portfolio_references chosen ON (chosen.partition, chosen.project_id) = (d.partition, d.project_id)
+               WHERE (d.partition, d.project_id, chosen.id) = (?, ?, ?)
+                 AND (placed.id = chosen.id OR (chosen.source_kind = 'pin' AND placed.source_kind = 'pin'
+                      AND chosen.source_value = placed.source_value))""", (*keys, reference_id),
+        ).fetchone()
+        if existing:
+            return existing[0]
+        conn.execute(
+            """INSERT INTO portfolio_desk_items
+               SELECT ?, ?, ?, COALESCE(MAX(position) + 1, 0) FROM portfolio_desk_items
+               WHERE (partition, project_id) = (?, ?)""", (*keys, reference_id, *keys),
+        )
+        cls._advance_desk(conn, keys)
+        return reference_id
+
+    def update_project_desk(
+        self, scope: PortfolioScope, project_id: str, *, revision: int, desk_revision: int,
+        items: list[str], start_here_id: str | None, waiting_id: str | None, pin_id: str | None,
+    ) -> dict:
+        keys = scope, project_id
+        with self.project_transaction(*keys, write=True) as conn:
+            self._check_home_revision(conn, scope, revision)
+            current = self._desk_choices(conn, keys)
+            if current["revision"] != desk_revision:
+                raise PortfolioConflictError("Desk changed. Reload the project before saving.")
+            refs = dict(conn.execute(
+                """SELECT id, CASE WHEN source_kind = 'pin' THEN source_value END
+                   FROM portfolio_references WHERE (partition, project_id) = (?, ?) ORDER BY id""", keys,
+            ))
+            if set(items) - refs.keys():
+                raise PortfolioReferenceNotFoundError("Project reference was not found.")
+            placed_pins = [refs[ref] for ref in items if refs[ref] is not None]
+            if len(set(items)) != len(items) or len(set(placed_pins)) != len(placed_pins):
+                raise PortfolioConflictError("An object can only appear once on the Desk.")
+            ordered = list(items)
+            created = False
+            if pin_id is not None and pin_id not in placed_pins:
+                pin = conn.execute(
+                    f"""SELECT p.partition, {_PIN_FIELDS} {_PIN_FROM}
+                        WHERE (p.partition, p.project_id, p.id) = (?, ?, ?)""", (*keys, pin_id),
+                ).fetchone()
+                if pin is None:
+                    raise PortfolioReferenceNotFoundError("Pin was not found for this project.")
+                ref = next((ref for ref, value in refs.items() if value == pin_id), None)
+                if ref is None:
+                    ref = self._create_pin_reference(conn, pin)
+                    created = True
+                ordered.append(ref)
+            if any(role is not None and role not in ordered for role in (start_here_id, waiting_id)):
+                raise PortfolioConflictError("Choose a Desk item for each assignment.")
+            roles_changed = (start_here_id, waiting_id) != (current["start_here_id"], current["waiting_reference_id"])
+            if roles_changed:
+                conn.execute(
+                    """INSERT INTO portfolio_project_choices(partition, project_id, start_here_id, waiting_reference_id)
+                       VALUES (?, ?, ?, ?) ON CONFLICT(partition, project_id) DO UPDATE SET
+                       start_here_id = excluded.start_here_id, waiting_reference_id = excluded.waiting_reference_id""",
+                    (*keys, start_here_id, waiting_id),
+                )
+            if roles_changed or created:
+                self._advance_home_revision(conn, scope)
+            conn.execute("DELETE FROM portfolio_desk_items WHERE (partition, project_id) = (?, ?)", keys)
+            conn.executemany("INSERT INTO portfolio_desk_items VALUES (?, ?, ?, ?)",
+                             ((*keys, ref, i) for i, ref in enumerate(ordered)))
+            self._advance_desk(conn, keys)
+            return self._desk_snapshot(conn, *keys)
 
     def read_home(self, scope: PortfolioScope, mode: PortfolioMode) -> ProjectsHome:
         with self._transaction() as conn:
@@ -883,16 +1081,17 @@ class PortfolioStore:
             else:
                 conn.execute("INSERT OR IGNORE INTO portfolio_project_choices(partition, project_id) VALUES (?, ?)", keys)
                 if isinstance(change, StartHereAction):
-                    if change.reference_id is not None:
-                        self._require_reference(conn, keys, change.reference_id)
+                    reference_id = change.reference_id
+                    if reference_id is not None:
+                        reference_id = self._reveal_reference(conn, keys, reference_id)
                     conn.execute(
                         "UPDATE portfolio_project_choices SET start_here_id = ? WHERE (partition, project_id) = (?, ?)",
-                        (change.reference_id, *keys),
+                        (reference_id, *keys),
                     )
                 elif isinstance(change, WaitingAction):
                     reference_id, reason = (change.waiting.reference_id, change.waiting.reason) if change.waiting else (None, None)
                     if reference_id is not None:
-                        self._require_reference(conn, keys, reference_id)
+                        reference_id = self._reveal_reference(conn, keys, reference_id)
                     conn.execute(
                         """UPDATE portfolio_project_choices SET waiting_reference_id = ?, waiting_reason = ?
                             WHERE (partition, project_id) = (?, ?)""",
@@ -1063,6 +1262,21 @@ class PortfolioStore:
                 if row is None:
                     raise PortfolioReferenceNotFoundError("Reference source was not found for this project.")
                 default_title = row["title"] if isinstance(source, GitHubSource) else row["anchor_title"] or row["text"]
+            if isinstance(source, PinSource):
+                existing = conn.execute(
+                    f"""{_REFERENCE_ROWS} LEFT JOIN portfolio_desk_items d
+                        ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
+                        WHERE (ref.partition, ref.project_id, ref.source_value) = (?, ?, ?) AND ref.source_kind = 'pin'
+                        ORDER BY d.position IS NULL, ref.id LIMIT 1""", (*keys, value),
+                ).fetchone()
+                if existing and reference_id is None and (change.title is None or existing["title"] == change.title):
+                    return self._reference(existing)
+                if existing and reference_id is not None and existing["id"] != reference_id and conn.execute(
+                    """SELECT COUNT(*) FROM portfolio_desk_items WHERE (partition, project_id) = (?, ?)
+                       AND reference_id IN (?, ?)""",
+                    (*keys, existing["id"], reference_id),
+                ).fetchone()[0] == 2:
+                    raise PortfolioConflictError("That pin is already on the Desk.")
             title = change.title or default_title[:512]
             if reference_id is None:
                 # A retry of the same picker selection must never create a second row.
@@ -1103,6 +1317,11 @@ class PortfolioStore:
                     WHERE (partition, project_id) = (?, ?)""",
                 (reference_id, reference_id, *keys),
             )
+            if conn.execute(
+                "DELETE FROM portfolio_desk_items WHERE (partition, project_id, reference_id) = (?, ?, ?)",
+                (*keys, reference_id),
+            ).rowcount:
+                self._advance_desk(conn, keys)
             conn.execute("DELETE FROM portfolio_references WHERE (partition, project_id, id) = (?, ?, ?)", (*keys, reference_id))
             self._advance_home_revision(conn, scope)
 
@@ -1317,6 +1536,7 @@ class PortfolioStore:
                 FROM portfolio_projects WHERE partition = ?""",
             (scope, project_id, name, focus, scope),
         )
+        conn.execute("INSERT INTO portfolio_desks(partition, project_id) VALUES (?, ?)", (scope, project_id))
         PortfolioStore._advance_home_revision(conn, scope)
 
     def enroll(self, scope: PortfolioScope, request: PortfolioEnrollment) -> PortfolioProject:

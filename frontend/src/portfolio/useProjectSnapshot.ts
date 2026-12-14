@@ -1,9 +1,11 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { ProjectRequestError, projectRequest, type ProjectReference } from './projectChoices'
 import type { Portfolio, RepositoryLinks } from './types'
 
 type Problem = 'mode' | 'stale' | 'missing' | 'invalid' | 'unavailable'
+
+export const ProjectModeConflict = createContext<(() => void) | null>(null)
 
 function projectProblem(error: unknown): Problem {
   if (error instanceof ProjectRequestError) {
@@ -20,6 +22,10 @@ export function useProjectSnapshot<T>(
 ) {
   const [snapshot, setSnapshot] = useState<T | null>(null)
   const [problem, setProblem] = useState<Problem | null>(null)
+  const invalidate = useContext(ProjectModeConflict)
+  useEffect(() => {
+    if (problem === 'mode') invalidate?.()
+  }, [problem, invalidate])
   const [pending, setPending] = useState(true)
   const [attempt, setAttempt] = useState(0)
   const operation = useRef<AbortController | null>(null)
@@ -58,7 +64,7 @@ export function useProjectSnapshot<T>(
   }
 
   async function save(destination: string, init: RequestInit, expectedMode: Portfolio['mode'],
-    options?: { returnsSnapshot?: true; deadline?: number; onConflict?: () => void }) {
+    options?: { returnsSnapshot?: true; deadline?: number; onConflict?: () => void; onSaved?: (value: T) => void }) {
     if (operation.current || (problem && problem !== 'invalid')) return false
     const controller = new AbortController()
     operation.current = controller
@@ -71,6 +77,7 @@ export function useProjectSnapshot<T>(
       const value = options?.returnsSnapshot ? parse(await response.json()) : await read(controller, expectedMode)
       if (controller.signal.aborted) return false
       setSnapshot(value)
+      options?.onSaved?.(value)
       return true
     } catch (error) {
       let failure = projectProblem(error)
