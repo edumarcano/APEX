@@ -14,7 +14,10 @@ export type ProjectReference = {
   source: ReferenceSource
   available: boolean
   url: string | null
-  repository: { id: string; link: RepositoryLink } | null
+  repository: { id: string; full_name?: string; link: RepositoryLink } | null
+  item_kind?: 'issue' | 'pull_request' | 'release' | null
+  number?: number | null
+  state?: 'open' | 'closed' | 'merged' | 'published' | null
 }
 
 export type ReferenceLinkPolicy = {
@@ -44,9 +47,6 @@ export type ProjectHomeEntry = {
 
 export type ProjectsHome = { mode: Portfolio['mode']; revision: number; projects: ProjectHomeEntry[] }
 export type ProjectReferences = { revision: number; start_here_id: string | null; references: ProjectReference[] }
-export type ReferenceCandidate = { source: CachedSource; title: string }
-export type ReferenceCandidates = { candidates: ReferenceCandidate[]; has_more: boolean }
-
 export const projectsHomeUrl = `${API_ENDPOINTS.portfolio}/home`
 export const projectChoiceUrls = (projectId: string) => {
   const projectUrl = `${API_ENDPOINTS.portfolio}/projects/${encodeURIComponent(projectId)}`
@@ -92,11 +92,15 @@ function isCachedSource(source: unknown): source is CachedSource {
     source.kind === 'pin' && typeof source.pin_id === 'string')
 }
 
-function isReference(value: unknown, projectId: string): value is ProjectReference {
+export function isReference(value: unknown, projectId: string): value is ProjectReference {
   return isRecord(value) && value.project_id === projectId && typeof value.id === 'string' && typeof value.title === 'string' &&
     typeof value.available === 'boolean' && isNullableString(value.url) &&
     (value.repository === null || isRecord(value.repository) && typeof value.repository.id === 'string' &&
+      (value.repository.full_name === undefined || typeof value.repository.full_name === 'string') &&
       isRepositoryLink(value.repository.link)) &&
+    (value.number == null || isIndex(value.number)) &&
+    (value.item_kind == null || typeof value.item_kind === 'string' && ['issue', 'pull_request', 'release'].includes(value.item_kind)) &&
+    (value.state == null || typeof value.state === 'string' && ['open', 'closed', 'merged', 'published'].includes(value.state)) &&
     (isCachedSource(value.source) || isRecord(value.source) && (
       value.source.kind === 'link' && typeof value.source.locator === 'string' ||
       value.source.kind === 'local_file' && typeof value.source.binding_id === 'string' &&
@@ -165,12 +169,4 @@ export function parseDesk(value: unknown, projectId: string, mode: Portfolio['mo
     (waiting?.reference_id && !ids.has(waiting.reference_id))) throw new Error('Invalid placements')
   policy.recordRepositoryLinks(mode, referenceRepositoryLinks(items))
   return { revision: value.revision, desk_revision: value.desk_revision, items, start_here_id: value.start_here_id, waiting }
-}
-
-export function parseReferenceCandidates(value: unknown): ReferenceCandidates {
-  if (!isRecord(value) || typeof value.has_more !== 'boolean' || !Array.isArray(value.candidates) ||
-      !value.candidates.every((candidate: unknown) => isRecord(candidate) && typeof candidate.title === 'string' && isCachedSource(candidate.source))) {
-    throw new Error('Invalid reference candidates')
-  }
-  return { candidates: value.candidates, has_more: value.has_more }
 }

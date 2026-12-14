@@ -121,6 +121,43 @@ it('uses the saved Desk revisions for Undo and reloads a concurrent edit without
   for (const write of writes) expect(write.headers).toMatchObject({ 'X-APEX-Portfolio-Mode': 'sandbox' })
 })
 
+it('pages cached GitHub results and places one issue without opening it or replacing a role', async () => {
+  installDialogStub()
+  const initial = { revision: 8, desk_revision: 3, waiting: null, start_here_id: null, items: [] }
+  const issue = { ...reference, item_kind: 'issue', number: 5, state: 'open',
+    repository: { ...reference.repository, full_name: 'example/project' } }
+  const writes: unknown[] = []
+  const searches: unknown[] = []
+  const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.references) return Response.json({ revision: 8, start_here_id: null, references: [] })
+    if (url === urls.candidates) {
+      const query = JSON.parse(String(init?.body))
+      searches.push(query)
+      return Response.json({ candidates: query.offset ? [issue] : [], has_more: !query.offset, coverage: {} })
+    }
+    if (url !== urls.desk) throw new Error('Unexpected request')
+    if (init?.method !== 'PUT') return Response.json(initial)
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({ ...initial, revision: 9, desk_revision: 4, items: [issue] })
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Library' }))
+  fireEvent.click(screen.getByRole('button', { name: 'GitHub' }))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'review' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Next page' }))
+  expect(await screen.findByText(/example\/project .*Issue #5/)).toBeVisible()
+  expect(screen.getByText(/Limited coverage/)).toBeVisible()
+  expect(searches.at(-1)).toMatchObject({ kind: 'github', query: 'review', offset: 25 })
+  fireEvent.click(screen.getByRole('button', { name: 'Place on Desk' }))
+  await screen.findByRole('button', { name: 'Actions for ' + issue.title })
+  expect(writes).toEqual([{ revision: 8, desk_revision: 3, items: [], pin_id: null,
+    github_item_id: issue.source.item_id, start_here_id: null, waiting_id: null }])
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/issues/'))).toBe(false)
+})
+
 it('discards the old Desk when a pin preview reports a mode switch', async () => {
   installDialogStub()
   const pin = { ...reference, title: 'Private pin', source: { kind: 'pin', pin_id: 'pin-1' }, repository: null, url: null }

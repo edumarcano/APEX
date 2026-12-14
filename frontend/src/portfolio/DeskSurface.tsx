@@ -16,11 +16,12 @@ type DeskProps = {
   locateId: string | null
 }
 
-function artwork({ source, url }: ProjectReference) {
+function artwork({ source, url, item_kind }: ProjectReference) {
   switch (source.kind) {
     case 'local_file': return { icon: FileText, label: 'Document', shape: 'document' }
     case 'pin': return { icon: Pin, label: 'Pin', shape: 'pin' }
     case 'github':
+      if (item_kind === 'release') return { icon: CircleDot, label: 'Release', shape: 'issue' }
       if (url?.includes('/pull/')) return { icon: GitPullRequest, label: 'Pull request', shape: 'pull' }
       return { icon: CircleDot, label: url ? 'Issue' : 'GitHub', shape: 'issue' }
     case 'link': return isNotionUrl(source.locator)
@@ -204,7 +205,8 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
         return <li key={item.id} className="desk-slot" {...dropZone(index)}>
           <div className="desk-object" data-shape={shape} {...handle(index)}>
             <div className="desk-art" aria-hidden><Icon strokeWidth={1.5} /></div>
-            <small>{label}{!item.available && ' · Unavailable'}</small>
+            <small>{label}{item.available && item.source.kind === 'github' && item.number
+              ? ' #' + item.number + ' / ' + (item.state ?? 'Unknown') : null}{!item.available && ' · Unavailable'}</small>
             <div className="desk-open" title={item.title}>{renderOpen(item)}</div>
           </div>
           <button className="desk-options" type="button" aria-disabled={busy} aria-label={`Actions for ${item.title}`}

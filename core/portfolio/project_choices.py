@@ -4,9 +4,10 @@ import re
 from typing import Annotated, Literal, Self
 from unicodedata import category
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictBool, StringConstraints, TypeAdapter, field_validator, model_validator
 
-from core.portfolio.models import PortfolioItemId, PortfolioMode, ProjectFocus, RepositoryLink
+from clients.github_client import GitHubItemKind, GitHubOpenKind
+from core.portfolio.models import OpenWorkCoverage, PinStatus, PortfolioItemId, PortfolioMode, ProjectFocus, RepositoryLink
 
 MAX_POSITION = (1 << 53) - 1
 Revision = Annotated[int, Field(strict=True, ge=0, le=(1 << 53) - 1)]
@@ -101,17 +102,24 @@ class ReferenceWrite(ProjectContract):
 
 class ReferenceRepository(ProjectContract):
     id: str
+    full_name: str
     link: RepositoryLink
 
 
-class ProjectReference(ProjectContract):
+class ReferenceContext(ProjectContract):
+    available: bool
+    url: str | None = None
+    repository: ReferenceRepository | None = None
+    item_kind: GitHubItemKind | None = None
+    number: int | None = None
+    state: Literal["open", "closed", "merged", "published"] | None = None
+
+
+class ProjectReference(ReferenceContext):
     id: str
     project_id: str
     title: str
     source: ReferenceSource
-    available: bool
-    url: str | None = None
-    repository: ReferenceRepository | None = None
 
 
 class WaitingChoice(ProjectContract):
@@ -140,9 +148,12 @@ class DeskWrite(ProjectContract):
     start_here_id: PortfolioItemId | None
     waiting_id: PortfolioItemId | None
     pin_id: PortfolioItemId | None = None
+    github_item_id: PortfolioItemId | None = None
 
     @model_validator(mode="after")
     def validate_placements(self) -> Self:
+        if self.pin_id is not None and self.github_item_id is not None:
+            raise ValueError("Choose one source to place")
         placed = set(self.items)
         if len(placed) != len(self.items) or any(
             role is not None and role not in placed for role in (self.start_here_id, self.waiting_id)
@@ -225,7 +236,10 @@ class AttachmentContext(ProjectContract):
     source: LocalFileSource | None
 
 
-class ReferenceCandidate(ProjectContract):
+class ReferenceCandidate(ReferenceContext):
+    reference_id: str | None
+    pin_status: PinStatus | None = None
+    anchor_title: str | None = None
     source: Annotated[GitHubSource | PinSource, Field(discriminator="kind")]
     title: str
 
@@ -233,9 +247,17 @@ class ReferenceCandidate(ProjectContract):
 class ReferenceCandidates(ProjectContract):
     candidates: list[ReferenceCandidate]
     has_more: bool
+    coverage: dict[str, dict[GitHubOpenKind, OpenWorkCoverage]]
 
 
 class ReferenceCandidateSearch(ProjectContract):
     kind: Literal["github", "pin"]
     query: Annotated[str, StringConstraints(max_length=200)] = ""
     offset: Revision = 0
+    next_up_only: StrictBool = False
+
+    @model_validator(mode="after")
+    def require_pin_filter(self) -> Self:
+        if self.next_up_only and self.kind != "pin":
+            raise ValueError("Next up applies only to pins")
+        return self

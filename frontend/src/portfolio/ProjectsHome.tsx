@@ -269,7 +269,10 @@ function OrbitProject({ project, mode, blocked, rank, shortlist, revision, handl
 
   function referenceAction(reference: NonNullable<ProjectHomeEntry['start_here']>, context: 'start' | 'waiting') {
     const actionId = `${prefix}-${context}-source-${id}`
-    return <ReferenceAction key={JSON.stringify([mode, reference.source])} reference={guardReferenceLink(reference, repositoryLinks)}
+    const checked = guardReferenceLink(reference, repositoryLinks)
+    const shortcut = !editing && checked.available && checked.source.kind === 'github' && checked.number
+      ? { ...checked, title: '#' + checked.number } : checked
+    return <ReferenceAction key={JSON.stringify([mode, reference.source])} reference={shortcut}
       mode={mode} blocked={blocked} actionId={actionId} onPin={(pinId) => open(pinId, undefined, actionId)}
       onRepair={() => open(undefined, reference.id, actionId)} onRelink={() => open(undefined, reference.id, actionId)} />
   }

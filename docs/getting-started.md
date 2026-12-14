@@ -74,7 +74,19 @@ For keyboard or touch, open the project's options. Choose **Bring into focus** t
 
 Select a star to open its **Desk**. When you upgrade, existing projects bring in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. New projects start empty. The Desk remembers your arrangement, even if you clear every slot.
 
-Open **Library** to place a saved reference or pin, attach a file, save a link or choose a cached GitHub item. Drag objects to rearrange them or assign either role. You can also use the object's controls. Returning an object to the Library keeps the source. If it holds a role, confirm which assignments will clear. A separate Waiting reason stays in place.
+Open **Library** and search a collection. On a wide screen, drag a result onto the Desk. **Place on Desk** works at any width. **Locate on Desk** takes you to an existing object.
+
+| Collection | What you can do |
+| --- | --- |
+| Saved | Attach or relink a file, save a link or thread, and manage saved references. |
+| GitHub | Search cached items by repository, title or number. Check coverage and use **Read issue** for current details. |
+| Private pins | Search the project's pins or filter to **Next up**. Placing a pin keeps the note separate from its source. |
+| Notion | Refresh explicitly. **Keep** adds a link to Saved. Place it when you need it. |
+| Activity | Inspect work in flight and shipping history. |
+
+A closed issue stays on your Desk until you move it. Clear **Waiting** when the dependency is resolved.
+
+Drag objects to rearrange them or assign either role. You can also use the object's controls. Returning an object to the Library keeps the source. If it holds a role, confirm which assignments will clear. A separate Waiting reason stays in place.
 
 **Waiting** takes priority on Orbit while the project is blocked. **Start here** remains available on the Desk. Without either choice, Orbit shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
 

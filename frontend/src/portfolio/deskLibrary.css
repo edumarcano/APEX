@@ -1,4 +1,4 @@
-.desk-library::backdrop { background: #02081766; backdrop-filter: none; }
+.orbit-drawer.desk-library::backdrop { background: #02081766; backdrop-filter: none; }
 .desk-library .portfolio-management-header { padding-inline: 0; }
 .desk-library .projects-reference-panel { background: none; border: 0; padding: 0; }
 .desk-library label { display: block; margin-block-start: 1rem; }
@@ -9,3 +9,35 @@
 }
 .desk-pin-preview { overflow-wrap: anywhere; }
 .desk-pin-preview .portfolio-management-header { justify-content: space-between; }
+
+.desk-place > svg, .library-drop { display: none; }
+@media (min-width: 64rem) {
+  .project-desk:has(.desk-library[open]) {
+    width: min(76rem, calc(100% - 32rem));
+    margin-inline-start: max(0px, calc((100% - 108rem) / 2));
+  }
+  .desk-place:enabled:has(svg) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: grab;
+    user-select: none;
+  }
+  .desk-place:enabled > svg { display: block; flex: none; }
+  .desk-place:enabled:has(svg):active { cursor: grabbing; }
+  .library-drop:not([hidden]) {
+    position: fixed;
+    display: grid;
+    place-items: center;
+    border: 2px dashed #93c5fd;
+    border-radius: 1rem;
+    background: #11234155;
+  }
+  .library-drop[data-over] { border-style: solid; background: #29548c66; }
+  .library-drop > span {
+    padding: 0.65rem 1rem;
+    border-radius: 2rem;
+    background: #101f37;
+    color: var(--hud-text);
+  }
+}

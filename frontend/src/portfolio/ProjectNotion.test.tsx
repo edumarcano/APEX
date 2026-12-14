@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { ProjectNotion } from './ProjectNotion'
 import { isNotionUrl } from './notion'
 import { ProjectReferences } from './ProjectReferences'
 import { projectChoiceUrls } from './projectChoices'
@@ -165,4 +166,25 @@ it('accepts shared page links and rejects unsupported hosts, raw ports, separato
   expect(isNotionUrl('https://notion.so/12345678-' + 'a'.repeat(24))).toBe(false)
   expect(isNotionUrl('https://notion.so\\' + source.id)).toBe(false)
   expect(isNotionUrl(source.url + '?q=' + 'x'.repeat(2048))).toBe(false)
+})
+
+it('filters pending notes locally and keeps the selected duplicate with its own version', async () => {
+  const second = { ...note, id: 'd'.repeat(32), url: 'https://www.notion.so/' + 'd'.repeat(32),
+    preview: 'Atlas notes', version: 'v2' }
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ ...ready, notes: [note, second] }))
+    .mockResolvedValueOnce(Response.json(ready))
+  vi.stubGlobal('fetch', fetch)
+  const props = { url: notion, mode: 'demo' as const, blocked: false, onBack: vi.fn(), onKeeping: vi.fn(), onKept: vi.fn() }
+  const view = render(<ProjectNotion {...props} search="reading" />)
+  const groups = await screen.findAllByRole('group', { name: /Reading/ })
+  expect(groups[0].getAttribute('aria-label')).not.toEqual(groups[1].getAttribute('aria-label'))
+  view.rerender(<ProjectNotion {...props} search="missing" />)
+  expect(screen.queryByRole('group')).toBeNull()
+  expect(await button('Refresh notes')).toBeEnabled()
+  view.rerender(<ProjectNotion {...props} search=" ATLAS " />)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  fireEvent.click(within(screen.getByRole('group')).getByRole('button', { name: 'Keep' }))
+  await waitFor(() => expect(props.onKept).toHaveBeenCalledOnce())
+  expect(fetch).toHaveBeenLastCalledWith(notion + '/notes/' + second.id + '/keep',
+    expect.objectContaining({ body: JSON.stringify({ version: second.version }) }))
 })

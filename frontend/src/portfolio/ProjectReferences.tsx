@@ -4,9 +4,10 @@ import { loadDesktopPlatform } from '../platform'
 import type { DesktopFileSource } from '../platform/contracts'
 import { isNativeDesktop } from '../platform/services'
 import {
-  guardReferenceLink, parseProjectReferences, parseReferenceCandidates, projectChoiceUrls, projectWrite,
+  guardReferenceLink, parseProjectReferences, projectChoiceUrls, projectWrite,
   type ProjectChoice, type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource,
 } from './projectChoices'
+import { LibraryCandidates } from './LibraryCandidates'
 import { ReferenceAction } from './ReferenceAction'
 import { ProjectNotion } from './ProjectNotion'
 import type { Portfolio, RepositoryLinks } from './types'
@@ -14,6 +15,31 @@ import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapsh
 
 const noLinks: RepositoryLinks = {}
 const noReferences: ProjectReference[] = []
+
+const pageSize = 10
+const groups = ['Files', 'Links', 'Threads', 'GitHub', 'Saved pins'] as const
+type Group = typeof groups[number]
+
+function groupFor({ source, url }: ProjectReference): Group {
+  switch (source.kind) {
+    case 'local_file': return 'Files'
+    case 'pin': return 'Saved pins'
+    case 'github': return 'GitHub'
+    case 'link': return url ? 'Links' : 'Threads'
+  }
+}
+
+function contextFor({ available, source, url }: ProjectReference) {
+  if (!available) return ''
+  if (source.kind === 'link' && !url) return /^([a-z][a-z0-9+.-]*):/i.exec(source.locator)?.[1] ?? ''
+  if (!url || !URL.canParse(url)) return ''
+  const { hostname, pathname } = new URL(url)
+  if (source.kind === 'github') {
+    const item = /^\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)/.exec(pathname)
+    if (item) return `${item[1]} ${item[2] === 'pull' ? 'PR' : 'issue'} #${item[3]}`
+  }
+  return hostname
+}
 
 type AttachmentDraft = { source: DesktopFileSource; target?: ProjectReference }
 
@@ -31,6 +57,8 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
 }) {
   const urls = projectChoiceUrls(projectId)
   const refs = useProjectSnapshot(urls.references, mode, (value) => parseProjectReferences(value, projectId, mode, linkPolicy))
+  const [page, setPage] = useState({ query: '', index: 0 })
+  const [managing, setManaging] = useState<string | null>(null)
   const [editor, setEditor] = useState<string | null>(null)
   const [repairTarget, setRepairTarget] = useState(repairId)
   const [confirm, setConfirm] = useState<string | null>(null)
@@ -60,13 +88,24 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
       draft.target.source.kind === 'local_file' && savedDraft.source.binding_id === draft.target.source.binding_id
     : !savedDraft)
 
-  const query = library?.query.trim().toLowerCase()
-  const visible = snapshot?.references.map(saved => {
-    const reference = guardReferenceLink(saved, links)
-    return library && !reference.available ? { ...reference, title: 'Unavailable reference' } : reference
-  }).filter(reference => !query || reference.id === editingId || reference.id === confirm ||
-    reference.title.toLowerCase().includes(query))
-
+  const query = library?.query.trim().toLowerCase() ?? ''
+  const counts = new Map<string, number>()
+  const rows = (snapshot?.references ?? []).map(item => {
+    const guarded = guardReferenceLink(item, links)
+    const reference = library && !guarded.available ? { ...guarded, title: 'Unavailable reference' } : guarded
+    const name = reference.title.toLowerCase()
+    const ordinal = (counts.get(name) ?? 0) + 1
+    counts.set(name, ordinal)
+    return { reference, group: groupFor(reference), context: contextFor(reference), name, ordinal }
+  })
+  const activeId = confirm ?? editingId
+  const visible = groups.flatMap(group => rows.filter(row => row.group === group &&
+    (!query || row.reference.id === activeId || row.name.includes(query) || row.context.toLowerCase().includes(query))))
+  const activeIndex = visible.findIndex(row => row.reference.id === activeId)
+  const last = Math.max(0, Math.ceil(visible.length / pageSize) - 1)
+  const index = activeIndex >= 0 ? Math.floor(activeIndex / pageSize) : query === page.query ? Math.min(page.index, last) : 0
+  const displayed = library ? visible.slice(index * pageSize, (index + 1) * pageSize) : visible
+  if (page.query !== query) setPage({ query, index: 0 })
   if (draftConfirmed) setDraft(null)
 
   useLayoutEffect(() => () => fileOperation.current?.abort(), [])
@@ -81,6 +120,12 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
       heading.current?.focus()
     }
   }, [pending, snapshot, editor, confirm])
+
+  function changePage(index: number) {
+    setRepairTarget(undefined)
+    setPage({ query, index })
+    heading.current?.focus()
+  }
 
   function closeEditor() {
     focusRequest.current = true
@@ -179,40 +224,60 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     </div>}
     {snapshot && <>
       {snapshot.references.length === 0 && <p>No references saved.</p>}
-      {snapshot.references.length > 0 && !visible?.length && <p>No matching references.</p>}
-      <ul className="projects-list">{visible?.map((reference) => {
-        const isStart = reference.id === snapshot.start_here_id
-        return <li key={reference.id} className="projects-reference-row">
-          <div className="projects-context">
-            {isStart && <strong>Start here</strong>}
-            <ReferenceAction key={JSON.stringify(reference.source)} reference={reference} mode={mode} blocked={blocked}
-              onPin={onPin} onRelink={draft || showEditor || confirm ? undefined : () => void attach(reference)} />
-          </div>
-          <div className="projects-actions">
-            {library?.placement(reference, blocked || showEditor || confirm !== null || !!draft)}
-            <button type="button" aria-disabled={blocked} onClick={() => {
-              if (blocked) return
-              if (library) library.onStart(isStart ? null : reference)
-              else selectStartHere(isStart ? null : reference.id)
-            }}>
-              {isStart ? 'Clear Start here' : 'Set as Start here'}
-            </button>
-            {desktop && reference.source.kind === 'local_file' &&
-              <button type="button" ref={reference.id === repairId ? relinkFocus : undefined}
-                disabled={blocked || draft !== null || showEditor || confirm !== null} onClick={() => void attach(reference)}>Relink file</button>}
-            <button type="button" disabled={blocked || showEditor || confirm !== null}
-              onClick={() => { setRepairTarget(undefined); setEditor(reference.id) }}>
-              {reference.available ? 'Replace source' : 'Repair source'}</button>
-            {confirm === reference.id ? <>
-              <button type="button" disabled={blocked} onClick={() => void remove(reference.id)}>Remove reference</button>
-              <button type="button" onClick={() => setConfirm(null)}>Keep reference</button>
-            </> : <button type="button" disabled={blocked || showEditor || confirm !== null}
-              onClick={() => setConfirm(reference.id)}>Remove</button>}
-          </div>
-        </li>
-      })}</ul>
+      {snapshot.references.length > 0 && !visible.length && <p>No matching references.</p>}
+      {groups.map(group => {
+        const members = displayed.filter(row => row.group === group)
+        if (!members.length) return null
+        return <section key={group} className="projects-group" aria-label={group}>
+          <h3>{group}</h3>
+          <ul className="projects-list">{members.map(({ reference, name, ordinal, context }) => {
+            const isStart = reference.id === snapshot.start_here_id
+            const duplicate = (counts.get(name) ?? 0) > 1
+            const detail = [context, duplicate && `Reference ${ordinal}`].filter(Boolean).join(' \u00b7 ')
+            const expanded = managing === reference.id || confirm === reference.id
+            return <li key={reference.id} className="projects-reference-row" aria-label={[reference.title, detail].filter(Boolean).join(', ')}>
+              <div className="projects-context">
+                {isStart && <strong>Start here</strong>}
+                <ReferenceAction key={JSON.stringify(reference.source)} reference={reference} mode={mode} blocked={blocked}
+                  onPin={onPin} onRelink={draft || showEditor || confirm ? undefined : () => void attach(reference)} />
+                {detail && <small>{detail}</small>}
+              </div>
+              <div className="projects-actions">
+                {library?.placement(reference, blocked || showEditor || confirm !== null || !!draft)}
+                <button type="button" aria-disabled={blocked} onClick={() => {
+                  if (blocked) return
+                  if (library) library.onStart(isStart ? null : reference)
+                  else selectStartHere(isStart ? null : reference.id)
+                }}>
+                  {isStart ? 'Clear Start here' : 'Set as Start here'}
+                </button>
+                {desktop && reference.source.kind === 'local_file' &&
+                  <button type="button" ref={reference.id === repairId ? relinkFocus : undefined}
+                    disabled={blocked || draft !== null || showEditor || confirm !== null} onClick={() => void attach(reference)}>Relink file</button>}
+                {library && <button type="button" aria-expanded={expanded} disabled={blocked || showEditor || confirm !== null}
+                  onClick={() => setManaging(expanded ? null : reference.id)}>Manage</button>}
+                {(!library || expanded || !reference.available) && <button type="button" disabled={blocked || showEditor || confirm !== null}
+                  onClick={() => { setRepairTarget(undefined); setEditor(reference.id) }}>
+                  {reference.available ? 'Replace source' : 'Repair source'}</button>}
+                {(!library || expanded) && (confirm === reference.id ? <>
+                  <button type="button" disabled={blocked} onClick={() => void remove(reference.id)}>Remove reference</button>
+                  <button type="button" onClick={() => setConfirm(null)}>Keep reference</button>
+                </> : <button type="button" disabled={blocked || showEditor || confirm !== null}
+                  onClick={() => setConfirm(reference.id)}>Remove</button>)}
+              </div>
+            </li>
+          })}</ul>
+        </section>
+      })}
+      {library && last > 0 && <div className="projects-actions">
+        <button type="button" disabled={!index || showEditor || confirm !== null}
+          onClick={() => changePage(index - 1)}>Previous references</button>
+        <span role="status">Page {index + 1} of {last + 1}</span>
+        <button type="button" disabled={index === last || showEditor || confirm !== null}
+          onClick={() => changePage(index + 1)}>Next references</button>
+      </div>}
       {snapshot && editingId && !target && editingId !== 'new' && <p role="status">That reference is no longer saved.</p>}
-      {showEditor ? <ReferenceEditor key={editingId} mode={mode} candidateUrl={urls.candidates} target={library && target && !target.available ? { ...target, title: '' } : target} blocked={blocked}
+      {showEditor ? <ReferenceEditor key={editingId} mode={mode} projectId={projectId} linkPolicy={linkPolicy} target={library && target && !target.available ? { ...target, title: '' } : target} blocked={blocked}
         onSave={saveSource} onClose={closeEditor} /> :
         <div className="projects-actions">
           <button type="button" disabled={blocked || confirm !== null} onClick={() => setEditor('new')}>Add reference</button>
@@ -220,15 +285,15 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
             {mode === 'production' ? 'Attach file' : 'Attach sample file'}
           </button>}
         </div>}
-      <ProjectNotion url={urls.notion} mode={mode} onBack={onBack}
+      {!library && <ProjectNotion url={urls.notion} mode={mode} onBack={onBack}
         blocked={blocked || showEditor || confirm !== null || draft !== null}
-        onKeeping={setKeeping} onKept={() => { refs.reload(true); library?.onRefresh() }} />
+        onKeeping={setKeeping} onKept={() => refs.reload(true)} />}
     </>}
   </section>
 }
 
-function ReferenceEditor({ mode, candidateUrl, target, blocked, onSave, onClose }: {
-  mode: Portfolio['mode']; candidateUrl: string; target?: ProjectReference; blocked: boolean
+function ReferenceEditor({ mode, projectId, linkPolicy, target, blocked, onSave, onClose }: {
+  mode: Portfolio['mode']; projectId: string; linkPolicy: ReferenceLinkPolicy; target?: ProjectReference; blocked: boolean
   onSave: (source: ReferenceSource, title: string | undefined) => Promise<void>
   onClose: () => void
 }) {
@@ -263,14 +328,14 @@ function ReferenceEditor({ mode, candidateUrl, target, blocked, onSave, onClose 
       <label>Address<input value={locator} maxLength={2048} required spellCheck={false} autoCapitalize="none"
         onChange={(event) => setLocator(event.currentTarget.value)} /></label>
       <div className="projects-actions"><button type="submit" disabled={blocked || !locator.trim()}>Save reference</button></div>
-    </form> : <CandidatePicker key={kind} mode={mode} candidateUrl={candidateUrl} kind={kind} blocked={blocked}
+    </form> : <CandidatePicker key={kind} mode={mode} projectId={projectId} linkPolicy={linkPolicy} kind={kind} blocked={blocked}
       onSelect={(source) => void onSave(source, title.trim() || undefined)} />}
     <div className="projects-actions"><button type="button" onClick={onClose}>Cancel</button></div>
   </div>
 }
 
-function CandidatePicker({ mode, candidateUrl, kind, blocked, onSelect }: {
-  mode: Portfolio['mode']; candidateUrl: string; kind: 'pin' | 'github'; blocked: boolean
+function CandidatePicker({ mode, projectId, linkPolicy, kind, blocked, onSelect }: {
+  mode: Portfolio['mode']; projectId: string; linkPolicy: ReferenceLinkPolicy; kind: 'pin' | 'github'; blocked: boolean
   onSelect: (source: ReferenceSource) => void
 }) {
   const [search, setSearch] = useState({ query: '', offset: 0 })
@@ -285,29 +350,9 @@ function CandidatePicker({ mode, candidateUrl, kind, blocked, onSelect }: {
       <input id={searchInput} name="query" maxLength={200} />
       <button type="submit">Search</button>
     </form>
-    <CandidatePage key={JSON.stringify(search)} url={candidateUrl} sourceQuery={{ kind, ...search }} mode={mode} blocked={blocked}
-      onSelect={onSelect} onNext={() => setSearch({ ...search, offset: search.offset + 25 })}
-      onPrevious={search.offset > 0 ? () => setSearch({ ...search, offset: search.offset - 25 }) : undefined} />
-  </>
-}
-
-function CandidatePage({ url, sourceQuery, mode, blocked, onSelect, onNext, onPrevious }: {
-  url: string; mode: Portfolio['mode']; blocked: boolean; onSelect: (source: ReferenceSource) => void
-  sourceQuery: { kind: 'github' | 'pin'; query: string; offset: number }
-  onNext: () => void; onPrevious?: () => void
-}) {
-  const page = useProjectSnapshot(url, mode, parseReferenceCandidates, projectWrite('POST', sourceQuery))
-  if (page.pending) return <p role="status">Loading sources…</p>
-  if (!page.snapshot) return <p role="alert">{page.problem === 'mode' ? 'The Portfolio mode changed. Return to Projects to reload.'
-    : 'Saved sources could not be loaded.'}</p>
-  return <>
-    {page.snapshot.candidates.length ? <ul className="projects-list">{page.snapshot.candidates.map(({ source, title }) =>
-      <li key={source.kind === 'pin' ? source.pin_id : source.item_id}>
-        <button type="button" disabled={blocked} onClick={() => onSelect(source)}>{title}</button>
-      </li>)}</ul> : <p>No matching sources.</p>}
-    <div className="projects-actions">
-      {onPrevious && <button type="button" onClick={onPrevious}>Previous sources</button>}
-      {page.snapshot.has_more && <button type="button" onClick={onNext}>More sources</button>}
-    </div>
+    <LibraryCandidates key={JSON.stringify(search)} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
+      kind={kind} {...search} nextUp={false} onPage={offset => setSearch({ ...search, offset })}
+      action={(source, disabled) => <button type="button" disabled={blocked || disabled}
+        onClick={() => onSelect(source)}>Use this source</button>} />
   </>
 }

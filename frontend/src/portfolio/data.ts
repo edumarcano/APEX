@@ -49,7 +49,7 @@ function isCoverage(value: Record<string, unknown>) {
     (value.retry_at === undefined || isOptionalDate(value.retry_at))
 }
 
-function isOpenCoverage(value: unknown): value is OpenWorkCoverage {
+export function isOpenCoverage(value: unknown): value is OpenWorkCoverage {
   if (!isRecord(value) || !isCoverage(value)) return false
   const { cached_count, confirmed_count } = value
   return typeof cached_count === 'number' && Number.isSafeInteger(cached_count) && cached_count >= 0 &&
