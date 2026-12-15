@@ -21,6 +21,8 @@ export type ActivityEntry = { kind: 'manage' | 'resume' | 'timeline' } | {
 
 type ActivityViewProps = {
   entry?: ActivityEntry
+  initialView?: View
+  onView?: (view: View) => void
   expectedMode?: Portfolio['mode']
   onBack?: () => void
 }
@@ -46,7 +48,7 @@ type ProjectActions = Pick<ReturnType<typeof usePortfolio>, 'getReloadAttempt' |
   projectionRevision: number
 }
 
-export default function PortfolioActivity({ portfolio, entry, expectedMode, onBack }: ActivityProps) {
+export default function PortfolioActivity({ portfolio, entry, expectedMode, onBack, initialView, onView }: ActivityProps) {
   const { state, pending, projectionRevision, refreshNotices, reloadProjects, applyPinMarker, repositoryLinks, observeOpenWorkLinks } = portfolio
   const [managementOpen, setManagementOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -107,7 +109,7 @@ export default function PortfolioActivity({ portfolio, entry, expectedMode, onBa
         <button type="button" aria-haspopup="dialog"
           onClick={(event) => openManagement(event.currentTarget, enrollmentInputId)}>Enroll a project</button>
       </div> : <PortfolioViews
-        key={state.portfolio.mode} portfolio={state.portfolio} projects={projects} entry={entry}
+        key={state.portfolio.mode} portfolio={state.portfolio} projects={projects} entry={entry} initialView={initialView} onView={onView}
         refreshNotices={refreshNotices} onManage={openManagement} onMarker={applyPinMarker} onAcknowledged={portfolio.applyAcknowledgements}
         onReloadProjects={(focusManagement) => {
           if (focusManagement) manageButton.current?.focus()
@@ -122,11 +124,15 @@ export default function PortfolioActivity({ portfolio, entry, expectedMode, onBa
   </Container>
 }
 
-function PortfolioViews({ portfolio, projects, entry, ...actions }: {
-  portfolio: Portfolio; projects: PortfolioProject[]; entry?: ActivityEntry
+function PortfolioViews({ portfolio, projects, entry, initialView: requestedView, onView, ...actions }: ActivityViewProps & {
+  portfolio: Portfolio; projects: PortfolioProject[]
 } & ProjectActions) {
-  const initialView = entry?.kind === 'timeline' ? 'timeline' : 'workspace'
+  const initialView = entry?.kind === 'timeline' ? 'timeline' : requestedView ?? 'workspace'
   const [view, setView] = useState<View>(initialView)
+  function changeView(next: View) {
+    setView(next)
+    onView?.(next)
+  }
   const [timelineOpened, setTimelineOpened] = useState(initialView === 'timeline')
   const projectNavigation = useRef(new Map<string, ProjectPinNavigation>())
   const { window_start: start, window_end: end, mode } = portfolio
@@ -139,10 +145,10 @@ function PortfolioViews({ portfolio, projects, entry, ...actions }: {
   return <>
     <div className="portfolio-view-bar">
       <div role="group" aria-label="Portfolio view" className="portfolio-view-switch">
-        <button type="button" aria-pressed={view === 'workspace'} onClick={() => setView('workspace')}>Workspace</button>
+        <button type="button" aria-pressed={view === 'workspace'} onClick={() => changeView('workspace')}>Workspace</button>
         <button type="button" aria-pressed={view === 'timeline'} onClick={() => {
           setTimelineOpened(true)
-          setView('timeline')
+          changeView('timeline')
         }}>Timeline</button>
       </div>
       <p className="portfolio-range">

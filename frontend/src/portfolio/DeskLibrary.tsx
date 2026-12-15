@@ -21,7 +21,8 @@ type Props = Scope & {
   linkPolicy: ReferenceLinkPolicy
   items: ProjectReference[]
   busy: boolean
-  onActivity: () => void
+  search?: LibrarySearch
+  onSearch?: (search: LibrarySearch) => void
   onPlace: (source: Placement) => void
   onStart: (reference: ProjectReference | null) => void
   onRefresh: () => void
@@ -33,7 +34,6 @@ function useModal() {
   useLayoutEffect(() => {
     const dialog = panel.current!
     dialog.showModal()
-    dialog.querySelector<HTMLInputElement>('div:not([hidden]) > label > input[type="search"]')?.focus()
     return () => dialog.close()
   }, [])
   return panel
@@ -92,18 +92,20 @@ export function DeskLibrary(props: Props) {
 
 const sections = { saved: 'Saved', github: 'GitHub', pin: 'Private pins', notion: 'Notion' }
 type Section = keyof typeof sections
-type Search = { section: Section; queries: Record<Section, string>; nextUp: boolean }
+export type LibrarySearch = { section: Section; queries: Record<Section, string>; nextUp: boolean }
 
 function Visit(props: Props) {
-  const [search, setSearch] = useState<Search>({
+  const [search, setSearch] = useState<LibrarySearch>(props.search ?? {
     section: 'saved', queries: { saved: '', github: '', pin: '', notion: '' }, nextUp: false,
   })
-  return props.open ? <Drawer {...props} search={search} onSearch={setSearch} /> : null
+  return props.open ? <Collections {...props} search={search} onSearch={next => {
+    setSearch(next)
+    props.onSearch?.(next)
+  }} /> : null
 }
 
-function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, onActivity, search, onSearch }:
-  Props & { search: Search; onSearch: (search: Search) => void }) {
-  const panel = useModal()
+function Collections({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
+  Props & { search: LibrarySearch; onSearch: (search: LibrarySearch) => void }) {
   const [preview, setPreview] = useState<string | null>(null)
   const [section, setSection] = useState<Section>(repairId ? 'saved' : search.section)
   const [offset, setOffset] = useState(0)
@@ -128,21 +130,11 @@ function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, o
     return <LibraryPlacement placed={placed} disabled={busy || disabled} onPlace={() => onPlace(source)} />
   }
 
-  return <dialog ref={panel} className="portfolio-management orbit-drawer desk-library" aria-label="Library"
-    onCancel={event => {
-      if (event.currentTarget !== event.target || event.defaultPrevented) return
-      event.preventDefault()
-      onClose()
-    }}>
-    <div className="portfolio-management-header projects-actions">
-      <h2>Library</h2>
-      <button type="button" onClick={onClose}>Close Library</button>
-    </div>
+  return <section className="desk-library" aria-label="Library">
     <div className="portfolio-management-body">
       <nav className="projects-actions" aria-label="Collections">
         {(Object.keys(sections) as Section[]).map(key => <button key={key} type="button" disabled={keeping}
           aria-pressed={section === key} onClick={() => selectSection(key)}>{sections[key]}</button>)}
-        <button type="button" disabled={busy || keeping} onClick={onActivity}>Activity</button>
       </nav>
       <label>Search {section === 'saved' ? 'saved references' : sections[section]}
         <input ref={input} type="search" maxLength={200} value={query} onChange={event => {
@@ -170,5 +162,5 @@ function Drawer({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, o
     </div>
     <LibraryDropTarget />
     {preview && <PinPreview id={preview} projectId={projectId} mode={mode} onClose={() => setPreview(null)} />}
-  </dialog>
+  </section>
 }

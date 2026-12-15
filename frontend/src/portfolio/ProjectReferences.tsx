@@ -133,10 +133,9 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     setRepairTarget(undefined)
   }
 
-  async function save(url: string, init: RequestInit) {
-    const saved = await refs.save(url, init, mode)
-    if (saved) library?.onRefresh()
-    return saved
+  function save(url: string, init: RequestInit) {
+    // Leaving Library can cancel the response after the server committed.
+    return refs.save(url, init, mode, { onWriteSettled: library?.onRefresh })
   }
 
   function selectStartHere(referenceId: string | null) {

@@ -1,5 +1,10 @@
-.orbit-drawer.desk-library::backdrop { background: #02081766; backdrop-filter: none; }
-.desk-library .portfolio-management-header { padding-inline: 0; }
+.desk-with-library .desk-surface-pane { display: none; }
+.desk-library { min-width: 0; overflow-wrap: anywhere; }
+.desk-library .portfolio-management-body { padding: 0.5rem; }
+.desk-library :is(button, input, select) { min-height: 2.75rem; max-width: 100%; }
+.desk-library input[type="search"] { display: block; margin-block: 0.5rem 1rem; }
+.desk-library :is(ol, ul) { list-style: none; padding: 0; }
+.desk-library li { border-bottom: 1px solid var(--hud-border-color); padding-block: 0.65rem; }
 .desk-library .projects-reference-panel { background: none; border: 0; padding: 0; }
 .desk-library label { display: block; margin-block-start: 1rem; }
 .desk-library :is(.desk-place, button[aria-pressed="true"]) {
@@ -12,10 +17,19 @@
 
 .desk-place > svg, .library-drop { display: none; }
 @media (min-width: 64rem) {
-  .project-desk:has(.desk-library[open]) {
-    width: min(76rem, calc(100% - 32rem));
-    margin-inline-start: max(0px, calc((100% - 108rem) / 2));
+  .project-desk:has(.desk-with-library) { width: 100%; }
+  .desk-with-library {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(26rem, 44%);
+    gap: 2rem;
   }
+  .desk-with-library .desk-surface-pane { display: block; min-width: 0; }
+  .desk-library {
+    border-inline-start: 1px solid #93c5fd38;
+    padding-inline-start: 1.5rem;
+    background: linear-gradient(100deg, #12244366, transparent);
+  }
+  .desk-library .portfolio-management-body { max-height: calc(100dvh - 10rem); }
   .desk-place:enabled:has(svg) {
     display: inline-flex;
     align-items: center;

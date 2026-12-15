@@ -11,7 +11,7 @@ type DeskProps = {
   waiting: WaitingChoice | null
   busy: boolean
   onChange: (items: string[], startHereId: string | null, waitingId: string | null) => void
-  onLibrary: () => void
+  onLibrary?: () => void
   renderOpen: (item: ProjectReference) => ReactNode
   locateId: string | null
 }
@@ -197,9 +197,9 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
         </div>
       })}
     </div>}
-    {!items.length ? <button type="button" className="desk-invite" onClick={onLibrary} disabled={busy}>
+    {!items.length ? (onLibrary ? <button type="button" className="desk-invite" onClick={onLibrary} disabled={busy}>
       <Plus aria-hidden /> Open Library
-    </button> : <ol className="desk-slots">
+    </button> : <p className="desk-invite">Drop on Desk</p>) : <ol className="desk-slots">
       {items.map((item, index) => {
         const { icon: Icon, shape, label } = artwork(item)
         return <li key={item.id} className="desk-slot" {...dropZone(index)}>
