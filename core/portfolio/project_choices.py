@@ -4,7 +4,7 @@ import re
 from typing import Annotated, Literal, Self
 from unicodedata import category
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictBool, StringConstraints, TypeAdapter, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, StrictBool, StringConstraints, TypeAdapter, field_validator, model_validator
 
 from clients.github_client import GitHubItemKind, GitHubOpenKind
 from core.portfolio.models import OpenWorkCoverage, PinStatus, PortfolioItemId, PortfolioMode, ProjectFocus, RepositoryLink
@@ -261,3 +261,58 @@ class ReferenceCandidateSearch(ProjectContract):
         if self.next_up_only and self.kind != "pin":
             raise ValueError("Next up applies only to pins")
         return self
+
+
+LibrarySource = Literal["github", "pins", "documents", "links", "threads", "notion"]
+LibraryState = Literal[
+    "open", "closed", "merged", "published", "unknown", "note", "next_up", "done", "saved", "review", "unavailable",
+]
+LibraryFilter = LibraryState | Literal["issue", "pull_request", "release", "draft", "history", "in_focus", "active"]
+LIBRARY_PAGE_SIZE = 25
+
+
+class ProjectLibraryQuery(ProjectContract):
+    scope: Literal["all", "issues", "pull_requests", "pins", "saved"] = "all"
+    query: Annotated[str, StringConstraints(strict=True, max_length=200, pattern=r"^[^\x00]*$")] = ""
+    source: LibrarySource | None = None
+    state: LibraryFilter | None = None
+    sort: Literal["recent", "oldest", "title"] = "recent"
+    group_by_source: StrictBool = False
+    cursor: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=128)] | None = None
+
+
+class LibraryIdentity(ProjectContract):
+    kind: Literal["github", "pin", "reference", "notion"]
+    id: PortfolioItemId
+
+
+class ProjectLibraryRow(ProjectContract):
+    key: LibraryIdentity
+    source: LibrarySource
+    title: str
+    reference_id: str | None = None
+    in_focus: bool = False
+    start_here: bool = False
+    waiting: bool = False
+    available: bool
+    state: LibraryState
+    updated_at: AwareDatetime | None = None
+    time_kind: Literal["updated", "closed", "merged", "published"] | None = None
+    repository: ReferenceRepository | None = None
+    item_kind: GitHubItemKind | None = None
+    number: Revision | None = None
+    number_label: str | None = None
+    draft: bool | None = None
+    anchor_title: str | None = None
+    anchor_id: str | None = None
+    review_version: str | None = None
+
+
+class ProjectLibraryPage(ProjectContract):
+    revision: Revision
+    desk_revision: Revision
+    rows: list[ProjectLibraryRow] = Field(max_length=LIBRARY_PAGE_SIZE)
+    next_cursor: str | None
+    total: int = Field(ge=0)
+    coverage: dict[str, dict[GitHubOpenKind, OpenWorkCoverage]]
+    repository_links: dict[str, RepositoryLink]

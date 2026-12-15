@@ -53,6 +53,7 @@ export const projectChoiceUrls = (projectId: string) => {
   return {
     choices: `${projectUrl}/choices`,
     desk: `${projectUrl}/desk`,
+    libraryQuery: `${projectUrl}/library/query`,
     references: `${projectUrl}/references`,
     notion: `${projectUrl}/notion`,
     candidates: `${projectUrl}/reference-candidates`,
@@ -82,8 +83,8 @@ export function projectWrite(method: 'POST' | 'PATCH' | 'PUT', payload: object):
   return { method, body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } }
 }
 
-const isIndex = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string'
+export const isIndex = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+export const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string'
 const bindingId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const invalidFilenameCharacter = /[<>:"/\\|?*\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 

@@ -110,6 +110,35 @@ class PortfolioRouteTests(unittest.TestCase):
         stack.callback(setattr, app.state, "portfolio_store", prior)
         return stack
 
+    def test_library_query_is_private_and_bound_to_the_displayed_partition(self) -> None:
+        project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
+        endpoint = f"{ROOT}/projects/{project.id}/library/query"
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        pin = self.database.create_pin("production", project.id, PortfolioPinCreate(
+            id=UUID(int=1), text="Private draft",
+        ), now=self.anchor)
+        with self._use_mode():
+            response = self.client.post(endpoint, headers=headers, json={"query": "draft"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual([row["key"] for row in response.json()["rows"]], [{"kind": "pin", "id": pin.id}])
+            for body in ({"query": "Private draft" * 16}, {"query": "Private draft", "group_by_source": 1},
+                         {"query": "Private draft", "offset": 25}):
+                invalid = self.client.post(endpoint, headers=headers, json=body)
+                self.assertEqual(invalid.status_code, 422)
+                self.assertNotIn("Private draft", invalid.text)
+                self.assertEqual(invalid.headers["cache-control"], "no-store")
+            self.assertEqual(self.client.post(endpoint, json={}).status_code, 422)
+            conflict = self.client.post(endpoint, headers=headers, json={"cursor": "Private draft"})
+            self.assertEqual(conflict.status_code, 409)
+            self.assertNotIn("Private draft", conflict.text)
+            self.assertEqual(conflict.headers["cache-control"], "no-store")
+        with self._use_mode(dev=True):
+            self.assertEqual(self.client.post(endpoint, headers=headers, json={}).status_code, 412)
+            missing = self.client.post(endpoint, headers={"X-APEX-Portfolio-Mode": "sandbox"}, json={})
+            self.assertEqual(missing.status_code, 404)
+            self.assertEqual(missing.headers["cache-control"], "no-store")
+
     def test_private_desk_requires_mode_and_both_current_revisions(self) -> None:
         project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
         endpoint = f"{ROOT}/projects/{project.id}/desk"

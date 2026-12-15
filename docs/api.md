@@ -70,6 +70,25 @@ A `local_file` source contains a `filename` and an opaque `binding_id` from the 
 
 The choice revision is per partition. It advances on choice and reference writes and on changes through the enrollment and project-management routes. It excludes cache refreshes and pin edits. A stale write returns `409` with the previous state intact. Read the current home or reference list and reapply the intended change after review. A mismatched mode returns `412`, an invalid request or missing required header returns `422`, and an unknown or cross-project target returns `404`. Validation responses omit the submitted content.
 
+### Project Library search
+
+Send `POST /api/v1/portfolio/projects/{project_id}/library/query` with the displayed `X-APEX-Portfolio-Mode` and a JSON body. For example, `{"scope":"issues","query":"owner/repo#172"}` looks for a confirmed open issue across the tracked project's cache. An empty object searches the entire local collection.
+
+| Field | Accepted values |
+| --- | --- |
+| `scope` | `all` (default), `issues` and `pull_requests` for confirmed open work, `pins` for active pins, or `saved` for links, documents and threads |
+| `query` | Up to 200 characters. Searches visible titles, saved labels, pin text, permitted anchors, repository names, numbers and source metadata. |
+| `source` | `github`, `pins`, `documents`, `links`, `threads` or `notion` |
+| `state` | One of `issue`, `pull_request`, `release`, `draft`, `open`, `closed`, `merged`, `published`, `history`, `unknown`, `active`, `note`, `next_up`, `done`, `review`, `saved`, `in_focus` or `unavailable` |
+| `sort`, `group_by_source` | `recent` (default), `oldest` or `title`. Set `group_by_source` to `true` to sort within sources. Missing dates sort last. |
+| `cursor` | Pass the previous `next_cursor` with the same project, mode and query options. A null `next_cursor` ends the result set. Restart from page one after a `409`. |
+
+Each page returns up to 25 `rows`, a local match count (`total`), per-repository `coverage` and `repository_links`, plus `revision` and `desk_revision`. Partial coverage can leave work unconfirmed. Use `{"state":"unknown"}` to find those items. A missing item in an open feed does not establish closure.
+
+Pin-only searches return repository links with empty feed coverage because anchor visibility can affect matches. Discard a page if its links conflict with a newer observation. Cursors expire on backend restart or when the matching snapshot changes.
+
+Use the typed `key` to distinguish GitHub items, pins, references and pending Notion notes. A saved item appears once with its preferred `reference_id`, placement and role flags. Use `number_label` for display when a GitHub number exceeds JavaScript's safe integer range. Pending notes require a versioned review decision. Query again after a pin edit, refresh or access change even if both revisions stay the same.
+
 ### Notion project notes
 
 Use `/api/v1/portfolio/projects/{project_id}/notion` with the displayed `X-APEX-Portfolio-Mode`. Each operation returns a local snapshot with the mapped source, connection status, last successful read, pending notes and a `truncated` flag. Responses use `Cache-Control: no-store`.
@@ -151,6 +170,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/portfolio/projects` | Enroll one repository as a project |
 | PATCH | `/api/v1/portfolio/projects/{project_id}` | Set project name, focus, or tracking |
 | PATCH | `/api/v1/portfolio/projects/{project_id}/choices` | Save project choices against the displayed revision |
+| POST | `/api/v1/portfolio/projects/{project_id}/library/query` | Search and page through the tracked project's local collection |
 | GET | `/api/v1/portfolio/projects/{project_id}/desk` | Read the saved Desk for a tracked project |
 | PUT | `/api/v1/portfolio/projects/{project_id}/desk` | Save placements and roles against both displayed revisions |
 | GET | `/api/v1/portfolio/projects/{project_id}/references` | Read saved references and the current revision |
