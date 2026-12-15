@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
 import PortfolioApp from './PortfolioApp'
-import { pinUrl, portfolioResumeUrl } from './requests'
+import { pinUrl, portfolioResumeUrl, projectPinsUrl } from './requests'
 import { projectChoiceUrls, projectsHomeUrl } from './projectChoices'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -90,12 +90,13 @@ it('opens only the selected local Desk in sandbox and rejects a mode change befo
 
 const emptyDesk = { revision: 0, desk_revision: 0, waiting: null, start_here_id: null, items: [] }
 
-it('forgets private searches when management untracks and restores a project before returning to Orbit', async () => {
+it.each(['Orbit', 'Activity'])('forgets private drafts and searches when untracking and restoring from %s', async view => {
   installDialogStub()
-  const project = cached.projects[0]
+  const project = { ...cached.projects[0], repositories: [{ ...repo, last_usable_at: '2020-01-01T00:00:00Z' }] }
   let tracked = true
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
+    if (url === urls.libraryQuery) return Response.json(pinPage)
     if (url === urls.desk) return Response.json(emptyDesk)
     if (url === urls.references) return Response.json({ revision: 0, start_here_id: null, references: [] })
     if (url === portfolioResumeUrl) return Response.json({ projects: [] })
@@ -112,17 +113,20 @@ it('forgets private searches when management untracks and restores a project bef
   render(<PortfolioApp />)
   const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
   await click(project.name)
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'private draft' } })
   await click('Library')
   fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'private search' } })
-  await click('Orbit')
-  await click('Manage projects')
+  await click(view)
+  if (view === 'Orbit') await click('Manage projects')
+  else fireEvent.click(await screen.findByRole('button', { name: /View coverage/ }))
   await click('Untrack')
   await screen.findByText('Project untracked.')
   await click('Inactive projects')
   await click('Restore ' + project.name)
   await screen.findByText('No inactive projects.')
   await click('Close')
-  await click(project.name)
+  await click(view === 'Orbit' ? project.name : 'Desk')
+  expect(await screen.findByRole('textbox')).toHaveValue('')
   await click('Library')
   expect(await screen.findByRole('searchbox')).toHaveValue('')
 })
@@ -200,7 +204,7 @@ it('keeps the Library search across Activity failure and Orbit, without collecti
     fireEvent.click(button('Library'))
     expect(await screen.findByRole('searchbox')).toHaveValue(mode === 'sandbox' ? 'private search' : '')
   }
-  expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  expect(fetch.mock.calls.some(([url, init]) => init?.method === 'POST' && url !== urls.libraryQuery)).toBe(false)
 })
 
 it('opens an unavailable Orbit source directly in the Library editor and restores its trigger', async () => {
@@ -534,4 +538,147 @@ it('keeps managed-owner links available while issue collection is busy', async (
   fireEvent.click(screen.getAllByRole('button', { name: /Read issue/ })[0])
   expect(await screen.findByRole('alert')).toHaveTextContent(/busy/i)
   expect(screen.getByRole('link', { name: reference.title })).toHaveAttribute('href', managed.url)
+})
+
+const pinPage = { revision: 0, desk_revision: 0, next_cursor: null, total: 0, rows: [], coverage: {}, repository_links: {} }
+
+it('keeps separate project and item drafts across project navigation and scopes N to non-editing controls', async () => {
+  const issue = { ...reference, item_kind: 'issue', number: 5, state: 'open',
+    repository: { ...reference.repository, full_name: 'example/project' } }
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return Response.json(emptyDesk)
+    if (url === urls.references) return Response.json({ revision: 0, start_here_id: null, references: [] })
+    if (url === urls.libraryQuery) return Response.json(pinPage)
+    if (url === urls.candidates) return Response.json({ candidates: [issue], has_more: false, coverage: {} })
+    if (url === API_ENDPOINTS.portfolio) return Response.json({ ...cached, mode: 'sandbox' })
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
+  await click('Example project')
+  await screen.findByRole('textbox')
+  fireEvent.keyDown(window, { key: 'n' })
+  const field = screen.getByRole('textbox')
+  expect(field).toHaveFocus()
+  fireEvent.change(field, { target: { value: 'project draft' } })
+  await click('Library')
+  const search = await screen.findByRole('searchbox')
+  fireEvent.keyDown(search, { key: 'n' })
+  fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
+  fireEvent.keyDown(window, { key: 'n', isComposing: true })
+  expect(search).toBeVisible()
+  await click('GitHub')
+  await click('Add private pin')
+  expect(screen.getByRole('textbox')).toHaveFocus()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'issue draft' } })
+  await click('Library')
+  fireEvent.keyDown(window, { key: 'n' })
+  expect(screen.getByRole('textbox')).toHaveFocus()
+  expect(screen.getByRole('textbox')).toHaveValue('project draft')
+  await click('Orbit')
+  await click('Example project')
+  await click('Library')
+  await click('Add private pin')
+  expect(screen.getByRole('textbox')).toHaveValue('issue draft')
+  await click('Cancel')
+  expect(screen.getByRole('textbox')).toHaveValue('project draft')
+  await click('Library')
+  await click('Add private pin')
+  expect(screen.getByRole('textbox')).toHaveValue('issue draft')
+  await click('Activity')
+  fireEvent.keyDown(window, { key: 'n' })
+  expect(await screen.findByRole('textbox')).toHaveValue('project draft')
+  expect(screen.getByRole('textbox')).toHaveFocus()
+})
+
+it('saves from an empty Desk and updates recent notes without loading Activity or writing a layout', async () => {
+  const projectId = cached.projects[0].id
+  const writes: unknown[] = []
+  const now = '2026-12-03T14:00:00Z'
+  let rows: unknown[] = []
+  const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.libraryQuery) return Response.json({ ...pinPage, total: rows.length, rows })
+    if (init?.method === 'POST' && url === projectPinsUrl(projectId)) {
+      const payload = JSON.parse(String(init.body))
+      writes.push(payload)
+      rows = [{ key: { kind: 'pin', id: payload.id }, source: 'pins', title: payload.text, reference_id: null,
+        in_focus: false, start_here: false, waiting: false, available: true, state: 'note', updated_at: now,
+        time_kind: 'updated', repository: null, item_kind: null, number: null, number_label: null,
+        draft: null, anchor_title: null, anchor_id: null, review_version: null }]
+      return Response.json({ ...payload, project_id: projectId, anchor_title: null, source_url: null,
+        status: 'note', revision: 1, created_at: now, updated_at: now })
+    }
+    if (url === urls.desk) return Response.json(emptyDesk)
+    throw new Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  fireEvent.keyDown(window, { key: 'n' })
+  const field = await screen.findByRole('textbox')
+  fireEvent.change(field, { target: { value: '  pick this up  ' } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  expect(await screen.findByText('pick this up')).toBeVisible()
+  expect(field).toHaveFocus()
+  expect(field).toHaveValue('')
+  expect(writes).toEqual([{ id: expect.any(String), item_id: null, text: 'pick this up' }])
+  expect(fetch.mock.calls.some(([url, init]) => url === API_ENDPOINTS.portfolio || init?.method === 'PUT')).toBe(false)
+})
+
+it('changes a placed pin by revision without changing roles or revealing a stale reference on read failure', async () => {
+  installDialogStub()
+  const now = '2026-12-03T14:00:00Z'
+  const saved = { ...reference, source: { kind: 'pin', pin_id: 'pin-a' }, title: 'Stale title', repository: null, url: null }
+  const desk = { ...emptyDesk, items: [saved], start_here_id: saved.id, waiting: { reference_id: saved.id, reason: 'Needs review' } }
+  const pin = { id: 'pin-a', project_id: reference.project_id, text: 'Current note', status: 'next_up',
+    item_id: null, anchor_title: null, source_url: null, created_at: now, updated_at: now, revision: 3 }
+  const writes: unknown[] = []
+  let failed = false
+  const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return Response.json(desk)
+    if (url === urls.libraryQuery) {
+      if (failed) return new Response(null, { status: 503 })
+      if (pin.status === 'done' && JSON.parse(String(init?.body)).scope === 'pins') return Response.json(pinPage)
+      return Response.json({ ...pinPage, total: 1, rows: [{ key: { kind: 'pin', id: pin.id }, source: 'pins',
+        title: pin.text, reference_id: saved.id, in_focus: true, start_here: true, waiting: true, available: true,
+        state: pin.status, updated_at: now, time_kind: 'updated', repository: null, item_kind: null, number: null,
+        number_label: null, draft: null, anchor_title: null, anchor_id: null, review_version: null }] })
+    }
+    if (url === pinUrl(pin.id)) {
+      if (init?.method === 'PATCH') {
+        const patch = JSON.parse(String(init.body))
+        writes.push(patch)
+        pin.status = patch.status
+        pin.revision++
+      }
+      return Response.json(pin)
+    }
+    throw new Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  const focus = within(await screen.findByRole('region', { name: 'Desk objects' }))
+  fireEvent.click(await focus.findByRole('button', { name: 'Edit pin' }))
+  const editor = await screen.findByRole('dialog')
+  fireEvent.change(within(editor).getByRole('textbox'), { target: { value: 'Unfinished edit' } })
+  fireEvent(editor, new Event('cancel', { cancelable: true }))
+  fireEvent.click(focus.getByRole('button', { name: 'Edit pin' }))
+  const reopened = within(await screen.findByRole('dialog'))
+  expect(reopened.getByRole('textbox')).toHaveValue('Unfinished edit')
+  fireEvent.click(reopened.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(await focus.findByRole('button', { name: 'Mark done' }))
+  expect(await focus.findByRole('button', { name: 'Reopen' })).toBeVisible()
+  expect(focus.getByText('Needs review')).toBeVisible()
+  expect(focus.getByRole('button', { name: 'Current note' })).toBeVisible()
+  failed = true
+  fireEvent.click(focus.getByRole('button', { name: 'Reopen' }))
+  await screen.findByRole('button', { name: 'Retry pins' })
+  expect(screen.queryByText('Stale title')).toBeNull()
+  expect(writes).toEqual([{ status: 'done', expected_revision: 3 }, { status: 'note', expected_revision: 4 }])
+  expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
 })

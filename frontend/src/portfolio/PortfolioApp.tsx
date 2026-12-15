@@ -5,10 +5,11 @@ import { CelestialBackground } from '../components/CelestialBackground'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import type { LibrarySearch } from './DeskLibrary'
 import { IssueLinkContext } from './issueDetail'
+import { createPinDrafts, type PinDrafts } from './pinDrafts'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
 import type { DeskProps, DeskUndo } from './ProjectDesk'
 import { ProjectsHome, type HomePosition, type OpenProjectView } from './ProjectsHome'
-import type { ProjectsHome as HomeSnapshot } from './projectChoices'
+import type { ProjectsHome as HomeSnapshot, ProjectReference } from './projectChoices'
 import type { Portfolio } from './types'
 import { usePortfolio } from './usePortfolio'
 import './portfolio.css'
@@ -23,13 +24,13 @@ const views = {
   activity: { label: 'Activity', path: 'M2 12h5l3-8 4 16 3-8h5' },
 }
 type View = keyof typeof views
-type Session = { search?: LibrarySearch; undo?: DeskUndo | null; activityView?: 'workspace' | 'timeline' }
+type Session = { drafts?: PinDrafts; search?: LibrarySearch; undo?: DeskUndo | null; activityView?: 'workspace' | 'timeline' }
 type Destination = {
   mode: Portfolio['mode']
   position: HomePosition
 } & (
   | { entry: Exclude<ActivityEntry, { kind: 'project' }>; view: 'global' }
-  | { entry: Extract<ActivityEntry, { kind: 'project' }>; view: View; repairId?: string }
+  | { entry: Extract<ActivityEntry, { kind: 'project' }>; view: View; repairId?: string; drafts: PinDrafts }
 )
 
 export default function PortfolioApp() {
@@ -41,11 +42,15 @@ export default function PortfolioApp() {
   const [activityRequested, setActivityRequested] = useState(false)
   const portfolio = usePortfolio({
     enabled: openingCollection || activityRequested, expectedMode: homeMode,
-    onUntrack: id => setSessions(previous => {
-      const next = new Map(previous)
-      next.delete(id)
-      return next
-    }),
+    onUntrack: id => {
+      setSessions(previous => {
+        const next = new Map(previous)
+        next.delete(id)
+        return next
+      })
+      setDestination(current => current && current.view !== 'global' && current.entry.projectId === id
+        ? { ...current, drafts: createPinDrafts() } : current)
+    },
   })
   const onHomeReady = useCallback((home: HomeSnapshot) => {
     const tracked = new Set(home.projects.map(project => project.id))
@@ -55,10 +60,14 @@ export default function PortfolioApp() {
   }, [homeMode])
 
   const open: OpenProjectView = (entry, mode, position, repairId) => {
+    const drafts = entry.kind === 'project' && mode === homeMode
+      ? sessions.get(entry.projectId)?.drafts ?? createPinDrafts() : createPinDrafts()
+    if (entry.kind === 'project') setSessions(previous =>
+      new Map(previous).set(entry.projectId, { ...previous.get(entry.projectId), drafts }))
     const needsActivity = entry.kind !== 'project' || !!entry.pinRequest
     if (needsActivity) setActivityRequested(true)
     setDestination(entry.kind === 'project'
-      ? { entry, mode, position, repairId, view: repairId ? 'library' : entry.pinRequest ? 'activity' : 'desk' }
+      ? { entry, mode, position, drafts, repairId, view: repairId ? 'library' : entry.pinRequest ? 'activity' : 'desk' }
       : { entry, mode, position, view: 'global' })
     if (needsActivity && portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === mode) portfolio.syncProjection()
   }
@@ -99,16 +108,37 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
 }) {
   const { entry, mode, view } = destination
   const header = useRef<HTMLElement>(null)
+  const [captureRequest, setCaptureRequest] = useState<{ id: number; item?: ProjectReference }>({ id: 0 })
   useLayoutEffect(() => {
     const current = header.current
     current?.closest('main')?.scrollTo?.(0, 0)
+    if (view === 'desk' && captureRequest.id) return
     current?.querySelector<HTMLButtonElement>(view === 'global' ? 'button' : 'button[aria-current]')?.focus()
-  }, [view])
-  const props: ActivityProps = { entry, expectedMode: mode, onBack, portfolio,
+  }, [view, captureRequest])
+  function capture(item?: ProjectReference) {
+    setCaptureRequest(value => ({ id: value.id + 1, item }))
+    if (view !== 'desk') navigate('desk')
+  }
+  useLayoutEffect(() => {
+    if (view === 'global') return
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.key.toLowerCase() !== 'n' || event.repeat || event.isComposing ||
+          event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || document.querySelector('dialog[open]') ||
+          window.getSelection()?.toString() || (event.target instanceof HTMLElement &&
+            (event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"]')))) return
+      event.preventDefault()
+      capture()
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  })
+  const props: ActivityProps = { entry, drafts: destination.view === 'global' ? undefined : destination.drafts, expectedMode: mode, onBack, portfolio,
     initialView: entry.kind === 'project' && !entry.pinRequest ? session?.activityView : undefined,
     onView: view === 'activity' ? activityView => remember({ activityView }) : undefined }
   const desk: DeskProps | null = view === 'desk' || view === 'library'
-    ? { projectId: entry.projectId, mode, repairId: destination.repairId, linkPolicy: portfolio, onBack,
+    ? { projectId: entry.projectId, mode, drafts: destination.drafts, captureRequest, onCapture: capture,
+      onMarker: (marker, kind) => portfolio.applyPinMarker(mode, entry.projectId, marker, kind),
+      projectionRevision: portfolio.projectionRevision, repairId: destination.repairId, linkPolicy: portfolio, onBack,
       library: view === 'library', onLibrary: id => navigate('library', id), onDesk: () => navigate('desk'),
       search: session?.search, onSearch: search => remember({ search }),
       undo: session?.undo ?? null, setUndo: undo => remember({ undo }) } : null
@@ -128,13 +158,14 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
         {(Object.keys(views) as View[]).map(key => {
           const { path, label } = views[key]
           return <button key={key} type="button" aria-current={key === view ? 'page' : undefined}
-            onClick={() => { if (key !== view) navigate(key) }}>
+            onClick={() => { if (key !== view) { setCaptureRequest({ id: 0 }); navigate(key) } }}>
             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
               <path d={path} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" fill="none" />
             </svg>
             {label}
           </button>
         })}
+        <button type="button" aria-keyshortcuts="n" onClick={() => capture()}>New pin <kbd>N</kbd></button>
       </nav>}
     </header>
     {desk ? <DeferredPresentation key={JSON.stringify([desk.mode, desk.projectId])} load={loadDesk} componentProps={desk}

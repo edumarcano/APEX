@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import { isOpenCoverage, isRecord } from './data'
 import { guardReferenceLink, isReference, projectChoiceUrls, projectWrite, referenceRepositoryLinks,
-  type ReferenceLinkPolicy, type ReferenceSource } from './projectChoices'
+  type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource } from './projectChoices'
 import { ReferenceAction } from './ReferenceAction'
 import type { Portfolio } from './types'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
@@ -15,6 +15,7 @@ type Props = {
   query: string
   offset: number
   nextUp: boolean
+  onCapture?: (item: ProjectReference) => void
   onPage: (offset: number) => void
   action: (source: Extract<ReferenceSource, { kind: 'github' | 'pin' }>, disabled: boolean) => ReactNode
 }
@@ -70,6 +71,7 @@ export function LibraryCandidates(props: Props) {
           <small>{checked.repository?.full_name} · {label}{number && ' #' + number} · {checked.state ?? 'State unknown'}</small>
           <ReferenceAction reference={checked} mode={mode} onPin={() => {}} />
           {action(source, pending)}
+          {props.onCapture && <button disabled={pending} onClick={() => props.onCapture?.(checked)}>Add private pin</button>}
         </> : <span>Source unavailable</span>}
       </li>
     })}</ul>

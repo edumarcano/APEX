@@ -40,13 +40,14 @@ function mergePins(previous: PortfolioPin[], incoming: PortfolioPin[]) {
   return [...pins.values()]
 }
 
-export function useProjectPins({ mode, projectId, readVersion, visible, onMarker, onResumeChanged, onPinObserved }: {
+export function useProjectPins({ mode, projectId, readVersion, visible, onMarker, onResumeChanged, onPinObserved, onSaved }: {
   mode: Portfolio['mode']
   projectId: string
   readVersion: string
   visible: boolean
   onMarker: (marker: PortfolioPinMarker, change: 'add' | 'remove') => void
   onResumeChanged: () => void
+  onSaved?: (pin: PortfolioPin) => void
   onPinObserved: (pinId: string, pin: PortfolioPin | null, previous?: PortfolioPin) => void
 }) {
   const [list, setList] = useState<PinList>({ filter: 'all', page: null, depth: 0, requestedDepth: 1 })
@@ -156,6 +157,7 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
       ? result.value ? { id: pinId, phase: 'ready', pin: result.value } : { id: pinId, phase: 'missing' }
       : { id: pinId, phase: 'failed', previous })
     if (result.ok) onPinObserved(pinId, result.value, previous)
+    return result
   }
 
   const refreshVisible = useEffectEvent(() => {
@@ -217,6 +219,7 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
     })
     if (result?.ok) {
       applySavedPin(result.value, change.kind)
+      onSaved?.(result.value)
       const wasNextUp = change.kind === 'add' ? change.status === 'next_up' : change.pin.status === 'next_up'
       if (wasNextUp || result.value.status === 'next_up') {
         onResumeChanged()

@@ -23,6 +23,7 @@ type Props = Scope & {
   busy: boolean
   search?: LibrarySearch
   onSearch?: (search: LibrarySearch) => void
+  onCapture?: (item: ProjectReference) => void
   onPlace: (source: Placement) => void
   onStart: (reference: ProjectReference | null) => void
   onRefresh: () => void
@@ -98,13 +99,14 @@ function Visit(props: Props) {
   const [search, setSearch] = useState<LibrarySearch>(props.search ?? {
     section: 'saved', queries: { saved: '', github: '', pin: '', notion: '' }, nextUp: false,
   })
-  return props.open ? <Collections {...props} search={search} onSearch={next => {
+  const current = props.onSearch && props.search ? props.search : search
+  return props.open ? <Collections {...props} search={current} onSearch={next => {
     setSearch(next)
     props.onSearch?.(next)
   }} /> : null
 }
 
-function Collections({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
+function Collections({ projectId, mode, linkPolicy, items, busy, repairId, onCapture, onPlace, onStart, onRefresh, onClose, search, onSearch }:
   Props & { search: LibrarySearch; onSearch: (search: LibrarySearch) => void }) {
   const [preview, setPreview] = useState<string | null>(null)
   const [section, setSection] = useState<Section>(repairId ? 'saved' : search.section)
@@ -156,7 +158,7 @@ function Collections({ projectId, mode, linkPolicy, items, busy, repairId, onPla
         onClick={() => { setOffset(0); onSearch({ ...search, nextUp: !search.nextUp }) }}>Next up</button>}
       {(section === 'pin' || section === 'github') && <LibraryCandidates
         key={JSON.stringify([section, query, offset, search.nextUp])} projectId={projectId} mode={mode}
-        linkPolicy={linkPolicy} kind={section} query={query} offset={offset} nextUp={search.nextUp}
+        linkPolicy={linkPolicy} onCapture={onCapture} kind={section} query={query} offset={offset} nextUp={search.nextUp}
         onPage={next => { setOffset(next); input.current?.focus() }} action={(source, disabled) =>
           placement(source.kind === 'pin' ? { pinId: source.pin_id } : { githubItemId: source.item_id }, disabled)} />}
     </div>

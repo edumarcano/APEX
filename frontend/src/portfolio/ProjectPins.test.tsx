@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import { StandalonePortfolioActivity as PortfolioApp } from './PortfolioActivity'
-import { createPinDrafts, PinComposer, type PinDrafts } from './PinComposer'
+import { PinComposer } from './PinComposer'
+import { createPinDrafts, type PinDrafts } from './pinDrafts'
 import { useProjectPins } from './useProjectPins'
 import { portfolioResumeUrl } from './requests'
 import type { PortfolioPin } from './types'
@@ -36,6 +37,32 @@ async function openPins() {
 }
 
 describe('Portfolio private pins', () => {
+  it('recovers an inline edit after Escape and requires review if the saved revision changed', async () => {
+    const newer = { ...pin, text: 'Changed elsewhere', revision: 2 }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(portfolioFixture()))
+      .mockResolvedValueOnce(page([pin]))
+      .mockResolvedValueOnce(page([newer]))
+      .mockResolvedValueOnce(Response.json(newer))
+    stubPortfolioFetch(fetch)
+    render(<PortfolioApp />)
+    const panel = await openPins()
+    fireEvent.click(await panel.findByRole('button', { name: 'Edit pin' }))
+    const field = panel.getByRole('textbox')
+    fireEvent.change(field, { target: { value: 'An unfinished change' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(panel.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Private pins (1)' }))
+    await openPins()
+    await panel.findByText(newer.text)
+    fireEvent.click(panel.getByRole('button', { name: 'Edit pin' }))
+    expect(panel.getByRole('textbox')).toHaveValue('An unfinished change')
+    expect(panel.getByRole('button', { name: 'Save pin' })).toBeDisabled()
+    fireEvent.click(panel.getByRole('button', { name: 'Check current pin' }))
+    expect(await panel.findByRole('button', { name: 'Save my draft' })).toBeEnabled()
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+  })
+
   it('reads a closed issue by its saved anchor even when absent from open work', async () => {
     installDialogStub()
     const saved = { ...pin, item_id: 'old-issue', anchor_title: 'Previous title', source_url: 'https://github.com/example/project-a/issues/8' }
