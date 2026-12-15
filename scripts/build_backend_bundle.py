@@ -17,6 +17,11 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core.release_version import desktop_version
+
 TOOLCHAIN_PATH = ROOT / "packaging" / "windows" / "toolchain.json"
 BUILD_ROOT = ROOT / "build" / "backend-bundle"
 RESOURCE_STAGE = BUILD_ROOT / "staging" / "resources"
@@ -185,7 +190,7 @@ def make_build_info(toolchain: dict[str, Any], commit: str, lock_digest: str) ->
     build_id = f"{commit[:12]}-{input_digest[:16]}"
     try:
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-        application_version = str(project["version"])
+        application_version = desktop_version(str(project["version"]))
     except (OSError, KeyError, tomllib.TOMLDecodeError) as exc:
         raise BundleBuildError("Could not read the APEX application version.") from exc
     return {

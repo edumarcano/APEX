@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from unittest import mock
 
@@ -143,8 +142,8 @@ class BackendBundleBuildTests(unittest.TestCase):
         self.assertNotIn(str(ROOT), serialized)
         self.assertEqual(first["lock_sha256"], lock_digest)
         self.assertEqual(first["extras"], ["tracing", "tts-google", "tts-kokoro"])
-        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-        self.assertEqual(first["app_version"], project["version"])
+        desktop = json.loads((ROOT / "frontend/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(first["app_version"], desktop["version"])
 
     @unittest.skipUnless(sys.platform == "win32", "comtypes package generation is Windows-specific")
     def test_comtypes_preflight_materializes_package_in_fresh_isolated_environment(self) -> None:

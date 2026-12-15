@@ -35,7 +35,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 APP_ID = "com.edumarcano.apex"
 APP_NAME = "APEX"
-DEFAULT_VERSION = "2.1.0"
+DEFAULT_VERSION = "2.2.0-alpha.1"
 PREVIOUS_FIXTURE_BASE = "31fdd21757a1822ac0223956c20595ff5a13d307"
 INSTALL_SUBDIR = Path("Programs") / APP_NAME
 DATA_SUBDIR = Path(APP_NAME)

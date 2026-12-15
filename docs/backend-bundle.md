@@ -135,7 +135,7 @@ uv run --locked --all-extras --python 3.14.7 python scripts/smoke_distribution.p
   --fastembed-cache "C:\apex-distribution-test-assets\fastembed_cache" `
   --kokoro-assets "C:\apex-distribution-test-assets\kokoro" `
   --mode ci `
-  --expected-version 2.1.0 `
+  --expected-version 2.2.0-alpha.1 `
   --report build\desktop-shell\distribution-ci-report.json
 ```
 
@@ -154,7 +154,7 @@ build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
   --fastembed-cache "C:\apex-distribution-test-assets\fastembed_cache" `
   --kokoro-assets "C:\apex-distribution-test-assets\kokoro" `
   --mode ci `
-  --expected-version 2.1.0 `
+  --expected-version 2.2.0-alpha.1 `
   --report "C:\apex-distribution-test-assets\distribution-ci-report.json"
 ```
 
@@ -169,7 +169,7 @@ build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
   --fastembed-cache "C:\apex-distribution-test-assets\fastembed_cache" `
   --kokoro-assets "C:\apex-distribution-test-assets\kokoro" `
   --mode interactive `
-  --expected-version 2.1.0 `
+  --expected-version 2.2.0-alpha.1 `
   --driver C:\tools\tauri-driver.exe `
   --native-driver C:\tools\msedgedriver.exe `
   --report build\desktop-shell\distribution-interactive-report.json

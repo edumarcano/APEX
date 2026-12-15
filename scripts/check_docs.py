@@ -16,6 +16,8 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from core.release_version import desktop_version
+
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 LINK_PATTERN = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 HEADING_PATTERN = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -30,10 +32,19 @@ ROUTE_HEADING_PATTERN = re.compile(
     r"^#{2,6}\s+(GET|POST|PATCH|PUT|DELETE)\s+`([^`]+)`\s*$",
     re.IGNORECASE,
 )
-RELEASE_HEADING_PATTERN = re.compile(r"^##\s+v(\d+\.\d+\.\d+)\b", re.MULTILINE)
+RELEASE_HEADING_PATTERN = re.compile(r"^##\s+v(\S+)\s+-\s+", re.MULTILINE)
 PACKAGE_VERSION_PATTERN = re.compile(
-    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:(a|b|rc)(0|[1-9]\d*))?$"
+    r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.(0|[1-9]\d*))?"
 )
+
+
+def _version_order(version: str) -> tuple[int, int, int, int, int] | None:
+    match = PACKAGE_VERSION_PATTERN.fullmatch(version)
+    if not match:
+        return None
+    major, minor, patch, stage, number = match.groups()
+    rank = {"alpha": 0, "beta": 1, "rc": 2, None: 3}[stage]
+    return int(major), int(minor), int(patch), rank, int(number or 0)
 
 
 @dataclass(frozen=True)
@@ -351,14 +362,13 @@ def check_release_version(root: Path) -> list[DocumentationIssue]:
         except (KeyError, StopIteration, OSError, TypeError, tomllib.TOMLDecodeError, ValueError) as error:
             issues.append(DocumentationIssue(path, 1, "package version", f"could not read version metadata: {error}"))
             continue
-        match = PACKAGE_VERSION_PATTERN.fullmatch(version) if isinstance(version, str) else None
-        if match is None:
-            issues.append(DocumentationIssue(path, 1, str(version), "package version is malformed; expected X.Y.Z with an optional aN, bN, or rcN suffix"))
+        if isinstance(version, str) and path in (pyproject_path, uv_lock_path):
+            version = desktop_version(version)
+        ordering = _version_order(version) if isinstance(version, str) else None
+        if ordering is None:
+            issues.append(DocumentationIssue(path, 1, str(version), "package version is malformed"))
             continue
-        major, minor, patch, stage, stage_number = match.groups()
-        # Stable releases sort after all prerelease labels for the same base version.
-        stage_rank = {"a": 0, "b": 1, "rc": 2, None: 3}[stage]
-        versions.append((path, version, (int(major), int(minor), int(patch), stage_rank, int(stage_number or 0))))
+        versions.append((path, version, ordering))
 
     match = RELEASE_HEADING_PATTERN.search(changelog_path.read_text(encoding="utf-8"))
     if match is None:
@@ -370,9 +380,11 @@ def check_release_version(root: Path) -> list[DocumentationIssue]:
                 "released changelog version could not be determined",
             )
         ]
-    released = tuple(int(part) for part in match.group(1).split(".")) + (3, 0)
+    released = _version_order(match.group(1))
+    if released is None:
+        return issues + [DocumentationIssue(changelog_path, 1, match.group(1), "malformed release heading")]
     for path, version, ordering in versions:
-        if ordering[:3] < released[:3] or (ordering[:3] == released[:3] and ordering[3:] < released[3:]):
+        if ordering < released:
             issues.append(DocumentationIssue(path, 1, version, f"package version must not be older than latest release {match.group(1)}"))
     if versions and len(versions) == len(sources):
         expected = versions[0][1]
