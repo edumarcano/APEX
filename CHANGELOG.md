@@ -4,9 +4,9 @@
 
 ## v2.2.0-alpha.1 - Project Intelligence
 
-**Prerelease** (unreleased)
+**Released:** December 14, 2026
 
-Projects brings GitHub activity, private notes and local files together so you can pick up where you left off. APEX keeps your priorities and starting points in place as new activity arrives.
+The first APEX 2.2 alpha introduces Projects, a workspace that brings GitHub activity, private notes and local files together. APEX keeps your priorities and starting points in place as new activity arrives.
 
 ### Added
 
