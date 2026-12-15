@@ -15,7 +15,7 @@ from scripts.check_docs import (
 
 
 class DocumentationCheckerTests(unittest.TestCase):
-    def make_version_root(self, version: str, *, uv_version: str | None = None) -> Path:
+    def make_version_root(self, version: str, *, uv_version: str | None = None, desktop: str | None = None) -> Path:
         from tempfile import TemporaryDirectory
 
         temporary = TemporaryDirectory()
@@ -26,6 +26,7 @@ class DocumentationCheckerTests(unittest.TestCase):
         (root / "uv.lock").write_text(
             f'[[package]]\nname = "apex"\nversion = "{uv_version or version}"\n', encoding="utf-8"
         )
+        version = desktop or version
         (root / "frontend" / "src-tauri" / "Cargo.toml").write_text(
             f'[package]\nname = "apex-desktop"\nversion = "{version}"\n', encoding="utf-8"
         )
@@ -41,7 +42,17 @@ class DocumentationCheckerTests(unittest.TestCase):
     def test_release_version_accepts_matching_and_forward_versions(self) -> None:
         for version in ("2.0.0", "2.1.0", "2.1.0b1"):
             with self.subTest(version=version):
-                self.assertEqual(check_release_version(self.make_version_root(version)), [])
+                self.assertEqual(check_release_version(self.make_version_root(
+                    version, desktop="2.1.0-beta.1" if version == "2.1.0b1" else version
+                )), [])
+
+    def test_alpha_heading_compares_prerelease_numbers(self) -> None:
+        root = self.make_version_root("2.2.0a1", desktop="2.2.0-alpha.1")
+        changelog = root / "CHANGELOG.md"
+        changelog.write_text("## v2.2.0-alpha.1 - Preview", encoding="utf-8")
+        self.assertEqual(check_release_version(root), [])
+        changelog.write_text("## v2.2.0-alpha.2 - Preview", encoding="utf-8")
+        self.assertTrue(any("older than" in issue.reason for issue in check_release_version(root)))
 
     def test_release_version_rejects_older_metadata(self) -> None:
         issues = check_release_version(self.make_version_root("1.9.9"))

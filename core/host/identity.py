@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from core.host.profile_lock import ProfileLock
+from core.release_version import desktop_version
 from core.runtime_paths import RuntimePaths
 
 HostingMode = Literal["standalone", "managed"]
@@ -66,7 +67,7 @@ def _application_version() -> str:
         raise RuntimeError("APEX distribution version metadata is unavailable.") from exc
     if not version or any(ord(char) < 32 for char in version):
         raise RuntimeError("APEX distribution version metadata is invalid.")
-    return version
+    return desktop_version(version)
 
 
 def _build_id(paths: RuntimePaths, *, frozen: bool, version: str) -> str:

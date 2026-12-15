@@ -2,6 +2,24 @@
 
 ---
 
+## v2.2.0-alpha.1 - Project Intelligence
+
+**Released:** December 14, 2026
+
+The first APEX 2.2 alpha introduces Projects, a workspace that brings GitHub activity, private notes and local files together. APEX keeps your priorities and starting points in place as new activity arrives.
+
+### Added
+
+- Track repositories as projects, pause or resume tracking, and browse cached issues, pull requests and releases offline. Open an issue on demand to check its current status.
+- Review activity by week in Timeline and keep track of which releases and merged pull requests you have already reviewed.
+- Rank projects in Orbit by dragging a star or using keyboard and tap controls. Preview a move and undo it while the saved order is current.
+- Arrange a persistent Desk for each project. Mark a starting point or a blocker and return to it directly from Orbit.
+- Save private pins, mark work as Next up and find saved links, pins and cached GitHub items in the Library. Removing an object from the Desk keeps its source available.
+- Attach local project files in the Windows app and relink moved files without losing their Desk placement.
+- Connect a Notion parent page and explicitly refresh its child notes. Review previews and choose which links to keep.
+
+---
+
 ## v2.1.0 - Native Desktop Foundation
 
 **Released:** November 10, 2026
