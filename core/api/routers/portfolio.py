@@ -39,6 +39,8 @@ from core.portfolio.project_choices import (
     DeskWrite,
     ProjectChoiceAction,
     ProjectDesk,
+    ProjectLibraryPage,
+    ProjectLibraryQuery,
     ProjectReference,
     ProjectReferences,
     ProjectsHome,
@@ -175,6 +177,14 @@ def change_project_choice(project_id: str, payload: ProjectChoiceAction, store: 
     with _choice_errors():
         store.change_project_choice(_partition(mode), project_id, payload)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@_private_router.post("/projects/{project_id}/library/query", response_model=ProjectLibraryPage)
+def query_project_library(
+    project_id: str, payload: ProjectLibraryQuery, store: Store, mode: RequiredWriteMode,
+) -> ProjectLibraryPage:
+    with _choice_errors():
+        return store.query_project_library(_partition(mode), project_id, payload, mode=mode)
 
 
 @_private_router.get("/projects/{project_id}/issues/{item_id}", response_model=PortfolioIssue)

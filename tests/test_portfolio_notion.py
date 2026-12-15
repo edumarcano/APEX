@@ -137,6 +137,26 @@ class NotionTests(unittest.TestCase):
         self.service.decide(KEYS, note.id, note.version, "keep")
         self.assertEqual(self.store.read_references(*KEYS), before)
 
+    def test_library_loses_pending_matches_after_denial_without_a_choice_change(self):
+        self.enterContext(patch.object(app.state, "portfolio_store", self.store, create=True))
+        self.mapped()
+        note = self.service.refresh(KEYS, self.generation).notes[0]
+
+        def search():
+            response = self.client.post(ROOT.removesuffix("/notion") + "/library/query",
+                                        json={"source": "notion", "query": note.title})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        before = search()
+        self.assertEqual([row["review_version"] for row in before["rows"]], [note.version])
+        self.read.side_effect = NotionError("denied")
+        self.service.refresh(KEYS, self.generation)
+        after = search()
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertEqual((after["total"], after["rows"]), (0, []))
+        self.assertEqual(self.read.call_count, 2)
+
     def test_transient_failure_keeps_snapshot_denial_and_credential_removal_purge_it(self):
         self.mapped()
         snapshot = self.service.refresh(KEYS, self.generation)

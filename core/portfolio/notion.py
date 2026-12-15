@@ -113,10 +113,7 @@ class NotionService:
         configured = self._configured(keys)
         if source is None:
             return NotionSnapshot(configured=configured)
-        rows = conn.execute(
-            """SELECT * FROM portfolio_notion_notes
-               WHERE (partition, project_id) = (?, ?) AND state = 'pending' ORDER BY rowid""", keys,
-        )
+        rows = self.store.pending_notion_notes(conn, keys)
         page_id = source["page_id"]
         return NotionSnapshot(
             configured=configured,

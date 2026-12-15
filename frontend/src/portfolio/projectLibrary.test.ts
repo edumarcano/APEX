@@ -50,7 +50,7 @@ it('posts private filters and continuation only in JSON and preserves exact numb
 
 it('accepts versioned pending notes and pins sharing a raw ID without repository data', async () => {
   const pin: ProjectLibraryRow = {
-    ...row, key: { kind: 'pin', id: 'shared' }, source: 'pins', state: 'note', anchor_title: 'Issue', anchor_id: 'item',
+    ...row, key: { kind: 'pin', id: 'shared' }, source: 'pins', state: 'note',
     repository: null, item_kind: null, number_label: null, draft: null,
   }
   const note: ProjectLibraryRow = {
@@ -75,6 +75,26 @@ it.each([
   const { result, recordRepositoryLinks } = request(Response.json({ ...page, ...override }))
   await expect(result).rejects.toThrow()
   expect(recordRepositoryLinks).not.toHaveBeenCalled()
+})
+
+it.each([{ scope: 'pins' }, { source: 'pins' }] as const)('checks anchor visibility for %o', async query => {
+  const pin: ProjectLibraryRow = {
+    ...row, key: { kind: 'pin', id: 'pin' }, source: 'pins', state: 'note', anchor_title: 'Issue', anchor_id: 'item',
+    item_kind: null, number_label: null, draft: null,
+  }
+  const pins = { ...page, rows: [pin], total: 1, next_cursor: null, coverage: {} }
+  await expect(request(Response.json(pins), query).result).resolves.toEqual(pins)
+  const { recordRepositoryLinks, result } = request(Response.json(pins), query)
+  recordRepositoryLinks.mockReturnValue({ [repo.id]: { url: null, revision: repository.link.revision + 1 } })
+  await expect(result).rejects.toThrow()
+  const missing = { ...pins, repository_links: {}, rows: [{ ...pin, repository: null }] }
+  await expect(request(Response.json(missing), query).result).rejects.toThrow()
+})
+
+it('discards a late result when the shared repository policy has already blocked its link', async () => {
+  const { recordRepositoryLinks, result } = request(Response.json(page))
+  recordRepositoryLinks.mockReturnValue({ [repo.id]: { url: null, revision: repository.link.revision + 1 } })
+  await expect(result).rejects.toThrow()
 })
 
 it('cancels the fetch and ignores a late page after the caller leaves', async () => {

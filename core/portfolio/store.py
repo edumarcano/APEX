@@ -52,6 +52,7 @@ from core.portfolio.project_choices import (
     AttachmentContext,
     FocusAction,
     GitHubSource,
+    LibraryIdentity,
     LinkSource,
     LocalFileSource,
     NextUp,
@@ -59,6 +60,9 @@ from core.portfolio.project_choices import (
     PlacementAction,
     ProjectChoiceAction,
     ProjectHomeEntry,
+    ProjectLibraryPage,
+    ProjectLibraryQuery,
+    ProjectLibraryRow,
     ProjectReference,
     ProjectReferences,
     ProjectsHome,
@@ -72,6 +76,7 @@ from core.portfolio.project_choices import (
     WaitingAction,
     WaitingChoice,
 )
+from core.portfolio.project_library import matches, ordered_page
 
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
@@ -812,6 +817,16 @@ class PortfolioStore:
         )
         PortfolioStore._advance_home_revision(conn, scope)
 
+    @staticmethod
+    def pending_notion_notes(conn: sqlite3.Connection, keys: tuple[PortfolioScope, str]) -> sqlite3.Cursor:
+        # Refresh binds versions to the current generation. Disconnect cascades the mapping's notes.
+        return conn.execute(
+            """SELECT n.id, n.title, n.preview, n.version, s.title AS notebook
+               FROM portfolio_notion_notes n JOIN portfolio_notion_sources s USING (partition, project_id)
+               WHERE (n.partition, n.project_id) = (?, ?) AND n.state = 'pending'
+                 AND s.status NOT IN ('denied', 'unconfigured') AND s.generation != '' ORDER BY n.rowid""", keys,
+        )
+
     def deny_notion_access(self, scope: PortfolioScope, project_id: str, generation: str) -> None:
         """Purge the affected mapping even if untracked while Notion was responding."""
         with self._transaction(write=True) as conn:
@@ -1268,6 +1283,144 @@ class PortfolioStore:
             ]
             return ProjectReferences(revision=self._home_revision(conn, scope), start_here_id=choice[0] if choice else None,
                                      references=references)
+
+    def query_project_library(
+        self, scope: PortfolioScope, project_id: str, request: ProjectLibraryQuery, *, mode: PortfolioMode | None = None,
+    ) -> ProjectLibraryPage:
+        keys = scope, project_id
+        with self.project_transaction(*keys) as conn:
+            desk = self._desk_choices(conn, keys)
+            revision = self._home_revision(conn, scope)
+            rows = [row for row, labels in self._library_rows(conn, keys, desk) if matches(row, request, labels)]
+            coverage, links = {}, {}
+            github = request.scope in ("all", "issues", "pull_requests") and request.source in (None, "github")
+            pins = request.scope in ("all", "pins") and request.source in (None, "pins")
+            if github:
+                feeds = self._open_coverage(
+                    conn, "WHERE p.partition = :scope AND p.id = :project_id",
+                    dict(scope=scope, project_id=project_id),
+                )
+                kinds = {"issues": ("issue",), "pull_requests": ("pull_request",)}.get(request.scope, OPEN_WORK_KINDS)
+            # Pin matches can depend on anchor visibility even when the page is empty.
+            if github or pins:
+                for repo in conn.execute(
+                    f"""SELECT r.id, {_REPOSITORY_URL} AS url, r.link_revision
+                        FROM portfolio_repositories r WHERE (r.partition, r.project_id) = (?, ?)""", keys,
+                ):
+                    repo_id = repo["id"]
+                    links[repo_id] = RepositoryLink(url=repo["url"], revision=repo["link_revision"])
+                    if github:
+                        coverage[repo_id] = {
+                            kind: feeds[repo_id].get(kind, OpenWorkCoverage()) if repo["url"] else
+                            OpenWorkCoverage(status="failed", reason_code="identity_conflict")
+                            for kind in kinds
+                        }
+        binding = json.dumps([scope, mode or scope, project_id, revision, desk["revision"]]).encode()
+        page = ordered_page(rows, request, binding)
+        if page is None:
+            raise PortfolioConflictError("Library results changed. Reload the project.")
+        items, cursor = page
+        return ProjectLibraryPage(
+            rows=items, total=len(rows), next_cursor=cursor, revision=revision, desk_revision=desk["revision"],
+            coverage=coverage, repository_links=links,
+        )
+
+    @classmethod
+    def _library_rows(
+        cls, conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], desk: sqlite3.Row,
+    ) -> Iterator[tuple[ProjectLibraryRow, list[str]]]:
+        placed = {row[0] for row in conn.execute(
+            "SELECT reference_id FROM portfolio_desk_items WHERE (partition, project_id) = (?, ?)", keys,
+        )}
+
+        def placement(refs: list[ProjectReference]) -> dict:
+            if not refs:
+                return {}
+            return dict(
+                reference_id=refs[0].id, in_focus=refs[0].id in placed,
+                start_here=any(ref.id == desk["start_here_id"] for ref in refs),
+                waiting=any(ref.id == desk["waiting_reference_id"] for ref in refs),
+            )
+
+        aliases: dict[tuple[str, str], list[ProjectReference]] = defaultdict(list)
+        for saved in conn.execute(
+            f"{_REFERENCE_ROWS} WHERE (ref.partition, ref.project_id) = (?, ?)", keys,
+        ):
+            ref = cls._reference(saved)
+            if isinstance(ref.source, (GitHubSource, PinSource)):
+                aliases[ref.source.kind, saved["source_value"]].append(ref)
+                continue
+            if isinstance(ref.source, LocalFileSource):
+                source = "documents"
+            else:
+                source = "links" if ref.source.url else "threads"
+            yield ProjectLibraryRow(
+                key=LibraryIdentity(kind="reference", id=ref.id), source=source, title=ref.title,
+                available=True, state="saved", **placement([ref]),
+            ), []
+        for refs in aliases.values():
+            refs.sort(key=lambda ref: (ref.id not in placed, ref.id))
+
+        for item in conn.execute(
+            f"""SELECT i.id, i.title, i.published_at, w.draft, {_GITHUB_FIELDS}
+                FROM portfolio_items i {_GITHUB_JOINS} WHERE (i.partition, i.project_id) = (?, ?)""", keys,
+        ):
+            refs = aliases.pop(("github", item["id"]), [])
+            context = cls._github_context(item)
+            key = LibraryIdentity(kind="github", id=item["id"])
+            if not context["available"]:
+                if not item["slug"] and not refs:
+                    continue
+                yield ProjectLibraryRow(
+                    key=key, source="github", title="Unavailable reference", state="unavailable",
+                    available=False, repository=None if item["slug"] else context["repository"], **placement(refs),
+                ), []
+                continue
+            state = context["state"] or "unknown"
+            time_kind = state if state in ("published", "merged", "closed") else "updated"
+            timestamp = item["open_updated_at" if time_kind == "updated" else f"{time_kind}_at"]
+            number = None if item["item_kind"] == "release" else "#" + item["cached_url"].rsplit("/", 1)[1]
+            labels = [ref.title for ref in refs]
+            labels.append(_github_search_text(item["title"], item["cached_url"], item["slug"], item["item_kind"]))
+            yield ProjectLibraryRow(
+                key=key, source="github", title=refs[0].title if refs else item["title"],
+                available=True, state=state, updated_at=timestamp, time_kind=time_kind if timestamp else None,
+                repository=context["repository"], item_kind=item["item_kind"], number=context["number"],
+                number_label=number, draft=item["draft"] if state in ("open", "unknown") else None, **placement(refs),
+            ), labels
+
+        for pin in conn.execute(
+            f"""SELECT {_PIN_FIELDS}, r.id AS repository_id, r.link_revision
+                {_PIN_FROM} WHERE (p.partition, p.project_id) = (?, ?)""", keys,
+        ):
+            refs = aliases.pop(("pin", pin["id"]), [])
+            labels = [ref.title for ref in refs]
+            repository = None
+            if pin["anchor_title"] and is_github_item_url(pin["cached_url"], pin["slug"], pin["source_kind"]):
+                labels.append(_github_search_text(pin["anchor_title"], pin["cached_url"], pin["slug"], pin["source_kind"]))
+                repository = ReferenceRepository(
+                    id=pin["repository_id"], full_name=pin["slug"],
+                    link=RepositoryLink(url=f"https://github.com/{pin['slug']}", revision=pin["link_revision"]),
+                )
+            yield ProjectLibraryRow(
+                key=LibraryIdentity(kind="pin", id=pin["id"]), source="pins", title=pin["text"],
+                state=pin["status"], available=True, updated_at=pin["updated_at"], time_kind="updated",
+                repository=repository, anchor_title=pin["anchor_title"] if repository else None,
+                anchor_id=pin["item_id"] if repository else None,
+                **placement(refs),
+            ), labels
+
+        for (kind, source_id), refs in aliases.items():
+            yield ProjectLibraryRow(
+                key=LibraryIdentity(kind=kind, id=source_id), source="pins" if kind == "pin" else "github",
+                title="Unavailable reference", available=False, state="unavailable", **placement(refs),
+            ), []
+
+        for note in cls.pending_notion_notes(conn, keys):
+            yield ProjectLibraryRow(
+                key=LibraryIdentity(kind="notion", id=note["id"]), source="notion", title=note["title"],
+                state="review", available=True, review_version=note["version"],
+            ), [note["notebook"]]
 
     def reference_candidates(
         self, scope: PortfolioScope, project_id: str, kind: Literal["github", "pin"], query: str, offset: int,

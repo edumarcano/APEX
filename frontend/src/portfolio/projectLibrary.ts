@@ -1,4 +1,4 @@
-import { isOpenCoverage, isRecord, isRepositoryLink, sameRepositoryLink } from './data'
+import { isOpenCoverage, isRecord, isRepositoryLink, matchesRepositoryLinks, sameRepositoryLink } from './data'
 import { isIndex, isNullableString, projectChoiceUrls, projectRequest, projectWrite, type ReferenceLinkPolicy } from './projectChoices'
 import { openWorkKinds, pinStatuses, type OpenWorkCoverage, type OpenWorkKind, type Portfolio, type RepositoryLink, type RepositoryLinks } from './types'
 
@@ -68,7 +68,9 @@ function isRow(value: unknown, links: RepositoryLinks): value is ProjectLibraryR
     (value.number_label === null || typeof value.number_label === 'string' && /^#[0-9]+$/.test(value.number_label)) &&
     (value.number === null || isIndex(value.number) && value.number > 0 && value.number_label === '#' + value.number) &&
     (value.draft === null || typeof value.draft === 'boolean') &&
-    isNullableString(value.anchor_title) && isNullableString(value.anchor_id) &&
+    (value.anchor_title === null && value.anchor_id === null ||
+      value.source === 'pins' && typeof value.anchor_title === 'string' && typeof value.anchor_id === 'string' &&
+      repository !== null && isRepositoryLink(repository.link) && repository.link.url !== null) &&
     (value.source === 'notion' ? typeof value.review_version === 'string' && value.review_version.trim() !== '' : value.review_version === null)
 }
 
@@ -82,7 +84,8 @@ function isPage(value: unknown, query: ProjectLibraryQuery): value is ProjectLib
       value.rows.length > 25 || value.rows.length > value.total) return false
   const { repository_links: links, coverage, rows } = value
   const kinds = query.scope === 'issues' ? ['issue'] : query.scope === 'pull_requests' ? ['pull_request'] : openWorkKinds
-  if (!isLinks(links) || !isRecord(coverage) || Object.keys(coverage).length !== Object.keys(links).length ||
+  const pinsOnly = query.scope === 'pins' || query.source === 'pins'
+  if (!isLinks(links) || !isRecord(coverage) || Object.keys(coverage).length !== (pinsOnly ? 0 : Object.keys(links).length) ||
       !Object.entries(coverage).every(([id, feeds]) => Object.hasOwn(links, id) && isRecord(feeds) &&
         Object.keys(feeds).length === kinds.length && kinds.every(kind => isOpenCoverage(feeds[kind])))) return false
   return rows.every((row: unknown) => isRow(row, links)) &&
@@ -96,6 +99,7 @@ export async function queryProjectLibrary(
   const page: unknown = await response.json()
   signal.throwIfAborted()
   if (!isPage(page, query)) throw new Error('Invalid Library page')
-  policy.recordRepositoryLinks(mode, page.repository_links)
+  const latest = policy.recordRepositoryLinks(mode, page.repository_links)
+  if (!matchesRepositoryLinks(page.repository_links, latest)) throw new Error('Library repository links changed')
   return page
 }
