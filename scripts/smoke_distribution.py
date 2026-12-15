@@ -33,6 +33,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from core.release_version import PACKAGE_VERSION_PATTERN
+
 APP_ID = "com.edumarcano.apex"
 APP_NAME = "APEX"
 DEFAULT_VERSION = "2.2.0-alpha.1"
@@ -1466,8 +1468,8 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         raise DistributionError("interactive mode requires --driver and --native-driver")
     if installer == previous or _sha256(installer) == _sha256(previous):
         raise DistributionError("previous test installer must differ from the current installer")
-    if not args.expected_version or not re.fullmatch(r"\d+\.\d+\.\d+", args.expected_version):
-        raise DistributionError("expected version must be a numeric three-part version")
+    if not args.expected_version or not PACKAGE_VERSION_PATTERN.fullmatch(args.expected_version):
+        raise DistributionError("expected version must be X.Y.Z with an optional -alpha.N, -beta.N or -rc.N suffix")
 
     # The test installer must be an explicitly identified synthetic build, not
     # a released installer. Its sidecar binds the artifact hash and provenance.

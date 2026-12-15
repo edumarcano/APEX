@@ -16,7 +16,7 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from core.release_version import desktop_version
+from core.release_version import PACKAGE_VERSION_PATTERN, desktop_version
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 LINK_PATTERN = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
@@ -33,9 +33,6 @@ ROUTE_HEADING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 RELEASE_HEADING_PATTERN = re.compile(r"^##\s+v(\S+)\s+-\s+", re.MULTILINE)
-PACKAGE_VERSION_PATTERN = re.compile(
-    r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.(0|[1-9]\d*))?"
-)
 
 
 def _version_order(version: str) -> tuple[int, int, int, int, int] | None:
