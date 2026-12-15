@@ -74,7 +74,9 @@ For keyboard or touch, open the project's options. Choose **Bring into focus** t
 
 Select a star to open its **Desk**. When you upgrade, existing projects bring in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. New projects start empty. The Desk remembers your arrangement, even if you clear every slot.
 
-Open **Library** and search a collection. On a wide screen, drag a result onto the Desk. **Place on Desk** works at any width. **Locate on Desk** takes you to an existing object.
+Use the project header to switch between **Desk**, **Library** and **Activity**. Choose **Orbit** to return to your project list.
+
+Open **Library** and search a collection. APEX remembers your search in each collection for that project during the session. On a wide screen, drag a result onto the Desk. **Place on Desk** works at any width. **Locate on Desk** takes you to an existing object.
 
 | Collection | What you can do |
 | --- | --- |

@@ -17,18 +17,18 @@ function setup(wide = true) {
   const onPlace = vi.fn()
   const content = (disabled = false, place = onPlace) => <section className="project-desk">
     <section aria-label="Desk objects" className="desk-surface" />
-    <dialog open>
+    <section className="desk-library" aria-label="Library">
       <LibraryPlacement placed={false} disabled={disabled} onPlace={place} />
       <LibraryDropTarget />
-    </dialog>
+    </section>
   </section>
   const view = render(content())
   const button = screen.getByRole('button')
   // Supply the layout, pointer capture and hit testing missing from jsdom.
   vi.stubGlobal('matchMedia', () => ({ matches: wide }))
   button.setPointerCapture = vi.fn()
-  screen.getByRole('region').getBoundingClientRect = () => new DOMRect(0, 50, 640, 400)
-  screen.getByRole('dialog').getBoundingClientRect = () => new DOMRect(640, 0, 512, 700)
+  screen.getByRole('region', { name: 'Desk objects' }).getBoundingClientRect = () => new DOMRect(0, 50, 640, 400)
+  screen.getByRole('region', { name: 'Library' }).getBoundingClientRect = () => new DOMRect(640, 0, 512, 700)
   Object.defineProperty(document, 'elementFromPoint', {
     configurable: true, value: (x: number) => x === destination.clientX ? screen.getByRole('status') : button,
   })
@@ -43,10 +43,10 @@ function setup(wide = true) {
   return { onPlace, button, drag, release, content, view }
 }
 
-it('previews a drop inside the modal and commits once despite the following pointer click', () => {
+it('previews a drop inside the Library and commits once despite the following pointer click', () => {
   const { drag, release, onPlace } = setup()
   drag()
-  expect(screen.getByRole('dialog')).toContainElement(screen.getByRole('status'))
+  expect(screen.getByRole('region', { name: 'Library' })).toContainElement(screen.getByRole('status'))
   expect(onPlace).not.toHaveBeenCalled()
   release()
   expect(onPlace).toHaveBeenCalledTimes(1)

@@ -122,8 +122,77 @@
 .projects-mark svg { width: 100%; height: auto; }
 .projects-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-block: 0.75rem 1.5rem; }
 .projects-shell .projects-header h1 { font-size: clamp(1.65rem, 3vw, 2.5rem); }
-.projects-detail-header h1 { min-width: 0; overflow-wrap: anywhere; }
-.projects-detail-header { justify-content: start; }
+.projects-header.projects-detail-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  margin-block: 0 1.5rem;
+  padding-inline: 0.5rem;
+  border-bottom: 1px solid #93c5fd38;
+  background: linear-gradient(#050f22eb, #071429b8);
+  backdrop-filter: blur(16px);
+}
+.projects-shell:has(.projects-detail-header) { padding-block-start: 0; }
+.projects-detail-header button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding: 0.4rem 0.25rem;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  letter-spacing: normal;
+  font-size: 0.95rem;
+  color: #c4d5ec;
+}
+.projects-shell .projects-detail-header h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(1.1rem, 2vw, 1.4rem);
+}
+.projects-detail-header:has(nav) h1::before {
+  content: '';
+  display: inline-block;
+  margin: 0 0.75rem 0.1rem 0.65rem;
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 5px white, 0 0 10px #8ecaff, 0 0 18px #60a5fa;
+}
+.projects-detail-header nav {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: center;
+  gap: clamp(1rem, 3vw, 2.5rem);
+}
+.projects-detail-header nav button { position: relative; }
+.projects-detail-header button:is(:hover, [aria-current]) { color: #a9d9ff; }
+.projects-detail-header [aria-current]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: currentColor;
+  box-shadow: 0 0 12px #80bffa99;
+}
+@media (min-width: 701px) {
+  .projects-header.projects-detail-header:has(nav) {
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, calc(50% - 22rem));
+  }
+  .projects-detail-header nav { grid-column: 3; }
+  .projects-detail-header nav button { min-height: 4.5rem; }
+}
+@media (max-width: 880px) {
+  .projects-detail-header nav svg { display: none; }
+}
 .projects-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; min-width: 0; }
 .projects-actions button { background: #13253d; overflow-wrap: anywhere; }
 .orbit-undo {

@@ -17,7 +17,7 @@ const pin = {
 }
 const props = {
   projectId: 'alpha', mode: 'demo' as const, linkPolicy: { repositoryLinksByMode: {}, recordRepositoryLinks: () => ({}) },
-  onActivity: vi.fn(), onPlace: vi.fn(), onStart: vi.fn(), onClose: vi.fn(), onRefresh: vi.fn(), items: [savedPin], busy: false, repairId: null,
+  onPlace: vi.fn(), onStart: vi.fn(), onClose: vi.fn(), onRefresh: vi.fn(), items: [savedPin], busy: false, repairId: null,
 }
 const refs = (...references: ProjectReference[]) => Response.json({ references, revision: 2, start_here_id: null })
 const fetchMock = vi.fn<typeof fetch>()
@@ -36,7 +36,7 @@ it('reads only requested sections and retains the filtered placement list for th
   expect(await screen.findByRole('link', { name: 'Plan' })).toHaveAttribute('href', link.url)
   expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(fetchMock.mock.calls[0][0]).toBe(projectChoiceUrls('alpha').references)
-  expect(screen.getByRole('dialog')).not.toHaveTextContent('private=yes')
+  expect(screen.getByRole('region', { name: 'Library' })).not.toHaveTextContent('private=yes')
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pla' } })
   expect(screen.queryByText('Review')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Place on Desk' }))
@@ -95,7 +95,7 @@ it('never displays a stale GitHub title or destination and refreshes the Desk af
   fetchMock.mockResolvedValueOnce(refs(stale)).mockResolvedValueOnce(new Response()).mockResolvedValueOnce(refs(link))
   view.rerender(<DeskLibrary {...props} open repairId={stale.id} />)
   fireEvent.change(await screen.findByLabelText('Address'), { target: { value: link.url } })
-  expect(screen.getByRole('dialog')).not.toHaveTextContent(stale.title)
+  expect(screen.getByRole('region', { name: 'Library' })).not.toHaveTextContent(stale.title)
   expect(screen.getByLabelText(/Title/)).toHaveValue('')
   fireEvent.click(screen.getByRole('button', { name: 'Save reference' }))
   await waitFor(() => expect(props.onRefresh).toHaveBeenCalledTimes(1))

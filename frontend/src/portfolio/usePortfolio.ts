@@ -113,7 +113,11 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
   return { ...portfolio, projects }
 }
 
-export function usePortfolio({ enabled = true, expectedMode }: { enabled?: boolean; expectedMode?: Portfolio['mode'] } = {}) {
+export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
+  enabled?: boolean
+  expectedMode?: Portfolio['mode']
+  onUntrack?: (projectId: string) => void
+} = {}) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [initialAttempt, setInitialAttempt] = useState(0)
   const [projectionRevision, setProjectionRevision] = useState(0)
@@ -337,6 +341,7 @@ export function usePortfolio({ enabled = true, expectedMode }: { enabled?: boole
         setFeedback(rejectedChange(change, response.status))
         return
       }
+      if (change.kind === 'tracking' && !change.tracked) onUntrack?.(change.id)
       const payload: unknown = await response.json().catch(() => null)
       if (signal.aborted) return
       onSaved?.()

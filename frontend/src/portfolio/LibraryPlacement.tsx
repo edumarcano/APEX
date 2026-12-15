@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef, type PointerEvent } from 'react'
 
 type Props = { placed: boolean; disabled: boolean; onPlace: () => void }
 
-// A modal makes the real Desk inert. Keep its temporary hit area in the same top layer.
 export function LibraryDropTarget() {
   return <div className="library-drop" hidden>
     <span role="status">Drop on Desk · Esc cancels</span>
@@ -20,15 +19,15 @@ export function LibraryPlacement({ placed, disabled, onPlace }: Props) {
     suppressClick.current = false
     if (disabled || placed || event.pointerType === 'touch') return
     const source: HTMLButtonElement = event.currentTarget
-    const dialog = source.closest('dialog')
-    const target = dialog?.querySelector<HTMLElement>('.library-drop')
-    const desk = dialog?.closest('.project-desk')?.querySelector('.desk-surface')
-    if (!dialog || !target || !desk || !target.hidden || !window.matchMedia?.('(min-width: 64rem)').matches) return
+    const library = source.closest('.desk-library')
+    const target = library?.querySelector<HTMLElement>('.library-drop')
+    const desk = library?.closest('.project-desk')?.querySelector('.desk-surface')
+    if (!library || !target || !desk || !target.hidden || !window.matchMedia?.('(min-width: 64rem)').matches) return
 
     const bounds = desk.getBoundingClientRect()
     const left = Math.max(0, bounds.left)
     const top = Math.max(0, bounds.top)
-    const width = Math.min(dialog.getBoundingClientRect().left, bounds.right) - left
+    const width = Math.min(library.getBoundingClientRect().left, bounds.right) - left
     const height = Math.min(window.innerHeight, bounds.bottom) - top
     if (width <= 0 || height <= 0) return
 
