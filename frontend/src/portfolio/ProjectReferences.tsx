@@ -231,6 +231,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
           <h3>{group}</h3>
           <ul className="projects-list">{members.map(({ reference, name, ordinal, context }) => {
             const isStart = reference.id === snapshot.start_here_id
+            const startBlocked = blocked || (!!library && !isStart && !reference.available)
             const duplicate = (counts.get(name) ?? 0) > 1
             const detail = [context, duplicate && `Reference ${ordinal}`].filter(Boolean).join(' \u00b7 ')
             const expanded = managing === reference.id || confirm === reference.id
@@ -243,8 +244,8 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
               </div>
               <div className="projects-actions">
                 {library?.placement(reference, blocked || showEditor || confirm !== null || !!draft)}
-                <button type="button" aria-disabled={blocked} onClick={() => {
-                  if (blocked) return
+                <button type="button" aria-disabled={startBlocked} onClick={() => {
+                  if (startBlocked) return
                   if (library) library.onStart(isStart ? null : reference)
                   else selectStartHere(isStart ? null : reference.id)
                 }}>

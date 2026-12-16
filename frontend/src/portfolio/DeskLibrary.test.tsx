@@ -40,7 +40,7 @@ it('reads only requested sections and retains the filtered placement list for th
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pla' } })
   expect(screen.queryByText('Review')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Place on Desk' }))
-  expect(props.onPlace).toHaveBeenCalledWith({ referenceId: link.id })
+  expect(props.onPlace).toHaveBeenCalledWith({ kind: 'reference', id: link.id })
   expect(props.onClose).not.toHaveBeenCalled()
   view.rerender(<DeskLibrary {...props} open={false} />)
   view.rerender(<DeskLibrary {...props} open busy />)
@@ -66,7 +66,7 @@ it('locates one placement for a pin and its saved reference, including after fil
   }))
   await screen.findByText(pin.text)
   fireEvent.click(screen.getByRole('button', { name: 'Locate on Desk' }))
-  expect(props.onPlace.mock.calls).toEqual([[{ pinId: pin.id }], [{ pinId: pin.id }]])
+  expect(props.onPlace.mock.calls).toEqual([[{ kind: 'reference', id: savedPin.id }], [{ kind: 'pin', id: pin.id }]])
 })
 
 it('distinguishes oversized historical numbers without rounding or offering numeric detail reads', async () => {

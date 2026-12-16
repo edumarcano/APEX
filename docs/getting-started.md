@@ -94,6 +94,8 @@ A closed issue stays on your Desk until you move it. Clear **Waiting** when the 
 
 Drag objects to rearrange them or assign either role. You can also use the object's controls. Returning an object to the Library keeps the source. If it holds a role, confirm which assignments will clear. A separate Waiting reason stays in place.
 
+Assign **Start here** or **Waiting** to bring an item into focus in the same step. The previous holder stays on Desk. Choose **Undo** in Desk or Library, or press **Ctrl+Z** (**Cmd+Z** on Mac) outside an editor, to restore the previous order and assignments. References saved during placement stay in Library. If another window has changed the Desk, review the updated layout before trying again.
+
 **Waiting** takes priority on Orbit while the project is blocked. **Start here** remains available on the Desk. Without either choice, Orbit shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
 
 With [Notion project notes](configuration.md#notion-project-notes) connected, refresh the project's saved references to review notes from its selected page. **Keep** saves a link and **Dismiss** hides that version. Both leave the original note, project order and Start here selection unchanged.

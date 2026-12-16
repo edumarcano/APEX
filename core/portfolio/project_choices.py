@@ -141,6 +141,25 @@ class ProjectDesk(ProjectContract):
     waiting: WaitingChoice | None
 
 
+class DeskPlacementSource(ProjectContract):
+    kind: Literal["reference", "pin", "github"]
+    id: PortfolioItemId
+
+
+class ProjectDeskPlacementRequest(ProjectContract):
+    revision: Revision
+    desk_revision: Revision
+    sources: list[DeskPlacementSource] = Field(min_length=1, max_length=100)
+    before_reference_id: PortfolioItemId | None = None
+    role: Literal["start_here", "waiting"] | None = None
+
+    @model_validator(mode="after")
+    def validate_role(self) -> Self:
+        if self.role is not None and len(self.sources) != 1:
+            raise ValueError("Choose one source for a Desk role")
+        return self
+
+
 class DeskWrite(ProjectContract):
     revision: Revision
     desk_revision: Revision

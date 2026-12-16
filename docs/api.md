@@ -54,6 +54,7 @@ Orbit supports these additional `PATCH /choices` actions for active, tracked pro
 | --- | --- |
 | `PATCH /choices` | Accepts `expected_revision` and an `action`. Use `enter`, `leave`, `move_up`, or `move_down` for the shortlist. A move swaps positions with the neighboring active, tracked shortlist row. Use `focus` with `focus: "active"` or `"paused"`, `start_here` with a nullable `reference_id`, or `waiting` with a nullable `waiting` object. Waiting requires a same-project `reference_id`, a 1–200 character `reason`, or both. Returns `204`. |
 | `GET /desk` | Returns the project-choice `revision`, project `desk_revision`, ordered reference objects in `items`, nullable `start_here_id` and nullable `waiting` choice. |
+| `POST /desk/placements` | Add ordered sources and optionally assign a role in one transaction. Returns the complete saved Desk. |
 | `PUT /desk` | Send both displayed revisions, the complete ordered list of reference IDs in `items`, and nullable `start_here_id` and `waiting_id`. Supply at most one of `pin_id` or `github_item_id` to place a cached project source. The transaction reuses or creates its saved reference. Returns the saved Desk. |
 | `GET /references` | Returns the current `revision`, nullable `start_here_id`, and saved reference objects. |
 | `GET /attachment-context` | Returns the current revision and desktop attachment metadata for an optional same-project `reference_id`. The source is null when the reference uses another kind or the request omits its ID. |
@@ -69,6 +70,21 @@ GitHub-backed references also carry `repository: {id, link: {url, revision}}` wh
 A `local_file` source contains a `filename` and an opaque `binding_id` from the Windows desktop picker. Its `url` and `repository` are null. The `available` flag describes the saved metadata. The desktop app checks actual file availability on preview. Omit `title` for attachments. Creation uses the filename as the title and the binding ID as the reference ID, so retrying the same selection can return the same row. Relinking retains the title used for sorting and displays the new filename. File paths and contents stay in the native preview flow.
 
 The choice revision is per partition. It advances on choice and reference writes and on changes through the enrollment and project-management routes. It excludes cache refreshes and pin edits. A stale write returns `409` with the previous state intact. Read the current home or reference list and reapply the intended change after review. A mismatched mode returns `412`, an invalid request or missing required header returns `422`, and an unknown or cross-project target returns `404`. Validation responses omit the submitted content.
+
+### Place sources on Desk
+
+Send `POST /api/v1/portfolio/projects/{project_id}/desk/placements` with the displayed `X-APEX-Portfolio-Mode` and both revisions from the same Desk snapshot.
+
+| Field | Meaning |
+| --- | --- |
+| `revision`, `desk_revision` | Current choice and layout revisions. |
+| `sources` | Ordered array of 1–100 objects with `kind` (`reference`, `pin` or `github`) and the corresponding local `id`. Select each source once, including across saved aliases. |
+| `before_reference_id` | Optional existing placement before which to insert new sources. Omit to append. |
+| `role` | Optional `start_here` or `waiting` for a single source. The previous role holder stays in focus. |
+
+For example, `{"revision":7,"desk_revision":3,"sources":[{"kind":"pin","id":"<pin-id>"}],"role":"waiting"}` places a pin and assigns Waiting while preserving its independent reason. Use the actual pin ID and displayed revisions.
+
+Existing placements retain their positions. New sources reuse saved references where possible. A failed request saves nothing. On `409`, reload the Desk and review the change before submitting again. To undo a successful change, send the prior order and role IDs to `PUT /desk` with both returned revisions.
 
 ### Project Library search
 
@@ -172,6 +188,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | PATCH | `/api/v1/portfolio/projects/{project_id}/choices` | Save project choices against the displayed revision |
 | POST | `/api/v1/portfolio/projects/{project_id}/library/query` | Search and page through the tracked project's local collection |
 | GET | `/api/v1/portfolio/projects/{project_id}/desk` | Read the saved Desk for a tracked project |
+| POST | `/api/v1/portfolio/projects/{project_id}/desk/placements` | Place ordered local sources and optionally assign a role |
 | PUT | `/api/v1/portfolio/projects/{project_id}/desk` | Save placements and roles against both displayed revisions |
 | GET | `/api/v1/portfolio/projects/{project_id}/references` | Read saved references and the current revision |
 | GET | `/api/v1/portfolio/projects/{project_id}/attachment-context` | Check the desktop attachment revision and metadata |

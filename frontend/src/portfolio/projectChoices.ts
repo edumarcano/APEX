@@ -53,6 +53,7 @@ export const projectChoiceUrls = (projectId: string) => {
   return {
     choices: `${projectUrl}/choices`,
     desk: `${projectUrl}/desk`,
+    placements: `${projectUrl}/desk/placements`,
     libraryQuery: `${projectUrl}/library/query`,
     references: `${projectUrl}/references`,
     notion: `${projectUrl}/notion`,
@@ -81,6 +82,28 @@ export async function projectRequest(url: string, signal: AbortSignal, mode?: Po
 
 export function projectWrite(method: 'POST' | 'PATCH' | 'PUT', payload: object): RequestInit {
   return { method, body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } }
+}
+
+export type DeskSource = { kind: 'reference' | 'pin' | 'github'; id: string }
+export type DeskRole = 'start_here' | 'waiting'
+
+type PlacementWrite = {
+  revision: number
+  desk_revision: number
+  before_reference_id?: string
+} & ({ sources: [DeskSource]; role?: DeskRole } | { sources: DeskSource[]; role?: never })
+
+export function placementWrite(payload: PlacementWrite) {
+  if (!payload.sources.length || payload.sources.length > 100) throw new RangeError('Invalid placement count')
+  return projectWrite('POST', payload)
+}
+
+export function placedReference(items: ProjectReference[], source: DeskSource) {
+  return items.find(item => {
+    if (source.kind === 'reference') return item.id === source.id
+    if (source.kind === 'github') return item.source.kind === 'github' && item.source.item_id === source.id
+    return item.source.kind === 'pin' && item.source.pin_id === source.id
+  })
 }
 
 export const isIndex = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0

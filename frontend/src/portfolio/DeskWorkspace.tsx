@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { Pin, Plus } from 'lucide-react'
 
 import { DeskLibrary } from './DeskLibrary'
@@ -11,6 +11,7 @@ import type { ProjectLibraryRow } from './projectLibrary'
 import { pinStatuses, type PinStatus } from './types'
 import { useDeskPins } from './useDeskPins'
 import { useProjectPins } from './useProjectPins'
+import { ProjectModeConflict } from './useProjectSnapshot'
 import './deskPins.css'
 
 type Props = DeskProps & Pick<ComponentProps<typeof DeskSurface>,
@@ -23,7 +24,8 @@ function pinStatus(row: ProjectLibraryRow) {
 
 export function DeskWorkspace(props: Props) {
   const { projectId, mode, linkPolicy, version, library, captureRequest, onCapture, onLibrary, onDesk,
-    items, busy, onPlace, onMarker, onBack, onSearch, search } = props
+    items, busy, onPlace, onMarker, onSearch, search } = props
+  const invalidate = useContext(ProjectModeConflict)
   const placedIds = items.flatMap(item => item.source.kind === 'pin' && item.available ? [item.source.pin_id] : [])
   const notes = useDeskPins(projectId, mode, linkPolicy, version, placedIds)
   const [editor, setEditor] = useState<Extract<PinEditorTarget, { kind: 'edit' | 'remove' }> | null>(null)
@@ -40,8 +42,8 @@ export function DeskWorkspace(props: Props) {
     },
   })
   useLayoutEffect(() => {
-    if (pins.modeChanged) onBack()
-  }, [pins.modeChanged, onBack])
+    if (pins.modeChanged) invalidate?.()
+  }, [pins.modeChanged, invalidate])
   useLayoutEffect(() => {
     if (editor) dialog.current?.showModal()
   }, [editor])
@@ -101,7 +103,8 @@ export function DeskWorkspace(props: Props) {
     <div className="desk-surface-pane" inert={library}>
       <DeskSurface items={labeled} startHereId={props.startHereId} waiting={props.waiting}
         busy={busy} locateId={props.locateId} onLibrary={library ? undefined : () => onLibrary()}
-        onChange={props.onChange} renderOpen={props.renderOpen} pinStatuses={statuses}
+        onChange={props.onChange} onAssign={(id, role) => onPlace({ kind: 'reference', id }, role)}
+        renderOpen={props.renderOpen} pinStatuses={statuses}
         renderPinActions={id => {
           const row = notes.placed.get(id)
           return row && actions(row)
@@ -130,7 +133,7 @@ export function DeskWorkspace(props: Props) {
                 {row.in_focus && ' · In focus'}</small>
             </div>
             {actions(row)}
-            {!row.in_focus && <button disabled={busy} onClick={() => onPlace({ pinId: row.key.id })}>
+            {!row.in_focus && <button disabled={busy} onClick={() => onPlace({ kind: 'pin', id: row.key.id })}>
               <Plus size={14} aria-hidden="true" /> Add to focus</button>}
           </li>)}</ul>
       </section>
