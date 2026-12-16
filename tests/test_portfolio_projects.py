@@ -15,7 +15,7 @@ from pydantic import TypeAdapter, ValidationError
 from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioPinPatch, PortfolioProjectPatch
 from core.portfolio.project_choices import (
     FocusAction, GitHubSource, LinkSource, LocalFileSource, PinSource, PlacementAction, ProjectChoiceAction,
-    ReferenceWrite, ShortlistAction, StartHereAction,
+    ProjectDeskPlacementRequest, ReferenceWrite, ShortlistAction, StartHereAction,
     WaitingAction, WaitingChoice,
 )
 from core.portfolio.store import _V11_NOTION, PortfolioConflictError, PortfolioReferenceNotFoundError, PortfolioStore
@@ -127,6 +127,150 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertIsNone(after["start_here_id"])
         self.assertEqual(after["waiting"], WaitingChoice(reason="Approval"))
         self.assertGreater(after["desk_revision"], result["desk_revision"])
+
+    @staticmethod
+    def placement(desk, *sources, **options):
+        return ProjectDeskPlacementRequest(
+            revision=desk["revision"], desk_revision=desk["desk_revision"],
+            sources=[{"kind": kind, "id": value} for kind, value in sources], **options,
+        )
+
+    def test_batch_insertion_reuses_placed_and_saved_sources_and_preserves_waiting_text(self) -> None:
+        keys = "production", "beacon"
+        saved = self.store.save_reference(*keys, ReferenceWrite(
+            expected_revision=self.home().revision, source=GitHubSource(kind="github", item_id="beacon-issue"),
+        ))
+        pin = self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="New pin"), now=self.now)
+        self.choose("beacon", "waiting", waiting={"reason": "Approval"})
+        initial = self.store.project_desk(*keys)
+        existing, = initial["items"]
+        request = self.placement(
+            initial, ("github", "beacon-issue"), ("pin", existing.source.pin_id), ("pin", pin.id),
+            ("github", "beacon-release"), before_reference_id=existing.id,
+        )
+        result = self.store.place_project_desk(*keys, request)
+        issue, new_pin, release, retained = result["items"]
+        self.assertEqual((issue, new_pin.source.pin_id, release.source.item_id, retained),
+                         (saved, pin.id, "beacon-release", existing))
+        self.assertEqual(result["revision"], initial["revision"] + 1)
+        self.assertEqual(result["desk_revision"], initial["desk_revision"] + 1)
+        assign = self.placement(result, ("reference", saved.id), role="waiting")
+        assigned = self.store.place_project_desk(*keys, assign)
+        self.assertEqual(assigned["waiting"], WaitingChoice(reference_id=saved.id, reason="Approval"))
+        self.assertEqual(assigned["items"], result["items"])
+        self.assertEqual(assigned["revision"], result["revision"] + 1)
+        self.assertEqual(assigned["desk_revision"], result["desk_revision"] + 1)
+        with closing(PortfolioStore(sqlite3.connect(self.path))) as reopened:
+            self.assertEqual(reopened.project_desk(*keys), assigned)
+            noop = self.placement(assigned, ("github", "beacon-issue"), role="waiting")
+            self.assertEqual(reopened.place_project_desk(*keys, noop), assigned)
+
+    def test_placement_alias_priority_and_duplicate_rejection(self) -> None:
+        keys = "production", "beacon"
+        source = GitHubSource(kind="github", item_id="beacon-issue")
+        first, second = sorted([
+            self.store.save_reference(*keys, ReferenceWrite(
+                expected_revision=self.home().revision, source=source, title=title,
+            )) for title in ("Review", "Follow up")
+        ], key=lambda ref: ref.id)
+        desk = self.store.project_desk(*keys)
+        pin, = desk["items"]
+        for left, right in (
+            (("pin", pin.source.pin_id), ("reference", pin.id)),
+            (("github", source.item_id), ("reference", first.id)),
+            (("reference", first.id), ("reference", second.id)),
+        ):
+            with self.assertRaises(PortfolioConflictError):
+                self.store.place_project_desk(*keys, self.placement(desk, left, right))
+        explicit = self.store.place_project_desk(*keys, self.placement(desk, ("reference", second.id)))
+        self.assertEqual(explicit["items"], [pin, second])
+        self.assertEqual(explicit["revision"], desk["revision"])
+        self.assertEqual(explicit["desk_revision"], desk["desk_revision"] + 1)
+        assign = self.placement(explicit, ("reference", first.id), role="start_here")
+        active = self.store.place_project_desk(*keys, assign)
+        self.assertEqual(active["start_here_id"], second.id)
+        self.assertEqual(active["items"], explicit["items"])
+        removed = self.store.update_project_desk(
+            *keys, revision=active["revision"], desk_revision=active["desk_revision"],
+            items=[pin.id], start_here_id=None, waiting_id=None,
+        )
+        implicit = self.placement(removed, ("github", source.item_id))
+        self.assertEqual(self.store.place_project_desk(*keys, implicit)["items"], [pin, first])
+
+    def test_role_targets_the_selected_card_when_both_github_aliases_are_placed(self) -> None:
+        keys = "production", "beacon"
+        source = GitHubSource(kind="github", item_id="beacon-issue")
+        aliases = sorted(self.store.save_reference(*keys, ReferenceWrite(
+            expected_revision=self.home().revision, source=source, title=title,
+        )).id for title in ("Review", "Follow up"))
+        desk = self.store.project_desk(*keys)
+        desk = self.store.update_project_desk(
+            *keys, revision=desk["revision"], desk_revision=desk["desk_revision"],
+            items=aliases, start_here_id=None, waiting_id=None,
+        )
+        for role in ("start_here", "waiting"):
+            desk = self.store.place_project_desk(*keys, self.placement(desk, ("reference", aliases[1]), role=role))
+        self.assertEqual(desk["start_here_id"], aliases[1])
+        self.assertEqual(desk["waiting"].reference_id, aliases[1])
+        self.assertEqual([item.id for item in desk["items"]], aliases)
+
+    def test_placement_checks_target_scope_and_saved_source_eligibility_before_writing(self) -> None:
+        keys = "production", "beacon"
+        saved = self.store.save_reference(*keys, ReferenceWrite(
+            expected_revision=self.home().revision, source=GitHubSource(kind="github", item_id="beacon-issue"),
+        ))
+        pin = self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="Pending"), now=self.now)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE id = 'beacon-repo'")
+        desk = self.store.project_desk(*keys)
+        refs = self.store.read_references(*keys)
+        for request, error in (
+            (self.placement(desk, ("pin", pin.id), before_reference_id=saved.id), PortfolioReferenceNotFoundError),
+            (self.placement(desk, ("pin", pin.id), ("pin", "atlas-pin")), PortfolioReferenceNotFoundError),
+            (self.placement(desk, ("pin", pin.id), ("reference", saved.id)), PortfolioConflictError),
+            (self.placement(desk, ("pin", pin.id), ("github", "beacon-issue")), PortfolioConflictError),
+        ):
+            with self.assertRaises(error):
+                self.store.place_project_desk(*keys, request)
+        self.assertEqual(self.store.project_desk(*keys), desk)
+        self.assertEqual(self.store.read_references(*keys), refs)
+
+    def test_placement_rolls_back_references_roles_and_layout_on_final_revision_failure(self) -> None:
+        keys = "production", "beacon"
+        desk = self.store.project_desk(*keys)
+        refs = self.store.read_references(*keys)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("""CREATE TRIGGER reject_revision AFTER UPDATE OF revision ON portfolio_desks
+                            BEGIN SELECT RAISE(ABORT, 'revision rejected'); END""")
+        request = self.placement(desk, ("github", "beacon-issue"), role="start_here")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.place_project_desk(*keys, request)
+        self.assertEqual(self.store.project_desk(*keys), desk)
+        self.assertEqual(self.store.read_references(*keys), refs)
+
+    def test_concurrent_placements_with_same_revisions_commit_only_one_layout(self) -> None:
+        keys = "production", "beacon"
+        desk = self.store.project_desk(*keys)
+        start = Barrier(2, timeout=10)
+
+        def place(item):
+            with closing(PortfolioStore(sqlite3.connect(self.path))) as client:
+                request = self.placement(desk, ("github", item), role="start_here")
+                start.wait()
+                try:
+                    return client.place_project_desk(*keys, request)
+                except PortfolioConflictError:
+                    return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(place, ["beacon-issue", "beacon-release"]))
+        self.assertEqual(results.count(None), 1)
+        winner = next(result for result in results if result)
+        self.assertEqual(self.store.project_desk(*keys), winner)
+        self.assertEqual(winner["start_here_id"], winner["items"][-1].id)
+        self.assertCountEqual(self.store.read_references(*keys).references, winner["items"])
+        self.assertEqual(winner["revision"], desk["revision"] + 1)
+        self.assertEqual(winner["desk_revision"], desk["desk_revision"] + 1)
 
     def test_github_placement_is_atomic_and_reuses_the_saved_reference(self) -> None:
         keys = "production", "beacon"

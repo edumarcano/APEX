@@ -203,7 +203,9 @@ Portfolio v11 adds a page mapping and a note table keyed by partition and projec
 
 Portfolio v12 gives each project a persistent Desk in its own partition. The upgrade places Start here, the Waiting reference and all Next up pins in that order. Pins sort newest first with a stable ID tie-break. A saved pin reference and its pin share a placement. New projects start with an empty Desk. The initialization record survives removal of the last object, so reopening an empty Desk leaves it empty.
 
-Layout records contain ordered identities. Saved references supply the displayed sources, and project choices own both roles and the independent Waiting reason. Edits check the displayed choice and Desk revisions in one transaction. Undo submits the previous layout against the revisions returned by the successful edit.
+Layout records contain ordered identities. Saved references supply the displayed sources, and project choices own both roles and the independent Waiting reason. A placement transaction checks both displayed revisions and source availability, reuses placed or saved references, and commits missing references, order and role changes together. A failure rolls back the entire selection.
+
+A changed placement advances the project’s Desk revision once. Creating references or changing roles also advances the partition’s choice revision once. A request that changes nothing preserves both revisions. Undo submits the previous order and roles against the revisions returned by the successful edit. Newly saved references remain in Library.
 
 ### Persistence compatibility
 

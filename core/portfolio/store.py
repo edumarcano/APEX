@@ -50,6 +50,7 @@ from core.portfolio.models import (
 from core.portfolio.project_choices import (
     MAX_POSITION,
     AttachmentContext,
+    DeskPlacementSource,
     FocusAction,
     GitHubSource,
     LibraryIdentity,
@@ -59,6 +60,7 @@ from core.portfolio.project_choices import (
     PinSource,
     PlacementAction,
     ProjectChoiceAction,
+    ProjectDeskPlacementRequest,
     ProjectHomeEntry,
     ProjectLibraryPage,
     ProjectLibraryQuery,
@@ -1054,6 +1056,118 @@ class PortfolioStore:
         cls._advance_desk(conn, keys)
         return reference_id
 
+    def _desk_write_state(
+        self, conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], revision: int, desk_revision: int,
+    ) -> tuple[sqlite3.Row, dict[str, tuple[str, str]], list[str]]:
+        self._check_home_revision(conn, keys[0], revision)
+        current = self._desk_choices(conn, keys)
+        if current["revision"] != desk_revision:
+            raise PortfolioConflictError("Desk changed. Reload the project before saving.")
+        refs = {}
+        placed = []
+        for row in conn.execute(
+            """SELECT ref.id, ref.source_kind, d.position,
+                      CASE WHEN ref.source_kind IN ('pin', 'github') THEN ref.source_value END AS source_value
+               FROM portfolio_references ref
+               LEFT JOIN portfolio_desk_items d
+                   ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
+               WHERE (ref.partition, ref.project_id) = (?, ?) ORDER BY ref.id""", keys,
+        ):
+            ref = row["id"]
+            refs[ref] = (row["source_kind"], row["source_value"]) if row["source_value"] else ("reference", ref)
+            if row["position"] is not None:
+                placed.append((row["position"], ref))
+        return current, refs, [ref for _, ref in sorted(placed)]
+
+    def _resolve_desk_sources(
+        self, conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], refs: dict[str, tuple[str, str]],
+        placed: list[str], sources: list[DeskPlacementSource],
+    ) -> tuple[list[str], bool]:
+        # refs is ordered by ID, matching the Library's tie-break for saved aliases.
+        saved = {}
+        for ref, identity in refs.items():
+            saved.setdefault(identity, ref)
+        active = {}
+        placed_ids = set(placed)
+        for ref in sorted(placed_ids):
+            active.setdefault(refs[ref], ref)
+        selected = {}
+        for source in sources:
+            explicit = None
+            if source.kind == "reference":
+                explicit = source.id
+                if explicit not in refs:
+                    raise PortfolioReferenceNotFoundError("Project reference was not found.")
+                identity = refs[explicit]
+            else:
+                identity = source.kind, source.id
+            if identity in selected:
+                raise PortfolioConflictError("An object can only appear once on the Desk.")
+            # Legacy layouts may contain two distinct cards for one GitHub item.
+            selected[identity] = explicit if explicit in placed_ids else active.get(identity) or explicit or saved.get(identity)
+
+        pins = [value for kind, value in selected if kind == "pin"]
+        github_ids = [value for kind, value in selected if kind == "github"]
+        pin_rows = {}
+        titles = {}
+        if pins:
+            placeholders = ", ".join("?" for _ in pins)
+            pin_rows = {row["id"]: row for row in conn.execute(
+                f"""SELECT p.partition, {_PIN_FIELDS} {_PIN_FROM}
+                    WHERE (p.partition, p.project_id) = (?, ?) AND p.id IN ({placeholders})""",
+                (*keys, *pins),
+            )}
+            if len(pin_rows) != len(pins):
+                raise PortfolioReferenceNotFoundError("Pin was not found for this project.")
+        if github_ids:
+            placeholders = ", ".join("?" for _ in github_ids)
+            for row in conn.execute(
+                f"""SELECT i.id, i.title, {_GITHUB_FIELDS} FROM portfolio_items i {_GITHUB_JOINS}
+                    WHERE (i.partition, i.project_id) = (?, ?) AND i.id IN ({placeholders})""",
+                (*keys, *github_ids),
+            ):
+                if not self._github_context(row)["available"]:
+                    raise PortfolioConflictError("GitHub link is unresolved.")
+                titles[row["id"]] = row["title"]
+            if len(titles) != len(github_ids):
+                raise PortfolioReferenceNotFoundError("GitHub item was not found for this project.")
+
+        resolved = []
+        created = False
+        for (kind, value), ref in selected.items():
+            if ref is None:
+                if kind == "pin":
+                    ref = self._create_pin_reference(conn, pin_rows[value])
+                else:
+                    ref = str(uuid4())
+                    conn.execute(
+                        "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, 'github', ?)",
+                        (*keys, ref, titles[value], value),
+                    )
+                created = True
+            resolved.append(ref)
+        return resolved, created
+
+    def place_project_desk(
+        self, scope: PortfolioScope, project_id: str, payload: ProjectDeskPlacementRequest,
+    ) -> dict:
+        keys = scope, project_id
+        with self.project_transaction(*keys, write=True) as conn:
+            current, refs, ordered = self._desk_write_state(conn, keys, payload.revision, payload.desk_revision)
+            before = payload.before_reference_id
+            if before is not None and before not in ordered:
+                raise PortfolioReferenceNotFoundError("Insertion target was not found on the Desk.")
+            index = len(ordered) if before is None else ordered.index(before)
+            resolved, created = self._resolve_desk_sources(conn, keys, refs, ordered, payload.sources)
+            placed = set(ordered)
+            additions = [ref for ref in resolved if ref not in placed]
+            start = resolved[0] if payload.role == "start_here" else current["start_here_id"]
+            waiting = resolved[0] if payload.role == "waiting" else current["waiting_reference_id"]
+            if not additions and (start, waiting) == (current["start_here_id"], current["waiting_reference_id"]):
+                return self._desk_snapshot(conn, *keys)
+            ordered[index:index] = additions
+            return self._commit_desk(conn, keys, current, ordered, start, waiting, created)
+
     def update_project_desk(
         self, scope: PortfolioScope, project_id: str, *, revision: int, desk_revision: int,
         items: list[str], start_here_id: str | None, waiting_id: str | None, pin_id: str | None = None,
@@ -1061,22 +1175,9 @@ class PortfolioStore:
     ) -> dict:
         keys = scope, project_id
         with self.project_transaction(*keys, write=True) as conn:
-            self._check_home_revision(conn, scope, revision)
-            current = self._desk_choices(conn, keys)
-            if current["revision"] != desk_revision:
-                raise PortfolioConflictError("Desk changed. Reload the project before saving.")
+            current, refs, placed = self._desk_write_state(conn, keys, revision, desk_revision)
             if pin_id is not None and github_item_id is not None:
                 raise PortfolioConflictError("Choose one source to place.")
-            refs = {
-                row["id"]: (row["source_kind"], row["source_value"]) for row in conn.execute(
-                    """SELECT ref.id, ref.source_kind,
-                              CASE WHEN ref.source_kind IN ('pin', 'github') THEN ref.source_value END AS source_value
-                       FROM portfolio_references ref
-                       LEFT JOIN portfolio_desk_items d
-                           ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
-                       WHERE (ref.partition, ref.project_id) = (?, ?) ORDER BY d.position IS NULL, ref.id""", keys,
-                )
-            }
             if set(items) - refs.keys():
                 raise PortfolioReferenceNotFoundError("Project reference was not found.")
             placed_pins = [refs[ref] for ref in items if refs[ref][0] == "pin"]
@@ -1084,46 +1185,35 @@ class PortfolioStore:
                 raise PortfolioConflictError("An object can only appear once on the Desk.")
             ordered = list(items)
             created = False
-            if pin_id is not None and ("pin", pin_id) not in placed_pins:
-                pin = conn.execute(
-                    f"""SELECT p.partition, {_PIN_FIELDS} {_PIN_FROM}
-                        WHERE (p.partition, p.project_id, p.id) = (?, ?, ?)""", (*keys, pin_id),
-                ).fetchone()
-                if pin is None:
-                    raise PortfolioReferenceNotFoundError("Pin was not found for this project.")
-                ref = next((ref for ref, value in refs.items() if value == ("pin", pin_id)), None)
-                if ref is None:
-                    ref = self._create_pin_reference(conn, pin)
-                    created = True
-                ordered.append(ref)
-            if github_item_id is not None and all(refs[ref] != ("github", github_item_id) for ref in items):
-                title = self._github_source_title(conn, *keys, github_item_id)
-                ref = next((ref for ref, value in refs.items() if value == ("github", github_item_id)), None)
-                if ref is None:
-                    ref = str(uuid4())
-                    conn.execute(
-                        "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, 'github', ?)",
-                        (*keys, ref, title, github_item_id),
-                    )
-                    created = True
-                ordered.append(ref)
-            if any(role is not None and role not in ordered for role in (start_here_id, waiting_id)):
-                raise PortfolioConflictError("Choose a Desk item for each assignment.")
-            roles_changed = (start_here_id, waiting_id) != (current["start_here_id"], current["waiting_reference_id"])
-            if roles_changed:
-                conn.execute(
-                    """INSERT INTO portfolio_project_choices(partition, project_id, start_here_id, waiting_reference_id)
-                       VALUES (?, ?, ?, ?) ON CONFLICT(partition, project_id) DO UPDATE SET
-                       start_here_id = excluded.start_here_id, waiting_reference_id = excluded.waiting_reference_id""",
-                    (*keys, start_here_id, waiting_id),
-                )
-            if roles_changed or created:
-                self._advance_home_revision(conn, scope)
-            conn.execute("DELETE FROM portfolio_desk_items WHERE (partition, project_id) = (?, ?)", keys)
-            conn.executemany("INSERT INTO portfolio_desk_items VALUES (?, ?, ?, ?)",
-                             ((*keys, ref, i) for i, ref in enumerate(ordered)))
-            self._advance_desk(conn, keys)
-            return self._desk_snapshot(conn, *keys)
+            if pin_id is not None or github_item_id is not None:
+                source = (DeskPlacementSource(kind="pin", id=pin_id) if pin_id is not None
+                          else DeskPlacementSource(kind="github", id=github_item_id))
+                if all(refs[ref] != (source.kind, source.id) for ref in items):
+                    extra, created = self._resolve_desk_sources(conn, keys, refs, placed, [source])
+                    ordered.extend(extra)
+            return self._commit_desk(conn, keys, current, ordered, start_here_id, waiting_id, created)
+
+    def _commit_desk(
+        self, conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], current: sqlite3.Row,
+        ordered: list[str], start_here_id: str | None, waiting_id: str | None, created: bool,
+    ) -> dict:
+        if any(role is not None and role not in ordered for role in (start_here_id, waiting_id)):
+            raise PortfolioConflictError("Choose a Desk item for each assignment.")
+        roles_changed = (start_here_id, waiting_id) != (current["start_here_id"], current["waiting_reference_id"])
+        if roles_changed:
+            conn.execute(
+                """INSERT INTO portfolio_project_choices(partition, project_id, start_here_id, waiting_reference_id)
+                   VALUES (?, ?, ?, ?) ON CONFLICT(partition, project_id) DO UPDATE SET
+                   start_here_id = excluded.start_here_id, waiting_reference_id = excluded.waiting_reference_id""",
+                (*keys, start_here_id, waiting_id),
+            )
+        if roles_changed or created:
+            self._advance_home_revision(conn, keys[0])
+        conn.execute("DELETE FROM portfolio_desk_items WHERE (partition, project_id) = (?, ?)", keys)
+        conn.executemany("INSERT INTO portfolio_desk_items VALUES (?, ?, ?, ?)",
+                         ((*keys, ref, i) for i, ref in enumerate(ordered)))
+        self._advance_desk(conn, keys)
+        return self._desk_snapshot(conn, *keys)
 
     def read_home(self, scope: PortfolioScope, mode: PortfolioMode) -> ProjectsHome:
         with self._transaction() as conn:

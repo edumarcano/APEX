@@ -2,7 +2,7 @@ import { CircleDot, Compass, Ellipsis, FileText, GitPullRequest, Hourglass, Link
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import { isNotionUrl } from './notion'
-import type { ProjectReference, WaitingChoice } from './projectChoices'
+import type { DeskRole, ProjectReference, WaitingChoice } from './projectChoices'
 import type { PinStatus } from './types'
 import './desk.css'
 
@@ -11,6 +11,7 @@ type DeskProps = {
   startHereId: string | null
   waiting: WaitingChoice | null
   busy: boolean
+  onAssign: (id: string, role: DeskRole) => void
   onChange: (items: string[], startHereId: string | null, waitingId: string | null) => void
   onLibrary?: () => void
   renderOpen: (item: ProjectReference) => ReactNode
@@ -43,7 +44,7 @@ type Interaction =
 const pinLabels: Record<PinStatus, string> = { note: 'Note', next_up: 'Next up', done: 'Done' }
 
 export function DeskSurface({
-  items, startHereId, waiting, busy, onChange, onLibrary, renderOpen, locateId,
+  items, startHereId, waiting, busy, onAssign, onChange, onLibrary, renderOpen, locateId,
   pinStatuses, renderPinActions, onCaptureItem,
 }: DeskProps) {
   const ids = items.map(item => item.id)
@@ -122,9 +123,9 @@ export function DeskSurface({
       next.splice(destination, 0, selected.id)
       onChange(next, startHereId, waitingId)
     } else {
-      const id = assigned[destination] === selected.id ? null : selected.id
-      if (destination === 'Waiting') onChange(ids, startHereId, id)
-      else onChange(ids, id, waitingId)
+      if (assigned[destination] !== selected.id) onAssign(selected.id, destination === 'Waiting' ? 'waiting' : 'start_here')
+      else if (destination === 'Waiting') onChange(ids, startHereId, null)
+      else onChange(ids, null, waitingId)
     }
   }
 

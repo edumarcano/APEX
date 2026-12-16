@@ -83,12 +83,10 @@ export function useProjectSnapshot<T>(
     } catch (error) {
       let failure = projectProblem(error)
       if (!wrote && !controller.signal.aborted && options?.onConflict && failure === 'stale') {
+        options.onConflict()
         try {
           const latest = await read(controller, expectedMode)
-          if (!controller.signal.aborted) {
-            setSnapshot(latest)
-            options.onConflict()
-          }
+          if (!controller.signal.aborted) setSnapshot(latest)
           return false
         } catch (reloadError) {
           failure = projectProblem(reloadError)

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { isPin } from './data'
-import { guardReferenceLink, type ProjectReference, type ReferenceLinkPolicy } from './projectChoices'
+import { guardReferenceLink, placedReference, projectChoiceUrls,
+  type DeskRole, type DeskSource, type ProjectReference, type ReferenceLinkPolicy } from './projectChoices'
 import { ProjectReferences } from './ProjectReferences'
 import { ReferenceAction } from './ReferenceAction'
 import { pinUrl } from './requests'
@@ -9,12 +10,10 @@ import type { Portfolio, PortfolioPin } from './types'
 import { LibraryCandidates } from './LibraryCandidates'
 import { LibraryDropTarget, LibraryPlacement } from './LibraryPlacement'
 import { ProjectNotion } from './ProjectNotion'
-import { projectChoiceUrls } from './projectChoices'
 import { useProjectSnapshot } from './useProjectSnapshot'
 import './deskLibrary.css'
 
 type Scope = { projectId: string; mode: Portfolio['mode'] }
-export type Placement = { referenceId: string } | { pinId: string } | { githubItemId: string }
 type Props = Scope & {
   open: boolean
   onClose: () => void
@@ -24,7 +23,7 @@ type Props = Scope & {
   search?: LibrarySearch
   onSearch?: (search: LibrarySearch) => void
   onCapture?: (item: ProjectReference) => void
-  onPlace: (source: Placement) => void
+  onPlace: (source: DeskSource, role?: DeskRole) => void
   onStart: (reference: ProjectReference | null) => void
   onRefresh: () => void
   repairId: string | null
@@ -123,13 +122,14 @@ function Collections({ projectId, mode, linkPolicy, items, busy, repairId, onCap
     input.current?.focus()
   }
 
-  function placement(source: Placement, disabled: boolean) {
-    const placed = items.some(item => {
-      if ('referenceId' in source) return item.id === source.referenceId
-      if ('githubItemId' in source) return item.source.kind === 'github' && item.source.item_id === source.githubItemId
-      return item.source.kind === 'pin' && item.source.pin_id === source.pinId
-    })
-    return <LibraryPlacement placed={placed} disabled={busy || disabled} onPlace={() => onPlace(source)} />
+  function placement(source: DeskSource, disabled: boolean) {
+    const placed = !!placedReference(items, source)
+    return <div className="projects-actions">
+      <LibraryPlacement placed={placed} disabled={busy || disabled} onPlace={() => onPlace(source)} />
+      {source.kind !== 'reference' && <button disabled={busy || disabled}
+        onClick={() => onPlace(source, 'start_here')}>Set as Start here</button>}
+      <button disabled={busy || disabled} onClick={() => onPlace(source, 'waiting')}>Set as Waiting</button>
+    </div>
   }
 
   return <section className="desk-library" aria-label="Library">
@@ -147,7 +147,12 @@ function Collections({ projectId, mode, linkPolicy, items, busy, repairId, onCap
         repairId={repairId ?? undefined} onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
         library={{ query, busy, onRefresh, onStart, placement: (ref, disabled) => {
           if (!ref.available) return null
-          return placement(ref.source.kind === 'pin' ? { pinId: ref.source.pin_id } : { referenceId: ref.id }, disabled)
+          const source = ref.source
+          const saved = { kind: 'reference', id: ref.id } as const
+          if (placedReference(items, saved)) return placement(saved, disabled)
+          const alias = source.kind === 'pin' ? placedReference(items, { kind: 'pin', id: source.pin_id })
+            : source.kind === 'github' ? placedReference(items, { kind: 'github', id: source.item_id }) : undefined
+          return placement(alias ? { kind: 'reference', id: alias.id } : saved, disabled)
         } }} />}
       {section === 'notion' && <>
         <ProjectNotion url={projectChoiceUrls(projectId).notion} mode={mode} search={query}
@@ -160,7 +165,7 @@ function Collections({ projectId, mode, linkPolicy, items, busy, repairId, onCap
         key={JSON.stringify([section, query, offset, search.nextUp])} projectId={projectId} mode={mode}
         linkPolicy={linkPolicy} onCapture={onCapture} kind={section} query={query} offset={offset} nextUp={search.nextUp}
         onPage={next => { setOffset(next); input.current?.focus() }} action={(source, disabled) =>
-          placement(source.kind === 'pin' ? { pinId: source.pin_id } : { githubItemId: source.item_id }, disabled)} />}
+          placement(source.kind === 'pin' ? { kind: 'pin', id: source.pin_id } : { kind: 'github', id: source.item_id }, disabled)} />}
     </div>
     <LibraryDropTarget />
     {preview && <PinPreview id={preview} projectId={projectId} mode={mode} onClose={() => setPreview(null)} />}

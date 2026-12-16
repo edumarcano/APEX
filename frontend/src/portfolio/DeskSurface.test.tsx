@@ -14,7 +14,7 @@ function setup() {
   }))
   return {
     items, busy: false, startHereId: 'Plan', waiting: { reference_id: 'Plan', reason: 'Pending feedback' },
-    onLibrary: vi.fn(), onChange: vi.fn(), locateId: null,
+    onLibrary: vi.fn(), onAssign: vi.fn(), onChange: vi.fn(), locateId: null,
     renderOpen: (item: ProjectReference) => <button>{item.title}</button>,
   }
 }
@@ -45,9 +45,10 @@ it.each(['Start here', 'Waiting'])('previews replacement before assigning %s wit
   expect(preview).toHaveTextContent('Review')
   expect(preview).toHaveTextContent('Plan')
   expect(props.onChange).not.toHaveBeenCalled()
+  expect(props.onAssign).not.toHaveBeenCalled()
   drop()
-  expect(props.onChange).toHaveBeenCalledWith(['Plan', 'Review', 'Notes'],
-    role === 'Waiting' ? 'Plan' : 'Review', role === 'Waiting' ? 'Review' : 'Plan')
+  expect(props.onAssign).toHaveBeenCalledWith('Review', role === 'Waiting' ? 'waiting' : 'start_here')
+  expect(props.onChange).not.toHaveBeenCalled()
 })
 
 it('cancels escaped, outside and outdated drops without applying a preview', () => {
@@ -67,6 +68,7 @@ it('cancels escaped, outside and outdated drops without applying a preview', () 
   const shortened = dragTo(button('Notes'))
   desk.rerender(<DeskSurface {...props} items={props.items.slice(0, 2)} />)
   shortened()
+  expect(props.onAssign).not.toHaveBeenCalled()
   expect(screen.queryByRole('status')).toBeNull()
   expect(props.onChange).not.toHaveBeenCalled()
 })

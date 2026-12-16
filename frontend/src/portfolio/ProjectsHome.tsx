@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
 import { inverseMove, type OrbitUndo } from './orbitUndo'
@@ -44,7 +44,8 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
   const referenced = useMemo(() =>
     snapshot?.projects.flatMap(({ start_here, waiting_reference }) => [start_here, waiting_reference]) ?? [], [snapshot])
   useRefreshReferenceLinks(mode, referenced, links, home)
-  useEffect(() => {
+  // Establish the session mode before a project can be opened from this snapshot.
+  useLayoutEffect(() => {
     if (snapshot) onHomeReady?.(snapshot)
   }, [snapshot, onHomeReady])
 

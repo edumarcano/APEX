@@ -39,6 +39,7 @@ from core.portfolio.project_choices import (
     DeskWrite,
     ProjectChoiceAction,
     ProjectDesk,
+    ProjectDeskPlacementRequest,
     ProjectLibraryPage,
     ProjectLibraryQuery,
     ProjectReference,
@@ -276,6 +277,14 @@ def update_project_desk(project_id: str, payload: DeskWrite, store: Store, mode:
     with _choice_errors():
         result = store.update_project_desk(_partition(mode), project_id, **payload.model_dump())
         return ProjectDesk.model_validate(result)
+
+
+@_private_router.post("/projects/{project_id}/desk/placements", response_model=ProjectDesk)
+def place_project_desk(
+    project_id: str, payload: ProjectDeskPlacementRequest, store: Store, mode: RequiredWriteMode,
+) -> ProjectDesk:
+    with _choice_errors():
+        return ProjectDesk.model_validate(store.place_project_desk(_partition(mode), project_id, payload))
 
 
 @_private_router.get("/projects/{project_id}/references", response_model=ProjectReferences)

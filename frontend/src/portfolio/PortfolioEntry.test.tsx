@@ -266,18 +266,26 @@ it('opens the exact Next up pin in Activity and keeps global Resume and Timeline
   expect(fetch.mock.calls.some(([url]) => url === portfolioResumeUrl)).toBe(true)
 })
 
-it('uses the saved Desk revisions for Undo and reloads a concurrent edit without retrying the write', async () => {
+it.each([false, true])('invalidates a conflicting Undo without replay, including when reload fails (%s)', async failReload => {
   installDialogStub()
   const plan = { ...reference, title: 'Plan', repository: null, source: { kind: 'link', locator: issueUrl } }
   const initial = { revision: 4, desk_revision: 2, waiting: null, start_here_id: null, items: [plan] }
   const saved = { ...initial, revision: 5, desk_revision: 3, start_here_id: plan.id }
   const latest = { ...initial, revision: 6, desk_revision: 4, waiting: { reason: 'Awaiting review', reference_id: null } }
   const writes: RequestInit[] = []
+  let reloadFailed = false
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
     if (url === API_ENDPOINTS.portfolio) return Response.json({ ...cached, mode: 'sandbox' })
-    if (url !== urls.desk) throw new Error(`Unexpected request ${url}`)
-    if (init?.method !== 'PUT') return Response.json([initial, saved, latest][writes.length])
+    if (url === urls.desk && !init?.method) {
+      if (failReload && writes.length === 2) {
+        if (reloadFailed) return Response.json(saved)
+        reloadFailed = true
+        return new Response(null, { status: 503 })
+      }
+      return Response.json([initial, saved, latest][writes.length])
+    }
+    if (url !== (writes.length ? urls.desk : urls.placements) || !init) throw new Error('Unexpected write')
     writes.push(init)
     return writes.length === 1 ? Response.json(saved) : new Response(null, { status: 409 })
   }))
@@ -290,13 +298,19 @@ it('uses the saved Desk revisions for Undo and reloads a concurrent edit without
   fireEvent.click(await screen.findByRole('button', { name: 'Desk' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Desk' })).toHaveFocus())
   fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+  if (failReload) {
+    const reload = await screen.findByRole('button', { name: 'Reload Desk' })
+    fireEvent.click(reload)
+  }
   expect(await screen.findByRole('alert')).toHaveTextContent(/changed elsewhere/)
-  expect(screen.getByText('Awaiting review')).toBeVisible()
+  if (failReload) expect(screen.getByRole('button', { name: 'Actions for Plan' })).toBeVisible()
+  else expect(screen.getByText('Awaiting review')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   expect(writes.map(write => JSON.parse(String(write.body)))).toEqual([
-    { revision: 4, desk_revision: 2, items: [plan.id], start_here_id: plan.id, waiting_id: null, pin_id: null },
-    { revision: 5, desk_revision: 3, items: [plan.id], start_here_id: null, waiting_id: null, pin_id: null },
+    { revision: 4, desk_revision: 2, sources: [{ kind: 'reference', id: plan.id }], role: 'start_here' },
+    { revision: 5, desk_revision: 3, items: [plan.id], start_here_id: null, waiting_id: null },
   ])
+  expect(writes.map(write => write.method)).toEqual(['POST', 'PUT'])
   for (const write of writes) expect(write.headers).toMatchObject({ 'X-APEX-Portfolio-Mode': 'sandbox' })
 })
 
@@ -315,8 +329,8 @@ it('pages cached GitHub results and places one issue without opening it or repla
       searches.push(query)
       return Response.json({ candidates: query.offset ? [issue] : [], has_more: !query.offset, coverage: {} })
     }
-    if (url !== urls.desk) throw new Error('Unexpected request')
-    if (init?.method !== 'PUT') return Response.json(initial)
+    if (url === urls.desk && !init?.method) return Response.json(initial)
+    if (url !== urls.placements || init?.method !== 'POST') throw new Error('Unexpected request')
     writes.push(JSON.parse(String(init.body)))
     return Response.json({ ...initial, revision: 9, desk_revision: 4, items: [issue] })
   })
@@ -332,9 +346,72 @@ it('pages cached GitHub results and places one issue without opening it or repla
   expect(searches.at(-1)).toMatchObject({ kind: 'github', query: 'review', offset: 25 })
   fireEvent.click(screen.getByRole('button', { name: 'Place on Desk' }))
   await screen.findByRole('button', { name: 'Actions for ' + issue.title })
-  expect(writes).toEqual([{ revision: 8, desk_revision: 3, items: [], pin_id: null,
-    github_item_id: issue.source.item_id, start_here_id: null, waiting_id: null }])
+  expect(writes).toEqual([{ revision: 8, desk_revision: 3, sources: [{ kind: 'github', id: issue.source.item_id }] }])
   expect(fetch.mock.calls.some(([url]) => String(url).includes('/issues/'))).toBe(false)
+})
+
+it('places a pin as Waiting once and preserves the prior layout through a no-op assignment', async () => {
+  const plan = { ...reference, title: 'Plan', repository: null, source: { kind: 'link', locator: issueUrl } }
+  const pin = { ...reference, id: 'saved-note', title: 'Note', source: { kind: 'pin', pin_id: 'note' }, repository: null, url: null }
+  const initial = { revision: 4, desk_revision: 2, items: [plan], start_here_id: plan.id,
+    waiting: { reference_id: plan.id, reason: 'Pending review' } }
+  const saved = { ...initial, revision: 5, desk_revision: 3, items: [plan, pin],
+    waiting: { ...initial.waiting, reference_id: pin.id } }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.references) return Response.json({ revision: 4, start_here_id: plan.id, references: [plan] })
+    if (url === urls.candidates) return Response.json({ candidates: [pin], has_more: false, coverage: {} })
+    if (url === urls.placements && init?.method === 'POST') {
+      writes.push(JSON.parse(String(init.body)))
+      return Response.json(saved)
+    }
+    if (url !== urls.desk) throw new Error('Unexpected request')
+    if (!init?.method) return Response.json(initial)
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({ ...initial, revision: 6, desk_revision: 4 })
+  }))
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  await screen.findByRole('button', { name: 'Actions for Plan' })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Private pins' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set as Waiting' }))
+    await screen.findByRole('region', { name: 'Desk' })
+  }
+  expect(screen.getByText('Pending review')).toBeVisible()
+  expect(fireEvent.keyDown(screen.getByRole('textbox'), { key: 'z', ctrlKey: true })).toBe(true)
+  expect(fireEvent.keyDown(screen.getByRole('button', { name: 'Undo' }), { key: 'z', ctrlKey: true })).toBe(false)
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull())
+  expect(writes).toEqual([
+    { revision: 4, desk_revision: 2, sources: [{ kind: 'pin', id: 'note' }], role: 'waiting' },
+    { revision: 5, desk_revision: 3, sources: [{ kind: 'pin', id: 'note' }], role: 'waiting' },
+    { revision: 5, desk_revision: 3, items: [plan.id], start_here_id: plan.id, waiting_id: plan.id },
+  ])
+})
+
+it('removes project navigation and private drafts when placement detects a mode switch', async () => {
+  installDialogStub()
+  const plan = { ...reference, title: 'Plan', source: { kind: 'link', locator: issueUrl }, repository: null }
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return Response.json({ ...emptyDesk, items: [plan] })
+    if (url === urls.libraryQuery) return Response.json(pinPage)
+    if (url === urls.placements) return new Response(null, { status: 412 })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<PortfolioApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Private draft' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Plan' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Set as Waiting' }))
+  const reload = await screen.findByRole('button', { name: 'Reload Projects' })
+  expect(screen.queryByRole('navigation', { name: 'Project views' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Example project' })).toBeNull()
+  fireEvent.click(reload)
+  fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
+  expect(await screen.findByRole('textbox')).toHaveValue('')
 })
 
 it('discards the old Desk when a pin preview reports a mode switch', async () => {
@@ -349,6 +426,7 @@ it('discards the old Desk when a pin preview reports a mode switch', async () =>
   render(<PortfolioApp />)
   fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
   fireEvent.click(await screen.findByRole('button', { name: pin.title }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Reload Projects' }))
   await screen.findByRole('button', { name: 'Example project' })
   expect(screen.queryByRole('region', { name: 'Desk' })).toBeNull()
   expect(screen.queryByText(pin.title)).toBeNull()
@@ -362,8 +440,8 @@ it('undoes placement and assignment together when Start here is chosen in the Li
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
     if (url === urls.references) return Response.json({ revision: 4, start_here_id: null, references: [plan] })
-    if (url !== urls.desk) throw new Error(`Unexpected request ${url}`)
-    if (init?.method !== 'PUT') return Response.json(empty)
+    if (url === urls.desk && !init?.method) return Response.json(empty)
+    if (url !== (writes.length ? urls.desk : urls.placements) || !init) throw new Error('Unexpected write')
     writes.push(JSON.parse(String(init.body)))
     return Response.json(writes.length === 1 ?
       { ...empty, revision: 5, desk_revision: 1, start_here_id: plan.id, items: [plan] } :
@@ -373,11 +451,14 @@ it('undoes placement and assignment together when Start here is chosen in the Li
   fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Open Library' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Set as Start here' }))
+  await screen.findByRole('button', { name: 'Actions for Plan' })
+  fireEvent.click(screen.getByRole('button', { name: 'Library' }))
+  await screen.findByRole('region', { name: 'Library' })
   fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
   await screen.findByRole('button', { name: 'Open Library' })
-  expect(writes).toMatchObject([
-    { revision: 4, desk_revision: 0, items: [plan.id], start_here_id: plan.id },
-    { revision: 5, desk_revision: 1, items: [], start_here_id: null },
+  expect(writes).toEqual([
+    { revision: 4, desk_revision: 0, sources: [{ kind: 'reference', id: plan.id }], role: 'start_here' },
+    { revision: 5, desk_revision: 1, items: [], start_here_id: null, waiting_id: null },
   ])
 })
 

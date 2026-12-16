@@ -12,6 +12,7 @@ import { ProjectsHome, type HomePosition, type OpenProjectView } from './Project
 import type { ProjectsHome as HomeSnapshot, ProjectReference } from './projectChoices'
 import type { Portfolio } from './types'
 import { usePortfolio } from './usePortfolio'
+import { ProjectModeConflict } from './useProjectSnapshot'
 import './portfolio.css'
 import './orbit.css'
 
@@ -34,9 +35,21 @@ type Destination = {
 )
 
 export default function PortfolioApp() {
+  const [recovery, setRecovery] = useState<{ position: HomePosition; pending: boolean }>()
+  if (recovery?.pending) return <main className="portfolio projects-shell">
+    <div role="alert">The Portfolio mode changed. <button onClick={() => setRecovery({ ...recovery, pending: false })}>
+      Reload Projects</button></div>
+  </main>
+  return <PortfolioSession initialPosition={recovery?.position} onModeChange={position =>
+    setRecovery({ position: { ...position, undo: undefined, drawer: null }, pending: true })} />
+}
+
+function PortfolioSession({ initialPosition, onModeChange }: {
+  initialPosition?: HomePosition; onModeChange: (position: HomePosition) => void
+}) {
   const [destination, setDestination] = useState<Destination | null>(null)
   const [sessions, setSessions] = useState(new Map<string, Session>())
-  const [returnPosition, setReturnPosition] = useState<HomePosition>()
+  const [returnPosition, setReturnPosition] = useState(initialPosition)
   const [homeMode, setHomeMode] = useState<Portfolio['mode']>()
   const [openingCollection, setOpeningCollection] = useState(false)
   const [activityRequested, setActivityRequested] = useState(false)
@@ -94,8 +107,10 @@ export default function PortfolioApp() {
     <div className="orbit-sky"><CelestialBackground isLaunch /></div>
     <div className="projects-frame">
       <IssueLinkContext value={portfolio.recordRepositoryLinks}>
-        {destination ? <ProjectView destination={destination} portfolio={portfolio} onBack={back} navigate={navigate}
-          session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
+        {destination ? <ProjectModeConflict value={() => onModeChange(destination.position)}>
+          <ProjectView destination={destination} portfolio={portfolio} onBack={back} navigate={navigate}
+            session={projectId ? sessions.get(projectId) : undefined} remember={remember} />
+        </ProjectModeConflict> :
           <ProjectsHome onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
       </IssueLinkContext>
     </div>
@@ -138,7 +153,7 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
   const desk: DeskProps | null = view === 'desk' || view === 'library'
     ? { projectId: entry.projectId, mode, drafts: destination.drafts, captureRequest, onCapture: capture,
       onMarker: (marker, kind) => portfolio.applyPinMarker(mode, entry.projectId, marker, kind),
-      projectionRevision: portfolio.projectionRevision, repairId: destination.repairId, linkPolicy: portfolio, onBack,
+      projectionRevision: portfolio.projectionRevision, repairId: destination.repairId, linkPolicy: portfolio,
       library: view === 'library', onLibrary: id => navigate('library', id), onDesk: () => navigate('desk'),
       search: session?.search, onSearch: search => remember({ search }),
       undo: session?.undo ?? null, setUndo: undo => remember({ undo }) } : null

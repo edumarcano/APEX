@@ -166,6 +166,36 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(self.client.put(endpoint, headers=headers, json=payload).status_code, 412)
             self.assertEqual(self.client.get(endpoint, headers=headers).status_code, 412)
 
+    def test_private_placement_returns_the_saved_desk_and_rejects_stale_requests(self) -> None:
+        project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
+        pin = self.database.create_pin("production", project.id, PortfolioPinCreate(
+            id=UUID(int=1), text="Private draft",
+        ), now=self.anchor)
+        desk = f"{ROOT}/projects/{project.id}/desk"
+        endpoint = f"{desk}/placements"
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        with self._use_mode():
+            initial = self.client.get(desk, headers=headers).json()
+            payload = dict(revision=initial["revision"], desk_revision=initial["desk_revision"],
+                           sources=[{"kind": "pin", "id": pin.id}], role="start_here")
+            self.assertEqual(self.client.post(endpoint, json=payload).status_code, 422)
+            invalid = self.client.post(endpoint, headers=headers, json={**payload, "role": "Private draft"})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertNotIn("Private draft", invalid.text)
+            self.assertEqual(invalid.headers["cache-control"], "no-store")
+            saved = self.client.post(endpoint, headers=headers, json=payload)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.headers["cache-control"], "no-store")
+            self.assertEqual(saved.json(), self.client.get(desk, headers=headers).json())
+            self.assertEqual(saved.json()["start_here_id"], saved.json()["items"][0]["id"])
+            stale = self.client.post(endpoint, headers=headers, json=payload)
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(stale.headers["cache-control"], "no-store")
+        with self._use_mode(dev=True):
+            self.assertEqual(self.client.post(endpoint, headers=headers, json=payload).status_code, 412)
+            missing = self.client.post(endpoint, headers={"X-APEX-Portfolio-Mode": "sandbox"}, json=payload)
+            self.assertEqual(missing.status_code, 404)
+
     def test_shortlist_placement_payloads(self) -> None:
         project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
         target = self.database.enroll("production", PortfolioEnrollment(name="B", repository="sample/b"))
