@@ -1,0 +1,53 @@
+.desk-pins { margin-block: 1.5rem; min-width: 0; }
+.desk-pins :is(header, h3, li), .desk-pin-actions, .desk-pin-anchor, .desk-pins li > button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.desk-pins header, .desk-pin-anchor { justify-content: space-between; margin-block: 0.65rem; }
+.desk-pins h3 { font-size: 1.05rem; font-weight: 600; }
+.desk-pins h3 svg { color: #ffbb99; }
+.desk-pins ul { list-style: none; padding: 0; }
+.desk-pins li { border-bottom: 1px solid #93c5fd26; padding-block: 0.85rem; }
+.desk-pins li > div:first-child { flex: 1 1 18rem; min-width: 0; }
+.desk-pins .portfolio-pin-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.desk-pins small, .desk-pin-anchor { color: #b3c8e4; overflow-wrap: anywhere; }
+.desk-pins :is(header, li) button, .desk-pin-actions button, .desk-pin-anchor button {
+  background: transparent;
+  border-color: transparent;
+  color: #badcff;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.85rem;
+}
+.desk-pins li > button, .desk-pins button:hover:enabled, .desk-pin-actions button:hover:enabled {
+  background: #24477361;
+  border-color: #81bcf542;
+}
+.desk-pins textarea { scroll-margin-block: 10rem; }
+.desk-pins .pin-composer {
+  max-width: none;
+  padding: 0.85rem;
+  border: 1px solid #93c5fd33;
+  border-radius: 0.85rem;
+  background: #11224080;
+}
+.desk-pins .pin-composer textarea {
+  border: 0;
+  background: transparent;
+  padding: 0.25rem;
+  color: #f1f6ff;
+}
+.desk-pins .pin-composer label { color: #b3c8e4; font-size: 0.85rem; }
+.desk-pins .pin-composer textarea { font-size: 1rem; }
+.desk-pins .pin-composer:focus-within { border-color: #93c5fd99; }
+.portfolio-management.desk-pin-edit { width: min(44rem, 94vw); padding: 1.25rem; }
+.desk-pin-edit textarea { min-height: 9rem; }
+@media (pointer: coarse) {
+  .desk-pins button, .desk-pin-actions button { min-height: 2.75rem; }
+}

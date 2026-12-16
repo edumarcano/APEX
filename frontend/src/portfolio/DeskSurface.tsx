@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from '
 
 import { isNotionUrl } from './notion'
 import type { ProjectReference, WaitingChoice } from './projectChoices'
+import type { PinStatus } from './types'
 import './desk.css'
 
 type DeskProps = {
@@ -14,6 +15,9 @@ type DeskProps = {
   onLibrary?: () => void
   renderOpen: (item: ProjectReference) => ReactNode
   locateId: string | null
+  pinStatuses?: ReadonlyMap<string, PinStatus>
+  renderPinActions?: (pinId: string) => ReactNode
+  onCaptureItem?: (itemId: string) => void
 }
 
 function artwork({ source, url, item_kind }: ProjectReference) {
@@ -22,8 +26,8 @@ function artwork({ source, url, item_kind }: ProjectReference) {
     case 'pin': return { icon: Pin, label: 'Pin', shape: 'pin' }
     case 'github':
       if (item_kind === 'release') return { icon: CircleDot, label: 'Release', shape: 'issue' }
-      if (url?.includes('/pull/')) return { icon: GitPullRequest, label: 'Pull request', shape: 'pull' }
-      return { icon: CircleDot, label: url ? 'Issue' : 'GitHub', shape: 'issue' }
+      if (item_kind === 'pull_request' || url?.includes('/pull/')) return { icon: GitPullRequest, label: 'Pull request', shape: 'pull' }
+      return { icon: CircleDot, label: item_kind === 'issue' || url ? 'Issue' : 'GitHub', shape: 'issue' }
     case 'link': return isNotionUrl(source.locator)
       ? { icon: NotebookPen, label: 'Notion note', shape: 'note' }
       : { icon: Link2, label: 'Link', shape: 'link' }
@@ -36,8 +40,17 @@ type Interaction =
   | { scope: string; index: number; mode: 'actions' | 'remove' }
   | { scope: string; index: number; mode: 'drag'; pointer: number; x: number; y: number; target?: Place | null }
 
-export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLibrary, renderOpen, locateId }: DeskProps) {
+const pinLabels: Record<PinStatus, string> = { note: 'Note', next_up: 'Next up', done: 'Done' }
+
+export function DeskSurface({
+  items, startHereId, waiting, busy, onChange, onLibrary, renderOpen, locateId,
+  pinStatuses, renderPinActions, onCaptureItem,
+}: DeskProps) {
   const ids = items.map(item => item.id)
+  // Promote the role visually while keeping all placement operations in saved coordinates.
+  const order = items.map((_, index) => index)
+  const start = startHereId ? ids.indexOf(startHereId) : -1
+  if (start > 0) order.unshift(...order.splice(start, 1))
   const waitingId = waiting?.reference_id ?? null
   const assigned = { 'Start here': startHereId, Waiting: waitingId }
   const scope = JSON.stringify([ids, startHereId, waiting])
@@ -51,7 +64,7 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
   const trigger = useRef<HTMLButtonElement | null>(null)
   const located = useRef<string | null>(null)
   const removed = useRef<{ id: string; index: number } | null>(null)
-  const locate = locateId ? ids.indexOf(locateId) : -1
+  const locate = locateId ? order.indexOf(ids.indexOf(locateId)) : -1
 
   useEffect(() => {
     if (removed.current && !busy) {
@@ -175,46 +188,61 @@ export function DeskSurface({ items, startHereId, waiting, busy, onChange, onLib
       setInteraction({ ...interaction, mode: 'remove' })
       return
     }
-    removed.current = { id: selected.id, index: interaction.index }
+    removed.current = { id: selected.id, index: order.indexOf(interaction.index) }
     close()
     onChange(ids.filter(id => id !== selected.id), startHereId === selected.id ? null : startHereId,
       waitingId === selected.id ? null : waitingId)
   }
 
   return <section ref={surface} className="desk-surface" aria-label="Desk objects">
-    {(items.length > 0 || waiting?.reason) && <div className="desk-roles">
-      {roles.map(role => {
-        const item = items.find(entry => entry.id === assigned[role])
+    <header className="desk-focus-header">
+      <h2>In focus <span>{items.length}</span></h2>
+      {items.length > 0 && roles.map(role => {
         const Icon = role === 'Waiting' ? Hourglass : Compass
-        return <div key={role} className="desk-role" {...dropZone(role)}>
-          <Icon aria-hidden size={22} />
-          <div>
-            <h3>{role}</h3>
-            {item && <span title={item.title}>{item.title}</span>}
-            {role === 'Waiting' && waiting?.reason && <small>{waiting.reason}</small>}
-            {!item && (role !== 'Waiting' || !waiting?.reason) && <span>Unassigned</span>}
-          </div>
-        </div>
+        return <h3 key={role} className="desk-role" {...dropZone(role)}>
+          <Icon aria-hidden size={15} />{role}
+          {!assigned[role] && <span>Unassigned</span>}
+        </h3>
       })}
-    </div>}
+    </header>
+    {waiting?.reason && <p className="desk-reason"><Hourglass aria-hidden size={15} />
+      <span>Waiting</span> {waiting.reason}</p>}
     {!items.length ? (onLibrary ? <button type="button" className="desk-invite" onClick={onLibrary} disabled={busy}>
       <Plus aria-hidden /> Open Library
     </button> : <p className="desk-invite">Drop on Desk</p>) : <ol className="desk-slots">
-      {items.map((item, index) => {
+      {order.map(index => {
+        const item = items[index]
         const { icon: Icon, shape, label } = artwork(item)
-        return <li key={item.id} className="desk-slot" {...dropZone(index)}>
+        const { source } = item
+        const status = source.kind === 'pin' && pinStatuses?.get(source.pin_id)
+        return <li key={item.id} className="desk-slot" data-start={index === start || undefined} {...dropZone(index)}>
           <div className="desk-object" data-shape={shape} {...handle(index)}>
-            <div className="desk-art" aria-hidden><Icon strokeWidth={1.5} /></div>
-            <small>{label}{item.available && item.source.kind === 'github' && item.number
-              ? ' #' + item.number + ' / ' + (item.state ?? 'Unknown') : null}{!item.available && ' · Unavailable'}</small>
+            {index === start && <strong><Compass aria-hidden size={16} /> Start here</strong>}
             <div className="desk-open" title={item.title}>{renderOpen(item)}</div>
+            <small>
+              <Icon aria-hidden size={16} /> {label}
+              {item.available && source.kind === 'github' && <>
+                {item.repository?.full_name && ' · ' + item.repository.full_name}
+                {item.number && ' #' + item.number}
+                {' · ' + (item.state ?? 'Unknown')}
+              </>}
+              {status && ' · ' + pinLabels[status]}
+              {!item.available && ' · Unavailable'}
+              {item.id === waitingId && <span><Hourglass aria-hidden size={13} /> Waiting</span>}
+            </small>
           </div>
-          <button className="desk-options" type="button" aria-disabled={busy} aria-label={`Actions for ${item.title}`}
-            aria-haspopup="dialog" onClick={event => {
-              if (busy) return
-              trigger.current = event.currentTarget
-              setInteraction({ mode: 'actions', index, scope })
-            }}><Ellipsis aria-hidden size={20} /></button>
+          <div className="desk-tools">
+            {item.available && source.kind === 'pin' && renderPinActions?.(source.pin_id)}
+            {item.available && source.kind === 'github' && onCaptureItem &&
+              <button type="button" disabled={busy} aria-label={`Add private pin for ${item.title}`}
+                onClick={() => onCaptureItem(source.item_id)}><NotebookPen aria-hidden size={17} /></button>}
+            <button className="desk-options" type="button" aria-disabled={busy} aria-label={`Actions for ${item.title}`}
+              aria-haspopup="dialog" onClick={event => {
+                if (busy) return
+                trigger.current = event.currentTarget
+                setInteraction({ mode: 'actions', index, scope })
+              }}><Ellipsis aria-hidden size={20} /></button>
+          </div>
         </li>
       })}
     </ol>}

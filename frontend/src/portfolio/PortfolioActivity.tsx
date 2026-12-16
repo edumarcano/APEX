@@ -5,6 +5,7 @@ import { projectMarks, repositoryLink, sameRepositoryLink, timelineWeeks, type T
 import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
 import type { PinActions } from './ProjectActivity'
 import { ProjectFeedback, ProjectManagement, RepositoryCoverage, enrollmentInputId } from './ProjectManagement'
+import type { PinDrafts } from './pinDrafts'
 import { ProjectPins, type PinEditorTarget } from './ProjectPins'
 import { PortfolioTimeline } from './PortfolioTimeline'
 import { LocalTime } from './PortfolioTime'
@@ -20,6 +21,7 @@ export type ActivityEntry = { kind: 'manage' | 'resume' | 'timeline' } | {
 }
 
 type ActivityViewProps = {
+  drafts?: PinDrafts
   entry?: ActivityEntry
   initialView?: View
   onView?: (view: View) => void
@@ -48,7 +50,7 @@ type ProjectActions = Pick<ReturnType<typeof usePortfolio>, 'getReloadAttempt' |
   projectionRevision: number
 }
 
-export default function PortfolioActivity({ portfolio, entry, expectedMode, onBack, initialView, onView }: ActivityProps) {
+export default function PortfolioActivity({ portfolio, entry, drafts, expectedMode, onBack, initialView, onView }: ActivityProps) {
   const { state, pending, projectionRevision, refreshNotices, reloadProjects, applyPinMarker, repositoryLinks, observeOpenWorkLinks } = portfolio
   const [managementOpen, setManagementOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -109,7 +111,7 @@ export default function PortfolioActivity({ portfolio, entry, expectedMode, onBa
         <button type="button" aria-haspopup="dialog"
           onClick={(event) => openManagement(event.currentTarget, enrollmentInputId)}>Enroll a project</button>
       </div> : <PortfolioViews
-        key={state.portfolio.mode} portfolio={state.portfolio} projects={projects} entry={entry} initialView={initialView} onView={onView}
+        key={state.portfolio.mode} portfolio={state.portfolio} projects={projects} drafts={drafts} entry={entry} initialView={initialView} onView={onView}
         refreshNotices={refreshNotices} onManage={openManagement} onMarker={applyPinMarker} onAcknowledged={portfolio.applyAcknowledgements}
         onReloadProjects={(focusManagement) => {
           if (focusManagement) manageButton.current?.focus()
@@ -124,7 +126,7 @@ export default function PortfolioActivity({ portfolio, entry, expectedMode, onBa
   </Container>
 }
 
-function PortfolioViews({ portfolio, projects, entry, initialView: requestedView, onView, ...actions }: ActivityViewProps & {
+function PortfolioViews({ portfolio, projects, entry, drafts, initialView: requestedView, onView, ...actions }: ActivityViewProps & {
   portfolio: Portfolio; projects: PortfolioProject[]
 } & ProjectActions) {
   const initialView = entry?.kind === 'timeline' ? 'timeline' : requestedView ?? 'workspace'
@@ -183,7 +185,7 @@ function PortfolioViews({ portfolio, projects, entry, initialView: requestedView
         <span key={week.start}>{week.label}</span>)}</div>}
       <div className="portfolio-projects">{projects.map((project) => <ProjectRow key={project.id}
         project={project} view={view} start={start} end={end} weeks={weeks} mode={mode} {...actions}
-        pinRequest={entry?.kind === 'project' ? entry.pinRequest : undefined}
+        drafts={drafts} pinRequest={entry?.kind === 'project' ? entry.pinRequest : undefined}
         ref={(handle) => {
           if (handle) projectNavigation.current.set(project.id, handle)
           else projectNavigation.current.delete(project.id)
@@ -194,11 +196,12 @@ function PortfolioViews({ portfolio, projects, entry, initialView: requestedView
   </>
 }
 
-function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, onManage, onMarker, onAcknowledged, onReloadProjects, reloadingProjects, pinRequest,
+function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, onManage, onMarker, onAcknowledged, onReloadProjects, reloadingProjects, drafts, pinRequest,
   getReloadAttempt, lastSuccessfulReload, repositoryLinks, observeOpenWorkLinks, projectionRevision, ref, nextStep, onResumeChanged, onPinObserved }:
   {
     project: PortfolioProject; view: View; start: string; end: string; weeks: TimelineWeek[]; mode: Portfolio['mode']
     ref: Ref<ProjectPinNavigation>; nextStep: PortfolioResumeEntry | undefined
+    drafts?: PinDrafts
     pinRequest?: { id: string }
     onResumeChanged: () => void
     onPinObserved: (pinId: string, pin: PortfolioPin | null, previous?: PortfolioPin) => void
@@ -306,7 +309,7 @@ function ProjectRow({ project, view, start, end, weeks, mode, refreshNotices, on
         onAcknowledged={(ids) => onAcknowledged(mode, project.id, ids)} {...markActions} />
       {weeks.length > 0 && <PortfolioTimeline hidden={view !== 'timeline'} projectName={project.name} headingId={headingId}
         marks={marks} weeks={weeks} {...markActions} />}
-      <ProjectPins id={pinsId} projectName={project.name} open={pinsOpen && !collapsed} pins={pins} target={pinEditor}
+      <ProjectPins drafts={drafts} id={pinsId} projectName={project.name} open={pinsOpen && !collapsed} pins={pins} target={pinEditor}
         onEdit={setPinEditor} mode={mode} sourceRepository={sourceRepository}
         onReloadProjects={() => onReloadProjects()} reloadingProjects={reloadingProjects} />
     </div>

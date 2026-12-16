@@ -1,14 +1,20 @@
 import { useState } from 'react'
 
-import { DeskLibrary, DeskOpen, type LibrarySearch, type Placement } from './DeskLibrary'
-import { DeskSurface } from './DeskSurface'
+import { DeskOpen, type LibrarySearch, type Placement } from './DeskLibrary'
+import { DeskWorkspace } from './DeskWorkspace'
+import type { PinDrafts } from './pinDrafts'
 import { guardReferenceLink, parseDesk, projectChoiceUrls, projectWrite, type ProjectReference, type ReferenceLinkPolicy } from './projectChoices'
-import type { Portfolio } from './types'
+import type { Portfolio, PortfolioPinMarker } from './types'
 import { ProjectModeConflict, useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
 
 export type DeskProps = {
   projectId: string
   mode: Portfolio['mode']
+  drafts: PinDrafts
+  captureRequest: { id: number; item?: ProjectReference }
+  onCapture: (item?: ProjectReference) => void
+  onMarker: (marker: PortfolioPinMarker, kind: 'add' | 'remove') => void
+  projectionRevision: number
   repairId?: string
   linkPolicy: ReferenceLinkPolicy
   library: boolean
@@ -36,7 +42,8 @@ function locate(desk: Desk, source: Placement) {
     : saved.kind === 'pin' && saved.pin_id === source.pinId)?.id
 }
 
-export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, library, onLibrary, onDesk, search, onSearch, onBack, undo, setUndo }: DeskProps) {
+export default function ProjectDesk(props: DeskProps) {
+  const { projectId, mode, linkPolicy, library, onLibrary, onDesk, onBack, undo, setUndo } = props
   const url = projectChoiceUrls(projectId).desk
   const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy))
   const { snapshot, pending, problem } = request
@@ -114,17 +121,12 @@ export default function ProjectDesk({ projectId, mode, repairId, linkPolicy, lib
         <button onClick={() => request.reload()}>Reload Desk</button>}
     </div>}
     {snapshot && !problem && <ProjectModeConflict value={onBack}>
-      <div className={library ? 'desk-with-library' : undefined}>
-        <div className="desk-surface-pane" inert={library}>
-          <DeskSurface items={items} startHereId={snapshot.start_here_id} waiting={snapshot.waiting}
-            busy={pending} locateId={locateId} onLibrary={library ? undefined : () => onLibrary()}
-            onChange={(ids, start, waiting) => save({ items: ids, start_here_id: start, waiting_id: waiting })}
-            renderOpen={(item) => <DeskOpen reference={item} mode={mode} linkPolicy={linkPolicy} onRepair={() => onLibrary(item.id)} />} />
-        </div>
-        <DeskLibrary open={library} repairId={repairId ?? null} projectId={projectId} mode={mode}
-          search={search} onSearch={onSearch} linkPolicy={linkPolicy} items={items} busy={pending}
-          onPlace={place} onStart={assignStart} onRefresh={() => request.reload(true)} onClose={onDesk} />
-      </div>
+      <DeskWorkspace {...props} items={items} busy={pending} locateId={locateId}
+        version={JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision])}
+        startHereId={snapshot.start_here_id} waiting={snapshot.waiting} onPlace={place}
+        onChange={(ids, start, waiting) => save({ items: ids, start_here_id: start, waiting_id: waiting })}
+        renderOpen={item => <DeskOpen reference={item} mode={mode} linkPolicy={linkPolicy} onRepair={() => onLibrary(item.id)} />}
+        onStart={assignStart} onRefresh={() => request.reload(true)} />
     </ProjectModeConflict>}
   </section>
 }

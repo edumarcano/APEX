@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import { StandalonePortfolioActivity as PortfolioApp } from './PortfolioActivity'
+import { PinComposer } from './PinComposer'
+import { createPinDrafts, type PinDrafts } from './pinDrafts'
+import { useProjectPins } from './useProjectPins'
 import { portfolioResumeUrl } from './requests'
 import type { PortfolioPin } from './types'
 
@@ -34,6 +37,32 @@ async function openPins() {
 }
 
 describe('Portfolio private pins', () => {
+  it('recovers an inline edit after Escape and requires review if the saved revision changed', async () => {
+    const newer = { ...pin, text: 'Changed elsewhere', revision: 2 }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(portfolioFixture()))
+      .mockResolvedValueOnce(page([pin]))
+      .mockResolvedValueOnce(page([newer]))
+      .mockResolvedValueOnce(Response.json(newer))
+    stubPortfolioFetch(fetch)
+    render(<PortfolioApp />)
+    const panel = await openPins()
+    fireEvent.click(await panel.findByRole('button', { name: 'Edit pin' }))
+    const field = panel.getByRole('textbox')
+    fireEvent.change(field, { target: { value: 'An unfinished change' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(panel.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Private pins (1)' }))
+    await openPins()
+    await panel.findByText(newer.text)
+    fireEvent.click(panel.getByRole('button', { name: 'Edit pin' }))
+    expect(panel.getByRole('textbox')).toHaveValue('An unfinished change')
+    expect(panel.getByRole('button', { name: 'Save pin' })).toBeDisabled()
+    fireEvent.click(panel.getByRole('button', { name: 'Check current pin' }))
+    expect(await panel.findByRole('button', { name: 'Save my draft' })).toBeEnabled()
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+  })
+
   it('reads a closed issue by its saved anchor even when absent from open work', async () => {
     installDialogStub()
     const saved = { ...pin, item_id: 'old-issue', anchor_title: 'Previous title', source_url: 'https://github.com/example/project-a/issues/8' }
@@ -680,5 +709,86 @@ describe('Portfolio private pins', () => {
     expect(await panel.findByText(peer.text)).toBeInTheDocument()
     expect(panel.queryByText(older.text)).not.toBeInTheDocument()
     expect(fetchMock.mock.calls[2][1].signal.aborted).toBe(true)
+  })
+})
+
+function QuickCapture({ drafts, itemId = null, focusRequest, onCancel }: {
+  drafts: PinDrafts
+  itemId?: string | null
+  focusRequest?: number
+  onCancel?: () => void
+}) {
+  const pins = useProjectPins({
+    mode: 'demo', projectId: 'project-a', readVersion: '', visible: false,
+    onMarker: vi.fn(), onResumeChanged: vi.fn(), onPinObserved: vi.fn(),
+  })
+  return <PinComposer pins={pins} drafts={drafts} itemId={itemId} focusRequest={focusRequest} onCancel={onCancel} />
+}
+
+describe('private quick capture', () => {
+  it('saves multiline input on plain Enter and keeps newer typing across a delayed confirmation', async () => {
+    const user = userEvent.setup()
+    let confirm!: () => void
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      await new Promise<void>((resolve) => { confirm = resolve })
+      return Response.json({ ...pin, ...JSON.parse(init.body as string) })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<QuickCapture drafts={createPinDrafts()} focusRequest={1} />)
+    const input = screen.getByRole('textbox')
+    expect(input).toHaveFocus()
+    await user.keyboard('First{Shift>}{Enter}{/Shift}line')
+    for (const modifier of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }]) {
+      fireEvent.keyDown(input, { key: 'Enter', ...modifier })
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({ text: 'First\nline', item_id: null })
+    await user.clear(input)
+    await user.keyboard('Another{Enter}')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await act(async () => confirm())
+    expect(input).toHaveValue('Another')
+    await user.click(screen.getByRole('button', { name: 'Save pin' }))
+    await act(async () => confirm())
+    expect(input).toHaveValue('')
+    expect(input).toHaveFocus()
+  })
+
+  it('recovers a cancelled anchor and retries its original write after switching drafts and sessions', async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError('offline'))
+      .mockImplementation(async (_url: string, init: RequestInit) => Response.json({ ...pin, ...JSON.parse(init.body as string) }))
+    vi.stubGlobal('fetch', fetchMock)
+    const drafts = createPinDrafts()
+    const cancel = vi.fn()
+    const view = render(<QuickCapture drafts={drafts} itemId="pr-a" onCancel={cancel} />)
+    const input = screen.getByRole('textbox')
+    expect(input).not.toHaveFocus()
+    view.rerender(<QuickCapture drafts={drafts} itemId="pr-a" focusRequest={2} onCancel={cancel} />)
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: 'Original' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByRole('alert')
+    fireEvent.change(input, { target: { value: 'New thought' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(cancel).toHaveBeenCalledOnce()
+    view.rerender(<QuickCapture drafts={drafts} />)
+    expect(input).toHaveValue('')
+    fireEvent.change(input, { target: { value: 'Project draft' } })
+    view.rerender(<QuickCapture drafts={createPinDrafts()} itemId="pr-a" />)
+    expect(input).toHaveValue('')
+    view.unmount()
+    const next = render(<QuickCapture drafts={drafts} itemId="pr-a" />)
+    const restored = screen.getByRole('textbox')
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry save' })))
+    expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body)
+    expect(restored).toHaveValue('New thought')
+    await act(async () => fireEvent.keyDown(restored, { key: 'Enter' }))
+    const saved = JSON.parse(fetchMock.mock.calls[2][1].body)
+    expect(saved).toMatchObject({ item_id: 'pr-a', text: 'New thought' })
+    expect(saved.id).not.toBe(JSON.parse(fetchMock.mock.calls[0][1].body).id)
+    expect(restored).toHaveValue('')
+    next.rerender(<QuickCapture drafts={drafts} />)
+    expect(restored).toHaveValue('Project draft')
   })
 })

@@ -4,6 +4,8 @@ import type { SubmitEvent } from 'react'
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { repositoryLink } from './data'
 import { IssueAction } from './IssueAction'
+import { PinComposer } from './PinComposer'
+import { createPinDrafts, type PinDrafts } from './pinDrafts'
 import { LocalTime } from './PortfolioTime'
 import { pinStatuses, type PinStatus, type Portfolio, type PortfolioItem, type PortfolioPin, type PortfolioRepository } from './types'
 import type { PinChange, PinFilter, useProjectPins } from './useProjectPins'
@@ -25,11 +27,12 @@ function anchorLabel(pin: PortfolioPin) {
   return pin.anchor_title ?? (pin.item_id === null ? 'Project' : 'Saved activity')
 }
 
-export function ProjectPins({ id, projectName, open, pins, target, onEdit, mode, sourceRepository, onReloadProjects, reloadingProjects }: {
+export function ProjectPins({ id, projectName, open, pins, drafts, target, onEdit, mode, sourceRepository, onReloadProjects, reloadingProjects }: {
   id: string
   projectName: string
   open: boolean
   pins: Pins
+  drafts?: PinDrafts
   target: PinEditorTarget | null
   onEdit: (target: PinEditorTarget | null) => void
   mode: Portfolio['mode']
@@ -37,6 +40,7 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, mode,
   onReloadProjects: () => void
   reloadingProjects: boolean
 }) {
+  const [localDrafts] = useState(createPinDrafts)
   const { list, focused, pending, modeChanged, load, focusPin } = pins
   const { filter, page, failure, requestedDepth } = list
   const nextCursor = page?.next_cursor ?? null
@@ -113,7 +117,11 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, mode,
           onClick={() => focused ? void focusPin(focused.id) : void load(filter, null, requestedDepth)}>Retry private pins</button>
       </div>
     </>}
-    {target ? <PinEditor target={target} pins={pins} onFinish={finish} /> : !modeChanged && <>
+    {target?.kind === 'add' ? <>
+      <p>{target.item?.title ?? 'Project'}</p>
+      <PinComposer key={target.item?.id ?? ''} pins={pins} drafts={drafts ?? localDrafts} itemId={target.item?.id ?? null}
+        onCancel={() => finish()} focusRequest={1} activity={{ statuses: statusLabels, onSaved: () => finish('Pin saved.') }} />
+    </> : target ? <PinEditor drafts={drafts ?? localDrafts} target={target} pins={pins} onFinish={finish} /> : !modeChanged && <>
       <div role="group" aria-label="Private pin views" className="portfolio-pin-actions">
         <button type="button" aria-pressed={!focused && filter === 'all'}
           onClick={() => showList('all')}>Pin history</button>
@@ -152,24 +160,32 @@ export function ProjectPins({ id, projectName, open, pins, target, onEdit, mode,
   </section>
 }
 
-function PinEditor({ target, pins, onFinish }: { target: PinEditorTarget; pins: Pins; onFinish: (message?: string) => void }) {
-  const [text, setText] = useState(target.kind === 'edit' ? target.pin.text : '')
-  const [status, setStatus] = useState<PinStatus>(target.kind === 'edit' ? target.pin.status : 'note')
-  const [conflict, setConflict] = useState<Conflict | null>(target.kind === 'status' && target.failure === 'conflict' ? { kind: 'pending' } : null)
-  const [uncertainAdd, setUncertainAdd] = useState(false)
+export function PinEditor({ target, pins, drafts, onFinish }: { drafts: PinDrafts; target: Exclude<PinEditorTarget, { kind: 'add' }>; pins: Pins; onFinish: (message?: string) => void }) {
+  const [draft] = useState(() => target.kind === 'edit' ? drafts.edits.get(target.pin.id) : undefined)
+  const [text, setText] = useState(draft?.text ?? target.pin.text)
+  const [status, setStatus] = useState<PinStatus>(draft?.status ?? target.pin.status)
+  const [conflict, setConflict] = useState<Conflict | null>(
+    (target.kind === 'status' && target.failure === 'conflict') || (draft && draft.revision !== target.pin.revision)
+      ? { kind: 'pending' } : null)
   const [error, setError] = useState(target.kind === 'status' && target.failure === 'retry' ? 'APEX could not confirm the change. Try again.' : '')
-  const id = useRef<string | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const helpId = useId()
   const busy = pins.pending !== null
   const removing = target.kind === 'remove'
-  const editingText = target.kind === 'add' || target.kind === 'edit'
+  const editingText = target.kind === 'edit'
   const textChanged = target.kind === 'edit' && text.trim() !== target.pin.text
   const statusChanged = target.kind === 'edit' && status !== target.pin.status
   const canSave = !busy && !pins.modeChanged && conflict?.kind !== 'pending' && conflict?.kind !== 'missing' &&
     (target.kind !== 'edit' || textChanged || statusChanged)
-  const currentPin = target.kind === 'add' ? null : conflict?.kind === 'review' ? conflict.pin : target.pin
+  const currentPin = conflict?.kind === 'review' ? conflict.pin : target.pin
+
+  function rememberEdit(text: string, status: PinStatus) {
+    if (text === target.pin.text && status === target.pin.status) drafts.edits.delete(target.pin.id)
+    else drafts.edits.set(target.pin.id, { text, status, revision: draft?.revision ?? target.pin.revision })
+    setText(text)
+    setStatus(status)
+  }
 
   useEffect(() => (input.current ?? cancel.current)?.focus(), [])
 
@@ -183,36 +199,26 @@ function PinEditor({ target, pins, onFinish }: { target: PinEditorTarget; pins: 
       return
     }
     let change: PinChange
-    if (target.kind === 'add') {
-      id.current ??= crypto.randomUUID()
-      change = { kind: 'add', id: id.current, itemId: target.item?.id ?? null, text: trimmed, status }
-    } else if (currentPin) {
-      if (removing) change = { kind: 'remove', pin: currentPin }
-      else if (target.kind === 'status') change = { kind: 'edit', pin: currentPin, patch: { status: target.status } }
-      else change = { kind: 'edit', pin: currentPin, patch: textChanged
-        ? { text: trimmed, ...(statusChanged ? { status } : {}) } : { status } }
-    } else {
-      return
-    }
+    if (removing) change = { kind: 'remove', pin: currentPin }
+    else if (target.kind === 'status') change = { kind: 'edit', pin: currentPin, patch: { status: target.status } }
+    else change = { kind: 'edit', pin: currentPin, patch: textChanged
+      ? { text: trimmed, ...(statusChanged ? { status } : {}) } : { status } }
     const result = await pins.save(change)
     if (!result) return
     if (result.ok) {
+      if (target.kind !== 'status') drafts.edits.delete(target.pin.id)
       onFinish(removing ? 'Pin removed.' : target.kind === 'status'
         ? target.status === 'done' ? 'Pin marked done.' : 'Pin reopened.' : 'Pin saved.')
-    } else if (target.kind !== 'add' && (result.status === 409 || result.status === 404)) {
+    } else if (result.status === 409 || result.status === 404) {
       setConflict({ kind: 'pending' })
     } else if (result.status === 422) {
       setError('APEX rejected the pin change. Check the draft and try again.')
-    } else if (result.status === 404 || result.status === 409) {
-      setError('This pin or its anchor is unavailable. Check the project and its saved pins.')
     } else if (result.status !== 412) {
-      setUncertainAdd(target.kind === 'add')
-      setError(target.kind === 'add' ? 'APEX could not confirm the save. Retry the same pin.' : 'APEX could not confirm the change. Try again.')
+      setError('APEX could not confirm the change. Try again.')
     }
   }
 
   async function checkCurrent() {
-    if (target.kind === 'add') return
     setError('')
     const result = await pins.checkCurrent(target.pin)
     if (result?.ok) {
@@ -222,8 +228,15 @@ function PinEditor({ target, pins, onFinish }: { target: PinEditorTarget; pins: 
     }
   }
 
-  return <form className="portfolio-pin-editor" onSubmit={(event) => void save(event)}>
-    <p>{target.kind === 'add' ? target.item?.title ?? 'Project' : anchorLabel(target.pin)}</p>
+  return <form className="portfolio-pin-editor" onSubmit={(event) => void save(event)}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
+          event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLSelectElement) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!busy) onFinish()
+    }}>
+    <p>{anchorLabel(target.pin)}</p>
     {conflict?.kind === 'pending' && <>
       <p role="alert">The saved pin changed or was removed. Check the current pin before continuing.</p>
       <button type="button" disabled={busy || pins.modeChanged} onClick={() => void checkCurrent()}>
@@ -238,13 +251,20 @@ function PinEditor({ target, pins, onFinish }: { target: PinEditorTarget; pins: 
     {editingText ? <>
       <label>Pin text
         <textarea ref={input} value={text} rows={4} required spellCheck={false} autoComplete="off" aria-describedby={helpId}
-          readOnly={uncertainAdd || (busy && pins.pending !== 'list')}
-          onChange={(event) => setText(event.target.value)} />
+          readOnly={busy && pins.pending !== 'list'}
+          onChange={(event) => rememberEdit(event.target.value, status)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              if (!event.repeat) event.currentTarget.form?.requestSubmit()
+            }
+          }} />
       </label>
       <p id={helpId} className="portfolio-pin-meta">{textHelp}</p>
       <label>Pin status
-        <select value={status} disabled={uncertainAdd || busy || pins.modeChanged}
-          onChange={(event) => setStatus(event.target.value as PinStatus)}>
+        <select value={status} disabled={busy || pins.modeChanged}
+          onChange={(event) => rememberEdit(text, event.target.value as PinStatus)}>
           {pinStatuses.map((choice) => <option key={choice} value={choice}>{statusLabels[choice]}</option>)}
         </select>
       </label>
@@ -253,8 +273,11 @@ function PinEditor({ target, pins, onFinish }: { target: PinEditorTarget; pins: 
     <div className="portfolio-pin-actions">
       <button disabled={!canSave}>{removing ? (conflict?.kind === 'review' ? 'Remove current pin' : 'Confirm removal')
         : target.kind === 'status' ? statusActions[target.status]
-          : conflict?.kind === 'review' ? 'Save my draft' : uncertainAdd ? 'Retry save' : 'Save pin'}</button>
-      <button ref={cancel} type="button" disabled={busy && pins.pending !== 'list'} onClick={() => onFinish()}>Cancel</button>
+          : conflict?.kind === 'review' ? 'Save my draft' : 'Save pin'}</button>
+      <button ref={cancel} type="button" disabled={busy && pins.pending !== 'list'} onClick={() => {
+        if (target.kind === 'edit') drafts.edits.delete(target.pin.id)
+        onFinish()
+      }}>Cancel</button>
     </div>
     {busy && (pins.pending === target.kind || (target.kind === 'status' && pins.pending === 'edit')) &&
       <p role="status">{removing ? 'Removing pin…' : 'Saving pin…'}</p>}

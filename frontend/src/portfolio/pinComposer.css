@@ -1,0 +1,15 @@
+.pin-composer {
+  display: grid;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.pin-composer label,
+.pin-composer textarea {
+  min-width: 0;
+}
+
+.pin-composer [role='status'] {
+  color: #cbd5e1;
+  font-size: 0.875rem;
+}

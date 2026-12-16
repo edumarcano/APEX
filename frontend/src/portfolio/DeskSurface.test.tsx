@@ -131,3 +131,43 @@ it('clears just the waiting reference and shows an independent reason even on an
   await user.click(surface.getByRole('button', { name: /Library/ }))
   expect(props.onLibrary).toHaveBeenCalledOnce()
 })
+
+it('promotes Start here once while locating and moving by saved position', async () => {
+  const props = { ...setup(), startHereId: 'Notes' }
+  render(<DeskSurface {...props} locateId="Plan" />)
+  const rows = screen.getAllByRole('listitem')
+  expect(rows.map(row => within(row).getAllByRole('button')[0].textContent)).toEqual(['Notes', 'Plan', 'Review'])
+  expect(button('Plan')).toHaveFocus()
+  expect(within(rows[1]).getByText('Waiting')).toBeVisible()
+  const user = userEvent.setup()
+  await user.click(button('Actions for Notes'))
+  expect(screen.getByRole('combobox')).toHaveDisplayValue('3')
+  await user.selectOptions(screen.getByRole('combobox'), '2')
+  await user.click(button('Move'))
+  expect(props.onChange).toHaveBeenCalledWith(['Plan', 'Notes', 'Review'], 'Notes', 'Plan')
+})
+
+it('uses pin identity for status and actions and keeps both roles on a completed pin', () => {
+  const props = setup()
+  const pin = { ...props.items[0], source: { kind: 'pin' as const, pin_id: 'private' } }
+  render(<DeskSurface {...props} items={[pin]} pinStatuses={new Map([['private', 'done']])}
+    renderPinActions={id => <button>Reopen {id}</button>} />)
+  const row = within(screen.getByRole('listitem'))
+  expect(row.getByText('Start here')).toBeVisible()
+  expect(row.getByText('Waiting')).toBeVisible()
+  expect(row.getByText(/Done/)).toBeVisible()
+  expect(button('Reopen private')).toBeEnabled()
+})
+
+it('offers capture only for available GitHub items and passes the cached item ID', async () => {
+  const props = setup()
+  const issue: ProjectReference = {
+    ...props.items[1], source: { kind: 'github', item_id: 'issue-id' }, item_kind: 'issue', number: 172,
+  }
+  const unavailable = { ...issue, id: 'missing', title: 'Missing', available: false }
+  const capture = vi.fn()
+  render(<DeskSurface {...props} items={[props.items[0], issue, unavailable]} onCaptureItem={capture} />)
+  await userEvent.click(screen.getByRole('button', { name: /Add private pin/ }))
+  expect(capture).toHaveBeenCalledWith('issue-id')
+  expect(props.onChange).not.toHaveBeenCalled()
+})
