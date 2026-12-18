@@ -352,6 +352,8 @@ Briefing profile selection is per session and does not add a Runtime Settings fi
 
 ### PATCH `/api/v1/settings`
 
+Use `ui.experience` to select Classic or Portfolio. A partial `ui.project_layout` patch updates only the supplied [desktop layout preferences](configuration.md#project-layout) in the selected profile.
+
 Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, tool profiles, voice, desktop launch and completion-notification preferences, device-location enablement, llama.cpp enablement, loopback host, optional managed-server paths, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `email`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing. Prefer the dedicated Cortex tool-profile routes for profile creation, editing, deletion, and default assignment.
 
 ```json

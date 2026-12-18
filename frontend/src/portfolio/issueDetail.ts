@@ -20,7 +20,7 @@ export type IssueDetail = {
   title: string
   state: 'open' | 'closed'
   repository: string
-  number: number
+  number: number | string
   labels: string[]
   milestone: string | null
   body: string
@@ -31,7 +31,8 @@ export function issueNumber({ repository, url }: IssueSource) {
   const match = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)\/issues\/([1-9]\d*)$/.exec(url)
   if (!match || repository.link.url !== `https://github.com/${match[1]}` || /\/\.{1,2}$/.test(match[1])) return null
   const number = Number(match[2])
-  return Number.isSafeInteger(number) ? number : null
+  if (Number.isSafeInteger(number)) return number
+  return match[2].length <= 19 && BigInt(match[2]) < 2n ** 63n ? match[2] : null
 }
 
 export class IssueRepositoryChanged extends ProjectRequestError {
@@ -47,9 +48,14 @@ export async function readIssue(source: IssueSource, signal: AbortSignal): Promi
   const { mode, projectId, itemId, repository, url } = source
   const path = `${API_ENDPOINTS.portfolio}/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(itemId)}`
   const response = await projectRequest(path, signal, mode, undefined, githubRequestDeadline)
-  const value: unknown = await response.json()
+  const expected = issueNumber(source)
+  // Preserve the exact JSON integer token for historical numbers beyond Number.MAX_SAFE_INTEGER.
+  const value: unknown = typeof expected === 'string'
+    ? JSON.parse(await response.text(), (key, token: unknown, context?: { source?: string }) =>
+      key === 'number' ? typeof token === 'number' && context?.source === expected ? expected : null : token)
+    : await response.json()
   if (!isRecord(value) || value.item_id !== itemId || value.repository_id !== repository.id ||
-      typeof value.number !== 'number' || value.number !== issueNumber(source) ||
+      expected === null || value.number !== expected ||
       typeof value.repository !== 'string' || typeof value.url !== 'string' ||
       typeof value.link_revision !== 'number' || !Number.isSafeInteger(value.link_revision)) {
     throw new ProjectRequestError(409)
@@ -68,8 +74,8 @@ export async function readIssue(source: IssueSource, signal: AbortSignal): Promi
       (value.milestone !== null && typeof value.milestone !== 'string')) {
     throw new Error('Invalid issue detail')
   }
-  const { title, state, number, labels, milestone, body } = value
-  return { title, state, repository: value.repository, number, labels, milestone, body, url }
+  const { title, state, labels, milestone, body } = value
+  return { title, state, repository: value.repository, number: expected, labels, milestone, body, url }
 }
 
 export function issueProblem(error: unknown) {

@@ -76,11 +76,15 @@ Select a star to open its **Desk**. When you upgrade, existing projects bring in
 
 Use the project header to switch between **Desk**, **Library** and **Activity**. Choose **Orbit** to return to your project list.
 
-Press **N** or choose **New pin** in any project view to write a private note on Desk. Press **Enter** to save or **Shift+Enter** for a new line. To attach a note to an issue, pull request or release, choose **Add private pin** on the item in the GitHub collection. APEX keeps separate drafts for the project and each item in memory during the session.
+Press **N** or choose **New pin** in any project view to write a private note on Desk. Press **Enter** to save or **Shift+Enter** for a new line. To attach a note to an issue or pull request, select its title in Browse and write the note in the inspector. APEX keeps separate drafts for the project and each item in memory during the session.
 
-Recent active notes appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes a pin from recent notes and Resume while preserving its position, Start here and Waiting. **Reopen** returns it to a note. Choose **All pins** to find completed notes in Library.
+Recent active notes appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes a pin from recent notes and Resume while preserving its position, Start here and Waiting. **Reopen** returns it to a note. Choose **All pins** to browse active pins. Find completed notes in **Library** under **Private pins**.
 
-Open **Library** and search a collection. APEX remembers your search in each collection for that project during the session. On a wide screen, drag a result onto the Desk. **Place on Desk** works at any width. **Locate on Desk** takes you to an existing object.
+On a wide Desk, **Browse** opens with confirmed open issues. Switch to **PRs**, **Pins** or **Saved**, or press **/** to search. Check the coverage before treating an empty list as complete. Select a title to inspect cached information. Reading live issue details requires a separate action.
+
+Use the plus button to add several results without leaving Browse. Press **B** to toggle the pane. Drag the divider or focus it and use the arrow keys to change its width. On smaller screens choose **Back to Desk** to return.
+
+Choose **Full Library** to carry your current search into Library. Open **Library** from the project header to manage collections. APEX remembers your search in each collection for that project during the session. On a wide screen, drag a result onto the Desk. **Place on Desk** works at any width. **Locate on Desk** takes you to an existing object.
 
 | Collection | What you can do |
 | --- | --- |

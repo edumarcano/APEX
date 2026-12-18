@@ -14,8 +14,10 @@ type DeskProps = {
   onAssign: (id: string, role: DeskRole) => void
   onChange: (items: string[], startHereId: string | null, waitingId: string | null) => void
   onLibrary?: () => void
+  inviteLabel?: string
   renderOpen: (item: ProjectReference) => ReactNode
   locateId: string | null
+  locateRequest?: object | null
   pinStatuses?: ReadonlyMap<string, PinStatus>
   renderPinActions?: (pinId: string) => ReactNode
   onCaptureItem?: (itemId: string) => void
@@ -44,8 +46,8 @@ type Interaction =
 const pinLabels: Record<PinStatus, string> = { note: 'Note', next_up: 'Next up', done: 'Done' }
 
 export function DeskSurface({
-  items, startHereId, waiting, busy, onAssign, onChange, onLibrary, renderOpen, locateId,
-  pinStatuses, renderPinActions, onCaptureItem,
+  items, startHereId, waiting, busy, onAssign, onChange, onLibrary, renderOpen, locateId, locateRequest,
+  pinStatuses, renderPinActions, onCaptureItem, inviteLabel = 'Open Library',
 }: DeskProps) {
   const ids = items.map(item => item.id)
   // Promote the role visually while keeping all placement operations in saved coordinates.
@@ -63,7 +65,7 @@ export function DeskSurface({
   const target = drag?.target
   const surface = useRef<HTMLElement>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const located = useRef<string | null>(null)
+  const located = useRef<string | object | null>(null)
   const removed = useRef<{ id: string; index: number } | null>(null)
   const locate = locateId ? order.indexOf(ids.indexOf(locateId)) : -1
 
@@ -83,12 +85,12 @@ export function DeskSurface({
 
   useEffect(() => {
     if (!locateId) located.current = null
-    if (locate >= 0 && !busy && located.current !== locateId) {
-      located.current = locateId
+    if (locate >= 0 && !busy && located.current !== (locateRequest ?? locateId)) {
+      located.current = locateRequest ?? locateId
       const slot = surface.current?.querySelectorAll<HTMLElement>('.desk-slot')[locate]
       slot?.querySelector<HTMLElement>('button:enabled, a[href]')?.focus()
     }
-  }, [locate, locateId, busy])
+  }, [locate, locateId, locateRequest, busy])
 
   const suppressClick = useRef(false)
   const dragging = !!drag
@@ -209,14 +211,15 @@ export function DeskSurface({
     {waiting?.reason && <p className="desk-reason"><Hourglass aria-hidden size={15} />
       <span>Waiting</span> {waiting.reason}</p>}
     {!items.length ? (onLibrary ? <button type="button" className="desk-invite" onClick={onLibrary} disabled={busy}>
-      <Plus aria-hidden /> Open Library
+      <Plus aria-hidden /> {inviteLabel}
     </button> : <p className="desk-invite">Drop on Desk</p>) : <ol className="desk-slots">
       {order.map(index => {
         const item = items[index]
         const { icon: Icon, shape, label } = artwork(item)
         const { source } = item
         const status = source.kind === 'pin' && pinStatuses?.get(source.pin_id)
-        return <li key={item.id} className="desk-slot" data-start={index === start || undefined} {...dropZone(index)}>
+        return <li key={item.id} className="desk-slot" data-desk-index={index}
+          data-start={index === start || undefined} {...dropZone(index)}>
           <div className="desk-object" data-shape={shape} {...handle(index)}>
             {index === start && <strong><Compass aria-hidden size={16} /> Start here</strong>}
             <div className="desk-open" title={item.title}>{renderOpen(item)}</div>

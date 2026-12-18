@@ -1,6 +1,13 @@
 {
   "ui": {
-    "experience": "classic"
+    "experience": "classic",
+    "project_layout": {
+      "desk_width": 48,
+      "library_width": 37,
+      "activity_width": 38,
+      "desk_collapsed": false,
+      "library_view": "list"
+    }
   },
   "features": {
     "weather": true,

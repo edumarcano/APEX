@@ -17,6 +17,20 @@ Use `classic` in the same request to switch back. The API saves the preference i
 
 Windows desktop project attachments use the selected profile's native file bindings under `%LOCALAPPDATA%\com.edumarcano.apex\project-file-bindings`. Profile import transfers the saved filename with the reference. Use **Relink file** in the destination profile to choose the original or a replacement. [Attachment privacy](privacy.md#local-storage-and-credentials)
 
+### Project layout
+
+The optional `ui.project_layout` object sets Portfolio desktop defaults. Widths are percentages of the split view and accept numbers from 10 through 90. Available space can limit the displayed width.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `desk_width` | 48 | Desk panel width |
+| `library_width` | 37 | Library inspection width |
+| `activity_width` | 38 | Activity inspection width |
+| `desk_collapsed` | `false` | Start with the Desk panel closed when true |
+| `library_view` | `"list"` | Library presentation, `"list"` or `"table"` |
+
+Send `{"ui":{"project_layout":{"desk_width":52}}}` to `PATCH /api/v1/settings` to change only the Desk width. The selected profile's `config.local.json` overrides individual fields in `config.json`. Project-specific choices stay in session memory. The setting excludes project identifiers, searches, selections and drafts.
+
 ### Notion project notes
 
 You can save a Notion URL as an ordinary project link without setting up a connection. To review new notes inside APEX, use one parent page per project and create each note as a direct child page. Keep unrelated personal pages outside that parent.

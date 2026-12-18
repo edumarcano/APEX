@@ -7,7 +7,7 @@ import type { LibrarySearch } from './DeskLibrary'
 import { IssueLinkContext } from './issueDetail'
 import { createPinDrafts, type PinDrafts } from './pinDrafts'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
-import type { DeskProps, DeskUndo } from './ProjectDesk'
+import type { DeskProps, DeskSession, DeskUndo } from './ProjectDesk'
 import { ProjectsHome, type HomePosition, type OpenProjectView } from './ProjectsHome'
 import type { ProjectsHome as HomeSnapshot, ProjectReference } from './projectChoices'
 import type { Portfolio } from './types'
@@ -25,7 +25,7 @@ const views = {
   activity: { label: 'Activity', path: 'M2 12h5l3-8 4 16 3-8h5' },
 }
 type View = keyof typeof views
-type Session = { drafts?: PinDrafts; search?: LibrarySearch; undo?: DeskUndo | null; activityView?: 'workspace' | 'timeline' }
+type Session = { workspace?: DeskSession; drafts?: PinDrafts; search?: LibrarySearch; undo?: DeskUndo | null; activityView?: 'workspace' | 'timeline' }
 type Destination = {
   mode: Portfolio['mode']
   position: HomePosition
@@ -58,7 +58,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     onUntrack: id => {
       setSessions(previous => {
         const next = new Map(previous)
-        next.delete(id)
+        next.set(id, { workspace: { layout: {}, browse: {} } })
         return next
       })
       setDestination(current => current && current.view !== 'global' && current.entry.projectId === id
@@ -76,7 +76,8 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     const drafts = entry.kind === 'project' && mode === homeMode
       ? sessions.get(entry.projectId)?.drafts ?? createPinDrafts() : createPinDrafts()
     if (entry.kind === 'project') setSessions(previous =>
-      new Map(previous).set(entry.projectId, { ...previous.get(entry.projectId), drafts }))
+      new Map(previous).set(entry.projectId, { ...previous.get(entry.projectId), drafts,
+        workspace: previous.get(entry.projectId)?.workspace ?? { layout: {}, browse: {} } }))
     const needsActivity = entry.kind !== 'project' || !!entry.pinRequest
     if (needsActivity) setActivityRequested(true)
     setDestination(entry.kind === 'project'
@@ -123,6 +124,9 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
 }) {
   const { entry, mode, view } = destination
   const header = useRef<HTMLElement>(null)
+  const help = useRef<HTMLDialogElement>(null)
+  const [search, requestSearch] = useState<{ view: View; id: number }>()
+  if (search && search.view !== view) requestSearch(undefined)
   const [captureRequest, setCaptureRequest] = useState<{ id: number; item?: ProjectReference }>({ id: 0 })
   useLayoutEffect(() => {
     const current = header.current
@@ -137,12 +141,23 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
   useLayoutEffect(() => {
     if (view === 'global') return
     function shortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.key.toLowerCase() !== 'n' || event.repeat || event.isComposing ||
-          event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || document.querySelector('dialog[open]') ||
+      if (event.defaultPrevented || !['n', '/', '?', '1', '2', '3'].includes(event.key.toLowerCase()) || event.repeat || event.isComposing ||
+          event.ctrlKey || event.altKey || event.metaKey || (event.shiftKey && event.key !== '?') || document.querySelector('dialog[open]') ||
           window.getSelection()?.toString() || (event.target instanceof HTMLElement &&
             (event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"]')))) return
       event.preventDefault()
-      capture()
+      if (event.key === '?') help.current?.showModal()
+      else if (event.key === '/') {
+        if (view === 'activity') navigate('library')
+        requestSearch(value => ({ view: view === 'desk' ? 'desk' : 'library', id: (value?.id ?? 0) + 1 }))
+      } else if (event.key.toLowerCase() === 'n') capture()
+      else {
+        const next = (Object.keys(views) as View[])[Number(event.key) - 1]
+        if (next !== view) {
+          setCaptureRequest({ id: 0 })
+          navigate(next)
+        }
+      }
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
@@ -152,6 +167,11 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
     onView: view === 'activity' ? activityView => remember({ activityView }) : undefined }
   const desk: DeskProps | null = view === 'desk' || view === 'library'
     ? { projectId: entry.projectId, mode, drafts: destination.drafts, captureRequest, onCapture: capture,
+      workspace: session?.workspace ?? { layout: {}, browse: {} }, searchRequest: search?.id ?? 0,
+      onCollection: query => {
+        if (session?.workspace) remember({ workspace: { ...session.workspace, collection: query ? { query, session: {} } : undefined } })
+        navigate('library')
+      },
       onMarker: (marker, kind) => portfolio.applyPinMarker(mode, entry.projectId, marker, kind),
       projectionRevision: portfolio.projectionRevision, repairId: destination.repairId, linkPolicy: portfolio,
       library: view === 'library', onLibrary: id => navigate('library', id), onDesk: () => navigate('desk'),
@@ -181,8 +201,19 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
           </button>
         })}
         <button type="button" aria-keyshortcuts="n" onClick={() => capture()}>New pin <kbd>N</kbd></button>
+        <button type="button" aria-label="Project shortcuts" aria-keyshortcuts="?" onClick={() => help.current?.showModal()}>?</button>
       </nav>}
     </header>
+    {view !== 'global' && <dialog ref={help} aria-label="Project shortcuts" className="portfolio-management">
+      <div className="portfolio-management-body">
+        <h2>Project shortcuts</h2>
+        <p>1 Desk &middot; 2 Library &middot; 3 Activity</p>
+        <p>B Toggle Browse on Desk &middot; / Search &middot; N New pin</p>
+        <p>Up and Down move between results. Enter inspects a result.</p>
+        <p>Escape closes the current interaction. Ctrl or Cmd + Z undoes a Desk change.</p>
+        <button onClick={() => help.current?.close()}>Close shortcuts</button>
+      </div>
+    </dialog>}
     {desk ? <DeferredPresentation key={JSON.stringify([desk.mode, desk.projectId])} load={loadDesk} componentProps={desk}
       fallback={<p role="status">Opening Desk…</p>}
       renderError={(retry) => <div role="alert">Desk unavailable. <button onClick={retry}>Retry Desk</button></div>} /> :

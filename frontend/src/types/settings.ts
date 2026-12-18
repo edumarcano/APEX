@@ -11,7 +11,16 @@ export type { McpProviderId } from '../lib/mcpProviders'
 
 export type UiExperience = 'classic' | 'portfolio'
 
+export interface ProjectLayout {
+  desk_width: number
+  library_width: number
+  activity_width: number
+  desk_collapsed: boolean
+  library_view: 'list' | 'table'
+}
+
 export interface UiSettings {
+  project_layout?: ProjectLayout
   experience: UiExperience
 }
 
@@ -314,7 +323,10 @@ export interface LlamaCppServerStatusResponse {
 
 
 export interface SettingsPatch {
-  ui?: Partial<UiSettings>
+  ui?: {
+    experience?: UiExperience
+    project_layout?: Partial<ProjectLayout>
+  }
   user_designation?: string
   agent_display_name?: string
   features?: FeaturesPatch

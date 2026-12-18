@@ -53,6 +53,7 @@ from core.settings.models import (
     ToolProfile,
     ToolProfilesSettings,
     VoiceSettings,
+    ProjectLayout,
     UiSettings,
 )
 
@@ -314,17 +315,22 @@ def _normalize_ui(
     if not isinstance(value, dict):
         _record_error(issues, "ui must be an object")
         return None
-    for key in value:
-        if key != "experience":
+    normalized = {}
+    for key, item in value.items():
+        if key == "experience":
+            if item in ("classic", "portfolio"):
+                normalized[key] = item
+            else:
+                _record_error(issues, "ui.experience must be classic or portfolio")
+        elif key == "project_layout":
+            try:
+                layout = ProjectLayout.model_validate(item)
+                normalized[key] = layout.model_dump(exclude_unset=True)
+            except ValueError:
+                _record_error(issues, "ui.project_layout contains invalid preferences")
+        else:
             _record_error(issues, f"ui contains unsupported field {key!r}")
-    if "experience" not in value:
-        return {}
-    try:
-        settings = UiSettings.model_validate({"experience": value["experience"]})
-    except ValueError:
-        _record_error(issues, "ui.experience must be classic or portfolio")
-        return None
-    return settings.model_dump()
+    return normalized
 
 
 def _normalize_desktop(
@@ -1340,7 +1346,9 @@ def patch_to_ondisk(patch: SettingsPatch) -> dict[str, Any]:
     """Map a logical SettingsPatch onto on-disk key structure (dirty fields only)."""
     ondisk: dict[str, Any] = {}
     if patch.ui is not None:
-        ui = patch.ui.model_dump(exclude_none=True)
+        ui = patch.ui.model_dump(exclude_none=True, exclude_unset=True)
+        if ui.get("project_layout") == {}:
+            del ui["project_layout"]
         if ui:
             ondisk["ui"] = ui
     if patch.user_designation is not None:

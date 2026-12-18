@@ -23,7 +23,7 @@ type Props = Scope & {
   search?: LibrarySearch
   onSearch?: (search: LibrarySearch) => void
   onCapture?: (item: ProjectReference) => void
-  onPlace: (source: DeskSource, role?: DeskRole) => void
+  onPlace: (source: DeskSource, role?: DeskRole, beforeId?: string) => void
   onStart: (reference: ProjectReference | null) => void
   onRefresh: () => void
   repairId: string | null
