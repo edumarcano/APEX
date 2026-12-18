@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 
 import { MaintenanceMerges, MarkList, type PinActions } from './ProjectActivity'
 import { acknowledgeShipping, catchUpBatchSize } from './requests'
+import { ProjectModeConflict } from './useProjectSnapshot'
 import type { Portfolio, PortfolioProject, TimelineMark } from './types'
 
 type CatchUp = { total: number; remaining: ReadonlySet<string> } & (
@@ -29,6 +30,7 @@ export function ShippingAction({ project, mode, onAcknowledged, getReloadAttempt
   onReloadProjects, reloadingProjects, shown, button, feed = false }: Omit<ShippingProps, 'marks'> & {
     shown: string[]; button?: React.Ref<HTMLButtonElement>; feed?: boolean
   }) {
+  const invalidate = useContext(ProjectModeConflict)
   const [catchUp, setCatchUp] = useState<CatchUp | null>(null)
   const inFlight = useRef<AbortController | null>(null)
   if (catchUp?.remaining.size) {
@@ -62,6 +64,7 @@ export function ShippingAction({ project, mode, onAcknowledged, getReloadAttempt
         const receipt = await acknowledgeShipping(project.id, mode, ids.slice(start, start + catchUpBatchSize), signal)
         if (signal.aborted) return
         if (receipt.kind === 'mode-changed') {
+          if (invalidate) { invalidate(); return }
           // A reload already underway can still report the old mode.
           rejectedAtReload = getReloadAttempt()
           break

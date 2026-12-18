@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, GitMerge, Tag } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { pinCountLabel } from './data'
+import { activityLabels, pinCountLabel } from './data'
 import { ShippingAction, type ShippingProps } from './ProjectShipping'
 import type { TimelineMark } from './types'
 import './projectFeed.css'
@@ -49,6 +49,7 @@ export function ProjectFeed({ marks, pinCounts, hidden, selectedId, onInspect, s
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => session?.expanded ?? new Set())
   const list = useRef<HTMLDivElement>(null)
   const lastOrder = useRef<string[] | null>(null)
+  const labels = activityLabels(receipt.project, marks)
   const days = groupDays(marks, filter, pinCounts)
   const visible = days.flatMap(([date, day]) => expanded.has(date) ? [...day.individual, ...day.maintenance] : day.individual)
   const shown = [...new Set(visible.filter(mark => !mark.item.acknowledged).map(mark => mark.item.id))]
@@ -75,7 +76,7 @@ export function ProjectFeed({ marks, pinCounts, hidden, selectedId, onInspect, s
       aria-current={mark.id === selectedId || undefined} onClick={() => onInspect(mark)}>
       <time dateTime={mark.at}>{timeFormat.format(new Date(mark.at))}</time>
       <span><Icon size={16} aria-hidden />{mark.label}</span>
-      <strong>{mark.item.title}{count > 0 && <small> {pinCountLabel(count)}</small>}</strong>
+      <strong>{mark.item.title}{labels.has(mark.item.id) && <small> &middot; {labels.get(mark.item.id)}</small>}{count > 0 && <small> {pinCountLabel(count)}</small>}</strong>
       {!mark.item.acknowledged && <span role="img" aria-label="Unread" className="feed-dot" />}
     </button>
   }

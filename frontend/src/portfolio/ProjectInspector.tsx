@@ -21,6 +21,7 @@ export type ProjectInspectorProps = Omit<DeskProps, 'workspace' | 'onCollection'
   version: string
   onRefresh?: () => void
   onDenied?: () => void
+  releaseUrl?: string | null
 }
 
 const kinds = { issue: 'Issue', pull_request: 'Pull request', release: 'Release' }
@@ -126,14 +127,16 @@ function GithubSource(props: ProjectInspectorProps) {
     return <Unavailable {...props} />
   }
   const path = kind === 'release' ? 'releases' : (kind === 'issue' ? 'issues/' : 'pull/') + label?.slice(1)
-  const url = repository.link.url + '/' + path
+  const exactRelease = kind === 'release' && props.releaseUrl?.startsWith(repository.link.url + '/releases/tag/') &&
+    safeExternalUrl(props.releaseUrl)
+  const url = exactRelease ? props.releaseUrl! : repository.link.url + '/' + path
   return <>
     <small>GitHub · {repository.full_name} · {kinds[kind]} {label} · {row.draft && 'Draft · '}{row.state}</small>
     <h3>{row.title}</h3>
     {row.updated_at && <small>{row.time_kind} <LocalTime value={row.updated_at} /></small>}
     <div className="projects-actions">
       <ExternalAnchor href={url} target="_blank" rel="noreferrer">
-        {kind === 'release' ? 'Browse repository releases' : 'Open in GitHub'}
+        {kind === 'release' && !exactRelease ? 'Browse repository releases' : 'Open in GitHub'}
       </ExternalAnchor>
       {kind === 'issue' && <IssueAction inline blocked={busy} title={row.title}
         source={{ projectId, mode, itemId: row.key.id, repository, url }} />}

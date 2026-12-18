@@ -1,7 +1,7 @@
 import { GitMerge, GitPullRequest, GitPullRequestClosed, Tag } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 
-import { pinCountLabel, timelineGroups, type TimelineWeek } from './data'
+import { activityLabels, pinCountLabel, timelineGroups, type TimelineWeek } from './data'
 import type { PortfolioProject, TimelineMark } from './types'
 import './projectWeeks.css'
 
@@ -61,6 +61,7 @@ export function ProjectWeeks({ project, marks, weeks, pinCounts, hidden, selecte
   const saved = useRef<WeeksSession>(session ?? {})
   const [expanded, setExpanded] = useState(() => session?.expanded ?? new Set<number>())
   const lastOrder = useRef<string[]>(undefined)
+  const labels = activityLabels(project, marks)
   const groups = timelineGroups(marks, weeks).reverse().map(week => {
     const routine = new Set(week.marks.filter(mark => mark.label === 'PR merged' && mark.item.routine &&
       !pinCounts.has(mark.item.id)).map(mark => mark.item.id))
@@ -126,6 +127,7 @@ export function ProjectWeeks({ project, marks, weeks, pinCounts, hidden, selecte
       <span>
         <small>{mark.label} · <time dateTime={mark.at}>{date.format(new Date(mark.at))}</time></small>
         {mark.item.title}
+        {labels.has(mark.item.id) && <small>{labels.get(mark.item.id)}</small>}
         {!!pins && <small>{pinCountLabel(pins)}</small>}
       </span>
     </button>

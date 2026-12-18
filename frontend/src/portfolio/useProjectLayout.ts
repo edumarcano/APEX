@@ -4,7 +4,7 @@ import { API_ENDPOINTS } from '../lib/api'
 import { isPanelWidth, parseProjectLayout } from '../lib/settings'
 import type { ProjectLayout, SettingsPatch } from '../types/settings'
 
-export type ProjectLayoutSession = { width?: number, collapsed?: boolean, libraryWidth?: number, presentation?: ProjectLayout['library_view'] }
+export type ProjectLayoutSession = { width?: number, collapsed?: boolean, libraryWidth?: number, activityWidth?: number, presentation?: ProjectLayout['library_view'] }
 
 // A new project should read the defaults after earlier desktop gestures commit.
 let pending = Promise.resolve()
@@ -28,7 +28,7 @@ export function useProjectLayout(session: ProjectLayoutSession) {
 
   useEffect(() => {
     if (session.width !== undefined && session.collapsed !== undefined &&
-        session.libraryWidth !== undefined && session.presentation !== undefined) return
+        session.libraryWidth !== undefined && session.activityWidth !== undefined && session.presentation !== undefined) return
     const controller = new AbortController()
     const { signal } = controller
     void pending.then(async () => {
@@ -42,6 +42,7 @@ export function useProjectLayout(session: ProjectLayoutSession) {
         width: session.width ?? layout.desk_width,
         collapsed: session.collapsed ?? layout.desk_collapsed,
         libraryWidth: session.libraryWidth ?? layout.library_width,
+        activityWidth: session.activityWidth ?? layout.activity_width,
         presentation: session.presentation ?? layout.library_view,
       })
       refresh()
@@ -51,17 +52,19 @@ export function useProjectLayout(session: ProjectLayoutSession) {
     return () => controller.abort()
   }, [session])
 
-  const save = useCallback(({ width, collapsed, libraryWidth, presentation }: ProjectLayoutSession) => {
+  const save = useCallback(({ width, collapsed, libraryWidth, activityWidth, presentation }: ProjectLayoutSession) => {
     const layout: Partial<ProjectLayout> = {}
     if (isPanelWidth(width)) layout.desk_width = width
     if (typeof collapsed === 'boolean') layout.desk_collapsed = collapsed
     if (isPanelWidth(libraryWidth)) layout.library_width = libraryWidth
+    if (isPanelWidth(activityWidth)) layout.activity_width = activityWidth
     if (presentation) layout.library_view = presentation
     if (!Object.keys(layout).length) return
     Object.assign(session, {
       width: layout.desk_width ?? session.width,
       collapsed: layout.desk_collapsed ?? session.collapsed,
       libraryWidth: layout.library_width ?? session.libraryWidth,
+      activityWidth: layout.activity_width ?? session.activityWidth,
       presentation: layout.library_view ?? session.presentation,
     })
     refresh()
@@ -69,5 +72,5 @@ export function useProjectLayout(session: ProjectLayoutSession) {
   }, [session])
 
   return { width: session.width ?? 48, collapsed: session.collapsed ?? false,
-    libraryWidth: session.libraryWidth ?? 37, presentation: session.presentation ?? 'list', save }
+    activityWidth: session.activityWidth ?? 38, libraryWidth: session.libraryWidth ?? 37, presentation: session.presentation ?? 'list', save }
 }

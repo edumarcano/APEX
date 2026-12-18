@@ -8,7 +8,7 @@ export type ProjectSplitProps = {
   width: number
   onWidth: (width: number) => void
   open: boolean
-  onCompact: (compact: boolean) => void
+  onCompact?: (compact: boolean) => void
   busy: boolean
   defaultWidth?: number
 }
@@ -47,7 +47,7 @@ export function ProjectSplit({
   const compact = size <= 700 || available < mainMinimum + panelMinimum
   const split = open && !compact
   useLayoutEffect(() => {
-    if (size) onCompact(compact)
+    if (size) onCompact?.(compact)
   }, [compact, onCompact, size])
 
   const min = split ? Math.max(10, Math.ceil(panelMinimum * 100 / available)) : 10

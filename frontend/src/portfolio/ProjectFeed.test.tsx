@@ -126,3 +126,12 @@ it('keeps failed items outside a narrower retry separate from later arrivals', a
   await act(async () => fireEvent.click(button))
   expect(JSON.parse(write.mock.calls[2][1].body).item_ids).toEqual([merge.id])
 })
+
+it('distinguishes releases with the same title and publication time across repositories', () => {
+  const { props, project, release, marks } = fixture()
+  project.repositories.push({ ...project.repositories[0], id: 'second', full_name: 'example/second' })
+  project.items.push({ ...release, id: 'other-release', repository_id: 'second' })
+  render(<ProjectFeed {...props} marks={marks()} />)
+  expect(screen.getByRole('button', { name: /Editor release.*example\/project-a/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /Editor release.*example\/second/ })).toBeVisible()
+})

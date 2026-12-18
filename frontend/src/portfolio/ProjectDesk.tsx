@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { DeskOpen, type LibrarySearch } from './DeskLibrary'
 import { DeskWorkspace } from './DeskWorkspace'
+import type { ProjectInspectorProps } from './ProjectInspector'
 import type { BrowseSession } from './ProjectBrowse'
 import type { ProjectLayoutSession } from './useProjectLayout'
 import type { LibrarySession } from './LibraryCollection'
@@ -14,6 +15,7 @@ import type { Portfolio, PortfolioPinMarker } from './types'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
 
 export type DeskSession = {
+  locate?: { id: string }
   layout: ProjectLayoutSession
   browse: BrowseSession
   collection: LibraryVisit
@@ -30,6 +32,7 @@ export type DeskProps = {
   onCapture: (item?: ProjectReference) => void
   onMarker: (marker: PortfolioPinMarker, kind: 'add' | 'remove') => void
   projectionRevision: number
+  pinRequest?: { id: string }
   repairId?: string
   linkPolicy: ReferenceLinkPolicy
   library: boolean
@@ -54,14 +57,15 @@ function clearLibrarySelection(session: LibrarySession) {
   session.clearSelection?.()
 }
 
-export default function ProjectDesk(props: DeskProps) {
+export default function ProjectDesk(props: DeskProps & { inspection?: (actions: Omit<ProjectInspectorProps, 'row'>) => ReactNode }) {
   const { projectId, mode, linkPolicy, library, onLibrary, onDesk, undo, setUndo } = props
   const { desk: url, placements } = projectChoiceUrls(projectId)
   const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy))
   const { snapshot, pending, problem } = request
   const links = linkPolicy.repositoryLinksByMode[mode] ?? {}
   useRefreshReferenceLinks(mode, snapshot?.items ?? [], links, request)
-  const [locate, setLocate] = useState<{ id: string } | null>(null)
+  const [locate, setLocate] = useState<{ id: string } | null>(props.workspace.locate ?? null)
+  useEffect(() => { delete props.workspace.locate }, [props.workspace])
   if (library && locate !== null) setLocate(null)
   const [conflict, setConflict] = useState(false)
   const [invalidation, invalidate] = useState(0)
@@ -107,9 +111,10 @@ export default function ProjectDesk(props: DeskProps) {
           setUndo({ mode, projectId, previous: layout(snapshot), revision: saved.revision, desk_revision: saved.desk_revision })
         }
         if ('sources' in change) return
-        if (placing && library) {
+        if (placing && (library || props.inspection)) {
           const placed = placedReference(saved.items, change.source)
-          setLocate(placed ? { id: placed.id } : null)
+          if (props.inspection && placed) props.workspace.locate = { id: placed.id }
+          else setLocate(placed ? { id: placed.id } : null)
         }
         onDesk()
       },
@@ -121,7 +126,8 @@ export default function ProjectDesk(props: DeskProps) {
     const existing = placedReference(snapshot.items, source)
     if (existing && !role) {
       onDesk()
-      setLocate({ id: existing.id })
+      if (props.inspection) props.workspace.locate = { id: existing.id }
+      else setLocate({ id: existing.id })
       return
     }
     save({ source, role, beforeId })
@@ -137,9 +143,9 @@ export default function ProjectDesk(props: DeskProps) {
     const checked = guardReferenceLink(item, links)
     return checked.available ? checked : { ...checked, title: 'Unavailable reference', url: null }
   }) ?? []
-  return <section aria-label={library ? undefined : 'Desk'} className="project-desk">
+  return <section aria-label={library || props.inspection ? undefined : 'Desk'} className="project-desk">
     <div className="projects-actions">
-      <h2>{library ? 'Library' : 'Desk'}</h2>
+      {!props.inspection && <h2>{library ? 'Library' : 'Desk'}</h2>}
       {currentUndo && !problem && <button disabled={pending} aria-keyshortcuts="Control+z Meta+z"
         onClick={() => save({ layout: currentUndo.previous, reversing: true })}>Undo</button>}
     </div>
@@ -149,11 +155,13 @@ export default function ProjectDesk(props: DeskProps) {
       problem === 'invalid' ? 'This Desk change is invalid.' : 'The Desk could not be confirmed.'}
       <button onClick={() => request.reload()}>Reload Desk</button>
     </div>}
-    {snapshot && !problem && <DeskWorkspace {...props} items={items} busy={pending} locate={locate}
+    {snapshot && !problem && (props.inspection ? props.inspection({ ...props, busy: pending, onPlace: place, onStart: assignStart,
+      version: JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation]) }) :
+      <DeskWorkspace {...props} items={items} busy={pending} locate={locate}
         version={JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation])}
         startHereId={snapshot.start_here_id} waiting={snapshot.waiting} onPlace={place} onBatch={sources => save({ sources })}
         onChange={(ids, start, waiting) => save({ layout: { items: ids, start_here_id: start, waiting_id: waiting } })}
         renderOpen={item => <DeskOpen reference={item} mode={mode} linkPolicy={linkPolicy} onRepair={() => onLibrary(item.id)} />}
-        onStart={assignStart} onRefresh={() => request.reload(true)} />}
+        onStart={assignStart} onRefresh={() => request.reload(true)} />)}
   </section>
 }

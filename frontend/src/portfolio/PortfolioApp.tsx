@@ -6,6 +6,7 @@ import { DeferredPresentation } from '../components/DeferredPresentation'
 import type { LibrarySearch } from './DeskLibrary'
 import { IssueLinkContext } from './issueDetail'
 import { createPinDrafts, type PinDrafts } from './pinDrafts'
+import type { ActivitySession } from './ActivityWorkspace'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
 import type { DeskProps, DeskSession, DeskUndo } from './ProjectDesk'
 import { ProjectsHome, type HomePosition, type OpenProjectView } from './ProjectsHome'
@@ -25,7 +26,7 @@ const views = {
   activity: { label: 'Activity', path: 'M2 12h5l3-8 4 16 3-8h5' },
 }
 type View = keyof typeof views
-type Session = { workspace?: DeskSession; drafts?: PinDrafts; search?: LibrarySearch; undo?: DeskUndo | null; activityView?: 'workspace' | 'timeline' }
+type Session = { workspace?: DeskSession; drafts?: PinDrafts; search?: LibrarySearch; undo?: DeskUndo | null; activity?: ActivitySession }
 type Destination = {
   mode: Portfolio['mode']
   position: HomePosition
@@ -58,7 +59,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     onUntrack: id => {
       setSessions(previous => {
         const next = new Map(previous)
-        next.set(id, { workspace: { layout: {}, browse: {}, collection: { session: {} } } })
+        next.set(id, { activity: { feed: {}, weeks: {} }, workspace: { layout: {}, browse: {}, collection: { session: {} } } })
         return next
       })
       setDestination(current => current && current.view !== 'global' && current.entry.projectId === id
@@ -77,11 +78,12 @@ function PortfolioSession({ initialPosition, onModeChange }: {
       ? sessions.get(entry.projectId)?.drafts ?? createPinDrafts() : createPinDrafts()
     if (entry.kind === 'project') setSessions(previous =>
       new Map(previous).set(entry.projectId, { ...previous.get(entry.projectId), drafts,
+        activity: previous.get(entry.projectId)?.activity ?? { feed: {}, weeks: {} },
         workspace: previous.get(entry.projectId)?.workspace ?? { layout: {}, browse: {}, collection: { session: {} } } }))
-    const needsActivity = entry.kind !== 'project' || !!entry.pinRequest
+    const needsActivity = entry.kind !== 'project'
     if (needsActivity) setActivityRequested(true)
     setDestination(entry.kind === 'project'
-      ? { entry, mode, position, drafts, repairId, view: repairId ? 'library' : entry.pinRequest ? 'activity' : 'desk' }
+      ? { entry, mode, position, drafts, repairId, view: repairId ? 'library' : 'desk' }
       : { entry, mode, position, view: 'global' })
     if (needsActivity && portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === mode) portfolio.syncProjection()
   }
@@ -162,11 +164,8 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   })
-  const props: ActivityProps = { entry, drafts: destination.view === 'global' ? undefined : destination.drafts, expectedMode: mode, onBack, portfolio,
-    initialView: entry.kind === 'project' && !entry.pinRequest ? session?.activityView : undefined,
-    onView: view === 'activity' ? activityView => remember({ activityView }) : undefined }
-  const desk: DeskProps | null = view === 'desk' || view === 'library'
-    ? { projectId: entry.projectId, mode, drafts: destination.drafts, captureRequest, onCapture: capture,
+  const desk: DeskProps | null = view !== 'global'
+    ? { projectId: entry.projectId, mode, drafts: destination.drafts, pinRequest: entry.pinRequest, captureRequest, onCapture: capture,
       workspace: session?.workspace ?? { layout: {}, browse: {}, collection: { session: {} } }, searchRequest: search?.id ?? 0,
       onCollection: query => {
         if (session?.workspace) remember({ workspace: { ...session.workspace, collection: query ? { query: { ...query }, session: {} } : { ...session.workspace.collection, managing: false } } })
@@ -181,6 +180,9 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
       }, onDesk: () => navigate('desk'),
       search: session?.search, onSearch: search => remember({ search }),
       undo: session?.undo ?? null, setUndo: undo => remember({ undo }) } : null
+
+  const props: ActivityProps = { entry, expectedMode: mode, onBack, portfolio,
+    projectActivity: desk && session?.activity ? { desk, session: session.activity } : undefined }
 
   return <>
     <header ref={header} className="projects-header projects-detail-header">
@@ -218,7 +220,7 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
         <button onClick={() => help.current?.close()}>Close shortcuts</button>
       </div>
     </dialog>}
-    {desk ? <DeferredPresentation key={JSON.stringify([desk.mode, desk.projectId])} load={loadDesk} componentProps={desk}
+    {desk && view !== 'activity' ? <DeferredPresentation key={JSON.stringify([desk.mode, desk.projectId])} load={loadDesk} componentProps={desk}
       fallback={<p role="status">Opening Desk…</p>}
       renderError={(retry) => <div role="alert">Desk unavailable. <button onClick={retry}>Retry Desk</button></div>} /> :
     <DeferredPresentation key="activity" load={loadActivity} componentProps={props}
