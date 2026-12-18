@@ -18,31 +18,19 @@ function itemCount(count: number) {
   return `${count} ${count === 1 ? 'item' : 'items'}`
 }
 
-export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloadAttempt, lastSuccessfulReload,
-  onReloadProjects, reloadingProjects, ...actions }: {
-    project: PortfolioProject; mode: Portfolio['mode']; marks: TimelineMark[]
-    getReloadAttempt: () => number; lastSuccessfulReload: number
-    onAcknowledged: (ids: ReadonlySet<string>) => boolean
-    onReloadProjects: (focusManagement: boolean) => void; reloadingProjects: boolean
-  } & PinActions) {
+export type ShippingProps = {
+  project: PortfolioProject; mode: Portfolio['mode']; marks: TimelineMark[]
+  getReloadAttempt: () => number; lastSuccessfulReload: number
+  onAcknowledged: (ids: ReadonlySet<string>) => boolean
+  onReloadProjects: (focusManagement: boolean) => void; reloadingProjects: boolean
+}
+
+export function ShippingAction({ project, mode, onAcknowledged, getReloadAttempt, lastSuccessfulReload,
+  onReloadProjects, reloadingProjects, shown, button, feed = false }: Omit<ShippingProps, 'marks'> & {
+    shown: string[]; button?: React.Ref<HTMLButtonElement>; feed?: boolean
+  }) {
   const [catchUp, setCatchUp] = useState<CatchUp | null>(null)
   const inFlight = useRef<AbortController | null>(null)
-  const section = useRef<HTMLElement>(null)
-  const heading = useRef<HTMLHeadingElement>(null)
-  const button = useRef<HTMLButtonElement>(null)
-  const lastFocus = useRef<HTMLElement | null>(null)
-
-  const shipped = marks.filter((mark) => mark.item.kind === 'release' || mark.label === 'PR merged').reverse()
-  const latestRelease = shipped.find((mark) => mark.item.kind === 'release')
-  const isRoutine = (mark: TimelineMark) => mark.item.routine === true && !actions.pinCounts.has(mark.item.id)
-  const unseen = shipped.filter((mark) => mark !== latestRelease && !mark.item.acknowledged)
-  const merges = unseen.filter((mark) => mark.label === 'PR merged' && !isRoutine(mark))
-  const named = [...(latestRelease ? [latestRelease] : []), ...merges.slice(0, 2)]
-  const more = [...unseen.filter((mark) => mark.item.kind === 'release'), ...merges.slice(2)]
-  const maintenance = unseen.filter(isRoutine)
-  const earlier = shipped.filter((mark) => mark !== latestRelease && mark.item.acknowledged)
-  // The named entries and the two visible count summaries represent this entire set.
-  const shown = [...new Set([...named, ...more, ...maintenance].filter((mark) => !mark.item.acknowledged).map(({ item }) => item.id))]
   if (catchUp?.remaining.size) {
     // Keep confirmations seen while saving, even if an item leaves the window before the receipt arrives.
     const confirmedIds = project.items.filter(({ id, acknowledged }) => acknowledged && catchUp.remaining.has(id)).map(({ id }) => id)
@@ -52,26 +40,22 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloa
   const needsReload = result !== null && result.rejectedAtReload !== null && lastSuccessfulReload <= result.rejectedAtReload
   const retryIds = shown.filter((id) => result?.remaining.has(id))
   const itemIds = retryIds.length ? retryIds : shown
-  const buttonVisible = itemIds.length > 0 || catchUp !== null
+  const buttonVisible = feed || itemIds.length > 0 || catchUp !== null
   const disabled = needsReload ? reloadingProjects : catchUp?.phase === 'saving' || itemIds.length === 0
   const problem = needsReload ? 'The portfolio mode changed. Reload projects before catching up.'
     : result?.remaining.size ? retryIds.length ? 'APEX could not confirm the rest.' : 'Unconfirmed items are no longer shown.' : null
 
   useLayoutEffect(() => () => inFlight.current?.abort(), [])
-  useLayoutEffect(() => {
-    // A refresh or receipt can move a focused entry into a closed history group.
-    if (lastFocus.current && !lastFocus.current.isConnected && document.activeElement === document.body &&
-        !section.current?.closest('[hidden]')) {
-      (buttonVisible ? button.current : heading.current)?.focus()
-    }
-  })
 
   async function saveCatchUp(ids: string[]) {
     if (inFlight.current || ids.length === 0) return
     const controller = new AbortController()
     const { signal } = controller
     inFlight.current = controller
-    setCatchUp({ phase: 'saving', total: ids.length, remaining: new Set(ids) })
+    // Keep failures hidden by a narrower Feed filter, but submit only the visible snapshot.
+    const remaining = new Set(feed ? result?.remaining : undefined)
+    for (const id of ids) remaining.add(id)
+    setCatchUp({ phase: 'saving', total: remaining.size, remaining })
     let rejectedAtReload: number | null = null
     try {
       for (let start = 0; start < ids.length; start += catchUpBatchSize) {
@@ -93,6 +77,51 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloa
     }
   }
 
+  let label = feed ? 'Mark shown as read' : 'Catch up'
+  if (needsReload) label = 'Reload projects'
+  else if (catchUp?.phase === 'saving') label = feed ? 'Marking as read…' : 'Saving catch-up…'
+  else if (feed && retryIds.length) label = `Retry marking ${itemCount(retryIds.length)} as read`
+  else if (!feed && itemIds.length) label = `${retryIds.length ? 'Retry catch-up' : 'Catch up'} on ${itemCount(itemIds.length)}`
+
+  return <>
+    <button ref={button} hidden={!buttonVisible} type="button" aria-disabled={disabled} onClick={(event) => {
+      if (disabled || event.currentTarget.closest('[hidden]')) return
+      if (needsReload) onReloadProjects(true)
+      else void saveCatchUp(itemIds)
+    }}>{label}</button>
+    {result && <p role={problem ? 'alert' : 'status'}>
+      {result.remaining.size > 0 ? `${result.total - result.remaining.size} of ` : ''}{itemCount(result.total)} acknowledged.
+      {problem && ` ${problem}`}
+    </p>}
+  </>
+}
+
+export function ProjectShipping({ project, marks, pinCounts, blocked, onPin, ...receipt }: ShippingProps & PinActions) {
+  const actions = { pinCounts, blocked, onPin }
+  const section = useRef<HTMLElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const lastFocus = useRef<HTMLElement | null>(null)
+
+  const shipped = marks.filter((mark) => mark.item.kind === 'release' || mark.label === 'PR merged').reverse()
+  const latestRelease = shipped.find((mark) => mark.item.kind === 'release')
+  const isRoutine = (mark: TimelineMark) => mark.item.routine === true && !actions.pinCounts.has(mark.item.id)
+  const unseen = shipped.filter((mark) => mark !== latestRelease && !mark.item.acknowledged)
+  const merges = unseen.filter((mark) => mark.label === 'PR merged' && !isRoutine(mark))
+  const named = [...(latestRelease ? [latestRelease] : []), ...merges.slice(0, 2)]
+  const more = [...unseen.filter((mark) => mark.item.kind === 'release'), ...merges.slice(2)]
+  const maintenance = unseen.filter(isRoutine)
+  const earlier = shipped.filter((mark) => mark !== latestRelease && mark.item.acknowledged)
+  // The named entries and the two visible count summaries represent this entire set.
+  const shown = [...new Set([...named, ...more, ...maintenance].filter((mark) => !mark.item.acknowledged).map(({ item }) => item.id))]
+  useLayoutEffect(() => {
+    // A refresh or receipt can move a focused entry into a closed history group.
+    if (lastFocus.current && !lastFocus.current.isConnected && document.activeElement === document.body &&
+        !section.current?.closest('[hidden]')) {
+      (button.current?.hidden ? heading.current : button.current)?.focus()
+    }
+  })
+
   return <section ref={section} aria-label="Shipped" className="portfolio-workspace-column portfolio-shipping"
     onFocusCapture={(event) => { lastFocus.current = event.target }}
     onBlurCapture={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) lastFocus.current = null }}>
@@ -111,15 +140,6 @@ export function ProjectShipping({ project, mode, marks, onAcknowledged, getReloa
       <MarkList marks={earlier.filter((mark) => !isRoutine(mark))} compact {...actions} />
       <MaintenanceMerges marks={earlier.filter(isRoutine)} compact {...actions} />
     </details>}
-    <button ref={button} hidden={!buttonVisible} type="button" aria-disabled={disabled} onClick={() => {
-      if (disabled || section.current?.closest('[hidden]')) return
-      if (needsReload) onReloadProjects(true)
-      else void saveCatchUp(itemIds)
-    }}>{needsReload ? 'Reload projects' : catchUp?.phase === 'saving' ? 'Saving catch-up…' : itemIds.length > 0
-      ? `${retryIds.length ? 'Retry catch-up' : 'Catch up'} on ${itemCount(itemIds.length)}` : 'Catch up'}</button>
-    {result && <p role={problem ? 'alert' : 'status'}>
-      {result.remaining.size > 0 ? `${result.total - result.remaining.size} of ` : ''}{itemCount(result.total)} acknowledged.
-      {problem && ` ${problem}`}
-    </p>}
+    <ShippingAction {...receipt} project={project} shown={shown} button={button} />
   </section>
 }
