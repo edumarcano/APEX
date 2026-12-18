@@ -102,11 +102,13 @@ With [Notion project notes](configuration.md#notion-project-notes) connected, re
 
 In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or in Orbit to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
 
-Open **Activity** from the Desk for **In flight**, **Shipped**, and private pins. Use **Show more** to inspect the rest of a cached feed. **Shipped** shows releases and merges from the latest eight weeks. Expand maintenance groups to see their individual merges. Open **Timeline** to inspect dates by Monday–Sunday week in your local time zone.
+Open **Activity** in the project header. **Feed** shows releases and merges from the last eight weeks, newest first. Choose **All events**, **Releases**, **Merges** or **Unread**. Select an event title to open the inspector. For open issues and pull requests, use **Browse** on Desk or search **Library**.
 
-Use the catch-up action in **Shipped** to acknowledge the visible work for that project, including merges counted in a visible group. The latest release stays named and earlier work remains available within the eight-week range. After your first acknowledgement, newly discovered shipping stands out, even when its source date is older than your last visit. Opening or refreshing Portfolio leaves your acknowledgements as they are.
+Expand a maintenance group to include its individual merges before choosing **Mark shown as read**. The action covers only releases and merges shown by the current filter when you choose it. It skips hidden events and anything that arrives while APEX saves the change. Opening an event or refreshing the project leaves its read status unchanged.
 
-Choose **Read issue** beside an issue in **In flight**, a saved GitHub reference, or a pin attached to the issue. APEX shows the description, status, labels, and assigned milestone. Use **Open in GitHub** for comments and actions. A saved issue can still open after it closes. If GitHub is unreachable, the saved title remains available. A pasted issue URL stays a regular browser link.
+Switch to **Timeline** to see when pull requests opened or closed alongside releases and merges. Scroll right from **This week** to older weeks in your local time zone. Return to **Orbit** for the separate **Timeline** across projects.
+
+Select an issue in Browse or Library and choose **Read issue** in the inspector. APEX shows the description, status, labels, and assigned milestone. Use **Open in GitHub** for comments and actions. A saved issue can still open after it closes. If GitHub is unreachable, the saved title remains available. A pasted issue URL stays a regular browser link.
 
 Projects opens from local storage. Once the home is visible, Portfolio checks due repositories, subject to their saved coverage and cooldowns. Use **Manage projects** for collection details or to **Refresh** a repository directly. Coverage appears separately for history, open pull requests, and open issues. Saved activity remains visible when GitHub is unreachable.
 
