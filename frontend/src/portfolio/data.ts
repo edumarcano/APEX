@@ -204,6 +204,27 @@ export function projectMarks(project: PortfolioProject, start: string, end: stri
     .sort((left, right) => Date.parse(left.at) - Date.parse(right.at) || left.id.localeCompare(right.id))
 }
 
+// Distinguish matching titles without rendering raw provider IDs or URL fragments.
+export function activityLabels(project: PortfolioProject, marks: TimelineMark[]) {
+  const groups = new Map<string, Map<string, TimelineMark['item']>>()
+  for (const { item } of marks) {
+    const title = item.title.trim().toLowerCase()
+    const group = groups.get(title) ?? new Map<string, TimelineMark['item']>()
+    group.set(item.id, item)
+    groups.set(title, group)
+  }
+  const labels = new Map<string, string>()
+  for (const group of groups.values()) {
+    if (group.size < 2) continue
+    let ordinal = 0
+    for (const item of group.values()) {
+      const repo = project.repositories.find(repo => repo.id === item.repository_id)
+      labels.set(item.id, [repo?.full_name, ++ordinal].filter(Boolean).join(' \u00b7 '))
+    }
+  }
+  return labels
+}
+
 export type TimelineWeek = { start: number; end: number; label: string }
 
 function localMidnight(date: Date, days: number) {

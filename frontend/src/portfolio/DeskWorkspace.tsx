@@ -56,8 +56,8 @@ export function DeskWorkspace(props: Props) {
   const { workspace, searchRequest, onCollection } = props
   const layout = useProjectLayout(workspace.layout)
   const [compact, setCompact] = useState(false)
-  const [temporary, setTemporary] = useState(false)
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const [temporary, setTemporary] = useState(!!props.pinRequest)
+  const [mobileOpen, setMobileOpen] = useState(!!props.pinRequest)
   const [focusSearch, setFocusSearch] = useState(0)
   const [pinRevision, refreshPins] = useState(0)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -146,7 +146,7 @@ export function DeskWorkspace(props: Props) {
     })
   }
 
-  async function change(row: ProjectLibraryRow, status?: PinStatus) {
+  async function change(row: ProjectLibraryRow, status?: PinStatus | 'remove') {
     setMessage('')
     const read = await pins.focusPin(row.key.id)
     if (!read) return
@@ -155,8 +155,8 @@ export function DeskWorkspace(props: Props) {
       return
     }
     const pin = { ...read.value, anchor_title: null, source_url: null }
-    if (!status) {
-      setEditor({ kind: 'edit', pin })
+    if (!status || status === 'remove') {
+      setEditor({ kind: status ?? 'edit', pin })
       return
     }
     if (row.title !== pin.text || row.state !== pin.status || row.updated_at !== pin.updated_at) {
@@ -192,6 +192,10 @@ export function DeskWorkspace(props: Props) {
     if (status) statuses.set(item.source.pin_id, status)
     return { ...item, title: row.title }
   })
+  const pinDialog = editor && <dialog ref={dialog} className="portfolio-management desk-pin-edit" aria-label="Edit private pin"
+        onCancel={event => { event.preventDefault(); if (!pins.pending) setEditor(null) }}>
+        <PinEditor drafts={props.drafts} target={editor} pins={pins} onFinish={message => { setEditor(null); setMessage(message ?? '') }} />
+      </dialog>
   const main = <div className="desk-surface-pane">
       <button type="button" ref={toggle} aria-expanded={open} aria-keyshortcuts="b"
         onClick={togglePanel}>{open ? 'Collapse Browse' : 'Browse'} <kbd>B</kbd></button>
@@ -229,10 +233,6 @@ export function DeskWorkspace(props: Props) {
               <Plus size={14} aria-hidden="true" /> Add to focus</button>}
           </li>)}</ul>
       </section>
-      {editor && <dialog ref={dialog} className="portfolio-management desk-pin-edit" aria-label="Edit private pin"
-        onCancel={event => { event.preventDefault(); if (!pins.pending) setEditor(null) }}>
-        <PinEditor drafts={props.drafts} target={editor} pins={pins} onFinish={message => { setEditor(null); setMessage(message ?? '') }} />
-      </dialog>}
     </div>
   if (managing) return <div ref={workspaceRoot}>
     <DeskLibrary open repairId={props.repairId ?? null} projectId={projectId} mode={mode}
@@ -240,15 +240,23 @@ export function DeskWorkspace(props: Props) {
       onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={() => onCollection()} />
   </div>
   const resultVersion = version + ':' + pinRevision
-  const renderInspector = (row: ProjectLibraryRow, onDenied?: () => void) => <ProjectInspector {...props} row={row} onDenied={onDenied} onRefresh={refresh} />
-  if (library) return <LibraryWorkspace {...props} layout={layout} visit={workspace.collection}
+  const renderInspector = (row: ProjectLibraryRow, onDenied?: () => void) => <>
+    <ProjectInspector {...props} row={row} onDenied={onDenied} onRefresh={refresh} />
+    {row.available && row.key.kind === 'pin' && <div className="projects-actions">
+      <button disabled={!!pins.pending} onClick={() => void change(row)}>Edit pin</button>
+      <button disabled={!!pins.pending} onClick={() => void change(row, 'remove')}>Remove pin</button>
+      {message && <p role="status">{message}</p>}
+    </div>}
+  </>
+  if (library) return <>{pinDialog}<LibraryWorkspace {...props} layout={layout} visit={workspace.collection}
     onCursorConflict={() => { props.setUndo(null); props.onRefresh() }}
-    version={resultVersion} searchRequest={focusSearch} renderInspector={renderInspector} />
-  const results = <ProjectBrowse session={browse}
+    version={resultVersion} searchRequest={focusSearch} renderInspector={renderInspector} /></>
+  const results = <ProjectBrowse session={browse} pinRequest={props.pinRequest}
     startHereId={props.startHereId} waitingId={props.waiting?.reference_id} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
     version={resultVersion} busy={busy} items={labeled} onPlace={onPlace}
     onLibrary={onCollection} searchRequest={focusSearch} visible={open} renderInspector={renderInspector} />
   return <div data-browse-workspace="" ref={workspaceRoot}>
+    {pinDialog}
     <ProjectSplit main={main} width={layout.width} onWidth={width => layout.save({ width })}
       onCompact={setCompact} open={open} busy={busy} panel={<>
         {compact && <button type="button" onClick={togglePanel}>Back to Desk</button>}

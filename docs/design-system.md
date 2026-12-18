@@ -175,9 +175,11 @@ Replace Browse results with inspection in the same pane. Return to the originati
 
 Give **Library** the main pane and start inspection at 37% on wide screens. Keep title inspection separate from selection for placement. Use Title, Source, State and Updated columns when space allows and compact rows when it does not. Preserve the selected item and scroll position across presentation changes. On compact screens, open inspection on demand and provide a visible Back action. Show repository, item kind, number and known state beside GitHub results. Keep pending Notion notes separate from saved links.
 
-In **Activity**, put **In flight** before **Shipped** in reading order. Use adjacent columns when space allows, then stack them at narrow widths. Show the latest release by name and keep individual merges above counted maintenance groups. Disclose the group's items with their source dates.
+Open project **Activity** on **Feed**. Group releases and merges by local day, newest first. Give each row a time, source icon, event kind, title and unread indicator. Identify prereleases. Group routine merges behind an expandable count and keep pinned or unclassified events individual. Place **Mark shown as read** with the Feed filters. Keep open issues and pull requests in Desk Browse and Library.
 
-Use the same local calendar weeks for the Timeline grid and compact activity list. Label the observed date range separately so the partial first and last weeks have clear cutoffs. Keep release names visible and maintenance merges expandable within their weeks.
+Lay out the project **Timeline** from **This week** on the left to older weeks on the right. Give each local Monday–Sunday week a thin top rule, a heading and an accessible date range. Show the observed range so partial weeks are clear. Stack events without boxes, with an icon beside an uppercase stamp and the title below. Use violet for merges, gold for releases and subdued cues for other pull request events. Leave quiet weeks open and show one empty state when the whole range is quiet.
+
+Aim for four readable weeks across on wide screens. Show fewer as space narrows and support horizontal scrolling and keyboard navigation within Timeline. Selecting a title in either view opens the project inspector. Highlight the selected event and keep its week in sight. Restore the reading position when inspection closes or the user returns from Feed. Keep the global Timeline layout independent.
 
 Put coverage next to the work it describes. **Manage projects** is available on Projects for enrollment, project focus, tracking, refresh, and collection details. Return focus to the opening control when the dialog closes.
 

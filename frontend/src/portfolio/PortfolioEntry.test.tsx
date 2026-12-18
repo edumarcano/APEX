@@ -281,7 +281,7 @@ it('opens an unavailable Orbit source directly in the Library editor and restore
   await waitFor(() => expect(screen.getByRole('button', { name: 'Repair source' })).toHaveFocus())
 })
 
-it('opens the exact Next up pin in Activity and keeps global Resume and Timeline outside project navigation', async () => {
+it('opens the exact Next up pin on Desk and keeps global Resume and Timeline outside project navigation', async () => {
   const pin = {
     id: 'pin-a', project_id: cached.projects[0].id, text: 'Current pin body', status: 'next_up', item_id: null,
     anchor_title: null, source_url: null, created_at: '2026-11-12T00:00:00Z', updated_at: '2026-11-12T00:00:00Z', revision: 1,
@@ -294,20 +294,24 @@ it('opens the exact Next up pin in Activity and keeps global Resume and Timeline
     }
     if (url === API_ENDPOINTS.portfolio) return Response.json(portfolioFixture())
     if (url === portfolioResumeUrl) return Response.json({ projects: [] })
-    if (url === pinUrl(pin.id)) return Response.json(pin)
+    if (url === urls.libraryQuery) return Response.json({ ...pinPage, total: 1,
+      rows: [{ ...noteRow, key: { kind: 'pin', id: pin.id }, title: pin.text, state: pin.status }] })
     if (url === urls.desk) return Response.json(emptyDesk)
     throw new Error('Unexpected request')
   })
   vi.stubGlobal('fetch', fetch)
   render(<PortfolioApp />)
   fireEvent.click(await screen.findByRole('button', { name: 'Pin shortcut' }))
-  expect(await screen.findByText(pin.text)).toBeVisible()
-  expect(fetch.mock.calls.some(([url]) => url === urls.desk)).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+  const browse = await screen.findByRole('region', { name: 'Browse' })
+  expect(await within(browse).findByText(pin.text)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Desk' })).toHaveAttribute('aria-current', 'page')
+  expect(fetch.mock.calls.some(([url]) => url === API_ENDPOINTS.portfolio)).toBe(false)
+  await clickButton('Activity')
+  await clickButton('Timeline')
   fireEvent.click(screen.getByRole('button', { name: 'Desk' }))
   await screen.findByRole('button', { name: 'Browse work' })
   fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
-  await screen.findByRole('region', { name: 'Project timeline' })
+  expect(await screen.findByRole('button', { name: 'Timeline' })).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(screen.getByRole('button', { name: 'Orbit' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Pin shortcut' })).toHaveFocus())
   for (const name of ['Resume', 'Timeline']) {
@@ -316,7 +320,6 @@ it('opens the exact Next up pin in Activity and keeps global Resume and Timeline
     await screen.findByRole('region', { name: name === 'Timeline' ? 'Project timeline' : 'Project workspace' })
     fireEvent.click(screen.getByRole('button', { name: 'Orbit' }))
   }
-  expect(fetch.mock.calls.filter(([url]) => url === pinUrl(pin.id))).toHaveLength(1)
   expect(fetch.mock.calls.some(([url]) => url === portfolioResumeUrl)).toBe(true)
 })
 
@@ -1101,4 +1104,66 @@ it('clears Library when a saved source inspection detects a mode change', async 
   await screen.findByRole('button', { name: 'Reload Projects' })
   expect(screen.queryByText(link.title)).toBeNull()
   expect(screen.queryByRole('searchbox')).toBeNull()
+})
+
+it('undoes a Desk placement from Activity without opening inspection', async () => {
+  const saved = { ...emptyDesk, revision: 1, desk_revision: 1, items: [reference] }
+  const writes: RequestInit[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
+    if (url === API_ENDPOINTS.portfolio) return Response.json(portfolioFixture())
+    if (url === urls.libraryQuery) return Response.json(issuePage)
+    if (url === urls.placements || url === urls.desk && init?.method === 'PUT') writes.push(init!)
+    if (url === urls.desk || url === urls.placements) return Response.json(writes.length === 1 ? saved : emptyDesk)
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  await clickButton('Library')
+  await clickButton(/^Review the saved issue/)
+  const inspector = await screen.findByRole('region', { name: 'Library inspector' })
+  fireEvent.click(within(inspector).getByRole('button', { name: 'Add to focus' }))
+  await screen.findByRole('button', { name: 'Undo' })
+  await clickButton('Activity')
+  await screen.findByRole('region', { name: 'Feed' })
+  expect(await screen.findByRole('button', { name: 'Undo' })).toBeVisible()
+  expect(screen.queryByRole('complementary', { name: 'Activity inspection' })).toBeNull()
+  fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+  await screen.findByRole('region', { name: 'Desk' })
+  expect(writes.map(write => write.method)).toEqual(['POST', 'PUT'])
+  expect(JSON.parse(String(writes[1].body))).toMatchObject({ items: [], revision: 1, desk_revision: 1 })
+})
+
+it('follows visible Feed order and clears inspection and private drafts on a receipt mode conflict', async () => {
+  const [merge, release] = cached.projects[0].items
+  const rows = [merge, release].map(item => ({
+    ...issueRow, title: item.title, key: { kind: 'github', id: item.id }, item_kind: item.kind,
+    state: item.kind === 'release' ? 'published' : 'merged',
+  }))
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
+    if (url === API_ENDPOINTS.portfolio) return Response.json(portfolioFixture())
+    if (url === urls.desk) return Response.json(emptyDesk)
+    if (url === urls.libraryQuery) return Response.json({ ...issuePage, rows, total: rows.length })
+    if (String(url).endsWith('/catch-up')) return new Response(null, { status: 412 })
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'private draft' } })
+  await clickButton('Activity')
+  await clickButton(/Editor release/)
+  expect(await screen.findByRole('link', { name: 'Open in GitHub' })).toHaveAttribute('href', release.url)
+  await clickButton('Next')
+  await screen.findByRole('heading', { name: merge.title })
+  await clickButton('Releases')
+  expect(screen.queryByRole('complementary', { name: 'Activity inspection' })).toBeNull()
+  await clickButton(/Editor release/)
+  await screen.findByRole('heading', { name: release.title })
+  await clickButton('Mark shown as read')
+  await screen.findByRole('button', { name: 'Reload Projects' })
+  expect(screen.queryByText(release.title)).toBeNull()
+  await clickButton('Reload Projects')
+  await clickButton('Example project')
+  expect(await screen.findByRole('textbox')).toHaveValue('')
 })

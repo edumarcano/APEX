@@ -34,6 +34,7 @@ export type BrowseSession = {
 }
 
 type Props = LibraryScope & {
+  pinRequest?: { id: string }
   session: BrowseSession
   busy: boolean
   visible: boolean
@@ -87,6 +88,8 @@ export function ProjectBrowse(props: Props) {
 function Browse(props: Props & { owner: string }) {
   const { owner, session, visible, searchRequest, initialQuery, items, busy, onPlace, onLibrary } = props
   const [visit, setVisit] = useState<Visit>(() => {
+    if (props.pinRequest) return { scope: 'pins', tabs: { ...session.visit?.tabs, pins: collection('pins') },
+      path: [{ kind: 'pin', id: props.pinRequest.id }] }
     if (session.owner === owner && session.visit) return session.visit
     const scope = initialQuery?.scope ?? (onLibrary ? 'issues' : 'all')
     return { scope, tabs: { [scope]: collection(scope, initialQuery) }, path: [] }
@@ -114,8 +117,8 @@ function Browse(props: Props & { owner: string }) {
   const root = path[0]
   const selected = path.at(-1)
   const selectedRow = selected && rows.find(row => same(selected, row))
-  const lookup = selected && !selectedRow && (desk || path.length > 1)
-  const external = useLibraryResults(props, visible && lookup ? path.length === 1
+  const lookup = selected && !selectedRow && (desk || path.length > 1 || selected.kind === 'pin')
+  const external = useLibraryResults(props, visible && lookup ? desk && path.length === 1
     ? { state: 'in_focus' }
     : { source: selected.kind === 'pin' ? 'pins' : 'github' } : null, Infinity, 0, selected)
   const found = selectedRow ?? (selected && external.page?.rows.find(value => same(selected, value)))

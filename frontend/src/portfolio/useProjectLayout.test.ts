@@ -58,7 +58,7 @@ it('orders committed changes without blocking local interaction or saving invali
   const write = deferredResponse()
   const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(write.promise).mockResolvedValueOnce(Response.json({}))
   vi.stubGlobal('fetch', fetch)
-  const session: ProjectLayoutSession = { width: 52, collapsed: false, libraryWidth: 37, presentation: 'list' }
+  const session: ProjectLayoutSession = { width: 52, collapsed: false, libraryWidth: 37, activityWidth: 38, presentation: 'list' }
   const { result } = renderHook(() => useProjectLayout(session))
   act(() => {
     result.current.save({ width: 99 })
