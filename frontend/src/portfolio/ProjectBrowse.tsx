@@ -119,8 +119,8 @@ function Browse(props: Props & { owner: string }) {
   const selectedRow = selected && rows.find(row => same(selected, row))
   const lookup = selected && !selectedRow && (desk || path.length > 1 || selected.kind === 'pin')
   const external = useLibraryResults(props, visible && lookup ? desk && path.length === 1
-    ? { state: 'in_focus' }
-    : { source: selected.kind === 'pin' ? 'pins' : 'github' } : null, Infinity, 0, selected)
+    ? { key: selected, state: 'in_focus' }
+    : { key: selected, source: selected.kind === 'pin' ? 'pins' : 'github' } : null, 1)
   const found = selectedRow ?? (selected && external.page?.rows.find(value => same(selected, value)))
   const exact = desk && path.length === 1 ? items.find(item => item.id === desk) : undefined
   const row = desk && path.length === 1

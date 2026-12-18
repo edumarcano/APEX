@@ -110,3 +110,10 @@ it.each([404, 409, 412, 422])('propagates status %i without replaying the query'
   await expect(result).rejects.toMatchObject({ status })
   expect(fetch).toHaveBeenCalledTimes(1)
 })
+
+it('rejects paginated or mismatched results for an exact Library key', async () => {
+  const single = { ...page, total: 1, next_cursor: null }
+  await expect(request(Response.json(single), { key: row.key }).result).resolves.toEqual(single)
+  await expect(request(Response.json(page), { key: row.key }).result).rejects.toThrow()
+  await expect(request(Response.json(single), { key: { kind: 'pin', id: row.key.id } }).result).rejects.toThrow()
+})

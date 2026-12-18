@@ -54,7 +54,7 @@ export function LibraryWorkspace(props: Props) {
   const open = compact === false ? !collapsed && !!first : mobile
   const selected = path.length > 1 && index >= 0 ? path.at(-1) : undefined
   const external = useLibraryResults(scope, open && selected
-    ? { source: selected.kind === 'pin' ? 'pins' : 'github' } : null, Infinity, 0, selected)
+    ? { key: selected, source: selected.kind === 'pin' ? 'pins' : 'github' } : null, 1)
   const current = selected ? external.page?.rows.find(row => identity(row.key) === identity(selected)) : first
 
   if (handled !== searchRequest) {

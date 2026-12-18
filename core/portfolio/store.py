@@ -384,7 +384,7 @@ _SAVED_SOURCES = """
     )
 """
 _REFERENCE_ROWS = f"""
-    SELECT ref.*, p.id AS matched_pin, CASE WHEN pin_repo.links_blocked THEN p.text END AS private_pin_text,
+    SELECT ref.*, p.id AS matched_pin, p.text AS pin_text, pin_repo.links_blocked AS pin_blocked,
            {_GITHUB_FIELDS}
     FROM portfolio_references ref
     LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
@@ -820,13 +820,17 @@ class PortfolioStore:
         PortfolioStore._advance_home_revision(conn, scope)
 
     @staticmethod
-    def pending_notion_notes(conn: sqlite3.Connection, keys: tuple[PortfolioScope, str]) -> sqlite3.Cursor:
+    def pending_notion_notes(
+        conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], note_id: str | None = None,
+    ) -> sqlite3.Cursor:
         # Refresh binds versions to the current generation. Disconnect cascades the mapping's notes.
         return conn.execute(
             """SELECT n.id, n.title, n.preview, n.version, s.title AS notebook
                FROM portfolio_notion_notes n JOIN portfolio_notion_sources s USING (partition, project_id)
                WHERE (n.partition, n.project_id) = (?, ?) AND n.state = 'pending'
-                 AND s.status NOT IN ('denied', 'unconfigured') AND s.generation != '' ORDER BY n.rowid""", keys,
+                 AND s.status NOT IN ('denied', 'unconfigured') AND s.generation != ''"""
+            + (" AND n.id = ?" if note_id else "") + " ORDER BY n.rowid",
+            (*keys, note_id) if note_id else keys,
         )
 
     def deny_notion_access(self, scope: PortfolioScope, project_id: str, generation: str) -> None:
@@ -918,7 +922,7 @@ class PortfolioStore:
         return item["title"]
 
     @staticmethod
-    def _reference(row: sqlite3.Row) -> ProjectReference:
+    def _reference(row: sqlite3.Row, *, home: bool = False) -> ProjectReference:
         value = row["source_value"]
         url = None
         if row["source_kind"] == "link":
@@ -938,7 +942,10 @@ class PortfolioStore:
             available = row["matched_pin"] is not None
         title = row["title"]
         if isinstance(source, PinSource):
-            title = (row["private_pin_text"] or title)[:512] if available else "Unavailable reference"
+            if not available:
+                title = "Unavailable reference"
+            elif home or row["pin_blocked"]:
+                title = row["pin_text"][:512]
         return ProjectReference(id=row["id"], project_id=row["project_id"], title=title,
                                 source=source, available=available, url=url)
 
@@ -1232,7 +1239,7 @@ class PortfolioStore:
                 (scope,),
             ).fetchall()
             refs = {
-                (row["project_id"], row["id"]): self._reference(row) for row in conn.execute(
+                (row["project_id"], row["id"]): self._reference(row, home=True) for row in conn.execute(
                     f"""{_REFERENCE_ROWS}
                     JOIN portfolio_project_choices c ON (c.partition, c.project_id) = (ref.partition, ref.project_id)
                     JOIN portfolio_projects project ON (project.partition, project.id) = (c.partition, c.project_id)
@@ -1381,7 +1388,8 @@ class PortfolioStore:
         with self.project_transaction(*keys) as conn:
             desk = self._desk_choices(conn, keys)
             revision = self._home_revision(conn, scope)
-            rows = [row for row, labels in self._library_rows(conn, keys, desk) if matches(row, request, labels)]
+            rows = [row for row, labels in self._library_rows(conn, keys, desk, request.key)
+                    if matches(row, request, labels)]
             coverage, links = {}, {}
             github = request.scope in ("all", "issues", "pull_requests") and request.source in (None, "github")
             pins = request.scope in ("all", "pins") and request.source in (None, "pins")
@@ -1417,11 +1425,18 @@ class PortfolioStore:
 
     @classmethod
     def _library_rows(
-        cls, conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], desk: sqlite3.Row,
+        cls, conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], desk: sqlite3.Row, key: LibraryIdentity | None,
     ) -> Iterator[tuple[ProjectLibraryRow, list[str]]]:
-        placed = {row[0] for row in conn.execute(
-            "SELECT reference_id FROM portfolio_desk_items WHERE (partition, project_id) = (?, ?)", keys,
-        )}
+        def records(sql: str, kind: str, column: str) -> Iterator[sqlite3.Row]:
+            if key is None:
+                yield from conn.execute(sql, keys)
+            elif key.kind == kind:
+                yield from conn.execute(sql + f" AND {column} = ?", (*keys, key.id))
+            elif kind == "reference" and key.kind in ("github", "pin"):
+                yield from conn.execute(sql + " AND (saved.source_kind, saved.source_value) = (?, ?)",
+                                        (*keys, key.kind, key.id))
+
+        placed: set[str] = set()
 
         def placement(refs: list[ProjectReference]) -> dict:
             if not refs:
@@ -1433,12 +1448,18 @@ class PortfolioStore:
             )
 
         aliases: dict[tuple[str, str], list[ProjectReference]] = defaultdict(list)
-        for saved in conn.execute(
-            f"{_REFERENCE_ROWS} WHERE (ref.partition, ref.project_id) = (?, ?)", keys,
+        for saved in records(
+            f"""SELECT saved.*, d.reference_id AS placed FROM ({_REFERENCE_ROWS}) saved
+                LEFT JOIN portfolio_desk_items d
+                  ON (d.partition, d.project_id, d.reference_id) = (saved.partition, saved.project_id, saved.id)
+                WHERE (saved.partition, saved.project_id) = (?, ?)""", "reference", "saved.id",
         ):
             ref = cls._reference(saved)
+            if saved["placed"]:
+                placed.add(ref.id)
             if isinstance(ref.source, (GitHubSource, PinSource)):
-                aliases[ref.source.kind, saved["source_value"]].append(ref)
+                if not key or key.kind != "reference":
+                    aliases[ref.source.kind, saved["source_value"]].append(ref)
                 continue
             if isinstance(ref.source, LocalFileSource):
                 source = "documents"
@@ -1451,18 +1472,18 @@ class PortfolioStore:
         for refs in aliases.values():
             refs.sort(key=lambda ref: (ref.id not in placed, ref.id))
 
-        for item in conn.execute(
+        for item in records(
             f"""SELECT i.id, i.title, i.published_at, w.draft, {_GITHUB_FIELDS}
-                FROM portfolio_items i {_GITHUB_JOINS} WHERE (i.partition, i.project_id) = (?, ?)""", keys,
+                FROM portfolio_items i {_GITHUB_JOINS} WHERE (i.partition, i.project_id) = (?, ?)""", "github", "i.id",
         ):
             refs = aliases.pop(("github", item["id"]), [])
             context = cls._github_context(item)
-            key = LibraryIdentity(kind="github", id=item["id"])
+            item_key = LibraryIdentity(kind="github", id=item["id"])
             if not context["available"]:
                 if not item["slug"] and not refs:
                     continue
                 yield ProjectLibraryRow(
-                    key=key, source="github", title="Unavailable reference", state="unavailable",
+                    key=item_key, source="github", title="Unavailable reference", state="unavailable",
                     available=False, repository=None if item["slug"] else context["repository"], **placement(refs),
                 ), []
                 continue
@@ -1473,15 +1494,15 @@ class PortfolioStore:
             labels = [ref.title for ref in refs]
             labels.append(_github_search_text(item["title"], item["cached_url"], item["slug"], item["item_kind"]))
             yield ProjectLibraryRow(
-                key=key, source="github", title=refs[0].title if refs else item["title"],
+                key=item_key, source="github", title=refs[0].title if refs else item["title"],
                 available=True, state=state, updated_at=timestamp, time_kind=time_kind if timestamp else None,
                 repository=context["repository"], item_kind=item["item_kind"], number=context["number"],
                 number_label=number, draft=item["draft"] if state in ("open", "unknown") else None, **placement(refs),
             ), labels
 
-        for pin in conn.execute(
+        for pin in records(
             f"""SELECT {_PIN_FIELDS}, r.id AS repository_id, r.link_revision
-                {_PIN_FROM} WHERE (p.partition, p.project_id) = (?, ?)""", keys,
+                {_PIN_FROM} WHERE (p.partition, p.project_id) = (?, ?)""", "pin", "p.id",
         ):
             refs = aliases.pop(("pin", pin["id"]), [])
             labels = [ref.title for ref in refs]
@@ -1506,7 +1527,9 @@ class PortfolioStore:
                 title="Unavailable reference", available=False, state="unavailable", **placement(refs),
             ), []
 
-        for note in cls.pending_notion_notes(conn, keys):
+        if key and key.kind != "notion":
+            return
+        for note in cls.pending_notion_notes(conn, keys, key.id if key else None):
             yield ProjectLibraryRow(
                 key=LibraryIdentity(kind="notion", id=note["id"]), source="notion", title=note["title"],
                 state="review", available=True, review_version=note["version"],

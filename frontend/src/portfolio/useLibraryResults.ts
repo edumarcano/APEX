@@ -2,7 +2,7 @@ import { useContext, useEffect, useEffectEvent, useMemo, useState } from 'react'
 
 import { matchesRepositoryLinks } from './data'
 import { ProjectRequestError, type ReferenceLinkPolicy } from './projectChoices'
-import { queryProjectLibrary, type ProjectLibraryPage, type ProjectLibraryQuery, type ProjectLibraryRow } from './projectLibrary'
+import { queryProjectLibrary, type ProjectLibraryPage, type ProjectLibraryQuery } from './projectLibrary'
 import type { Portfolio } from './types'
 import { ProjectModeConflict } from './useProjectSnapshot'
 
@@ -15,12 +15,12 @@ export type LibraryScope = {
 
 export function useLibraryResults(
   { projectId, mode, version, linkPolicy }: LibraryScope,
-  query: ProjectLibraryQuery | null, depth: number, delay = 0, find?: ProjectLibraryRow['key'],
+  query: ProjectLibraryQuery | null, depth: number, delay = 0,
   onCursorConflict?: () => void,
 ) {
   const invalidate = useContext(ProjectModeConflict)
   const [attempt, setAttempt] = useState(0)
-  const filter = query && JSON.stringify([query, find])
+  const filter = query && JSON.stringify(query)
   const request = useMemo(() => ({ projectId, mode, version, filter, attempt }), [projectId, mode, version, filter, attempt])
   const [result, setResult] = useState<{ request: typeof request; page: ProjectLibraryPage | null; depth: number }>()
   const current = result?.request === request ? result : undefined
@@ -44,7 +44,6 @@ export function useLibraryResults(
       }
       combined = combined ? { ...next, rows: combined.rows.concat(next.rows) } : next
       count++
-      if (find && next.rows.some(({ key }) => key.kind === find.kind && key.id === find.id)) break
     }
     if (!signal.aborted && combined) setResult({ request, page: combined, depth: count })
   })
@@ -76,7 +75,7 @@ export function useLibraryResults(
     }
   }, [request, depth, delay, stale])
   return {
-    page, pending: !!query && (!current || stale || !find && !!page?.next_cursor && current.depth < depth),
+    page, pending: !!query && (!current || stale || !!page?.next_cursor && current.depth < depth),
     failed: !!query && current?.page === null,
     retry: () => setAttempt(value => value + 1),
   }

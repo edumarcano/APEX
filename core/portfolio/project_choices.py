@@ -290,7 +290,13 @@ LibraryFilter = LibraryState | Literal["issue", "pull_request", "release", "draf
 LIBRARY_PAGE_SIZE = 25
 
 
+class LibraryIdentity(ProjectContract):
+    kind: Literal["github", "pin", "reference", "notion"]
+    id: PortfolioItemId
+
+
 class ProjectLibraryQuery(ProjectContract):
+    key: LibraryIdentity | None = None
     scope: Literal["all", "issues", "pull_requests", "pins", "saved"] = "all"
     query: Annotated[str, StringConstraints(strict=True, max_length=200, pattern=r"^[^\x00]*$")] = ""
     source: LibrarySource | None = None
@@ -298,11 +304,6 @@ class ProjectLibraryQuery(ProjectContract):
     sort: Literal["recent", "oldest", "title"] = "recent"
     group_by_source: StrictBool = False
     cursor: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=128)] | None = None
-
-
-class LibraryIdentity(ProjectContract):
-    kind: Literal["github", "pin", "reference", "notion"]
-    id: PortfolioItemId
 
 
 class ProjectLibraryRow(ProjectContract):

@@ -114,7 +114,8 @@ class PortfolioProjectsTests(unittest.TestCase):
         result = self.store.update_project_desk(*keys, **change)
         self.assertEqual(result["items"], [plan, pin])
         self.assertEqual(result["waiting"], WaitingChoice(reference_id=pin.id, reason="Approval"))
-        self.assertEqual(self.home().projects[0].start_here, pin)
+        current = self.store.get_pin("production", pin.source.pin_id)
+        self.assertEqual(self.home().projects[0].start_here, pin.model_copy(update={"title": current.text}))
         with closing(PortfolioStore(sqlite3.connect(self.path))) as second:
             self.assertEqual(second.project_desk(*keys), result)
             for field in ("revision", "desk_revision"):
@@ -367,6 +368,23 @@ class PortfolioProjectsTests(unittest.TestCase):
                 ), target)
             self.assertEqual(self.store.project_desk(*keys), before)
 
+    def test_home_roles_follow_edits_without_rewriting_saved_pin_labels(self):
+        keys = "production", "beacon"
+        pin = self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="Ship Friday"), now=self.now)
+        desk = self.store.project_desk(*keys)
+        for role in ("start_here", "waiting"):
+            desk = self.store.place_project_desk(*keys, self.placement(desk, ("pin", pin.id), role=role))
+        self.store.update_pin("production", pin.id, PortfolioPinPatch(
+            expected_revision=1, text="Ship Monday"), now=self.now)
+        home = self.home().projects[0]
+        self.assertEqual(home.start_here.title, "Ship Monday")
+        self.assertEqual(home.waiting_reference.title, "Ship Monday")
+        self.assertIn("Ship Friday", [ref.title for ref in self.store.read_references(*keys).references])
+        self.store.delete_pin("production", pin.id, 2)
+        missing = self.home().projects[0].start_here
+        self.assertFalse(missing.available)
+        self.assertNotIn("Ship", missing.title)
+
     def test_blocked_pin_anchor_stays_hidden_when_placed_or_previewed(self) -> None:
         keys = "production", "beacon"
         pin = self.store.create_pin(*keys, PortfolioPinCreate(
@@ -375,6 +393,13 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertTrue(pin.anchor_title)
         existing, = self.store.project_desk(*keys)["items"]
         self.assertEqual(existing.title, pin.anchor_title)
+        custom = self.store.save_reference(*keys, ReferenceWrite(
+            expected_revision=self.home().revision, source=existing.source, title="Custom label",
+        ), existing.id)
+        self.choose("beacon", "start_here", reference_id=custom.id)
+        self.assertIn(custom, self.store.read_references(*keys).references)
+        current = self.store.get_pin("production", existing.source.pin_id)
+        self.assertEqual(self.home().projects[0].start_here.title, current.text)
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("UPDATE portfolio_repositories SET links_blocked = 1 WHERE id = 'beacon-repo'")
         preview = self.store.get_pin("production", pin.id)
@@ -382,7 +407,8 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertEqual(preview.text, pin.text)
         desk = self.store.project_desk(*keys)
         self.assertEqual(desk["items"][0].id, existing.id)
-        self.assertEqual(desk["items"][0].title, self.store.get_pin("production", existing.source.pin_id).text)
+        self.assertEqual(desk["items"][0].title, current.text)
+        self.assertEqual(self.home().projects[0].start_here.title, current.text)
         placed = self.store.update_project_desk(
             *keys, revision=desk["revision"], desk_revision=desk["desk_revision"],
             items=[ref.id for ref in desk["items"]], start_here_id=None, waiting_id=None, pin_id=pin.id,

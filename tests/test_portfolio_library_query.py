@@ -77,6 +77,16 @@ class ProjectLibraryTests(unittest.TestCase):
         with self.assertRaises(PortfolioConflictError):
             self.query(scope="pull_requests", cursor="malformed")
 
+    def test_exact_key_limits_results_and_respects_filters_and_project(self):
+        self.add_prs(51)
+        key = dict(kind="github", id="pr-051")
+        page = self.query(key=key)
+        self.assertEqual((page.total, page.next_cursor), (1, None))
+        self.assertEqual(page.rows[0].number, 51)
+        self.assertEqual(self.query(key=key, state="in_focus").rows, [])
+        self.assertEqual(self.query(key=dict(kind="pin", id="pr-051")).rows, [])
+        self.assertEqual(self.query(key=dict(kind="pin", id="atlas-pin")).rows, [])
+
     def test_partial_unknown_and_terminal_evidence(self):
         self.add_prs(2)
         self.assertEqual(self.query(scope="pull_requests", state="draft").total, 2)
@@ -129,6 +139,8 @@ class ProjectLibraryTests(unittest.TestCase):
         self.assertIsNone(pin.anchor_title)
         self.assertIsNone(pin.anchor_id)
         blocked, = self.query(state="in_focus").rows
+        self.assertEqual(self.query(key=blocked.key).rows, [blocked])
+        self.assertEqual(self.query(key=pin.key).rows, [pin])
         self.assertFalse(blocked.available)
         self.assertIsNone(blocked.number_label)
         self.assertIsNone(blocked.repository.link.url)
@@ -155,6 +167,7 @@ class ProjectLibraryTests(unittest.TestCase):
         with patch.object(NotionClient, "read", return_value=page):
             note, = service.refresh(KEYS, generation).notes
         review, = self.query(query="Notebook").rows
+        self.assertEqual(self.query(key=review.key).rows, [review])
         self.assertEqual(review.review_version, note.version)
         self.assertEqual(self.query(query="Private preview").total, 0)
         first = self.query()
@@ -167,6 +180,7 @@ class ProjectLibraryTests(unittest.TestCase):
             self.query(cursor=first.next_cursor)
         edited = self.query()
         self.store.deny_notion_access(*KEYS, generation)
+        self.assertEqual(self.query(key=review.key).rows, [])
         self.assertEqual(self.query(source="notion").total, 0)
         self.assertEqual(self.query(query="Review me").total, 0)
         self.assertEqual(first.revision, self.query().revision)
@@ -185,6 +199,7 @@ class ProjectLibraryTests(unittest.TestCase):
         saved = self.query(scope="saved", group_by_source=True, sort="title")
         self.assertEqual([r.key.id for r in saved.rows], ["fourth", "one", "two", "third"])
         self.assertEqual([r.source for r in saved.rows], ["links", "links", "links", "threads"])
+        self.assertEqual(self.query(key=saved.rows[1].key).rows, [saved.rows[1]])
         self.assertFalse(saved.coverage)
         self.assertEqual(self.query(query="secret-path").total, 0)
         self.assertNotIn("secret-path", saved.model_dump_json())
