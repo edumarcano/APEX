@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { isPin } from './data'
 import { guardReferenceLink, placedReference, projectChoiceUrls,
   type DeskRole, type DeskSource, type ProjectReference, type ReferenceLinkPolicy } from './projectChoices'
-import { ProjectReferences } from './ProjectReferences'
+import { ProjectReferences, type ReferenceDraft } from './ProjectReferences'
 import { managementEscape } from './managementEscape'
 import { ReferenceAction } from './ReferenceAction'
 import { pinUrl } from './requests'
@@ -19,6 +19,8 @@ type Props = Scope & {
   linkPolicy: ReferenceLinkPolicy
   items: ProjectReference[]
   busy: boolean
+  revision?: number
+  invalidation?: number
   search?: LibrarySearch
   onSearch?: (search: LibrarySearch) => void
   onPlace: (source: DeskSource, role?: DeskRole, beforeId?: string) => void
@@ -90,7 +92,13 @@ export function DeskLibrary(props: Props) {
 
 const sections = { saved: 'Saved', notion: 'Notion' }
 type Section = keyof typeof sections
-export type LibrarySearch = { section: Section; queries: Record<Section, string> }
+export type LibrarySearch = {
+  section: Section
+  queries: Record<Section, string>
+  resumeManagement?: boolean
+  referenceDraft?: ReferenceDraft
+  notionAddress?: string
+}
 
 function Visit(props: Props) {
   const [search, setSearch] = useState<LibrarySearch>(props.search ?? {
@@ -99,14 +107,14 @@ function Visit(props: Props) {
   const current = props.onSearch && props.search ? props.search : search
   return props.open ? <Management key={props.repairId} {...props} search={current} onSearch={next => {
     setSearch(next)
-    props.onSearch?.(next)
+    props.onSearch?.({ ...next, resumeManagement: !!(next.referenceDraft || next.notionAddress) })
   }} /> : null
 }
 
-function Management({ projectId, mode, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
+function Management({ projectId, mode, revision, invalidation, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
   Props & { search: LibrarySearch; onSearch: (search: LibrarySearch) => void }) {
   const [preview, setPreview] = useState<string | null>(null)
-  const [section, setSection] = useState<Section>(repairId || search.section !== 'notion' ? 'saved' : 'notion')
+  const [section, setSection] = useState<Section>(search.referenceDraft || (repairId && !search.notionAddress) || search.section !== 'notion' ? 'saved' : 'notion')
   const [editing, setEditing] = useState(false)
   const [keeping, setKeeping] = useState(false)
   const [kept, setKept] = useState(false)
@@ -155,10 +163,12 @@ function Management({ projectId, mode, linkPolicy, items, busy, repairId, onPlac
       <input ref={input} type="search" maxLength={200} value={query} onChange={event =>
         onSearch({ ...search, queries: { ...search.queries, [section]: event.currentTarget.value } })} />
     </label>
-    {section === 'saved' ? <ProjectReferences projectId={projectId} mode={mode} linkPolicy={linkPolicy}
+    {section === 'saved' ? <ProjectReferences key={invalidation} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
       repairId={repairId ?? undefined} onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
-      library={{ query, busy, onRefresh, onStart, placement, onEditing: setEditing }} /> : <>
+      library={{ query, busy, revision, onRefresh, onStart, placement, onEditing: setEditing,
+        referenceDraft: search.referenceDraft, onDraft: referenceDraft => onSearch({ ...search, referenceDraft }) }} /> : <>
       <ProjectNotion url={projectChoiceUrls(projectId).notion} mode={mode} search={query}
+        initialAddress={search.notionAddress} onAddress={notionAddress => onSearch({ ...search, notionAddress })}
         blocked={busy} onEditing={setEditing} onBack={onClose} onKeeping={setKeeping} onKept={() => setKept(true)} onWriteSettled={onRefresh} />
       {kept && <p role="status">Link added to Saved.</p>}
     </>}

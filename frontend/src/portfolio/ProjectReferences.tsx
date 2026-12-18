@@ -42,6 +42,19 @@ function contextFor({ available, source, url }: ProjectReference) {
   return hostname
 }
 
+export type ReferenceDraft = {
+  id: string
+  original?: string
+  kind: Exclude<ReferenceSource['kind'], 'local_file'>
+  title: string
+  locator: string
+  collapsed: boolean
+}
+
+function referenceIdentity(target?: ProjectReference) {
+  return target && JSON.stringify([target.source, target.title, target.available])
+}
+
 type AttachmentDraft = { source: DesktopFileSource; target?: ProjectReference }
 
 export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, linkPolicy, library }: {
@@ -50,6 +63,9 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   linkPolicy: ReferenceLinkPolicy
   library?: {
     query: string
+    revision?: number
+    referenceDraft?: ReferenceDraft
+    onDraft?: (draft?: ReferenceDraft) => void
     busy: boolean
     onRefresh: () => void
     onEditing?: (editing: boolean) => void
@@ -77,11 +93,14 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   const desktop = isNativeDesktop()
   useRefreshReferenceLinks(mode, snapshot?.references ?? noReferences, links, { ...refs, pending: pending || keeping })
   const blocked = !!library?.busy || keeping || fileBusy || pending || (problem !== null && problem !== 'invalid')
-  const editingId = editor ?? repairTarget
+  const restored = library?.referenceDraft
+  const editingId = restored?.id ?? editor ?? repairTarget
   const editing = snapshot?.references.find(({ id }) => id === editingId)
   const target = editing && guardReferenceLink(editing, links)
   const initialRelink = desktop && target?.id === repairTarget && target?.source.kind === 'local_file'
-  const showEditor = editor === 'new' || (target !== undefined && !initialRelink)
+  const staleDraft = !!restored && restored.original !== referenceIdentity(target)
+  const differentRevision = snapshot && library?.revision !== undefined && snapshot.revision !== library.revision
+  const showEditor = !!restored || editor === 'new' || (target !== undefined && !initialRelink)
   const savedDraft = draft && snapshot?.references.find(({ id }) => id === (draft.target?.id ?? draft.source.binding_id))
   const draftConfirmed = draft && savedDraft?.source.kind === 'local_file' &&
     savedDraft.source.binding_id === draft.source.binding_id
@@ -137,6 +156,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
 
   function closeEditor() {
     focusRequest.current = true
+    library?.onDraft?.()
     setEditor(null)
     setRepairTarget(undefined)
   }
@@ -154,6 +174,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
 
   async function saveSource(source: ReferenceSource, title: string | undefined) {
     if (!snapshot || blocked || fileOperation.current) return
+    if (staleDraft) return
     const saved = await save(target ? urls.reference(target.id) : urls.references, projectWrite(target ? 'PUT' : 'POST', {
       source, title, expected_revision: snapshot.revision,
     }))
@@ -228,6 +249,14 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
       {(problem !== 'invalid' || draft) && <button type="button" onClick={problem === 'mode' || (!snapshot && problem === 'missing') ? onBack : () => refs.reload()}>
         {problem === 'mode' || (!snapshot && problem === 'missing') ? 'Reload projects' : 'Reload references'}</button>}
     </>}
+    {differentRevision && !pending && !library?.busy && !problem && <p role="alert">
+      Project choices changed. Reload before assigning a role or placing a reference.
+      <button type="button" onClick={() => {
+        setConfirm(null)
+        refs.reload()
+        library?.onRefresh()
+      }}>Reload Desk and references</button>
+    </p>}
     {fileProblem && <p role="alert">{fileProblem}</p>}
     {draft && !draftConfirmed && <div className="projects-actions">
       <span role="status">{fileBusy ? 'Saving' : 'Selected file'} {draft.source.filename}</span>
@@ -249,7 +278,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
           <h3>{group}</h3>
           <ul className="projects-list">{members.map(({ reference, name, ordinal, context }) => {
             const isStart = reference.id === snapshot.start_here_id
-            const startBlocked = blocked || (!!library && (showEditor || !!draft || !!confirm || (!isStart && !reference.available)))
+            const startBlocked = blocked || !!differentRevision || (!!library && (showEditor || !!draft || !!confirm || (!isStart && !reference.available)))
             const duplicate = (counts.get(name) ?? 0) > 1
             const detail = [context, duplicate && `Reference ${ordinal}`].filter(Boolean).join(' \u00b7 ')
             const expanded = managing === reference.id || confirm === reference.id
@@ -261,7 +290,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
                 {detail && <small>{detail}</small>}
               </div>
               <div className="projects-actions">
-                {library?.placement(reference, blocked || showEditor || confirm !== null || !!draft)}
+                {library?.placement(reference, blocked || !!differentRevision || showEditor || confirm !== null || !!draft)}
                 <button type="button" aria-disabled={startBlocked} onClick={() => {
                   if (startBlocked) return
                   if (library) library.onStart(isStart ? null : reference)
@@ -294,8 +323,10 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
         <button type="button" disabled={index === last || showEditor || confirm !== null}
           onClick={() => changePage(index + 1)}>Next references</button>
       </div>}
+      {staleDraft && <p role="alert">The original reference changed. Copy your edits and cancel to review the current source.</p>}
       {snapshot && editingId && !target && editingId !== 'new' && <p role="status">That reference is no longer saved.</p>}
-      {showEditor ? <ReferenceEditor key={editingId} mode={mode} projectId={projectId} linkPolicy={linkPolicy} target={library && target && !target.available ? { ...target, title: '' } : target} blocked={blocked}
+      {showEditor ? <ReferenceEditor key={editingId} restored={restored} onDraft={library?.onDraft} original={referenceIdentity(target)}
+        mode={mode} projectId={projectId} linkPolicy={linkPolicy} target={library && target && !target.available ? { ...target, title: '' } : target} blocked={blocked || staleDraft}
         onSave={saveSource} onClose={closeEditor} /> :
         <div className="projects-actions">
           <button type="button" disabled={blocked || confirm !== null} onClick={() => setEditor('new')}>Add reference</button>
@@ -310,19 +341,29 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   </section>
 }
 
-function ReferenceEditor({ mode, projectId, linkPolicy, target, blocked, onSave, onClose }: {
+function ReferenceEditor({ restored, original, onDraft, mode, projectId, linkPolicy, target, blocked, onSave, onClose }: {
+  restored?: ReferenceDraft
+  original?: string
+  onDraft?: (draft: ReferenceDraft) => void
   mode: Portfolio['mode']; projectId: string; linkPolicy: ReferenceLinkPolicy; target?: ProjectReference; blocked: boolean
   onSave: (source: ReferenceSource, title: string | undefined) => Promise<void>
   onClose: () => void
 }) {
-  const [kind, setKind] = useState<Exclude<ReferenceSource['kind'], 'local_file'>>(
-    target?.available && target.source.kind !== 'local_file' ? target.source.kind : 'link',
-  )
-  const [title, setTitle] = useState(target?.title ?? '')
-  const [locator, setLocator] = useState(target?.source.kind === 'link' ? target.source.locator : '')
+  const [local, setLocal] = useState<ReferenceDraft>(() => restored ?? {
+    id: target?.id ?? 'new', original,
+    kind: target?.available && target.source.kind !== 'local_file' ? target.source.kind : 'link',
+    title: target?.title ?? '',
+    locator: target?.source.kind === 'link' ? target.source.locator : '',
+    collapsed: false,
+  })
+  const { kind, title, locator, collapsed } = local
+  function change(fields: Partial<ReferenceDraft>) {
+    const next = { ...local, ...fields }
+    setLocal(next)
+    onDraft?.(next)
+  }
   const kindSelect = useRef<HTMLSelectElement>(null)
   const kindId = useId()
-  const [collapsed, setCollapsed] = useState(false)
   const resume = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     if (collapsed) resume.current?.focus()
@@ -335,34 +376,34 @@ function ReferenceEditor({ mode, projectId, linkPolicy, target, blocked, onSave,
   }
 
   return <>
-    {collapsed && <button type="button" ref={resume} onClick={() => setCollapsed(false)}>Resume editing</button>}
+    {collapsed && <button type="button" ref={resume} onClick={() => change({ collapsed: false })}>Resume editing</button>}
     <div hidden={collapsed} onKeyDown={event => {
       if (!managementEscape(event)) return
       event.stopPropagation()
       event.preventDefault()
-      setCollapsed(true)
+      change({ collapsed: true })
     }}>
       <div className="projects-form" aria-label={target ? 'Replace reference source' : 'Add reference'}>
         <div className="projects-field">
           <label htmlFor={kindId}>Source</label>
           <select ref={kindSelect} id={kindId} value={kind} onChange={(event) => {
             const next = event.currentTarget.value
-            if (next === 'link' || next === 'github' || next === 'pin') setKind(next)
+            if (next === 'link' || next === 'github' || next === 'pin') change({ kind: next })
           }}>
             <option value="link">Link or thread locator</option>
             <option value="github">Cached GitHub item</option>
             <option value="pin">Private pin</option>
           </select>
         </div>
-        <label>Title (optional)<input maxLength={512} value={title} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
+        <label>Title (optional)<input maxLength={512} value={title} onChange={(event) => change({ title: event.currentTarget.value })} /></label>
         {kind === 'link' ? <form className="projects-form" onSubmit={submitLink}>
           <label>Address<input value={locator} maxLength={2048} required spellCheck={false} autoCapitalize="none"
-            onChange={(event) => setLocator(event.currentTarget.value)} /></label>
+            onChange={(event) => change({ locator: event.currentTarget.value })} /></label>
           <div className="projects-actions"><button type="submit" disabled={blocked || !locator.trim()}>Save reference</button></div>
         </form> : <CandidatePicker key={kind} mode={mode} projectId={projectId} linkPolicy={linkPolicy} kind={kind} blocked={blocked}
           onSelect={(source) => void onSave(source, title.trim() || undefined)} />}
         <div className="projects-actions">
-          <button type="button" onClick={() => setCollapsed(true)}>Minimize editor</button>
+          <button type="button" onClick={() => change({ collapsed: true })}>Minimize editor</button>
           <button type="button" onClick={onClose}>Cancel</button>
         </div>
       </div>

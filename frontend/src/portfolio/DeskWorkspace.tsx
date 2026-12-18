@@ -20,7 +20,7 @@ import './deskPins.css'
 
 type Props = DeskProps & Pick<ComponentProps<typeof DeskSurface>,
   'items' | 'busy' | 'startHereId' | 'waiting' | 'onChange' | 'renderOpen'> &
-  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { onBatch: (sources: DeskSource[]) => Promise<boolean>; version: string; locate: { id: string } | null }
+  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { onBatch: (sources: DeskSource[]) => Promise<boolean>; version: string; revision: number; invalidation: number; locate: { id: string } | null }
 
 function pinStatus(row: ProjectLibraryRow) {
   return pinStatuses.find(status => row.state === status)
@@ -57,7 +57,7 @@ export function DeskWorkspace(props: Props) {
   const [pinRevision, refreshPins] = useState(0)
   const toggle = useRef<HTMLButtonElement>(null)
   const workspaceRoot = useRef<HTMLDivElement>(null)
-  const managing = library && (props.repairId || workspace.collection.managing)
+  const managing = library && (props.repairId || workspace.collection.managing || search?.resumeManagement)
   const open = compact ? mobileOpen : temporary || !layout.collapsed
   const browse = workspace.browse
   const [searchView, setSearchView] = useState(library)
@@ -230,9 +230,12 @@ export function DeskWorkspace(props: Props) {
       </section>
     </div>
   if (managing) return <div ref={workspaceRoot}>
-    <DeskLibrary open repairId={props.repairId ?? null} projectId={projectId} mode={mode}
+    <DeskLibrary open revision={props.revision} invalidation={props.invalidation} repairId={props.repairId ?? null} projectId={projectId} mode={mode}
       search={search} onSearch={onSearch} linkPolicy={linkPolicy} items={labeled} busy={busy}
-      onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={() => onCollection()} />
+      onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={() => {
+        if (search?.resumeManagement) onSearch({ ...search, resumeManagement: false })
+        onCollection()
+      }} />
   </div>
   const resultVersion = version + ':' + pinRevision
   const renderInspector = (row: ProjectLibraryRow, onDenied?: () => void) => <>

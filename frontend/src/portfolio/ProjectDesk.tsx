@@ -157,7 +157,7 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
     </div>}
     {snapshot && !problem && (props.inspection ? props.inspection({ ...props, busy: pending, onPlace: place, onStart: assignStart,
       version: JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation]) }) :
-      <DeskWorkspace {...props} items={items} busy={pending} locate={locate}
+      <DeskWorkspace {...props} revision={snapshot.revision} invalidation={invalidation} items={items} busy={pending} locate={locate}
         version={JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation])}
         startHereId={snapshot.start_here_id} waiting={snapshot.waiting} onPlace={place} onBatch={sources => save({ sources })}
         onChange={(ids, start, waiting) => save({ layout: { items: ids, start_here_id: start, waiting_id: waiting } })}
