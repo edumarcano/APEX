@@ -78,21 +78,17 @@ Use the project header to switch between **Desk**, **Library** and **Activity**.
 
 Press **N** or choose **New pin** in any project view to write a private note on Desk. Press **Enter** to save or **Shift+Enter** for a new line. To attach a note to an issue or pull request, select its title in Browse and write the note in the inspector. APEX keeps separate drafts for the project and each item in memory during the session.
 
-Recent active notes appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes a pin from recent notes and Resume while preserving its position, Start here and Waiting. **Reopen** returns it to a note. Choose **All pins** to browse active pins. Find completed notes in **Library** under **Private pins**.
+Recent active notes appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes a pin from recent notes and Resume while preserving its position, Start here and Waiting. **Reopen** returns it to a note. Choose **All pins** to browse active pins. Find completed notes in **Library** with the **Done** filter.
 
 On a wide Desk, **Browse** opens with confirmed open issues. Switch to **PRs**, **Pins** or **Saved**, or press **/** to search. Check the coverage before treating an empty list as complete. Select a title to inspect cached information. Reading live issue details requires a separate action.
 
 Use the plus button to add several results without leaving Browse. Press **B** to toggle the pane. Drag the divider or focus it and use the arrow keys to change its width. On smaller screens choose **Back to Desk** to return.
 
-Choose **Full Library** to carry your current search into Library. Open **Library** from the project header to manage collections. APEX remembers your search in each collection for that project during the session. On a wide screen, drag a result onto the Desk. **Place on Desk** works at any width. **Locate on Desk** takes you to an existing object.
+Open **Library** to search the whole project. Choose **Full Library** from Browse to carry over its scope, search and sort order. Filter by source or state, group by source, or switch between list and table. The search uses local data. An unknown issue status means APEX cannot confirm whether the issue is open.
 
-| Collection | What you can do |
-| --- | --- |
-| Saved | Attach or relink a file, save a link or thread, and manage saved references. |
-| GitHub | Search cached items by repository, title or number. Check coverage and use **Read issue** for current details. |
-| Private pins | Search the project's pins or filter to **Next up**. Placing a pin keeps the note separate from its source. |
-| Notion | Refresh explicitly. **Keep** adds a link to Saved. Place it when you need it. |
-| Activity | Inspect work in flight and shipping history. |
+Select a title to inspect it. **Back** returns to the results. **Locate on Desk** takes you to an existing object. To place several items, use their checkboxes or **Select page**. Load more results to extend your selection up to 100 items. Changing the search or filters clears the selection. **Add to focus** places the selected items in result order as one change.
+
+Choose **Manage Library** to save a link or thread, attach or relink a local file in the desktop app, or edit and remove saved references. In **Notion**, refresh explicitly and review pending notes. **Keep** saves an ordinary link that you can add to focus. **Dismiss** removes the suggestion.
 
 A closed issue stays on your Desk until you move it. Clear **Waiting** when the dependency is resolved.
 

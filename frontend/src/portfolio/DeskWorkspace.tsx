@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { Pin, Plus } from 'lucide-react'
 
+import { LibraryWorkspace } from './LibraryWorkspace'
 import { ProjectBrowse } from './ProjectBrowse'
 import { ProjectInspector } from './ProjectInspector'
 import { ProjectSplit } from './ProjectSplit'
@@ -10,7 +11,7 @@ import { DeskSurface } from './DeskSurface'
 import { PinComposer } from './PinComposer'
 import type { DeskProps } from './ProjectDesk'
 import { PinEditor, type PinEditorTarget } from './ProjectPins'
-import { guardReferenceLink } from './projectChoices'
+import { guardReferenceLink, type DeskSource } from './projectChoices'
 import type { ProjectLibraryRow } from './projectLibrary'
 import { pinStatuses, type PinStatus } from './types'
 import { useDeskPins } from './useDeskPins'
@@ -20,14 +21,14 @@ import './deskPins.css'
 
 type Props = DeskProps & Pick<ComponentProps<typeof DeskSurface>,
   'items' | 'busy' | 'startHereId' | 'waiting' | 'onChange' | 'renderOpen'> &
-  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { version: string; locate: { id: string } | null }
+  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { onBatch: (sources: DeskSource[]) => Promise<boolean>; version: string; locate: { id: string } | null }
 
 function pinStatus(row: ProjectLibraryRow) {
   return pinStatuses.find(status => row.state === status)
 }
 
 export function DeskWorkspace(props: Props) {
-  const { projectId, mode, linkPolicy, version, library, captureRequest, onCapture, onDesk,
+  const { projectId, mode, linkPolicy, version, library, captureRequest, onCapture,
     items, busy, onPlace, onMarker, onSearch, search } = props
   const invalidate = useContext(ProjectModeConflict)
   const placedIds = items.flatMap(item => item.source.kind === 'pin' && item.available ? [item.source.pin_id] : [])
@@ -61,7 +62,7 @@ export function DeskWorkspace(props: Props) {
   const [pinRevision, refreshPins] = useState(0)
   const toggle = useRef<HTMLButtonElement>(null)
   const workspaceRoot = useRef<HTMLDivElement>(null)
-  const collection = library && !props.repairId ? workspace.collection : undefined
+  const managing = library && (props.repairId || workspace.collection.managing)
   const open = compact ? mobileOpen : temporary || !layout.collapsed
   const browse = workspace.browse
   const [searchView, setSearchView] = useState(library)
@@ -100,24 +101,24 @@ export function DeskWorkspace(props: Props) {
   }
   if (lastSearch !== searchRequest) {
     setLastSearch(searchRequest)
-    if (searchRequest && (!library || collection)) {
+    if (searchRequest && !managing) {
       if (!library) show()
       setFocusSearch(value => value + 1)
     }
   }
   useLayoutEffect(() => {
-    if (searchRequest && library && !collection) {
+    if (searchRequest && managing) {
       workspaceRoot.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
     }
-  }, [searchRequest, library, collection])
+  }, [searchRequest, managing])
 
   useLayoutEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
           event.altKey || event.shiftKey || document.querySelector('dialog[open]') || window.getSelection()?.toString()) return
-      if (event.key === 'Escape' && (collection || (!library && open))) {
-        if ((collection?.session ?? browse).back?.()) event.preventDefault()
-        else if (!library && (compact || temporary)) {
+      if (event.key === 'Escape' && !library && open) {
+        if (browse.back?.()) event.preventDefault()
+        else if (compact || temporary) {
           event.preventDefault()
           setMobileOpen(false)
           setTemporary(false)
@@ -191,14 +192,14 @@ export function DeskWorkspace(props: Props) {
     if (status) statuses.set(item.source.pin_id, status)
     return { ...item, title: row.title }
   })
-  const main = <div className="desk-surface-pane" inert={library}>
-      {!library && <button type="button" ref={toggle} aria-expanded={open} aria-keyshortcuts="b"
-        onClick={togglePanel}>{open ? 'Collapse Browse' : 'Browse'} <kbd>B</kbd></button>}
+  const main = <div className="desk-surface-pane">
+      <button type="button" ref={toggle} aria-expanded={open} aria-keyshortcuts="b"
+        onClick={togglePanel}>{open ? 'Collapse Browse' : 'Browse'} <kbd>B</kbd></button>
       <DeskSurface items={labeled} startHereId={props.startHereId} waiting={props.waiting}
         busy={busy} locateId={props.locate?.id ?? null} locateRequest={props.locate} inviteLabel="Browse work"
-        onLibrary={library ? undefined : () => { show(); setFocusSearch(value => value + 1) }}
+        onLibrary={() => { show(); setFocusSearch(value => value + 1) }}
         onChange={props.onChange} onAssign={(id, role) => onPlace({ kind: 'reference', id }, role)}
-        renderOpen={item => library || !item.available ? props.renderOpen(item) :
+        renderOpen={item => !item.available ? props.renderOpen(item) :
           <button type="button" onClick={event => inspect(item, event.currentTarget)}>{item.title}</button>}
         pinStatuses={statuses} renderPinActions={id => {
           const row = notes.placed.get(id)
@@ -216,7 +217,7 @@ export function DeskWorkspace(props: Props) {
         {message && <p role="status">{message}</p>}
         {notes.failed && <p role="status">Could not load pins. <button onClick={notes.retry}>Retry pins</button></p>}
         {notes.loading && <p role="status">Loading private pins…</p>}
-        <ul>{notes.recent.slice(0, library || open ? 2 : 6).map(row =>
+        <ul>{notes.recent.slice(0, open ? 2 : 6).map(row =>
           <li key={row.key.id}>
             <div>
               <p className="portfolio-pin-text">{row.title}</p>
@@ -233,27 +234,25 @@ export function DeskWorkspace(props: Props) {
         <PinEditor drafts={props.drafts} target={editor} pins={pins} onFinish={message => { setEditor(null); setMessage(message ?? '') }} />
       </dialog>}
     </div>
-  const results = <ProjectBrowse key={collection ? 'library' : 'desk'} session={collection?.session ?? browse}
-    startHereId={props.startHereId} waitingId={props.waiting?.reference_id} initialQuery={collection?.query} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
-    version={version + ':' + pinRevision} busy={busy} items={labeled} onPlace={onPlace}
-    onLibrary={collection ? undefined : onCollection} searchRequest={focusSearch} visible={!!collection || open}
-    renderInspector={row => <ProjectInspector {...props} row={row} onRefresh={refresh}
-      onLibrary={id => id ? props.onLibrary(id) : onCollection()} />} />
-  if (library && collection) return <section aria-label="Library">
-    <button onClick={() => onCollection()}>Manage Library</button>
-    {results}
-  </section>
-  if (!library) return <div data-browse-workspace="" ref={workspaceRoot}>
+  if (managing) return <div ref={workspaceRoot}>
+    <DeskLibrary open repairId={props.repairId ?? null} projectId={projectId} mode={mode}
+      search={search} onSearch={onSearch} linkPolicy={linkPolicy} items={labeled} busy={busy}
+      onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={() => onCollection()} />
+  </div>
+  const resultVersion = version + ':' + pinRevision
+  const renderInspector = (row: ProjectLibraryRow, onDenied?: () => void) => <ProjectInspector {...props} row={row} onDenied={onDenied} onRefresh={refresh} />
+  if (library) return <LibraryWorkspace {...props} layout={layout} visit={workspace.collection}
+    onCursorConflict={() => { props.setUndo(null); props.onRefresh() }}
+    version={resultVersion} searchRequest={focusSearch} renderInspector={renderInspector} />
+  const results = <ProjectBrowse session={browse}
+    startHereId={props.startHereId} waitingId={props.waiting?.reference_id} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
+    version={resultVersion} busy={busy} items={labeled} onPlace={onPlace}
+    onLibrary={onCollection} searchRequest={focusSearch} visible={open} renderInspector={renderInspector} />
+  return <div data-browse-workspace="" ref={workspaceRoot}>
     <ProjectSplit main={main} width={layout.width} onWidth={width => layout.save({ width })}
       onCompact={setCompact} open={open} busy={busy} panel={<>
         {compact && <button type="button" onClick={togglePanel}>Back to Desk</button>}
         {results}
       </>} />
-  </div>
-  return <div className="desk-with-library" ref={workspaceRoot}>
-    {main}
-    <DeskLibrary open={library} repairId={props.repairId ?? null} projectId={projectId} mode={mode}
-      search={search} onSearch={onSearch} linkPolicy={linkPolicy} items={labeled} busy={busy}
-      onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={onDesk} onCapture={onCapture} />
   </div>
 }

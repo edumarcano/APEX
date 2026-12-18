@@ -4,6 +4,8 @@ import { DeskOpen, type LibrarySearch } from './DeskLibrary'
 import { DeskWorkspace } from './DeskWorkspace'
 import type { BrowseSession } from './ProjectBrowse'
 import type { ProjectLayoutSession } from './useProjectLayout'
+import type { LibrarySession } from './LibraryCollection'
+import type { LibraryVisit } from './LibraryWorkspace'
 import type { ProjectLibraryQuery } from './projectLibrary'
 import type { PinDrafts } from './pinDrafts'
 import { guardReferenceLink, parseDesk, placedReference, placementWrite, projectChoiceUrls, projectWrite,
@@ -14,7 +16,7 @@ import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapsh
 export type DeskSession = {
   layout: ProjectLayoutSession
   browse: BrowseSession
-  collection?: { query: ProjectLibraryQuery; session: BrowseSession }
+  collection: LibraryVisit
 }
 
 export type DeskProps = {
@@ -47,6 +49,11 @@ function layout(desk: Desk): Layout {
   return { items: desk.items.map(({ id }) => id), start_here_id: desk.start_here_id, waiting_id: desk.waiting?.reference_id ?? null }
 }
 
+function clearLibrarySelection(session: LibrarySession) {
+  if (session.visit) Object.assign(session, { visit: { ...session.visit, selected: new Set<string>() } })
+  session.clearSelection?.()
+}
+
 export default function ProjectDesk(props: DeskProps) {
   const { projectId, mode, linkPolicy, library, onLibrary, onDesk, undo, setUndo } = props
   const { desk: url, placements } = projectChoiceUrls(projectId)
@@ -57,6 +64,7 @@ export default function ProjectDesk(props: DeskProps) {
   const [locate, setLocate] = useState<{ id: string } | null>(null)
   if (library && locate !== null) setLocate(null)
   const [conflict, setConflict] = useState(false)
+  const [invalidation, invalidate] = useState(0)
   const currentUndo = snapshot && undo?.mode === mode && undo.projectId === projectId &&
     undo.revision === snapshot.revision && undo.desk_revision === snapshot.desk_revision ? undo : null
 
@@ -75,27 +83,30 @@ export default function ProjectDesk(props: DeskProps) {
     return () => window.removeEventListener('keydown', undoShortcut)
   })
 
-  function save(change: { layout: Layout; reversing?: true } | { source: DeskSource; role?: DeskRole; beforeId?: string }) {
-    if (!snapshot || pending || problem) return
+  async function save(change: { layout: Layout; reversing?: true } |
+    { source: DeskSource; role?: DeskRole; beforeId?: string } | { sources: DeskSource[] }) {
+    if (!snapshot || pending || problem) return false
     const { revision, desk_revision } = snapshot
-    const placing = 'source' in change
-    const init = placing
-      ? placementWrite({ revision, desk_revision, sources: [change.source], role: change.role, before_reference_id: change.beforeId })
-      : projectWrite('PUT', { ...change.layout, revision, desk_revision })
+    const placing = !('layout' in change)
+    const init = !placing ? projectWrite('PUT', { ...change.layout, revision, desk_revision })
+      : 'sources' in change ? placementWrite({ revision, desk_revision, sources: change.sources })
+        : placementWrite({ revision, desk_revision, sources: [change.source], role: change.role, before_reference_id: change.beforeId })
     setConflict(false)
-    void request.save(placing ? placements : url, init, mode, {
+    return request.save(placing ? placements : url, init, mode, {
       returnsSnapshot: true,
       onConflict: () => {
         setConflict(true)
         setLocate(null)
         setUndo(null)
-        onDesk()
+        clearLibrarySelection(props.workspace.collection.session)
+        invalidate(value => value + 1)
       },
       onSaved: saved => {
         if (!placing && change.reversing) setUndo(null)
         else if (saved.desk_revision !== desk_revision || saved.revision !== revision) {
           setUndo({ mode, projectId, previous: layout(snapshot), revision: saved.revision, desk_revision: saved.desk_revision })
         }
+        if ('sources' in change) return
         if (placing && library) {
           const placed = placedReference(saved.items, change.source)
           setLocate(placed ? { id: placed.id } : null)
@@ -133,14 +144,14 @@ export default function ProjectDesk(props: DeskProps) {
         onClick={() => save({ layout: currentUndo.previous, reversing: true })}>Undo</button>}
     </div>
     {pending && <p role="status">{snapshot ? 'Updating Desk…' : 'Opening Desk…'}</p>}
-    {conflict && !pending && !problem && <p role="alert">This project changed elsewhere. The latest Desk is shown. Try your change again.</p>}
+    {conflict && !pending && !problem && <p role="alert">This project changed elsewhere. The latest Desk was loaded. Try your change again.</p>}
     {problem && problem !== 'mode' && <div role="alert">{problem === 'missing' ? 'This project or source is unavailable.' :
       problem === 'invalid' ? 'This Desk change is invalid.' : 'The Desk could not be confirmed.'}
       <button onClick={() => request.reload()}>Reload Desk</button>
     </div>}
     {snapshot && !problem && <DeskWorkspace {...props} items={items} busy={pending} locate={locate}
-        version={JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision])}
-        startHereId={snapshot.start_here_id} waiting={snapshot.waiting} onPlace={place}
+        version={JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation])}
+        startHereId={snapshot.start_here_id} waiting={snapshot.waiting} onPlace={place} onBatch={sources => save({ sources })}
         onChange={(ids, start, waiting) => save({ layout: { items: ids, start_here_id: start, waiting_id: waiting } })}
         renderOpen={item => <DeskOpen reference={item} mode={mode} linkPolicy={linkPolicy} onRepair={() => onLibrary(item.id)} />}
         onStart={assignStart} onRefresh={() => request.reload(true)} />}

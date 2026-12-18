@@ -58,7 +58,7 @@ it('orders committed changes without blocking local interaction or saving invali
   const write = deferredResponse()
   const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(write.promise).mockResolvedValueOnce(Response.json({}))
   vi.stubGlobal('fetch', fetch)
-  const session = { width: 52, collapsed: false }
+  const session: ProjectLayoutSession = { width: 52, collapsed: false, libraryWidth: 37, presentation: 'list' }
   const { result } = renderHook(() => useProjectLayout(session))
   act(() => {
     result.current.save({ width: 99 })
@@ -71,4 +71,18 @@ it('orders committed changes without blocking local interaction or saving invali
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
   expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).ui.project_layout))
     .toEqual([{ desk_collapsed: true }, { desk_collapsed: false }])
+})
+
+it('saves Library presentation and width independently of Desk defaults', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(settings(55)).mockResolvedValueOnce(Response.json({}))
+  vi.stubGlobal('fetch', fetch)
+  const session = {}
+  const { result } = renderHook(() => useProjectLayout(session))
+  await waitFor(() => expect(result.current.width).toBe(55))
+  act(() => result.current.save({ libraryWidth: 43, presentation: 'table' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({
+    ui: { project_layout: { library_width: 43, library_view: 'table' } },
+  })
+  expect(result.current).toMatchObject({ width: 55, collapsed: true, libraryWidth: 43, presentation: 'table' })
 })

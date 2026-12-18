@@ -4,7 +4,7 @@ import { API_ENDPOINTS } from '../lib/api'
 import { isPanelWidth, parseProjectLayout } from '../lib/settings'
 import type { ProjectLayout, SettingsPatch } from '../types/settings'
 
-export type ProjectLayoutSession = { width?: number, collapsed?: boolean }
+export type ProjectLayoutSession = { width?: number, collapsed?: boolean, libraryWidth?: number, presentation?: ProjectLayout['library_view'] }
 
 // A new project should read the defaults after earlier desktop gestures commit.
 let pending = Promise.resolve()
@@ -27,7 +27,8 @@ export function useProjectLayout(session: ProjectLayoutSession) {
   const [, refresh] = useReducer(n => n + 1, 0)
 
   useEffect(() => {
-    if (session.width !== undefined && session.collapsed !== undefined) return
+    if (session.width !== undefined && session.collapsed !== undefined &&
+        session.libraryWidth !== undefined && session.presentation !== undefined) return
     const controller = new AbortController()
     const { signal } = controller
     void pending.then(async () => {
@@ -40,6 +41,8 @@ export function useProjectLayout(session: ProjectLayoutSession) {
       Object.assign(session, {
         width: session.width ?? layout.desk_width,
         collapsed: session.collapsed ?? layout.desk_collapsed,
+        libraryWidth: session.libraryWidth ?? layout.library_width,
+        presentation: session.presentation ?? layout.library_view,
       })
       refresh()
     }).catch(() => {
@@ -48,18 +51,23 @@ export function useProjectLayout(session: ProjectLayoutSession) {
     return () => controller.abort()
   }, [session])
 
-  const save = useCallback(({ width, collapsed }: ProjectLayoutSession) => {
+  const save = useCallback(({ width, collapsed, libraryWidth, presentation }: ProjectLayoutSession) => {
     const layout: Partial<ProjectLayout> = {}
     if (isPanelWidth(width)) layout.desk_width = width
     if (typeof collapsed === 'boolean') layout.desk_collapsed = collapsed
+    if (isPanelWidth(libraryWidth)) layout.library_width = libraryWidth
+    if (presentation) layout.library_view = presentation
     if (!Object.keys(layout).length) return
     Object.assign(session, {
       width: layout.desk_width ?? session.width,
       collapsed: layout.desk_collapsed ?? session.collapsed,
+      libraryWidth: layout.library_width ?? session.libraryWidth,
+      presentation: layout.library_view ?? session.presentation,
     })
     refresh()
     persist(layout)
   }, [session])
 
-  return { width: session.width ?? 48, collapsed: session.collapsed ?? false, save }
+  return { width: session.width ?? 48, collapsed: session.collapsed ?? false,
+    libraryWidth: session.libraryWidth ?? 37, presentation: session.presentation ?? 'list', save }
 }

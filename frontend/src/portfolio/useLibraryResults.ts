@@ -16,6 +16,7 @@ export type LibraryScope = {
 export function useLibraryResults(
   { projectId, mode, version, linkPolicy }: LibraryScope,
   query: ProjectLibraryQuery | null, depth: number, delay = 0, find?: ProjectLibraryRow['key'],
+  onCursorConflict?: () => void,
 ) {
   const invalidate = useContext(ProjectModeConflict)
   const [attempt, setAttempt] = useState(0)
@@ -47,6 +48,7 @@ export function useLibraryResults(
     }
     if (!signal.aborted && combined) setResult({ request, page: combined, depth: count })
   })
+  const cursorConflict = useEffectEvent(() => onCursorConflict?.())
   const conflict = useEffectEvent(() => invalidate?.())
   useEffect(() => {
     if (!request.filter) return
@@ -57,6 +59,8 @@ export function useLibraryResults(
         if (error instanceof ProjectRequestError) {
           if (error.status === 412) conflict()
           if (error.status === 409 && !restart) {
+            cursorConflict()
+            setResult(undefined)
             run(true)
             return
           }

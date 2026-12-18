@@ -205,6 +205,8 @@ Portfolio v12 gives each project a persistent Desk in its own partition. The upg
 
 Layout records contain ordered identities. Saved references supply the displayed sources, and project choices own both roles and the independent Waiting reason. A placement transaction checks both displayed revisions and source availability, reuses placed or saved references, and commits missing references, order and role changes together. A failure rolls back the entire selection.
 
+Desk Browse and Library share the local query and inspector. Library keeps typed item identities, filters, paging and inspection history in the project session. It resolves those identities against current results before showing content. Only layout defaults such as pane widths and the list or table preference persist in profile settings. Library submits explicit selections in result order through one placement request.
+
 A changed placement advances the project’s Desk revision once. Creating references or changing roles also advances the partition’s choice revision once. A request that changes nothing preserves both revisions. Undo submits the previous order and roles against the revisions returned by the successful edit. Newly saved references remain in Library.
 
 ### Persistence compatibility

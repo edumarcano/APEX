@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { isNotionUrl, parseNotion } from './notion'
@@ -14,7 +14,9 @@ type Props = {
   blocked: boolean
   onBack: () => void
   onKeeping: (active: boolean) => void
+  onEditing?: (editing: boolean) => void
   onKept: () => void
+  onWriteSettled?: () => void
 }
 
 export function ProjectNotion(props: Props) {
@@ -30,10 +32,16 @@ export function ProjectNotion(props: Props) {
   </details>
 }
 
-function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: Props) {
+function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept, onWriteSettled, onEditing }: Props) {
   const { snapshot, pending, problem, save, reload } = useProjectSnapshot(url, mode, parseNotion)
   const [invalid, setInvalid] = useState(false)
   const disabled = blocked || pending
+  const [address, setAddress] = useState('')
+  const editing = !!address && !!snapshot && !snapshot.source && (!problem || problem === 'invalid')
+  useLayoutEffect(() => {
+    onEditing?.(editing)
+    return () => onEditing?.(false)
+  }, [editing, onEditing])
 
   if (problem && (problem !== 'invalid' || !snapshot)) return <>
     <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' :
@@ -57,7 +65,7 @@ function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: 
   async function review(id: string, version: string, action: 'keep' | 'dismiss') {
     if (disabled) return
     if (action === 'keep') onKeeping(true)
-    const saved = await save(`${url}/notes/${id}/${action}`, projectWrite('POST', { version }), mode, { returnsSnapshot: true })
+    const saved = await save(`${url}/notes/${id}/${action}`, projectWrite('POST', { version }), mode, { returnsSnapshot: true, onWriteSettled })
     if (action === 'keep') {
       onKeeping(false)
       if (saved) onKept()
@@ -72,13 +80,15 @@ function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: 
     {(invalid || problem === 'invalid') && <p role="alert">{source ? 'APEX could not apply this change.' : 'Enter a Notion page URL.'}</p>}
     {!source ? <form className="projects-actions" onSubmit={event => {
       event.preventDefault()
-      const page_url = String(new FormData(event.currentTarget).get('page') ?? '').trim()
+      const page_url = address.trim()
       if (!isNotionUrl(page_url)) return setInvalid(true)
       setInvalid(false)
-      void save(url, projectWrite('PUT', { page_url }), mode, { returnsSnapshot: true })
+      void save(url, projectWrite('PUT', { page_url }), mode, { returnsSnapshot: true, onWriteSettled })
+        .then(saved => { if (saved) setAddress('') })
     }}>
-      <label>Parent page URL <input name="page" type="url" required placeholder="https://www.notion.so/…" disabled={disabled} /></label>
+      <label>Parent page URL <input name="page" type="url" value={address} onChange={event => setAddress(event.target.value)} required placeholder="https://www.notion.so/…" disabled={disabled} /></label>
       <button type="submit" disabled={disabled}>Connect page</button>
+      {editing && <button type="button" disabled={disabled} onClick={() => { setAddress(''); setInvalid(false) }}>Cancel</button>}
     </form> : <>
       <div className="projects-context">
         <ExternalAnchor href={source.url} target="_blank" rel="noreferrer">{source.title || 'Parent page'}</ExternalAnchor>
@@ -86,10 +96,10 @@ function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: 
       </div>
       <div className="projects-actions">
         <button type="button" disabled={disabled || !configured}
-          onClick={() => void save(url + '/refresh', { method: 'POST', headers }, mode, { returnsSnapshot: true, deadline: 30_000 })}>
+          onClick={() => void save(url + '/refresh', { method: 'POST', headers }, mode, { returnsSnapshot: true, onWriteSettled, deadline: 30_000 })}>
           Refresh notes</button>
         <button type="button" disabled={disabled}
-          onClick={() => void save(url, { method: 'DELETE', headers }, mode, { returnsSnapshot: true })}>Disconnect</button>
+          onClick={() => void save(url, { method: 'DELETE', headers }, mode, { returnsSnapshot: true, onWriteSettled })}>Disconnect</button>
       </div>
       <p>Disconnect clears previews. Saved links stay in references.</p>
       {status === 'offline' && <p role="status">Offline. Only saved previews are available.</p>}

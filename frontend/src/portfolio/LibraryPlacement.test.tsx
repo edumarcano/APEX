@@ -1,11 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { LibraryDropTarget, LibraryPlacement } from './LibraryPlacement'
+import { BrowsePlacement } from './BrowsePlacement'
 
 const originalHit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
 afterEach(() => {
-  vi.unstubAllGlobals()
   if (originalHit) Object.defineProperty(document, 'elementFromPoint', originalHit)
   else Reflect.deleteProperty(document, 'elementFromPoint')
 })
@@ -15,22 +14,21 @@ const destination = { ...pointer, clientX: 320 }
 
 function setup(wide = true) {
   const onPlace = vi.fn()
-  const content = (disabled = false, place = onPlace) => <section className="project-desk">
+  const content = (disabled = false, place = onPlace) => <section data-browse-workspace="">
     <section aria-label="Desk objects" className="desk-surface" />
-    <section className="desk-library" aria-label="Library">
-      <LibraryPlacement placed={false} disabled={disabled} onPlace={place} />
-      <LibraryDropTarget />
+    <section className="project-browse">
+      <BrowsePlacement items={[]} title="Plan" disabled={disabled} onPlace={place} />
+      <div hidden data-browse-preview="" role="status" />
     </section>
   </section>
   const view = render(content())
   const button = screen.getByRole('button')
   // Supply the layout, pointer capture and hit testing missing from jsdom.
-  vi.stubGlobal('matchMedia', () => ({ matches: wide }))
   button.setPointerCapture = vi.fn()
-  screen.getByRole('region', { name: 'Desk objects' }).getBoundingClientRect = () => new DOMRect(0, 50, 640, 400)
-  screen.getByRole('region', { name: 'Library' }).getBoundingClientRect = () => new DOMRect(640, 0, 512, 700)
+  const desk = screen.getByRole('region', { name: 'Desk objects' })
+  desk.getBoundingClientRect = () => new DOMRect(0, 50, wide ? 640 : 0, 400)
   Object.defineProperty(document, 'elementFromPoint', {
-    configurable: true, value: (x: number) => x === destination.clientX ? screen.getByRole('status') : button,
+    configurable: true, value: (x: number) => x === destination.clientX ? desk : button,
   })
   function drag() {
     fireEvent.pointerDown(button, pointer)
@@ -42,16 +40,6 @@ function setup(wide = true) {
   }
   return { onPlace, button, drag, release, content, view }
 }
-
-it('previews a drop inside the Library and commits once despite the following pointer click', () => {
-  const { drag, release, onPlace } = setup()
-  drag()
-  expect(screen.getByRole('region', { name: 'Library' })).toContainElement(screen.getByRole('status'))
-  expect(onPlace).not.toHaveBeenCalled()
-  release()
-  expect(onPlace).toHaveBeenCalledTimes(1)
-  expect(screen.queryByRole('status')).toBeNull()
-})
 
 it('consumes Escape during a drag and preserves the next keyboard activation', () => {
   const { drag, release, onPlace, button } = setup()
@@ -67,6 +55,7 @@ it('consumes Escape during a drag and preserves the next keyboard activation', (
 it('discards outside, cancelled, interrupted and stale drops', () => {
   const { drag, release, onPlace, button, content, view } = setup()
   drag()
+  expect(screen.getByRole('status')).toBeVisible()
   release(pointer)
   drag()
   fireEvent.pointerCancel(button, pointer)

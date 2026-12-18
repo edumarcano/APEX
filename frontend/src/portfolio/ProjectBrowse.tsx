@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { BrowsePlacement } from './BrowsePlacement'
 import { LibraryCoverage, LibraryRows } from './LibraryRows'
 import { placedReference, type DeskRole, type DeskSource, type ProjectReference } from './projectChoices'
-import type { ProjectLibraryQuery, ProjectLibraryRow } from './projectLibrary'
+import { duplicateLabels, type ProjectLibraryQuery, type ProjectLibraryRow } from './projectLibrary'
 import { useLibraryResults, type LibraryScope } from './useLibraryResults'
 import './projectBrowse.css'
 
@@ -61,6 +61,24 @@ function deskKey({ source, id }: ProjectReference): Key {
   return { kind: 'reference', id }
 }
 
+export function RelatedItems({ row, scope, onInspect }: {
+  row: ProjectLibraryRow; scope: LibraryScope; onInspect: (key: Key) => void
+}) {
+  const related = useLibraryResults(scope, row.source === 'github' && row.available
+    ? { source: 'pins', query: ((row.repository?.full_name ?? '') + (row.number_label ?? '')).slice(0, 200) } : null, Infinity)
+  const pins = related.page?.rows.filter(pin => pin.anchor_id === row.key.id)
+  const duplicates = duplicateLabels(pins ?? [])
+  return <>
+    {row.anchor_id && <button type="button" onClick={() => {
+      onInspect({ kind: 'github', id: row.anchor_id! })
+    }}>Related · {row.anchor_title}</button>}
+    {pins?.map(pin => <button type="button" key={pin.key.id} onClick={() => {
+      onInspect(pin.key)
+    }}>Related pin · {pin.title}{duplicates.has(pin) && ' · ' + duplicates.get(pin)}</button>)}
+    {related.failed && <button type="button" onClick={related.retry}>Retry related pins</button>}
+  </>
+}
+
 export function ProjectBrowse(props: Props) {
   const owner = JSON.stringify([props.projectId, props.mode])
   return <Browse key={owner} {...props} owner={owner} />
@@ -107,9 +125,6 @@ function Browse(props: Props & { owner: string }) {
       ? { ...found, reference_id: exact.id, in_focus: true, start_here: props.startHereId === desk, waiting: props.waitingId === desk }
       : undefined
     : found
-  const related = useLibraryResults(props, row?.source === 'github' && row.available && visible
-    ? { source: 'pins', query: ((row.repository?.full_name ?? '') + (row.number_label ?? '')).slice(0, 200) } : null, Infinity)
-  const pins = related.page?.rows.filter(pin => pin.anchor_id === row?.key.id)
   const index = root ? rows.findIndex(value => same(root, value)) : -1
 
   function update(next: Collection, nextPath = path) {
@@ -233,15 +248,10 @@ function Browse(props: Props & { owner: string }) {
       <div className="browse-scroll" key={selected.kind + ':' + selected.id}>
         {recovery ?? (row ? <>
           {props.renderInspector(row)}
-          {row.anchor_id && <button type="button" onClick={() => {
+          {visible && <RelatedItems row={row} scope={props} onInspect={key => {
             restore.current = 'inspect'
-            update(tab, [...path, { kind: 'github', id: row.anchor_id! }])
-          }}>Related · {row.anchor_title}</button>}
-          {pins?.map(pin => <button type="button" key={pin.key.id} onClick={() => {
-            restore.current = 'inspect'
-            update(tab, [...path, pin.key])
-          }}>Related pin · {pin.title}</button>)}
-          {related.failed && <button type="button" onClick={related.retry}>Retry related pins</button>}
+            update(tab, [...path, key])
+          }} />}
         </> : <p role="status">{results.pending || external.pending ? 'Loading item…' : 'Item no longer in these results.'}</p>)}
       </div>
     </> : <>

@@ -52,21 +52,14 @@ it('reads only requested sections and retains the filtered placement list for th
   await screen.findByText(/No references/)
 })
 
-it('locates one placement for a pin and its saved reference, including after filtering by status', async () => {
-  fetchMock.mockResolvedValueOnce(refs(savedPin)).mockImplementation(async () => Response.json({
-    candidates: [{ ...savedPin, title: pin.text, pin_status: pin.status }], coverage: {}, has_more: false,
-  }))
+it('locates the placed pin alias and returns to the collection without a second picker', async () => {
+  fetchMock.mockResolvedValueOnce(refs({ ...savedPin, id: 'alias' }))
   render(<DeskLibrary {...props} open />)
   fireEvent.click(await screen.findByRole('button', { name: 'Locate on Desk' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Private pins' }))
-  await screen.findByText(pin.text)
-  fireEvent.click(screen.getByRole('button', { name: 'Next up' }))
-  await waitFor(() => expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
-    kind: 'pin', next_up_only: true,
-  }))
-  await screen.findByText(pin.text)
-  fireEvent.click(screen.getByRole('button', { name: 'Locate on Desk' }))
-  expect(props.onPlace.mock.calls).toEqual([[{ kind: 'reference', id: savedPin.id }], [{ kind: 'pin', id: pin.id }]])
+  expect(props.onPlace).toHaveBeenCalledWith({ kind: 'reference', id: savedPin.id })
+  expect(screen.queryByRole('button', { name: /Private pins|GitHub/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Back to collection' }))
+  expect(props.onClose).toHaveBeenCalledOnce()
 })
 
 it('distinguishes oversized historical numbers without rounding or offering numeric detail reads', async () => {
@@ -79,7 +72,8 @@ it('distinguishes oversized historical numbers without rounding or offering nume
   }))
   render(<DeskLibrary {...props} open linkPolicy={{ ...props.linkPolicy,
     repositoryLinksByMode: { demo: { repo: repository.link } } }} />)
-  fireEvent.click(screen.getByRole('button', { name: 'GitHub' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add reference' }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Source' }), { target: { value: 'github' } })
   await screen.findAllByRole('link', { name: 'Review' })
   for (const id of numbers) expect(screen.getByText(new RegExp('#' + id))).toBeVisible()
   expect(screen.queryByRole('button', { name: /Read issue/ })).toBeNull()
@@ -108,6 +102,8 @@ it('keeps the Library open when Escape dismisses a nested pin preview', async ()
   render(<DeskLibrary {...props} open />)
   fireEvent.click(await screen.findByRole('button', { name: savedPin.title }))
   await screen.findByText(pin.text)
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Close preview' }), { key: 'Escape' })
+  expect(props.onClose).not.toHaveBeenCalled()
   fireEvent(screen.getByRole('dialog', { name: 'Private pin' }), new Event('cancel', { cancelable: true }))
   expect(screen.queryByRole('dialog', { name: 'Private pin' })).toBeNull()
   expect(props.onClose).not.toHaveBeenCalled()
@@ -125,4 +121,64 @@ it('opens the exact private pin on demand and rejects a cross-project preview', 
   await screen.findByText(pin.text)
   fireEvent.click(screen.getByRole('button', { name: 'Close preview' }))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('minimizes a draft before leaving management and restores its input', async () => {
+  fetchMock.mockResolvedValueOnce(refs())
+  render(<DeskLibrary {...props} open />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add reference' }))
+  const address = screen.getByLabelText('Address')
+  fireEvent.change(address, { target: { value: link.url } })
+  fireEvent.keyDown(address, { key: 'Escape' })
+  expect(props.onClose).not.toHaveBeenCalled()
+  expect(address).not.toBeVisible()
+  const resume = screen.getByRole('button', { name: 'Resume editing' })
+  expect(resume).toHaveFocus()
+  fireEvent.keyDown(resume, { key: 'Escape' })
+  expect(props.onClose).not.toHaveBeenCalled()
+  fireEvent.click(resume)
+  expect(screen.getByLabelText('Address')).toHaveValue(link.url)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' })
+  expect(props.onClose).toHaveBeenCalledOnce()
+})
+
+it('places a kept Notion link by saved ID and rejects a stale dismissal', async () => {
+  const source = { generation: 'a'.repeat(32), id: 'b'.repeat(32), title: 'Research', url: 'https://www.notion.so/' + 'b'.repeat(32) }
+  const note = { id: 'c'.repeat(32), title: 'Plan', url: 'https://www.notion.so/' + 'c'.repeat(32), preview: 'Draft', version: 'first' }
+  const other = { ...note, id: 'd'.repeat(32), url: 'https://www.notion.so/' + 'd'.repeat(32), version: 'second' }
+  const ready = { configured: true, source, status: 'ready', last_success_at: '2026-11-03T13:00:00Z', truncated: false }
+  const kept = { ...link, id: 'kept', url: note.url, source: { kind: 'link' as const, locator: note.url } }
+  fetchMock.mockResolvedValueOnce(Response.json({ ...ready, notes: [note, other] }))
+    .mockResolvedValueOnce(Response.json({ ...ready, notes: [other] }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(refs(kept))
+  render(<DeskLibrary {...props} open search={{ section: 'notion', queries: { saved: '', notion: '' } }} />)
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Keep' }))[0])
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(1))
+  expect(props.onPlace).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  await screen.findByRole('alert')
+  expect(screen.queryByText(other.preview)).toBeNull()
+  expect(fetchMock).toHaveBeenCalledWith(projectChoiceUrls('alpha').notion + '/notes/' + other.id + '/dismiss',
+    expect.objectContaining({ method: 'POST', body: JSON.stringify({ version: other.version }) }))
+  fireEvent.click(screen.getByRole('button', { name: 'Saved' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Place on Desk' }))
+  expect(props.onPlace).toHaveBeenCalledExactlyOnceWith({ kind: 'reference', id: kept.id })
+})
+
+it('protects an unfinished Notion address until explicitly canceled', async () => {
+  fetchMock.mockResolvedValueOnce(refs()).mockResolvedValueOnce(Response.json({
+    configured: true, source: null, status: 'unlinked', last_success_at: null, notes: [], truncated: false,
+  }))
+  render(<DeskLibrary {...props} open />)
+  fireEvent.click(screen.getByRole('button', { name: 'Notion' }))
+  const input = await screen.findByLabelText('Parent page URL')
+  fireEvent.change(input, { target: { value: 'https://www.notion.so/partial' } })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(input).toHaveValue('https://www.notion.so/partial')
+  expect(props.onClose).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(props.onClose).toHaveBeenCalledOnce()
 })

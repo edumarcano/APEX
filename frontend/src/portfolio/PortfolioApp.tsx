@@ -58,7 +58,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     onUntrack: id => {
       setSessions(previous => {
         const next = new Map(previous)
-        next.set(id, { workspace: { layout: {}, browse: {} } })
+        next.set(id, { workspace: { layout: {}, browse: {}, collection: { session: {} } } })
         return next
       })
       setDestination(current => current && current.view !== 'global' && current.entry.projectId === id
@@ -77,7 +77,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
       ? sessions.get(entry.projectId)?.drafts ?? createPinDrafts() : createPinDrafts()
     if (entry.kind === 'project') setSessions(previous =>
       new Map(previous).set(entry.projectId, { ...previous.get(entry.projectId), drafts,
-        workspace: previous.get(entry.projectId)?.workspace ?? { layout: {}, browse: {} } }))
+        workspace: previous.get(entry.projectId)?.workspace ?? { layout: {}, browse: {}, collection: { session: {} } } }))
     const needsActivity = entry.kind !== 'project' || !!entry.pinRequest
     if (needsActivity) setActivityRequested(true)
     setDestination(entry.kind === 'project'
@@ -167,14 +167,18 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
     onView: view === 'activity' ? activityView => remember({ activityView }) : undefined }
   const desk: DeskProps | null = view === 'desk' || view === 'library'
     ? { projectId: entry.projectId, mode, drafts: destination.drafts, captureRequest, onCapture: capture,
-      workspace: session?.workspace ?? { layout: {}, browse: {} }, searchRequest: search?.id ?? 0,
+      workspace: session?.workspace ?? { layout: {}, browse: {}, collection: { session: {} } }, searchRequest: search?.id ?? 0,
       onCollection: query => {
-        if (session?.workspace) remember({ workspace: { ...session.workspace, collection: query ? { query, session: {} } : undefined } })
+        if (session?.workspace) remember({ workspace: { ...session.workspace, collection: query ? { query: { ...query }, session: {} } : { ...session.workspace.collection, managing: false } } })
         navigate('library')
       },
       onMarker: (marker, kind) => portfolio.applyPinMarker(mode, entry.projectId, marker, kind),
       projectionRevision: portfolio.projectionRevision, repairId: destination.repairId, linkPolicy: portfolio,
-      library: view === 'library', onLibrary: id => navigate('library', id), onDesk: () => navigate('desk'),
+      library: view === 'library', onLibrary: id => {
+        if (session?.workspace) remember({ workspace: { ...session.workspace,
+          collection: { ...session.workspace.collection, managing: true } } })
+        navigate('library', id)
+      }, onDesk: () => navigate('desk'),
       search: session?.search, onSearch: search => remember({ search }),
       undo: session?.undo ?? null, setUndo: undo => remember({ undo }) } : null
 
@@ -208,7 +212,7 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
       <div className="portfolio-management-body">
         <h2>Project shortcuts</h2>
         <p>1 Desk &middot; 2 Library &middot; 3 Activity</p>
-        <p>B Toggle Browse on Desk &middot; / Search &middot; N New pin</p>
+        <p>B Toggle the panel &middot; / Search &middot; N New pin</p>
         <p>Up and Down move between results. Enter inspects a result.</p>
         <p>Escape closes the current interaction. Ctrl or Cmd + Z undoes a Desk change.</p>
         <button onClick={() => help.current?.close()}>Close shortcuts</button>
