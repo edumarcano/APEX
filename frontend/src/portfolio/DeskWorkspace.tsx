@@ -1,6 +1,10 @@
 import { useContext, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { Pin, Plus } from 'lucide-react'
 
+import { ProjectBrowse } from './ProjectBrowse'
+import { ProjectInspector } from './ProjectInspector'
+import { ProjectSplit } from './ProjectSplit'
+import { useProjectLayout } from './useProjectLayout'
 import { DeskLibrary } from './DeskLibrary'
 import { DeskSurface } from './DeskSurface'
 import { PinComposer } from './PinComposer'
@@ -15,15 +19,15 @@ import { ProjectModeConflict } from './useProjectSnapshot'
 import './deskPins.css'
 
 type Props = DeskProps & Pick<ComponentProps<typeof DeskSurface>,
-  'items' | 'busy' | 'locateId' | 'startHereId' | 'waiting' | 'onChange' | 'renderOpen'> &
-  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { version: string }
+  'items' | 'busy' | 'startHereId' | 'waiting' | 'onChange' | 'renderOpen'> &
+  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { version: string; locate: { id: string } | null }
 
 function pinStatus(row: ProjectLibraryRow) {
   return pinStatuses.find(status => row.state === status)
 }
 
 export function DeskWorkspace(props: Props) {
-  const { projectId, mode, linkPolicy, version, library, captureRequest, onCapture, onLibrary, onDesk,
+  const { projectId, mode, linkPolicy, version, library, captureRequest, onCapture, onDesk,
     items, busy, onPlace, onMarker, onSearch, search } = props
   const invalidate = useContext(ProjectModeConflict)
   const placedIds = items.flatMap(item => item.source.kind === 'pin' && item.available ? [item.source.pin_id] : [])
@@ -36,7 +40,7 @@ export function DeskWorkspace(props: Props) {
   const itemId = current?.available && current.source.kind === 'github' ? current.source.item_id : null
   const pins = useProjectPins({
     projectId, mode, readVersion: version, visible: false, onMarker,
-    onSaved: notes.retry, onResumeChanged: notes.retry,
+    onSaved: refresh, onResumeChanged: refresh,
     onPinObserved: (_, pin, previous) => {
       if (!pin || previous && previous.revision !== pin.revision) notes.retry()
     },
@@ -48,9 +52,97 @@ export function DeskWorkspace(props: Props) {
     if (editor) dialog.current?.showModal()
   }, [editor])
 
-  function allPins() {
-    onSearch({ section: 'pin', nextUp: false, queries: { saved: '', github: '', notion: '', ...search?.queries, pin: '' } })
-    onLibrary()
+  const { workspace, searchRequest, onCollection } = props
+  const layout = useProjectLayout(workspace.layout)
+  const [compact, setCompact] = useState(false)
+  const [temporary, setTemporary] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [focusSearch, setFocusSearch] = useState(0)
+  const [pinRevision, refreshPins] = useState(0)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const workspaceRoot = useRef<HTMLDivElement>(null)
+  const collection = library && !props.repairId ? workspace.collection : undefined
+  const open = compact ? mobileOpen : temporary || !layout.collapsed
+  const browse = workspace.browse
+  const [searchView, setSearchView] = useState(library)
+  const [lastSearch, setLastSearch] = useState(0)
+  const [lastCapture, setLastCapture] = useState(captureRequest)
+
+  function refresh() {
+    notes.retry()
+    refreshPins(value => value + 1)
+  }
+
+  function show() {
+    if (compact) setMobileOpen(true)
+    else if (layout.collapsed) setTemporary(true)
+  }
+
+  function togglePanel() {
+    setTemporary(false)
+    if (compact) setMobileOpen(!open)
+    else layout.save({ collapsed: open })
+    if (open) requestAnimationFrame(() => toggle.current?.focus())
+  }
+
+  const [lastLocate, setLastLocate] = useState(props.locate)
+  if (lastLocate !== props.locate) {
+    setLastLocate(props.locate)
+    if (props.locate) setMobileOpen(false)
+  }
+  if (lastCapture !== captureRequest) {
+    setLastCapture(captureRequest)
+    if (captureRequest.id) setMobileOpen(false)
+  }
+  if (searchView !== library) {
+    setSearchView(library)
+    setFocusSearch(0)
+  }
+  if (lastSearch !== searchRequest) {
+    setLastSearch(searchRequest)
+    if (searchRequest && (!library || collection)) {
+      if (!library) show()
+      setFocusSearch(value => value + 1)
+    }
+  }
+  useLayoutEffect(() => {
+    if (searchRequest && library && !collection) {
+      workspaceRoot.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
+    }
+  }, [searchRequest, library, collection])
+
+  useLayoutEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
+          event.altKey || event.shiftKey || document.querySelector('dialog[open]') || window.getSelection()?.toString()) return
+      if (event.key === 'Escape' && (collection || (!library && open))) {
+        if ((collection?.session ?? browse).back?.()) event.preventDefault()
+        else if (!library && (compact || temporary)) {
+          event.preventDefault()
+          setMobileOpen(false)
+          setTemporary(false)
+          requestAnimationFrame(() => toggle.current?.focus())
+        }
+      }
+      if (library || event.key.toLowerCase() !== 'b' || (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"]')))) return
+      event.preventDefault()
+      togglePanel()
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  })
+
+  function inspect(item: Props['items'][number], origin: HTMLElement) {
+    const restore = !open
+    show()
+    browse.inspect?.(item, () => {
+      if (restore) {
+        setTemporary(false)
+        setMobileOpen(false)
+      }
+      requestAnimationFrame(() => (origin.isConnected ? origin : toggle.current)?.focus())
+    })
   }
 
   async function change(row: ProjectLibraryRow, status?: PinStatus) {
@@ -99,23 +191,22 @@ export function DeskWorkspace(props: Props) {
     if (status) statuses.set(item.source.pin_id, status)
     return { ...item, title: row.title }
   })
-  return <div className={library ? 'desk-with-library' : undefined}>
-    <div className="desk-surface-pane" inert={library}>
+  const main = <div className="desk-surface-pane" inert={library}>
+      {!library && <button type="button" ref={toggle} aria-expanded={open} aria-keyshortcuts="b"
+        onClick={togglePanel}>{open ? 'Collapse Browse' : 'Browse'} <kbd>B</kbd></button>}
       <DeskSurface items={labeled} startHereId={props.startHereId} waiting={props.waiting}
-        busy={busy} locateId={props.locateId} onLibrary={library ? undefined : () => onLibrary()}
+        busy={busy} locateId={props.locate?.id ?? null} locateRequest={props.locate} inviteLabel="Browse work"
+        onLibrary={library ? undefined : () => { show(); setFocusSearch(value => value + 1) }}
         onChange={props.onChange} onAssign={(id, role) => onPlace({ kind: 'reference', id }, role)}
-        renderOpen={props.renderOpen} pinStatuses={statuses}
-        renderPinActions={id => {
+        renderOpen={item => library || !item.available ? props.renderOpen(item) :
+          <button type="button" onClick={event => inspect(item, event.currentTarget)}>{item.title}</button>}
+        pinStatuses={statuses} renderPinActions={id => {
           const row = notes.placed.get(id)
           return row && actions(row)
-        }}
-        onCaptureItem={id => {
-          const item = items.find(item => item.source.kind === 'github' && item.source.item_id === id)
-          if (item?.available) onCapture(item)
         }} />
       <section className="desk-pins" aria-label="Private pins">
         <header><h3><Pin size={16} aria-hidden="true" /> Private pins</h3>
-          <button onClick={allPins}>All pins</button></header>
+          <button onClick={() => { show(); browse.openPins?.() }}>All pins</button></header>
         {current && <div className="desk-pin-anchor">
           {itemId ? current.title : 'Source unavailable'}
           <button onClick={() => onCapture()}>Switch to project note</button>
@@ -125,7 +216,7 @@ export function DeskWorkspace(props: Props) {
         {message && <p role="status">{message}</p>}
         {notes.failed && <p role="status">Could not load pins. <button onClick={notes.retry}>Retry pins</button></p>}
         {notes.loading && <p role="status">Loading private pins…</p>}
-        <ul>{notes.recent.slice(0, library ? 2 : 6).map(row =>
+        <ul>{notes.recent.slice(0, library || open ? 2 : 6).map(row =>
           <li key={row.key.id}>
             <div>
               <p className="portfolio-pin-text">{row.title}</p>
@@ -142,6 +233,25 @@ export function DeskWorkspace(props: Props) {
         <PinEditor drafts={props.drafts} target={editor} pins={pins} onFinish={message => { setEditor(null); setMessage(message ?? '') }} />
       </dialog>}
     </div>
+  const results = <ProjectBrowse key={collection ? 'library' : 'desk'} session={collection?.session ?? browse}
+    startHereId={props.startHereId} waitingId={props.waiting?.reference_id} initialQuery={collection?.query} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
+    version={version + ':' + pinRevision} busy={busy} items={labeled} onPlace={onPlace}
+    onLibrary={collection ? undefined : onCollection} searchRequest={focusSearch} visible={!!collection || open}
+    renderInspector={row => <ProjectInspector {...props} row={row} onRefresh={refresh}
+      onLibrary={id => id ? props.onLibrary(id) : onCollection()} />} />
+  if (library && collection) return <section aria-label="Library">
+    <button onClick={() => onCollection()}>Manage Library</button>
+    {results}
+  </section>
+  if (!library) return <div data-browse-workspace="" ref={workspaceRoot}>
+    <ProjectSplit main={main} width={layout.width} onWidth={width => layout.save({ width })}
+      onCompact={setCompact} open={open} busy={busy} panel={<>
+        {compact && <button type="button" onClick={togglePanel}>Back to Desk</button>}
+        {results}
+      </>} />
+  </div>
+  return <div className="desk-with-library" ref={workspaceRoot}>
+    {main}
     <DeskLibrary open={library} repairId={props.repairId ?? null} projectId={projectId} mode={mode}
       search={search} onSearch={onSearch} linkPolicy={linkPolicy} items={labeled} busy={busy}
       onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={onDesk} onCapture={onCapture} />

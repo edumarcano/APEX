@@ -29,7 +29,15 @@
   outline: 2px solid #a8d5ff;
   outline-offset: -2px;
 }
-.browse-controls input { flex: 1 1 8rem; min-width: 0; }
+[data-browse-workspace] .project-split-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.project-split-panel > button { align-self: flex-start; }
+.project-split-panel > .project-browse { flex: 1; height: auto; }
+.project-browse .browse-controls input { flex: 1 1 8rem; min-width: 0; width: auto; }
+.project-browse .browse-controls select { width: auto; max-width: 100%; }
 .browse-controls :is(input, select) {
   padding: 0.5rem;
   background: #0b1a2e;

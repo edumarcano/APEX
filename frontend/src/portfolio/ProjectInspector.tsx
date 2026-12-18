@@ -16,7 +16,7 @@ import { useProjectPins } from './useProjectPins'
 import { ProjectModeConflict, useProjectSnapshot } from './useProjectSnapshot'
 import './projectInspector.css'
 
-export type ProjectInspectorProps = DeskProps & Pick<ComponentProps<typeof DeskLibrary>, 'busy' | 'onPlace' | 'onStart'> & {
+export type ProjectInspectorProps = Omit<DeskProps, 'workspace' | 'onCollection' | 'searchRequest'> & Pick<ComponentProps<typeof DeskLibrary>, 'busy' | 'onPlace' | 'onStart'> & {
   row: ProjectLibraryRow
   version: string
   onRefresh?: () => void

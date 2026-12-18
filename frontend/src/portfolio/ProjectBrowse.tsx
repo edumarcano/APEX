@@ -20,7 +20,7 @@ type Visit = {
   scope: Scope
   tabs: Partial<Record<Scope, Collection>>
   path: Key[]
-  desk?: boolean
+  desk?: string
   advance?: boolean
 }
 
@@ -39,6 +39,8 @@ type Props = LibraryScope & {
   visible: boolean
   searchRequest: number
   items: ProjectReference[]
+  startHereId?: string | null
+  waitingId?: string | null
   initialQuery?: ProjectLibraryQuery
   onPlace: (source: DeskSource, role?: DeskRole, beforeId?: string) => void
   onLibrary?: (query: ProjectLibraryQuery) => void
@@ -80,13 +82,16 @@ function Browse(props: Props & { owner: string }) {
   const backButton = useRef<HTMLButtonElement>(null)
   const restore = useRef<Position | number | 'search' | 'inspect' | null>(null)
   const returnDesk = useRef<(() => void) | undefined>(undefined)
-  const [handled, setHandled] = useState(searchRequest)
-  const lastRequest = useRef(searchRequest)
+  const [handled, setHandled] = useState(0)
+  const lastRequest = useRef(0)
   if (visible && handled !== searchRequest) {
     setHandled(searchRequest)
     if (path.length) setVisit({ scope, tabs, path: [] })
   }
-  const results = useLibraryResults(props, visible ? query : null, depth, query.query ? 180 : 0)
+  // Crossing the Notion review boundary must recheck visibility before restoring titles or counts.
+  const reviewing = path[0]?.kind === 'notion'
+  const results = useLibraryResults({ ...props, version: JSON.stringify([props.version, reviewing]) },
+    visible ? query : null, depth, query.query ? 180 : 0)
   const rows = results.page?.rows ?? []
   const root = path[0]
   const selected = path.at(-1)
@@ -95,7 +100,13 @@ function Browse(props: Props & { owner: string }) {
   const external = useLibraryResults(props, visible && lookup ? path.length === 1
     ? { state: 'in_focus' }
     : { source: selected.kind === 'pin' ? 'pins' : 'github' } : null, Infinity, 0, selected)
-  const row = selectedRow ?? (selected && external.page?.rows.find(value => same(selected, value)))
+  const found = selectedRow ?? (selected && external.page?.rows.find(value => same(selected, value)))
+  const exact = desk && path.length === 1 ? items.find(item => item.id === desk) : undefined
+  const row = desk && path.length === 1
+    ? exact?.available && found && same(deskKey(exact), found)
+      ? { ...found, reference_id: exact.id, in_focus: true, start_here: props.startHereId === desk, waiting: props.waitingId === desk }
+      : undefined
+    : found
   const related = useLibraryResults(props, row?.source === 'github' && row.available && visible
     ? { source: 'pins', query: ((row.repository?.full_name ?? '') + (row.number_label ?? '')).slice(0, 200) } : null, Infinity)
   const pins = related.page?.rows.filter(pin => pin.anchor_id === row?.key.id)
@@ -152,7 +163,7 @@ function Browse(props: Props & { owner: string }) {
       inspect(item: ProjectReference, onReturn?: () => void) {
         returnDesk.current = onReturn
         restore.current = 'inspect'
-        setVisit({ scope, tabs, path: [deskKey(item)], desk: true })
+        setVisit({ scope, tabs, path: [deskKey(item)], desk: item.id })
       },
     })
     return () => {

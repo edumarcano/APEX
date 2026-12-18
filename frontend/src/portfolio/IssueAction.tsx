@@ -94,6 +94,7 @@ function IssueTrigger({ source, title, blocked, inline }: { inline?: boolean; so
   </>
   if (inline) return <>
     <button type="button" ref={trigger} aria-expanded={visible} disabled={!visible && blocked}
+      aria-label={`${visible ? 'Hide' : 'Read'} issue: ${title}`}
       onClick={() => visible ? close() : void open()}>{visible ? 'Hide issue' : 'Read issue'}</button>
     {view && <section className="projects-issue">
       {issue && issue.title !== title && <h4>{issue.title}</h4>}

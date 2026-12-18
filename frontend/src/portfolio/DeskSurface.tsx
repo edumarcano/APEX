@@ -17,6 +17,7 @@ type DeskProps = {
   inviteLabel?: string
   renderOpen: (item: ProjectReference) => ReactNode
   locateId: string | null
+  locateRequest?: object | null
   pinStatuses?: ReadonlyMap<string, PinStatus>
   renderPinActions?: (pinId: string) => ReactNode
   onCaptureItem?: (itemId: string) => void
@@ -45,7 +46,7 @@ type Interaction =
 const pinLabels: Record<PinStatus, string> = { note: 'Note', next_up: 'Next up', done: 'Done' }
 
 export function DeskSurface({
-  items, startHereId, waiting, busy, onAssign, onChange, onLibrary, renderOpen, locateId,
+  items, startHereId, waiting, busy, onAssign, onChange, onLibrary, renderOpen, locateId, locateRequest,
   pinStatuses, renderPinActions, onCaptureItem, inviteLabel = 'Open Library',
 }: DeskProps) {
   const ids = items.map(item => item.id)
@@ -64,7 +65,7 @@ export function DeskSurface({
   const target = drag?.target
   const surface = useRef<HTMLElement>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const located = useRef<string | null>(null)
+  const located = useRef<string | object | null>(null)
   const removed = useRef<{ id: string; index: number } | null>(null)
   const locate = locateId ? order.indexOf(ids.indexOf(locateId)) : -1
 
@@ -84,12 +85,12 @@ export function DeskSurface({
 
   useEffect(() => {
     if (!locateId) located.current = null
-    if (locate >= 0 && !busy && located.current !== locateId) {
-      located.current = locateId
+    if (locate >= 0 && !busy && located.current !== (locateRequest ?? locateId)) {
+      located.current = locateRequest ?? locateId
       const slot = surface.current?.querySelectorAll<HTMLElement>('.desk-slot')[locate]
       slot?.querySelector<HTMLElement>('button:enabled, a[href]')?.focus()
     }
-  }, [locate, locateId, busy])
+  }, [locate, locateId, locateRequest, busy])
 
   const suppressClick = useRef(false)
   const dragging = !!drag
