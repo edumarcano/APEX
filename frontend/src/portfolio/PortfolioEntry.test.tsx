@@ -61,23 +61,27 @@ function home(referenceResponse: typeof reference | null = null) {
 
 async function openManagement(deskRevision?: number) {
   let revision = 0
-  const writes: string[] = []
+  const writes: RequestInit[] = []
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
     if (url === urls.libraryQuery) return Response.json(pinPage)
     if (url === urls.notion) return Response.json({
       configured: true, source: null, status: 'unlinked', last_success_at: null, notes: [], truncated: false,
     })
-    if (init?.method && init.method !== 'GET') {
-      writes.push(init.method)
-      revision++
-      return new Response(null, { status: 409 })
-    }
     const locator = revision ? 'https://example.org/b' : 'https://example.org/a'
     const item = { ...reference, repository: null, title: revision ? 'Plan B' : 'Plan A',
       source: { kind: 'link', locator }, url: locator }
     const start_here_id = revision ? null : item.id
-    if (url === urls.desk) return Response.json({ ...emptyDesk, revision: deskRevision ?? revision, start_here_id, items: [item] })
+    const desk = { ...emptyDesk, revision: deskRevision ?? revision, desk_revision: revision, start_here_id, items: [item] }
+    if (init?.method && init.method !== 'GET') {
+      writes.push(init)
+      if (url === urls.placements && revision === 1) return Response.json({
+        ...desk, desk_revision: 2, waiting: { reference_id: item.id, reason: null },
+      })
+      revision++
+      return new Response(null, { status: 409 })
+    }
+    if (url === urls.desk) return Response.json(desk)
     if (url === urls.references) return Response.json({ revision, start_here_id, references: [item] })
     throw new Error('Unexpected request')
   }))
@@ -95,7 +99,13 @@ it('reviews updated management rows and roles after a placement conflict', async
   expect(await screen.findByText('Plan B')).toBeVisible()
   expect(screen.queryByText('Plan A')).toBeNull()
   expect(screen.getByRole('button', { name: 'Set as Start here' })).toHaveAttribute('aria-disabled', 'false')
-  expect(writes).toEqual(['POST'])
+  expect(writes).toHaveLength(1)
+  await clickButton('Set as Waiting')
+  await screen.findByRole('button', { name: 'Undo' })
+  expect(writes).toHaveLength(2)
+  expect(JSON.parse(String(writes[1].body))).toEqual({
+    revision: 1, desk_revision: 1, sources: [{ kind: 'reference', id: reference.id }], role: 'waiting',
+  })
 })
 
 it('blocks management placement and role clearing while Desk and Saved disagree', async () => {
