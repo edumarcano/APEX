@@ -11,16 +11,16 @@ const loadContent = () => import('./ProjectFileContent')
 
 type View = { phase: 'loading' } | { phase: 'ready'; issue: IssueDetail } | { phase: 'failed'; message: string }
 
-export function IssueAction({ source, title, blocked, number }: {
-  source: IssueSource; title: string; blocked?: boolean; number?: number
+export function IssueAction({ source, title, blocked, number, inline }: {
+  source: IssueSource; title: string; blocked?: boolean; number?: number; inline?: boolean
 }) {
   const parsed = issueNumber(source)
-  if (!parsed || (number !== undefined && number !== parsed)) return null
+  if (!parsed || (!inline && typeof parsed === 'string') || (number !== undefined && number !== parsed)) return null
   // A mode, item, or link revision change retires both the request and its displayed content.
-  return <IssueTrigger key={JSON.stringify(source)} source={source} title={title} blocked={blocked} />
+  return <IssueTrigger key={JSON.stringify(source)} inline={inline} source={source} title={title} blocked={blocked} />
 }
 
-function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: string; blocked?: boolean }) {
+function IssueTrigger({ source, title, blocked, inline }: { inline?: boolean; source: IssueSource; title: string; blocked?: boolean }) {
   const recordLinks = useContext(IssueLinkContext)
   const invalidate = useContext(ProjectModeConflict)
   const [view, setView] = useState<View | null>(null)
@@ -78,6 +78,28 @@ function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: 
   }
 
   const issue = view?.phase === 'ready' ? view.issue : null
+  const content = view && <>
+    {view.phase === 'loading' && <p role="status">Loading issue…</p>}
+    {view.phase === 'failed' && <p role="alert">{view.message}</p>}
+    {issue && <>
+      <p>{issue.repository} #{issue.number} · {issue.state === 'open' ? 'Open' : 'Closed'}</p>
+      {issue.labels.length > 0 && <ul className="projects-actions" aria-label="Labels">
+        {issue.labels.map((label, index) => <li key={index}>{label}</li>)}
+      </ul>}
+      {issue.milestone && <p>Milestone: {issue.milestone}</p>}
+      {issue.body ? <DeferredPresentation load={loadContent} componentProps={{ preview: { format: 'markdown', text: issue.body } }}
+        fallback={<p role="status">Preparing issue…</p>}
+        renderError={() => <pre>{issue.body}</pre>} /> : <p>No description.</p>}
+    </>}
+  </>
+  if (inline) return <>
+    <button type="button" ref={trigger} aria-expanded={visible} disabled={!visible && blocked}
+      onClick={() => visible ? close() : void open()}>{visible ? 'Hide issue' : 'Read issue'}</button>
+    {view && <section className="projects-issue">
+      {issue && issue.title !== title && <h4>{issue.title}</h4>}
+      {content}
+    </section>}
+  </>
   return <>
     <button type="button" ref={trigger} aria-haspopup="dialog" aria-label={`Read issue: ${title}`}
       aria-disabled={blocked} onClick={() => void open()}>Read issue</button>
@@ -89,18 +111,7 @@ function IssueTrigger({ source, title, blocked }: { source: IssueSource; title: 
       </div>
       <div className="portfolio-management-body">
         <h2 id={titleId}>{issue?.title ?? title}</h2>
-        {view.phase === 'loading' && <p role="status">Loading issue…</p>}
-        {view.phase === 'failed' && <p role="alert">{view.message}</p>}
-        {issue && <>
-          <p>{issue.repository} #{issue.number} · {issue.state === 'open' ? 'Open' : 'Closed'}</p>
-          {issue.labels.length > 0 && <ul className="projects-actions" aria-label="Labels">
-            {issue.labels.map((label, index) => <li key={index}>{label}</li>)}
-          </ul>}
-          {issue.milestone && <p>Milestone: {issue.milestone}</p>}
-          {issue.body ? <DeferredPresentation load={loadContent} componentProps={{ preview: { format: 'markdown', text: issue.body } }}
-            fallback={<p role="status">Preparing issue…</p>}
-            renderError={() => <pre>{issue.body}</pre>} /> : <p>No description.</p>}
-        </>}
+        {content}
       </div>
     </dialog>, document.querySelector('.portfolio') ?? document.body)}
   </>
