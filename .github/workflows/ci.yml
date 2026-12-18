@@ -6,23 +6,84 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  changes:
+    name: Detect affected checks
+    runs-on: ubuntu-latest
+    outputs:
+      distribution_needed: ${{ steps.filter.outputs.distribution_needed }}
+      rust_needed: ${{ steps.filter.outputs.rust_needed }}
+
+    steps:
+      - name: Check out repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine conditional validation jobs
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "distribution_needed=true" >> "$GITHUB_OUTPUT"
+            echo "rust_needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+
+          distribution_regex='^(core/host/|core/runtime_paths\.py$|core/release_version\.py$|core/speaker(_export)?\.py$|packaging/|frontend/src-tauri/|frontend/scripts/(build|prepare)-desktop\.mjs$|scripts/(build_backend_bundle|build_distribution_fixture|smoke_distribution|smoke_backend_bundle|diagnose_distribution_sapi|provision_distribution_smoke_assets)\.py$|tests/test_(backend_bundle|distribution|nsis|windows_reproducibility)|pyproject\.toml$|uv\.lock$|rust-toolchain\.toml$|config\.json$|frontend/package(-lock)?\.json$|\.github/workflows/ci\.yml$)'
+          rust_regex='^(frontend/src-tauri/|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+
+          distribution_needed=false
+          rust_needed=false
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            if [[ "$file" =~ $distribution_regex ]]; then
+              echo "Distribution validation triggered by: $file"
+              distribution_needed=true
+            fi
+            if [[ "$file" =~ $rust_regex ]]; then
+              echo "Rust validation triggered by: $file"
+              rust_needed=true
+            fi
+          done <<< "$changed_files"
+
+          echo "distribution_needed=$distribution_needed" >> "$GITHUB_OUTPUT"
+          echo "rust_needed=$rust_needed" >> "$GITHUB_OUTPUT"
+
   backend:
     name: Windows backend validation
     runs-on: windows-latest
-    outputs:
-      distribution_needed: ${{ steps.check-distribution.outputs.needed }}
     defaults:
       run:
         shell: pwsh
 
     steps:
+      - name: Add Windows Defender exclusions for build paths
+        run: |
+          foreach ($path in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:LOCALAPPDATA "uv"))) {
+            if ($path) {
+              try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Host "Skipped Defender exclusion for $path" }
+            }
+          }
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install uv
+      - name: Install uv and Python
         uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
@@ -31,19 +92,11 @@ jobs:
       - name: Sync Python dependencies
         run: uv sync --locked
 
-      - name: Run backend tests
-        run: uv run python -m unittest discover -s tests
+      - name: Run Python test suite
+        run: uv run --locked --with pytest --with pytest-xdist python -m pytest -n auto
 
-      - name: Check public documentation contracts
+      - name: Check documentation consistency
         run: uv run python scripts/check_docs.py
-
-      - name: Validate optional TTS extras
-        run: |
-          uv sync --locked --all-extras
-          uv run python -c "import google.cloud.texttospeech; import kokoro_onnx; import numpy; import onnxruntime"
-
-      - name: Run tracing tests with optional dependencies
-        run: uv run python -m unittest -v tests.test_runs_tracing
 
       - name: Check committed whitespace errors
         env:
@@ -52,60 +105,12 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          if ($env:EVENT_NAME -eq "pull_request") {
+          if ($env:EVENT_NAME -eq "pull_request" -and $env:BASE_SHA) {
             git diff --check "$env:BASE_SHA" "$env:HEAD_SHA"
-          } elseif ($env:BEFORE_SHA -and $env:BEFORE_SHA -notmatch '^0+$') {
+          } elseif ($env:BEFORE_SHA -and $env:BEFORE_SHA -ne "0000000000000000000000000000000000000000") {
             git diff --check "$env:BEFORE_SHA" "$env:HEAD_SHA"
           } else {
             git diff --check "$env:HEAD_SHA^" "$env:HEAD_SHA"
-          }
-
-      - name: Check if distribution validation is required
-        id: check-distribution
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.sha }}
-        run: |
-          $distributionPatterns = @(
-            "^core/",
-            "^packaging/",
-            "^frontend/src-tauri/",
-            "^frontend/scripts/build-desktop\.mjs",
-            "^frontend/scripts/prepare-desktop\.mjs",
-            "^scripts/build_backend_bundle\.py",
-            "^scripts/build_distribution_fixture\.py",
-            "^scripts/smoke_distribution\.py",
-            "^scripts/smoke_backend_bundle\.py",
-            "^scripts/diagnose_distribution_sapi\.py",
-            "^scripts/provision_distribution_smoke_assets\.py",
-            "^tests/test_(backend_bundle|distribution|nsis|windows_reproducibility)",
-            "^pyproject\.toml$",
-            "^uv\.lock$",
-            "^rust-toolchain\.toml$",
-            "^config\.json$",
-            "^frontend/package\.json$",
-            "^frontend/package-lock\.json$",
-            "^\.github/workflows/ci\.yml$"
-          )
-          $changedFiles = git diff --name-only "$env:BASE_SHA" "$env:HEAD_SHA"
-          $matched = $false
-          foreach ($file in $changedFiles) {
-            $normalized = $file.Replace('\', '/')
-            foreach ($pattern in $distributionPatterns) {
-              if ($normalized -match $pattern) {
-                Write-Host "Distribution validation triggered by changed file: $normalized (matched $pattern)"
-                $matched = $true
-                break
-              }
-            }
-            if ($matched) { break }
-          }
-          if ($matched) {
-            "needed=true" >> $env:GITHUB_OUTPUT
-          } else {
-            Write-Host "No distribution-affecting files changed. Distribution validation will be skipped on this PR."
-            "needed=false" >> $env:GITHUB_OUTPUT
           }
 
       - name: Import smoke test
@@ -115,18 +120,50 @@ jobs:
           assert app.title == 'APEX API';
           assert callable(main)"
 
-  frontend:
-    name: Windows frontend validation
+  backend-extras:
+    name: Windows optional extras validation
     runs-on: windows-latest
     defaults:
       run:
         shell: pwsh
 
     steps:
+      - name: Add Windows Defender exclusions for build paths
+        run: |
+          foreach ($path in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:LOCALAPPDATA "uv"))) {
+            if ($path) {
+              try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Host "Skipped Defender exclusion for $path" }
+            }
+          }
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Validate optional TTS dependencies
+        run: |
+          uv sync --locked --all-extras
+          uv run python -c "import google.cloud.texttospeech; import kokoro_onnx; import numpy; import onnxruntime"
+
+      - name: Run tracing tests with optional dependencies
+        run: uv run python -m unittest -v tests.test_runs_tracing
+
+  frontend:
+    name: Frontend validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -155,20 +192,89 @@ jobs:
         working-directory: frontend
         run: npm run check:loading
 
-  distribution:
-    name: Windows locked distribution validation
+  rust:
+    name: Windows Rust validation
     runs-on: windows-latest
-    needs: [backend, frontend]
+    needs: [changes]
     if: |
       github.event_name == 'push' ||
       github.event_name == 'workflow_dispatch' ||
-      needs.backend.outputs.distribution_needed == 'true'
+      needs.changes.outputs.rust_needed == 'true'
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Add Windows Defender exclusions for build paths
+        run: |
+          foreach ($path in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cargo"))) {
+            if ($path) {
+              try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Host "Skipped Defender exclusion for $path" }
+            }
+          }
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up locked Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+          target: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+          cache-all-crates: true
+        env:
+          CARGO_INCREMENTAL: "0"
+
+      - name: Stage placeholder directories for Tauri compile checks
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist", "frontend/src-tauri/resources/backend-bundle" | Out-Null
+          Set-Content -Path "frontend/src-tauri/resources/backend-bundle/.keep" -Value "" -NoNewline
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path frontend/src-tauri/Cargo.toml --check
+
+      - name: Run locked Rust tests
+        run: cargo test --manifest-path frontend/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc
+
+      - name: Run locked Rust lint
+        run: cargo clippy --manifest-path frontend/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+
+  distribution:
+    name: Windows locked distribution validation
+    runs-on: windows-latest
+    needs: [changes]
+    if: |
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.distribution_needed == 'true'
     timeout-minutes: 360
     defaults:
       run:
         shell: pwsh
 
     steps:
+      - name: Add Windows Defender exclusions for build paths
+        run: |
+          foreach ($path in @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            (Join-Path $env:LOCALAPPDATA "uv"),
+            (Join-Path $env:LOCALAPPDATA "tauri"),
+            (Join-Path $env:USERPROFILE ".cargo")
+          )) {
+            if ($path) {
+              try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Host "Skipped Defender exclusion for $path" }
+            }
+          }
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
@@ -193,7 +299,6 @@ jobs:
         with:
           toolchain: "1.99.0"
           target: x86_64-pc-windows-msvc
-          components: rustfmt, clippy
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -202,6 +307,12 @@ jobs:
           cache-all-crates: true
         env:
           CARGO_INCREMENTAL: "0"
+
+      - name: Cache Tauri NSIS tooling
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/tauri
+          key: apex-tauri-tools-windows-${{ hashFiles('frontend/package-lock.json', 'frontend/src-tauri/Cargo.lock') }}
 
       - name: Sync locked Python dependencies
         run: uv sync --locked --all-extras --python 3.14.7
@@ -224,7 +335,15 @@ jobs:
             uv run --locked --all-extras --python 3.14.7 python scripts/build_backend_bundle.py --with-smoke-probe
           }
 
+      - name: Cache external distribution smoke assets
+        id: cache-smoke-assets
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/apex-distribution-smoke-assets
+          key: apex-smoke-assets-${{ hashFiles('packaging/windows/smoke/assets.json', 'scripts/provision_distribution_smoke_assets.py') }}
+
       - name: Provision external distribution smoke assets
+        if: steps.cache-smoke-assets.outputs.cache-hit != 'true'
         run: uv run --locked --all-extras --python 3.14.7 python scripts/provision_distribution_smoke_assets.py --destination "$env:RUNNER_TEMP\apex-distribution-smoke-assets"
 
       - name: Report Windows audio service preconditions
@@ -257,19 +376,6 @@ jobs:
           --inference-timeout 600
           --strict --require-idle-release
           --report "$env:RUNNER_TEMP\backend-bundle-smoke-report.json"
-
-      - name: Prepare verified backend resources for Rust checks
-        working-directory: frontend
-        run: npm run desktop:prepare -- --bundle "${{ github.workspace }}\dist\backend-bundle"
-
-      - name: Check Rust formatting
-        run: cargo fmt --manifest-path frontend/src-tauri/Cargo.toml --check
-
-      - name: Run locked Rust tests
-        run: cargo test --manifest-path frontend/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc
-
-      - name: Run locked Rust lint
-        run: cargo clippy --manifest-path frontend/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
       - name: Preserve backend provenance fallback before packaging
         if: always()
@@ -420,14 +526,28 @@ jobs:
           if ($previousReceipt.kind -ne "synthetic_upgrade_fixture" -or $previousReceipt.app_version -ne "2.0.0") { throw "Synthetic installer sidecar does not identify the approved 2.0.0 fixture." }
           uv run --locked --all-extras --python 3.14.7 python scripts/smoke_distribution.py --installer "$currentInstaller" --previous-installer "$previousInstaller" --probe build/backend-bundle/smoke-probe/apex-bundle-probe.exe --fastembed-cache "$env:RUNNER_TEMP\apex-distribution-smoke-assets\fastembed_cache" --kokoro-assets "$env:RUNNER_TEMP\apex-distribution-smoke-assets\kokoro" --expected-version 2.2.0-alpha.1 --previous-version 2.0.0 --mode ci --report "$env:RUNNER_TEMP\distribution-installer-smoke-report.json"
 
-      - name: Upload distribution receipts and validation reports
-        if: always()
+      - name: Upload distribution installer and validation reports
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: apex-windows-distribution-validation
           if-no-files-found: warn
           path: |
             build/desktop-shell/installers/*-setup.exe
+            build/desktop-shell/installers/*.sha256
+            build/desktop-shell/installers/distribution-manifest.json
+            ${{ runner.temp }}/backend-bundle-provenance/**
+            ${{ runner.temp }}/backend-bundle-smoke-report.json
+            ${{ runner.temp }}/distribution-fixture-report.json
+            ${{ runner.temp }}/distribution-installer-smoke-report.json
+
+      - name: Upload distribution receipts and validation reports
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-windows-distribution-validation
+          if-no-files-found: warn
+          path: |
             build/desktop-shell/installers/*.sha256
             build/desktop-shell/installers/distribution-manifest.json
             ${{ runner.temp }}/backend-bundle-provenance/**
