@@ -14,6 +14,7 @@ type DeskProps = {
   onAssign: (id: string, role: DeskRole) => void
   onChange: (items: string[], startHereId: string | null, waitingId: string | null) => void
   onLibrary?: () => void
+  inviteLabel?: string
   renderOpen: (item: ProjectReference) => ReactNode
   locateId: string | null
   pinStatuses?: ReadonlyMap<string, PinStatus>
@@ -45,7 +46,7 @@ const pinLabels: Record<PinStatus, string> = { note: 'Note', next_up: 'Next up',
 
 export function DeskSurface({
   items, startHereId, waiting, busy, onAssign, onChange, onLibrary, renderOpen, locateId,
-  pinStatuses, renderPinActions, onCaptureItem,
+  pinStatuses, renderPinActions, onCaptureItem, inviteLabel = 'Open Library',
 }: DeskProps) {
   const ids = items.map(item => item.id)
   // Promote the role visually while keeping all placement operations in saved coordinates.
@@ -209,14 +210,15 @@ export function DeskSurface({
     {waiting?.reason && <p className="desk-reason"><Hourglass aria-hidden size={15} />
       <span>Waiting</span> {waiting.reason}</p>}
     {!items.length ? (onLibrary ? <button type="button" className="desk-invite" onClick={onLibrary} disabled={busy}>
-      <Plus aria-hidden /> Open Library
+      <Plus aria-hidden /> {inviteLabel}
     </button> : <p className="desk-invite">Drop on Desk</p>) : <ol className="desk-slots">
       {order.map(index => {
         const item = items[index]
         const { icon: Icon, shape, label } = artwork(item)
         const { source } = item
         const status = source.kind === 'pin' && pinStatuses?.get(source.pin_id)
-        return <li key={item.id} className="desk-slot" data-start={index === start || undefined} {...dropZone(index)}>
+        return <li key={item.id} className="desk-slot" data-desk-index={index}
+          data-start={index === start || undefined} {...dropZone(index)}>
           <div className="desk-object" data-shape={shape} {...handle(index)}>
             {index === start && <strong><Compass aria-hidden size={16} /> Start here</strong>}
             <div className="desk-open" title={item.title}>{renderOpen(item)}</div>
