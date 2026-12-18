@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { isResume } from './data'
 import { modeHeaders, portfolioResumeUrl, requestSignal } from './requests'
 import type { Portfolio, PortfolioPin, PortfolioProject, PortfolioResumeEntry } from './types'
+import { ProjectModeConflict } from './useProjectSnapshot'
 
 type ResumeRead = {
   projects: PortfolioResumeEntry[]
@@ -20,6 +21,8 @@ function invalidate(state: ResumeState, projectId?: string): ResumeState {
 }
 
 export function usePortfolioResume(mode: Portfolio['mode'], projects: PortfolioProject[], projectionRevision: number, visible = true) {
+  const modeConflict = useContext(ProjectModeConflict)
+  const reportConflict = useEffectEvent(() => modeConflict?.())
   const activeIds = projects.filter(({ tracked, focus }) => tracked && focus === 'active').map(({ id }) => id)
   const eligibility = JSON.stringify(activeIds)
   const enabled = visible && activeIds.length > 0
@@ -50,6 +53,7 @@ export function usePortfolioResume(mode: Portfolio['mode'], projects: PortfolioP
         const response = await fetch(portfolioResumeUrl, { headers: modeHeaders(mode), signal })
         if (controller.signal.aborted) return
         if (response.status === 412) {
+          reportConflict()
           publish({ projects: [], failure: 'mode-changed' })
           return
         }

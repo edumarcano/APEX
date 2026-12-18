@@ -63,7 +63,7 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
   const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy))
   const { snapshot, pending, problem } = request
   const links = linkPolicy.repositoryLinksByMode[mode] ?? {}
-  useRefreshReferenceLinks(mode, snapshot?.items ?? [], links, request)
+  useRefreshReferenceLinks(mode, snapshot?.items ?? [], links, request, props.projectionRevision)
   const [locate, setLocate] = useState<{ id: string } | null>(props.workspace.locate ?? null)
   useEffect(() => { delete props.workspace.locate }, [props.workspace])
   if (library && locate !== null) setLocate(null)

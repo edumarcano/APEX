@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { Pin, Plus } from 'lucide-react'
 
 import { LibraryWorkspace } from './LibraryWorkspace'
@@ -16,7 +16,6 @@ import type { ProjectLibraryRow } from './projectLibrary'
 import { pinStatuses, type PinStatus } from './types'
 import { useDeskPins } from './useDeskPins'
 import { useProjectPins } from './useProjectPins'
-import { ProjectModeConflict } from './useProjectSnapshot'
 import './deskPins.css'
 
 type Props = DeskProps & Pick<ComponentProps<typeof DeskSurface>,
@@ -30,7 +29,6 @@ function pinStatus(row: ProjectLibraryRow) {
 export function DeskWorkspace(props: Props) {
   const { projectId, mode, linkPolicy, version, library, captureRequest, onCapture,
     items, busy, onPlace, onMarker, onSearch, search } = props
-  const invalidate = useContext(ProjectModeConflict)
   const placedIds = items.flatMap(item => item.source.kind === 'pin' && item.available ? [item.source.pin_id] : [])
   const notes = useDeskPins(projectId, mode, linkPolicy, version, placedIds)
   const [editor, setEditor] = useState<Extract<PinEditorTarget, { kind: 'edit' | 'remove' }> | null>(null)
@@ -46,9 +44,6 @@ export function DeskWorkspace(props: Props) {
       if (!pin || previous && previous.revision !== pin.revision) notes.retry()
     },
   })
-  useLayoutEffect(() => {
-    if (pins.modeChanged) invalidate?.()
-  }, [pins.modeChanged, invalidate])
   useLayoutEffect(() => {
     if (editor) dialog.current?.showModal()
   }, [editor])

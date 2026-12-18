@@ -110,12 +110,15 @@ export function useProjectSnapshot<T>(
 
 export function useRefreshReferenceLinks(
   mode: Portfolio['mode'] | undefined, references: readonly (ProjectReference | null)[], latest: RepositoryLinks,
-  snapshot: Pick<ReturnType<typeof useProjectSnapshot>, 'reload' | 'pending' | 'problem'>,
+  snapshot: Pick<ReturnType<typeof useProjectSnapshot>, 'reload' | 'pending' | 'problem'>, projectionRevision?: number,
 ) {
+  const lastProjection = useRef(projectionRevision)
   const observed = useRef<Record<string, number>>({})
   const checkRecovery = useEffectEvent(() => {
     if (snapshot.pending || snapshot.problem) return
-    let needsRead = false
+    // A refresh can change open membership without changing the repository URL.
+    let needsRead = lastProjection.current !== projectionRevision && references.some(ref => ref?.source.kind === 'github')
+    lastProjection.current = projectionRevision
     for (const reference of references) {
       if (reference?.source.kind !== 'github' || !reference.repository) continue
       const { id, link } = reference.repository
@@ -134,5 +137,5 @@ export function useRefreshReferenceLinks(
       if (!cancelled) checkRecovery()
     })
     return () => { cancelled = true }
-  }, [mode, references, latest, snapshot.pending, snapshot.problem])
+  }, [mode, references, latest, snapshot.pending, snapshot.problem, projectionRevision])
 }

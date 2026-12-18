@@ -1167,3 +1167,94 @@ it('follows visible Feed order and clears inspection and private drafts on a rec
   await clickButton('Example project')
   expect(await screen.findByRole('textbox')).toHaveValue('')
 })
+
+it.each(['success', 'projection failure', 'mode conflict'])('reconciles an open Desk after a due refresh reports %s', async outcome => {
+  const refresh = deferred<Response>()
+  const started = deferred<void>()
+  const projection = { ...cached, projects: [{ ...cached.projects[0], repositories: [{ ...repo, last_usable_at: null }] }] }
+  let refreshed = false
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return home()
+    if (url === API_ENDPOINTS.portfolio) return refreshed && outcome === 'projection failure'
+      ? new Response(null, { status: 503 }) : Response.json(projection)
+    if (url === refreshUrl) {
+      started.resolve()
+      return refresh.promise
+    }
+    if (url === urls.desk) return Response.json({ ...emptyDesk,
+      items: [{ ...reference, item_kind: 'issue', state: refreshed ? null : 'open' }] })
+    if (url === urls.libraryQuery) return Response.json(pinPage)
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  await started.promise
+  const objects = within(await screen.findByRole('region', { name: 'Desk objects' }))
+  expect(objects.getByText(/Issue.*open/)).toBeVisible()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Pin text' }), { target: { value: 'Private draft' } })
+  await act(async () => {
+    refreshed = true
+    refresh.resolve(outcome !== 'mode conflict' ? Response.json(repo) : new Response(null, { status: 412 }))
+  })
+  if (outcome !== 'mode conflict') {
+    expect(await objects.findByText(/Issue.*Unknown/)).toBeVisible()
+    expect(screen.getByDisplayValue('Private draft')).toBeVisible()
+  } else {
+    expect(screen.queryByDisplayValue('Private draft')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reload Projects' })).toBeVisible()
+  }
+})
+
+it('retires the project session when management rejects the displayed mode', async () => {
+  installDialogStub()
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
+    if (url === API_ENDPOINTS.portfolio) return Response.json(portfolioFixture())
+    if (url === urls.desk) return Response.json(emptyDesk)
+    if (url === urls.libraryQuery) return Response.json(pinPage)
+    if (init?.method === 'PATCH') return new Response(null, { status: 412 })
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  await clickButton('Activity')
+  await clickButton('Manage projects')
+  await clickButton('Pause')
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('navigation', { name: 'Project views' })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it.each(['Resume', 'Private pins', 'Open work', 'Orbit'])('clears private session state on mode rejection from %s', async surface => {
+  installDialogStub()
+  const projection = portfolioFixture()
+  const preview = { items: [], coverage: { ...feed, cached_count: 3 } }
+  projection.projects[0].repositories[0].open_work = { issue: preview, pull_request: preview }
+  const conflict = () => new Response(null, { status: 412 })
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
+    if (url === urls.desk) return Response.json(emptyDesk)
+    if (url === urls.libraryQuery) return Response.json(pinPage)
+    if (url === API_ENDPOINTS.portfolio) return Response.json(projection)
+    if (url === portfolioResumeUrl) return surface === 'Resume' ? conflict() : Response.json({ projects: [] })
+    if (url === urls.choices || url === projectPinsUrl('project-a') || String(url).includes('/open-work?')) return conflict()
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Pin text' }), { target: { value: 'Private draft' } })
+  await clickButton('Orbit')
+  if (surface === 'Orbit') {
+    await clickButton('Options for Example project')
+    await clickButton('Pause project')
+  } else {
+    await clickButton('Resume')
+    if (surface === 'Private pins') await clickButton('Private pins (1)')
+    if (surface === 'Open work') await clickButton(/Show more .*issues/i)
+  }
+  await screen.findByRole('alert')
+  expect(screen.queryAllByText('Example project')).toHaveLength(0)
+  await clickButton(/^Reload projects$/i)
+  await clickButton('Example project')
+  expect(await screen.findByRole('textbox', { name: 'Pin text' })).toHaveValue('')
+})

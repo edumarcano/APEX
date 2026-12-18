@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { API_ENDPOINTS } from '../lib/api'
 import { feedLabels, isOpenWorkPage, matchesRepositoryLinks, repositoryLink, sameRepositoryLink } from './data'
@@ -8,6 +8,7 @@ import { ActivityLine, type PinActions } from './ProjectActivity'
 import { ProjectShipping } from './ProjectShipping'
 import { modeHeaders, requestSignal } from './requests'
 import { openWorkKinds, type OpenWorkKind, type OpenWorkPage, type Portfolio, type PortfolioProject, type RepositoryLinks, type TimelineMark } from './types'
+import { ProjectModeConflict } from './useProjectSnapshot'
 
 const previewSize = 2
 
@@ -48,6 +49,7 @@ function OpenWorkFeed({ project, mode, kind, asOf, repositoryLinks, observeRepos
   project: PortfolioProject; mode: Portfolio['mode']; kind: OpenWorkKind; asOf: number
   onReloadProjects: () => void; reloadingProjects: boolean
 } & PinActions & LinkObservations) {
+  const invalidate = useContext(ProjectModeConflict)
   const [read, setRead] = useState<FeedRead | null>(null)
   const [disclosure, setDisclosure] = useState<'initial' | 'expanded' | 'collapsed'>('initial')
   const inFlight = useRef<AbortController | null>(null)
@@ -100,6 +102,7 @@ function OpenWorkFeed({ project, mode, kind, asOf, repositoryLinks, observeRepos
       })
       if (!ownsRead()) return
       if (response.status === 412) {
+        invalidate?.()
         setRead({ revision, page, phase: 'mode-changed' })
         return
       }

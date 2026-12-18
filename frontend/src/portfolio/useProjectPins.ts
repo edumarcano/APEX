@@ -1,8 +1,9 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { isPin, isPinPage } from './data'
 import { modeHeaders, pinUrl, projectPinsUrl, requestSignal } from './requests'
 import type { PinStatus, Portfolio, PortfolioPin, PortfolioPinMarker, PortfolioPinPage } from './types'
+import { ProjectModeConflict } from './useProjectSnapshot'
 
 type PinPatch = { text: string; status?: PinStatus } | { text?: string; status: PinStatus }
 export type PinChange =
@@ -50,6 +51,7 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
   onSaved?: (pin: PortfolioPin) => void
   onPinObserved: (pinId: string, pin: PortfolioPin | null, previous?: PortfolioPin) => void
 }) {
+  const invalidate = useContext(ProjectModeConflict)
   const [list, setList] = useState<PinList>({ filter: 'all', page: null, depth: 0, requestedDepth: 1 })
   const [focused, setFocused] = useState<FocusedPin | null>(null)
   const [pending, setPending] = useState<PinOperation | null>(null)
@@ -76,6 +78,7 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
       if (controller.signal.aborted) return null
       const status = error instanceof PinRequestError ? error.status : 0
       if (status === 412) {
+        invalidate?.()
         setModeChanged(true)
         onResumeChanged()
       }

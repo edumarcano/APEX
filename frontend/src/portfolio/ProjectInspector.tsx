@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { safeExternalUrl } from '../lib/externalLinks'
@@ -13,7 +13,7 @@ import { parseProjectReferences, projectChoiceUrls } from './projectChoices'
 import type { ProjectLibraryRow } from './projectLibrary'
 import { ReferenceAction } from './ReferenceAction'
 import { useProjectPins } from './useProjectPins'
-import { ProjectModeConflict, useProjectSnapshot } from './useProjectSnapshot'
+import { useProjectSnapshot } from './useProjectSnapshot'
 import './projectInspector.css'
 
 export type ProjectInspectorProps = Omit<DeskProps, 'workspace' | 'onCollection' | 'searchRequest'> & Pick<ComponentProps<typeof DeskLibrary>, 'busy' | 'onPlace' | 'onStart'> & {
@@ -101,16 +101,12 @@ function PendingNote({ projectId, mode, row, onSearch, search, onLibrary, busy, 
 }
 
 function AnchorCapture({ projectId, mode, row, drafts, version, onMarker, onRefresh }: ProjectInspectorProps) {
-  const invalidate = useContext(ProjectModeConflict)
   const trigger = useRef<HTMLButtonElement>(null)
   const [editing, setEditing] = useState(false)
   const pins = useProjectPins({
     projectId, mode, visible: false, readVersion: version, onMarker,
     onSaved: () => onRefresh?.(), onPinObserved: () => {}, onResumeChanged: () => {},
   })
-  useLayoutEffect(() => {
-    if (pins.modeChanged) invalidate?.()
-  }, [pins.modeChanged, invalidate])
   return <>
     <button ref={trigger} aria-expanded={editing} onClick={() => setEditing(!editing)}>Add private pin</button>
     {editing && <PinComposer itemId={row.key.id} drafts={drafts} pins={pins} focusRequest={1}

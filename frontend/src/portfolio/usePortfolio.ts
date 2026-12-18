@@ -113,9 +113,10 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
   return { ...portfolio, projects }
 }
 
-export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
+export function usePortfolio({ enabled = true, expectedMode, onUntrack, onModeConflict }: {
   enabled?: boolean
   expectedMode?: Portfolio['mode']
+  onModeConflict?: () => void
   onUntrack?: (projectId: string) => void
 } = {}) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
@@ -134,6 +135,8 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
   const refreshQueue = useRef<QueuedRefresh[]>([])
   const openingScheduled = useRef(false)
   const changesDuringRead = useRef<ProjectionChange[] | null>(null)
+
+  const initialModeConflict = useEffectEvent(() => onModeConflict?.())
 
   const recordRepositoryLinks = useCallback((mode: Portfolio['mode'], observed: RepositoryLinks) => {
     const previous = linkObservations.current[mode] ?? {}
@@ -159,8 +162,11 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
     void readPortfolio(controller.signal).then(
       (portfolio) => {
         if (controller.signal.aborted) return
-        if (!openingScheduled.current && portfolio.mode === 'production' &&
-            (expectedMode === undefined || expectedMode === portfolio.mode)) {
+        if (expectedMode && expectedMode !== portfolio.mode) {
+          initialModeConflict()
+          return
+        }
+        if (!openingScheduled.current && portfolio.mode === 'production') {
           openingScheduled.current = true
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
@@ -214,6 +220,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
         const projects = await readInactive(signal, mode)
         setInactive(projects)
         if (!projects) {
+          if (onModeConflict) return onModeConflict()
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects to see the current portfolio.' })
         }
       } catch {
@@ -269,6 +276,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
     try {
       const portfolio = await readAndPublishPortfolio(signal)
       const modeChanged = state.phase === 'ready' && portfolio.mode !== state.portfolio.mode
+      if (modeChanged && onModeConflict) return onModeConflict()
       if (modeChanged) setRefreshNotices({})
       if (inactive) {
         if (modeChanged) {
@@ -276,6 +284,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
         } else {
           const projects = await readInactive(signal, portfolio.mode)
           setInactive(projects)
+          if (!projects && onModeConflict) return onModeConflict()
           if (!projects) throw new Error('Portfolio mode changed')
         }
       }
@@ -338,6 +347,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
       }
       if (signal.aborted) return
       if (!response.ok) {
+        if (response.status === 412 && onModeConflict) return onModeConflict()
         setFeedback(rejectedChange(change, response.status))
         return
       }
@@ -419,6 +429,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
           showNotice({ message: 'A refresh is already in progress for this repository.' })
           return
         } else if (response.status === 412 || response.status === 404) {
+          if (response.status === 412 && onModeConflict) return onModeConflict()
           setFeedback({ kind: 'reload', message: response.status === 412
             ? 'The portfolio mode changed. Reload projects before refreshing.'
             : 'This tracked repository is no longer available. Reload projects to see the current portfolio.' })
@@ -461,10 +472,14 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack }: {
       try {
         const portfolio = await readAndPublishPortfolio(signal, mode)
         if (portfolio.mode !== mode) {
+          if (onModeConflict) return onModeConflict()
           setFeedback({ kind: 'reload', message: 'The portfolio mode changed. Reload projects before refreshing.' })
         }
       } catch {
-        if (!signal.aborted && updated) setFeedback({ kind: 'reload', message: 'The refresh result was saved. The portfolio could not be reloaded.' })
+        if (!signal.aborted && updated) {
+          setProjectionRevision(value => value + 1)
+          setFeedback({ kind: 'reload', message: 'The refresh result was saved. The portfolio could not be reloaded.' })
+        }
       }
     })
   }
