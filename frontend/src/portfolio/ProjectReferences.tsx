@@ -8,6 +8,7 @@ import {
   type ProjectChoice, type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource,
 } from './projectChoices'
 import { LibraryCandidates } from './LibraryCandidates'
+import { managementEscape } from './managementEscape'
 import { ReferenceAction } from './ReferenceAction'
 import { ProjectNotion } from './ProjectNotion'
 import type { Portfolio, RepositoryLinks } from './types'
@@ -199,7 +200,16 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     }
   }
 
-  return <section className="projects-card projects-reference-panel hud-glass" aria-labelledby="project-references-heading">
+  return <section className="projects-card projects-reference-panel hud-glass" aria-labelledby="project-references-heading"
+    onKeyDown={event => {
+      if (!library || !managementEscape(event)) return
+      if (confirm) setConfirm(null)
+      else if (managing && !showEditor) setManaging(null)
+      else return
+      event.stopPropagation()
+      event.preventDefault()
+      heading.current?.focus()
+    }}>
     <h2 ref={heading} id="project-references-heading" tabIndex={-1}>Saved references</h2>
     {pending && <p role="status">{snapshot ? 'Updating saved references…' : 'Loading saved references…'}</p>}
     {problem && <>
@@ -222,6 +232,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
       </>}
     </div>}
     {snapshot && <>
+      {library && !desktop && <p>Attach and relink files in the Windows desktop app.</p>}
       {snapshot.references.length === 0 && <p>No references saved.</p>}
       {snapshot.references.length > 0 && !visible.length && <p>No matching references.</p>}
       {groups.map(group => {
@@ -304,34 +315,52 @@ function ReferenceEditor({ mode, projectId, linkPolicy, target, blocked, onSave,
   const [locator, setLocator] = useState(target?.source.kind === 'link' ? target.source.locator : '')
   const kindSelect = useRef<HTMLSelectElement>(null)
   const kindId = useId()
-  useLayoutEffect(() => kindSelect.current?.focus(), [])
+  const [collapsed, setCollapsed] = useState(false)
+  const resume = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (collapsed) resume.current?.focus()
+    else kindSelect.current?.focus()
+  }, [collapsed])
 
   function submitLink(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!blocked && locator.trim()) void onSave({ kind: 'link', locator: locator.trim() }, title.trim() || undefined)
   }
 
-  return <div className="projects-form" aria-label={target ? 'Replace reference source' : 'Add reference'}>
-    <div className="projects-field">
-      <label htmlFor={kindId}>Source</label>
-      <select ref={kindSelect} id={kindId} value={kind} onChange={(event) => {
-        const next = event.currentTarget.value
-        if (next === 'link' || next === 'github' || next === 'pin') setKind(next)
-      }}>
-        <option value="link">Link or thread locator</option>
-        <option value="github">Cached GitHub item</option>
-        <option value="pin">Private pin</option>
-      </select>
+  return <>
+    {collapsed && <button type="button" ref={resume} onClick={() => setCollapsed(false)}>Resume editing</button>}
+    <div hidden={collapsed} onKeyDown={event => {
+      if (!managementEscape(event)) return
+      event.stopPropagation()
+      event.preventDefault()
+      setCollapsed(true)
+    }}>
+      <div className="projects-form" aria-label={target ? 'Replace reference source' : 'Add reference'}>
+        <div className="projects-field">
+          <label htmlFor={kindId}>Source</label>
+          <select ref={kindSelect} id={kindId} value={kind} onChange={(event) => {
+            const next = event.currentTarget.value
+            if (next === 'link' || next === 'github' || next === 'pin') setKind(next)
+          }}>
+            <option value="link">Link or thread locator</option>
+            <option value="github">Cached GitHub item</option>
+            <option value="pin">Private pin</option>
+          </select>
+        </div>
+        <label>Title (optional)<input maxLength={512} value={title} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
+        {kind === 'link' ? <form className="projects-form" onSubmit={submitLink}>
+          <label>Address<input value={locator} maxLength={2048} required spellCheck={false} autoCapitalize="none"
+            onChange={(event) => setLocator(event.currentTarget.value)} /></label>
+          <div className="projects-actions"><button type="submit" disabled={blocked || !locator.trim()}>Save reference</button></div>
+        </form> : <CandidatePicker key={kind} mode={mode} projectId={projectId} linkPolicy={linkPolicy} kind={kind} blocked={blocked}
+          onSelect={(source) => void onSave(source, title.trim() || undefined)} />}
+        <div className="projects-actions">
+          <button type="button" onClick={() => setCollapsed(true)}>Minimize editor</button>
+          <button type="button" onClick={onClose}>Cancel</button>
+        </div>
+      </div>
     </div>
-    <label>Title (optional)<input maxLength={512} value={title} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
-    {kind === 'link' ? <form className="projects-form" onSubmit={submitLink}>
-      <label>Address<input value={locator} maxLength={2048} required spellCheck={false} autoCapitalize="none"
-        onChange={(event) => setLocator(event.currentTarget.value)} /></label>
-      <div className="projects-actions"><button type="submit" disabled={blocked || !locator.trim()}>Save reference</button></div>
-    </form> : <CandidatePicker key={kind} mode={mode} projectId={projectId} linkPolicy={linkPolicy} kind={kind} blocked={blocked}
-      onSelect={(source) => void onSave(source, title.trim() || undefined)} />}
-    <div className="projects-actions"><button type="button" onClick={onClose}>Cancel</button></div>
-  </div>
+  </>
 }
 
 function CandidatePicker({ mode, projectId, linkPolicy, kind, blocked, onSelect }: {
@@ -351,7 +380,7 @@ function CandidatePicker({ mode, projectId, linkPolicy, kind, blocked, onSelect 
       <button type="submit">Search</button>
     </form>
     <LibraryCandidates key={JSON.stringify(search)} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
-      kind={kind} {...search} nextUp={false} onPage={offset => setSearch({ ...search, offset })}
+      kind={kind} {...search} onPage={offset => setSearch({ ...search, offset })}
       action={(source, disabled) => <button type="button" disabled={blocked || disabled}
         onClick={() => onSelect(source)}>Use this source</button>} />
   </>

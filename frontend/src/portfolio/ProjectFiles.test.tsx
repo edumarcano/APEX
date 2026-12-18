@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { DeskLibrary } from './DeskLibrary'
 import { ProjectFileAction } from './ProjectFileAction'
 import { ProjectReferences } from './ProjectReferences'
-import type { ProjectReference } from './projectChoices'
+import { projectChoiceUrls, type ProjectReference } from './projectChoices'
 
 const desktop = vi.hoisted(() => ({ pickProjectFile: vi.fn(), previewProjectFile: vi.fn() }))
 vi.mock('../platform', () => ({ loadDesktopPlatform: async () => desktop }))
@@ -124,4 +125,29 @@ it('shows the saved filename and the normal reference actions in the browser', a
   expect(screen.getByRole('button', { name: 'Replace source' })).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Attach file' })).toBeNull()
   expect(desktop.previewProjectFile).not.toHaveBeenCalled()
+})
+
+it('opens native repair on the saved binding and replaces it without changing the reference ID', async () => {
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  const replacement = { ...source, binding_id: '9efa37cf-3232-4ef9-8e7a-8cb53a85e777', filename: 'Moved.md' }
+  desktop.pickProjectFile.mockResolvedValueOnce(replacement)
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(references(3, true))
+    .mockResolvedValueOnce(new Response())
+    .mockResolvedValueOnce(Response.json({ revision: 4, start_here_id: saved.id,
+      references: [{ ...saved, source: replacement, title: replacement.filename }] }))
+  vi.stubGlobal('fetch', fetch)
+  const refresh = vi.fn()
+  render(<DeskLibrary {...scope} open repairId={saved.id} items={[saved]} busy={false}
+    onRefresh={refresh} onClose={vi.fn()} onStart={vi.fn()} onPlace={vi.fn()}
+    linkPolicy={{ repositoryLinksByMode: {}, recordRepositoryLinks: () => ({}) }} />)
+  const relink = await screen.findByRole('button', { name: 'Relink file' })
+  expect(relink).toHaveFocus()
+  fireEvent.click(relink)
+  await screen.findByRole('button', { name: 'Preview Moved.md' })
+  expect(desktop.pickProjectFile).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedRevision: 3, referenceId: saved.id })
+  expect(fetch.mock.calls[1][0]).toBe(projectChoiceUrls(scope.projectId).reference(saved.id))
+  expect(fetch.mock.calls[1][1]?.method).toBe('PUT')
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ source: replacement, expected_revision: 3 })
+  expect(refresh).toHaveBeenCalledOnce()
 })

@@ -15,6 +15,7 @@ type Props = {
   onBack: () => void
   onKeeping: (active: boolean) => void
   onKept: () => void
+  onWriteSettled?: () => void
 }
 
 export function ProjectNotion(props: Props) {
@@ -30,7 +31,7 @@ export function ProjectNotion(props: Props) {
   </details>
 }
 
-function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: Props) {
+function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept, onWriteSettled }: Props) {
   const { snapshot, pending, problem, save, reload } = useProjectSnapshot(url, mode, parseNotion)
   const [invalid, setInvalid] = useState(false)
   const disabled = blocked || pending
@@ -57,7 +58,7 @@ function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: 
   async function review(id: string, version: string, action: 'keep' | 'dismiss') {
     if (disabled) return
     if (action === 'keep') onKeeping(true)
-    const saved = await save(`${url}/notes/${id}/${action}`, projectWrite('POST', { version }), mode, { returnsSnapshot: true })
+    const saved = await save(`${url}/notes/${id}/${action}`, projectWrite('POST', { version }), mode, { returnsSnapshot: true, onWriteSettled })
     if (action === 'keep') {
       onKeeping(false)
       if (saved) onKept()
@@ -75,7 +76,7 @@ function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: 
       const page_url = String(new FormData(event.currentTarget).get('page') ?? '').trim()
       if (!isNotionUrl(page_url)) return setInvalid(true)
       setInvalid(false)
-      void save(url, projectWrite('PUT', { page_url }), mode, { returnsSnapshot: true })
+      void save(url, projectWrite('PUT', { page_url }), mode, { returnsSnapshot: true, onWriteSettled })
     }}>
       <label>Parent page URL <input name="page" type="url" required placeholder="https://www.notion.so/…" disabled={disabled} /></label>
       <button type="submit" disabled={disabled}>Connect page</button>
@@ -86,10 +87,10 @@ function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept }: 
       </div>
       <div className="projects-actions">
         <button type="button" disabled={disabled || !configured}
-          onClick={() => void save(url + '/refresh', { method: 'POST', headers }, mode, { returnsSnapshot: true, deadline: 30_000 })}>
+          onClick={() => void save(url + '/refresh', { method: 'POST', headers }, mode, { returnsSnapshot: true, onWriteSettled, deadline: 30_000 })}>
           Refresh notes</button>
         <button type="button" disabled={disabled}
-          onClick={() => void save(url, { method: 'DELETE', headers }, mode, { returnsSnapshot: true })}>Disconnect</button>
+          onClick={() => void save(url, { method: 'DELETE', headers }, mode, { returnsSnapshot: true, onWriteSettled })}>Disconnect</button>
       </div>
       <p>Disconnect clears previews. Saved links stay in references.</p>
       {status === 'offline' && <p role="status">Offline. Only saved previews are available.</p>}
