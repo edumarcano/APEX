@@ -11,6 +11,7 @@ type LibrarySource = keyof typeof identityKinds
 type LibraryState = typeof states[number]
 
 export type ProjectLibraryQuery = {
+  key?: ProjectLibraryRow['key']
   scope?: 'all' | 'issues' | 'pull_requests' | 'pins' | 'saved'
   query?: string
   source?: LibrarySource | null
@@ -103,12 +104,15 @@ function isPage(value: unknown, query: ProjectLibraryQuery): value is ProjectLib
       !isNullableString(value.next_cursor) || value.next_cursor === '' || !Array.isArray(value.rows) ||
       value.rows.length > 25 || value.rows.length > value.total) return false
   const { repository_links: links, coverage, rows } = value
+  const exact = query.key
   const kinds = query.scope === 'issues' ? ['issue'] : query.scope === 'pull_requests' ? ['pull_request'] : openWorkKinds
   const pinsOnly = query.scope === 'pins' || query.source === 'pins'
   if (!isLinks(links) || !isRecord(coverage) || Object.keys(coverage).length !== (pinsOnly ? 0 : Object.keys(links).length) ||
       !Object.entries(coverage).every(([id, feeds]) => Object.hasOwn(links, id) && isRecord(feeds) &&
         Object.keys(feeds).length === kinds.length && kinds.every(kind => isOpenCoverage(feeds[kind])))) return false
   return rows.every((row: unknown) => isRow(row, links)) &&
+    (!exact || value.next_cursor === null && value.total === rows.length && rows.length <= 1 &&
+      rows.every(({ key }) => key.kind === exact.kind && key.id === exact.id)) &&
     new Set(rows.map(({ key }) => key.kind + ':' + key.id)).size === rows.length
 }
 

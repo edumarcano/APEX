@@ -36,17 +36,17 @@ type Destination = {
 )
 
 export default function PortfolioApp() {
-  const [recovery, setRecovery] = useState<{ position: HomePosition; pending: boolean }>()
+  const [recovery, setRecovery] = useState<{ position?: HomePosition; pending: boolean }>()
   if (recovery?.pending) return <main className="portfolio projects-shell">
     <div role="alert">The Portfolio mode changed. <button onClick={() => setRecovery({ ...recovery, pending: false })}>
       Reload Projects</button></div>
   </main>
   return <PortfolioSession initialPosition={recovery?.position} onModeChange={position =>
-    setRecovery({ position: { ...position, undo: undefined, drawer: null }, pending: true })} />
+    setRecovery({ position: position && { ...position, undo: undefined, drawer: null }, pending: true })} />
 }
 
 function PortfolioSession({ initialPosition, onModeChange }: {
-  initialPosition?: HomePosition; onModeChange: (position: HomePosition) => void
+  initialPosition?: HomePosition; onModeChange: (position?: HomePosition) => void
 }) {
   const [destination, setDestination] = useState<Destination | null>(null)
   const [sessions, setSessions] = useState(new Map<string, Session>())
@@ -56,6 +56,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
   const [activityRequested, setActivityRequested] = useState(false)
   const portfolio = usePortfolio({
     enabled: openingCollection || activityRequested, expectedMode: homeMode,
+    onModeConflict: () => onModeChange(),
     onUntrack: id => {
       setSessions(previous => {
         const next = new Map(previous)
@@ -110,11 +111,11 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     <div className="orbit-sky"><CelestialBackground isLaunch /></div>
     <div className="projects-frame">
       <IssueLinkContext value={portfolio.recordRepositoryLinks}>
-        {destination ? <ProjectModeConflict value={() => onModeChange(destination.position)}>
-          <ProjectView destination={destination} portfolio={portfolio} onBack={back} navigate={navigate}
-            session={projectId ? sessions.get(projectId) : undefined} remember={remember} />
-        </ProjectModeConflict> :
-          <ProjectsHome onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+        <ProjectModeConflict value={() => onModeChange(destination?.position)}>
+          {destination ? <ProjectView destination={destination} portfolio={portfolio} onBack={back} navigate={navigate}
+            session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
+            <ProjectsHome onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+        </ProjectModeConflict>
       </IssueLinkContext>
     </div>
   </main>

@@ -33,7 +33,7 @@ function Inspection({ actions, source, onRelated }: {
 }) {
   const [revision, refresh] = useState(0)
   const scope = { ...actions, version: actions.version + ':' + revision }
-  const results = useLibraryResults(scope, { source: source.kind === 'pin' ? 'pins' : 'github' }, Infinity, 0, source)
+  const results = useLibraryResults(scope, { key: source, source: source.kind === 'pin' ? 'pins' : 'github' }, 1)
   const row = results.page?.rows.find(({ key }) => key.kind === source.kind && key.id === source.id)
   if (results.pending) return <p role="status">Loading item…</p>
   if (results.failed) return <p role="alert">Could not load this item. <button onClick={results.retry}>Retry</button></p>

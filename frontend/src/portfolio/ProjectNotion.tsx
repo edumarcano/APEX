@@ -11,6 +11,8 @@ type Props = {
   url: string
   mode: Portfolio['mode']
   search?: string
+  initialAddress?: string
+  onAddress?: (address: string) => void
   blocked: boolean
   onBack: () => void
   onKeeping: (active: boolean) => void
@@ -32,11 +34,15 @@ export function ProjectNotion(props: Props) {
   </details>
 }
 
-function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept, onWriteSettled, onEditing }: Props) {
+function NotionPanel({ initialAddress, onAddress, url, mode, search, blocked, onBack, onKeeping, onKept, onWriteSettled, onEditing }: Props) {
   const { snapshot, pending, problem, save, reload } = useProjectSnapshot(url, mode, parseNotion)
   const [invalid, setInvalid] = useState(false)
   const disabled = blocked || pending
-  const [address, setAddress] = useState('')
+  const [address, updateAddress] = useState(initialAddress ?? '')
+  function setAddress(value: string) {
+    updateAddress(value)
+    onAddress?.(value)
+  }
   const editing = !!address && !!snapshot && !snapshot.source && (!problem || problem === 'invalid')
   useLayoutEffect(() => {
     onEditing?.(editing)

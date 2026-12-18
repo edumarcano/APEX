@@ -122,7 +122,9 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertEqual([row["key"] for row in response.json()["rows"]], [{"kind": "pin", "id": pin.id}])
-            for body in ({"query": "Private draft" * 16}, {"query": "Private draft", "group_by_source": 1},
+            exact = self.client.post(endpoint, headers=headers, json={"key": {"kind": "pin", "id": pin.id}})
+            self.assertEqual(exact.json(), response.json())
+            for body in ({"key": {"kind": "pins", "id": "Private draft"}}, {"query": "Private draft" * 16}, {"query": "Private draft", "group_by_source": 1},
                          {"query": "Private draft", "offset": 25}):
                 invalid = self.client.post(endpoint, headers=headers, json=body)
                 self.assertEqual(invalid.status_code, 422)

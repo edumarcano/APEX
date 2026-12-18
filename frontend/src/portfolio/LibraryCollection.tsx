@@ -70,7 +70,7 @@ function Collection(props: Props & { owner: string }) {
   const [visit, setVisit] = useState(() => session.owner === owner && session.visit || start(initialQuery))
   if (initialQuery && visit.initial !== initialQuery) setVisit(start(initialQuery))
   const { query, depth, selected } = visit
-  const results = useLibraryResults(props, query, depth, query.query ? 180 : 0, undefined, () => {
+  const results = useLibraryResults(props, query, depth, query.query ? 180 : 0, () => {
     setVisit(current => ({ ...current, selected: new Set() }))
     props.onCursorConflict()
   })

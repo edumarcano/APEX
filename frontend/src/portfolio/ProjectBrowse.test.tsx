@@ -21,14 +21,14 @@ function page(rows: ProjectLibraryRow[], next_cursor: string | null = null) {
   return Response.json({ revision: 3, desk_revision: 1, total: 2, rows, next_cursor, coverage: {}, repository_links: {} })
 }
 
-function setup(read: (query: ProjectLibraryQuery) => Response | Promise<Response>) {
+function setup(read: (query: ProjectLibraryQuery) => Response | Promise<Response>, pinRequest?: { id: string }) {
   const session: BrowseSession = {}
   const onPlace = vi.fn()
   const onLibrary = vi.fn()
   const conflict = vi.fn()
   vi.stubGlobal('fetch', vi.fn((_url, init) => read(JSON.parse(init.body))))
   const view = (version = '1') => <ProjectModeConflict.Provider value={conflict}>
-    <ProjectBrowse session={session} projectId="one" mode="sandbox" version={version} busy={false}
+    <ProjectBrowse pinRequest={pinRequest} session={session} projectId="one" mode="sandbox" version={version} busy={false}
       items={[]} onPlace={onPlace} onLibrary={onLibrary} visible searchRequest={0}
       linkPolicy={{ repositoryLinksByMode: {}, recordRepositoryLinks: (_, links) => links }}
       renderInspector={row => <h2>{row.title}</h2>} />
@@ -80,4 +80,19 @@ it('propagates a mode conflict without displaying stale results', async () => {
   const { conflict } = setup(() => new Response(null, { status: 412 }))
   await waitFor(() => expect(conflict).toHaveBeenCalledOnce())
   expect(screen.queryByRole('list')).toBeNull()
+})
+
+it('requests an off-page pin directly without paging the collection', async () => {
+  const key = { kind: 'pin', id: 'later' } as const
+  const requests: ProjectLibraryQuery[] = []
+  setup(query => {
+    requests.push(query)
+    if (!query.key) return page([], query.cursor ? null : 'more')
+    const pin = { ...issue('Later'), key, source: 'pins', state: 'note', item_kind: null, number_label: null }
+    return Response.json({ revision: 3, desk_revision: 1, total: 1, rows: [pin], next_cursor: null,
+      coverage: {}, repository_links: {} })
+  }, { id: key.id })
+  expect(await screen.findByRole('heading', { name: 'Later' })).toBeVisible()
+  expect(requests.filter(query => query.source === 'pins')).toEqual([{ source: 'pins', key }])
+  expect(requests.some(query => query.cursor)).toBe(false)
 })
