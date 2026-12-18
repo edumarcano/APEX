@@ -14,6 +14,7 @@ import type {
   ModulesSettings,
   McpSettings,
   McpStatusResponse,
+  ProjectLayout,
   RuntimeSettings,
   SettingsEffectiveTiming,
   SettingsPatch,
@@ -469,6 +470,19 @@ function marketSymbolsEqual(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((symbol, index) => symbol === right[index])
 }
 
+export function isPanelWidth(value: unknown): value is number {
+  return typeof value === 'number' && value >= 10 && value <= 90
+}
+
+export function parseProjectLayout(value: unknown): ProjectLayout | undefined {
+  if (!isRecord(value)) return
+  const { desk_width, library_width, activity_width, desk_collapsed, library_view } = value
+  if (isPanelWidth(desk_width) && isPanelWidth(library_width) && isPanelWidth(activity_width) &&
+      typeof desk_collapsed === 'boolean' && (library_view === 'list' || library_view === 'table')) {
+    return { desk_width, library_width, activity_width, desk_collapsed, library_view }
+  }
+}
+
 function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
   if (!isRecord(value)) {
     return null
@@ -477,7 +491,7 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
   const ui: RuntimeSettings['ui'] | null = value.ui === undefined
     ? { experience: 'classic' as const }
     : isRecord(value.ui) && (value.ui.experience === 'classic' || value.ui.experience === 'portfolio')
-      ? { experience: value.ui.experience }
+      ? { experience: value.ui.experience, project_layout: parseProjectLayout(value.ui.project_layout) }
       : null
   const features = parseFeatures(value.features)
   const modules = parseModules(value.modules)
@@ -590,7 +604,7 @@ export function resolveAgentKey(settings: RuntimeSettings['ask_apex']): AgentKey
 
 export function cloneRuntimeSettings(settings: RuntimeSettings): RuntimeSettings {
   return {
-    ui: { ...settings.ui },
+    ui: structuredClone(settings.ui),
     user_designation: settings.user_designation,
     agent_display_name: settings.agent_display_name,
     features: { ...settings.features },

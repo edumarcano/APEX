@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -444,12 +444,28 @@ class DeviceContextPatch(BaseModel):
     location_enabled: StrictBool | None = None
 
 
+PanelWidth = Annotated[float, Field(strict=True, ge=10, le=90)]
+
+
+class ProjectLayout(BaseModel):
+    """Profile defaults for desktop context panels, with widths in percent."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    desk_width: PanelWidth = 48
+    library_width: PanelWidth = 37
+    activity_width: PanelWidth = 38
+    desk_collapsed: StrictBool = False
+    library_view: Literal["list", "table"] = "list"
+
+
 class UiSettings(BaseModel):
     """Preferred HUD experience."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     experience: UiExperience = "classic"
+    project_layout: ProjectLayout = Field(default_factory=ProjectLayout)
 
 
 class UiPatch(BaseModel):
@@ -458,6 +474,7 @@ class UiPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     experience: UiExperience | None = None
+    project_layout: ProjectLayout | None = None
 
 
 class RuntimeSettingsSnapshot(BaseModel):

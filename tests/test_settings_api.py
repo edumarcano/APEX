@@ -173,6 +173,22 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(boot.status_code, 200)
         self.assertFalse(boot.json()["market_enabled"])
 
+    def test_layout_defaults_and_strict_patch_boundary(self) -> None:
+        url = "/api/v1/settings"
+        layout = self.client.get(url).json()["settings"]["ui"]["project_layout"]
+        self.assertEqual(layout["desk_width"], 48)
+        self.assertFalse(layout["desk_collapsed"])
+        for bad in (
+            {"desk_width": 9}, {"library_width": 91}, {"activity_width": "38"},
+            {"desk_collapsed": 1}, {"library_view": "grid"}, {"query": "private"},
+        ):
+            with self.subTest(bad=bad):
+                response = self.client.patch(url, json={"ui": {"project_layout": bad}})
+                self.assertEqual(response.status_code, 422)
+        response = self.client.patch(url, json={"ui": {"project_layout": {"desk_width": 55}}})
+        self.assertEqual(response.json()["settings"]["ui"]["project_layout"]["desk_width"], 55)
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "classic")
+
     def test_ui_experience_patch_updates_boot_config(self) -> None:
         self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "classic")
         response = self.client.patch(

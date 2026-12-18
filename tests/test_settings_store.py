@@ -65,6 +65,22 @@ class SettingsStoreTests(unittest.TestCase):
         store.apply_patch(SettingsPatch.model_validate({"ui": {"experience": "classic"}}))
         self.assertEqual(self._store().get_snapshot().ui.experience, "classic")
 
+    def test_layout_patches_preserve_profile_and_inherited_preferences(self) -> None:
+        _write_json(self.config_path, {"ui": {"project_layout": {"library_width": 44}}})
+        _write_json(self.local_path, {"ui": {"experience": "portfolio"}})
+        store = self._store()
+        for patch in ({"desk_width": 51.5}, {"desk_collapsed": True, "library_view": "table"}):
+            store.apply_patch(SettingsPatch.model_validate({"ui": {"project_layout": patch}}))
+
+        ui = self._store().get_snapshot().ui
+        self.assertEqual(ui.experience, "portfolio")
+        self.assertEqual(ui.project_layout.library_width, 44)
+        self.assertEqual(ui.project_layout.desk_width, 51.5)
+        self.assertTrue(ui.project_layout.desk_collapsed)
+        self.assertEqual(ui.project_layout.library_view, "table")
+        local = json.loads(self.local_path.read_text(encoding="utf-8"))
+        self.assertNotIn("library_width", local["ui"]["project_layout"])
+
     def test_ui_experience_rejects_invalid_patch_and_local_override(self) -> None:
         for ui in ({"experience": "unknown"}, {"experience": 1}, {"unknown": True}):
             with self.subTest(ui=ui), self.assertRaises(ValidationError):
