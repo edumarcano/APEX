@@ -1140,11 +1140,15 @@ it('follows visible Feed order and clears inspection and private drafts on a rec
     ...issueRow, title: item.title, key: { kind: 'github', id: item.id }, item_kind: item.kind,
     state: item.kind === 'release' ? 'published' : 'merged',
   }))
-  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
     if (url === API_ENDPOINTS.portfolio) return Response.json(portfolioFixture())
     if (url === urls.desk) return Response.json(emptyDesk)
-    if (url === urls.libraryQuery) return Response.json({ ...issuePage, rows, total: rows.length })
+    if (url === urls.libraryQuery) {
+      const { key } = JSON.parse(String(init?.body))
+      const matches = rows.filter(row => row.key.kind === key.kind && row.key.id === key.id)
+      return Response.json({ ...issuePage, rows: matches, total: matches.length })
+    }
     if (String(url).endsWith('/catch-up')) return new Response(null, { status: 412 })
     throw new Error('Unexpected request')
   }))
