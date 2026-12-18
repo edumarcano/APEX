@@ -42,6 +42,26 @@ export type ProjectLibraryRow = {
   review_version: string | null
 }
 
+export const libraryLabels = { github: 'GitHub', pins: 'Pin', documents: 'Document', links: 'Link', threads: 'Thread', notion: 'Notion' }
+
+export function duplicateLabels(rows: ProjectLibraryRow[]) {
+  const counts = new Map<string, number>()
+  const result = new Map<ProjectLibraryRow, string>()
+  for (const row of rows) {
+    const title = row.title.trim().toLowerCase()
+    counts.set(title, (counts.get(title) ?? 0) + 1)
+  }
+  const seen = new Map<string, number>()
+  for (const row of rows) {
+    const title = row.title.trim().toLowerCase()
+    if (counts.get(title) === 1) continue
+    const ordinal = (seen.get(title) ?? 0) + 1
+    seen.set(title, ordinal)
+    result.set(row, libraryLabels[row.source] + ' ' + ordinal)
+  }
+  return result
+}
+
 export type ProjectLibraryPage = {
   revision: number
   desk_revision: number

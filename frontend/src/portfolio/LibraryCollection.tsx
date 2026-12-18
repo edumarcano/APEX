@@ -4,7 +4,7 @@ import { Fragment, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { LibraryCoverage } from './LibraryRows'
 import { LocalTime } from './PortfolioTime'
 import { placedReference, type DeskSource, type ProjectReference } from './projectChoices'
-import type { ProjectLibraryQuery, ProjectLibraryRow } from './projectLibrary'
+import { duplicateLabels, type ProjectLibraryQuery, type ProjectLibraryRow } from './projectLibrary'
 import { useLibraryResults, type LibraryScope } from './useLibraryResults'
 import './libraryCollection.css'
 
@@ -30,10 +30,10 @@ type Visit = {
 export type LibrarySession = {
   more?: () => void
   hasMore?: boolean
+  clearSelection?: () => void
   owner?: string
   visit?: Visit
   position?: { query: ProjectLibraryQuery; top: number; key?: string; offset?: number }
-  searchRequest?: number
 }
 
 type Props = LibraryScope & {
@@ -46,9 +46,10 @@ type Props = LibraryScope & {
   onInspect: (row: ProjectLibraryRow, ordered: ProjectLibraryRow[]) => void
   selectedKey?: string
   onManage: () => void
+  onCursorConflict: () => void
   presentation: 'list' | 'table'
   onPresentation: (value: 'list' | 'table') => void
-  onResults: (rows: ProjectLibraryRow[] | null) => void
+  onResults: (rows: ProjectLibraryRow[] | null, failed?: boolean) => void
 }
 
 function rowKey({ key }: ProjectLibraryRow) {
@@ -69,7 +70,10 @@ function Collection(props: Props & { owner: string }) {
   const [visit, setVisit] = useState(() => session.owner === owner && session.visit || start(initialQuery))
   if (initialQuery && visit.initial !== initialQuery) setVisit(start(initialQuery))
   const { query, depth, selected } = visit
-  const results = useLibraryResults(props, query, depth, query.query ? 180 : 0)
+  const results = useLibraryResults(props, query, depth, query.query ? 180 : 0, undefined, () => {
+    setVisit(current => ({ ...current, selected: new Set() }))
+    props.onCursorConflict()
+  })
   const { page, pending } = results
   const rows = page?.rows
   const search = useRef<HTMLInputElement>(null)
@@ -85,6 +89,7 @@ function Collection(props: Props & { owner: string }) {
     if (row.in_focus || placedReference(items, { kind, id })) placed.add(rowKey(row))
     else if (row.available && row.state !== 'unavailable') eligible.set(rowKey(row), { kind, id })
   }
+  const duplicates = duplicateLabels(rows ?? [])
   const chosen = [...eligible.keys()].filter(key => selected.has(key))
   if (rows && !pending && chosen.length !== selected.size) setVisit({ ...visit, selected: new Set(chosen) })
   // Cursor replay can end on an earlier page if a refresh removed results.
@@ -105,10 +110,18 @@ function Collection(props: Props & { owner: string }) {
   }, [])
 
   useLayoutEffect(() => {
-    if (searchRequest && (session.owner !== owner || session.searchRequest !== searchRequest)) search.current?.focus()
+    if (searchRequest) search.current?.focus()
+  }, [searchRequest])
+
+  useLayoutEffect(() => {
     const position = session.owner === owner && session.position?.query === visit.query ? session.position : undefined
-    Object.assign(session, { owner, visit, searchRequest, position })
-  }, [session, owner, visit, searchRequest])
+    Object.assign(session, { owner, visit, position })
+  }, [session, owner, visit])
+
+  useLayoutEffect(() => {
+    Object.assign(session, { clearSelection: () => setVisit(current => ({ ...current, selected: new Set<string>() })) })
+    return () => { delete session.clearSelection }
+  }, [session])
 
   const loadNext = useCallback(() => {
     if (!page?.next_cursor || pending) return
@@ -125,8 +138,9 @@ function Collection(props: Props & { owner: string }) {
 
   useLayoutEffect(() => {
     // Retain inspection while appending a page, notifying the parent that Next is busy.
-    onResults(rows && pending ? rows.slice() : rows ?? null)
-  }, [onResults, rows, pending])
+    if (results.failed) onResults(null, true)
+    else onResults(rows && pending ? rows.slice() : rows ?? null)
+  }, [onResults, rows, pending, results.failed])
 
   useLayoutEffect(() => {
     if (!rows || pending) return
@@ -172,7 +186,7 @@ function Collection(props: Props & { owner: string }) {
         value={query.query} maxLength={200} onChange={event => change({ query: event.target.value })} />
       <button type="button" onClick={props.onManage}>Manage Library</button>
       {(['list', 'table'] as const).map(value => <button key={value} type="button"
-        aria-pressed={presentation === value} onClick={() => props.onPresentation(value)}>
+        disabled={!wide} aria-pressed={(table ? 'table' : 'list') === value} onClick={() => props.onPresentation(value)}>
         {value === 'list' ? 'List' : 'Table'}
       </button>)}
     </div>
@@ -230,7 +244,7 @@ function Collection(props: Props & { owner: string }) {
             const key = rowKey(row)
             const Icon = row.item_kind === 'pull_request' ? GitPullRequest : row.item_kind === 'release' ? Tag : icons[row.source]
             const context = [row.repository?.full_name, row.number_label, row.anchor_title,
-              row.key.kind === 'reference' && row.key.id.slice(-8)].filter(Boolean).join(' · ')
+              duplicates.get(row)].filter(Boolean).join(' · ')
             const cell = table ? 'cell' : undefined
             return <Fragment key={key}>
               {query.group_by_source && rows[index - 1]?.source !== row.source &&
@@ -250,7 +264,7 @@ function Collection(props: Props & { owner: string }) {
                   <button type="button" data-library-key={key} aria-current={props.selectedKey === key || undefined}
                     onClick={() => props.onInspect(row, rows)}>
                     <Icon aria-hidden size={17} />
-                    <span>{row.title}{context && <small>{context}</small>}</span>
+                    <span><span className="library-summary">{row.title}</span>{context && <small>{context}</small>}</span>
                   </button>
                 </div>
                 <span role={cell}>{row.item_kind?.replace('_', ' ') ?? sources[row.source]}</span>

@@ -21,7 +21,6 @@ type Props = Scope & {
   busy: boolean
   search?: LibrarySearch
   onSearch?: (search: LibrarySearch) => void
-  onCapture?: (item: ProjectReference) => void
   onPlace: (source: DeskSource, role?: DeskRole, beforeId?: string) => void
   onStart: (reference: ProjectReference | null) => void
   onRefresh: () => void
@@ -91,12 +90,11 @@ export function DeskLibrary(props: Props) {
 
 const sections = { saved: 'Saved', notion: 'Notion' }
 type Section = keyof typeof sections
-type SearchSection = Section | 'github' | 'pin'
-export type LibrarySearch = { section: SearchSection; queries: Record<SearchSection, string>; nextUp: boolean }
+export type LibrarySearch = { section: Section; queries: Record<Section, string> }
 
 function Visit(props: Props) {
   const [search, setSearch] = useState<LibrarySearch>(props.search ?? {
-    section: 'saved', queries: { saved: '', github: '', pin: '', notion: '' }, nextUp: false,
+    section: 'saved', queries: { saved: '', notion: '' },
   })
   const current = props.onSearch && props.search ? props.search : search
   return props.open ? <Management key={props.repairId} {...props} search={current} onSearch={next => {
@@ -109,6 +107,7 @@ function Management({ projectId, mode, linkPolicy, items, busy, repairId, onPlac
   Props & { search: LibrarySearch; onSearch: (search: LibrarySearch) => void }) {
   const [preview, setPreview] = useState<string | null>(null)
   const [section, setSection] = useState<Section>(repairId || search.section !== 'notion' ? 'saved' : 'notion')
+  const [editing, setEditing] = useState(false)
   const [keeping, setKeeping] = useState(false)
   const [kept, setKept] = useState(false)
   const query = search.queries[section]
@@ -145,11 +144,11 @@ function Management({ projectId, mode, linkPolicy, items, busy, repairId, onPlac
     if (!managementEscape(event) || event.target === input.current && query) return
     event.stopPropagation()
     event.preventDefault()
-    if (!keeping) onClose()
+    if (!keeping && !editing) onClose()
   }}>
     <nav className="projects-actions" aria-label="Manage Library">
-      <button type="button" disabled={keeping} onClick={onClose}>Back to collection</button>
-      {(Object.keys(sections) as Section[]).map(key => <button key={key} type="button" disabled={keeping}
+      <button type="button" disabled={keeping || editing} onClick={onClose}>Back to collection</button>
+      {(Object.keys(sections) as Section[]).map(key => <button key={key} type="button" disabled={keeping || editing}
         aria-pressed={section === key} onClick={() => selectSection(key)}>{sections[key]}</button>)}
     </nav>
     <label>Search {section === 'saved' ? 'saved references' : 'Notion'}
@@ -158,9 +157,9 @@ function Management({ projectId, mode, linkPolicy, items, busy, repairId, onPlac
     </label>
     {section === 'saved' ? <ProjectReferences projectId={projectId} mode={mode} linkPolicy={linkPolicy}
       repairId={repairId ?? undefined} onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
-      library={{ query, busy, onRefresh, onStart, placement }} /> : <>
+      library={{ query, busy, onRefresh, onStart, placement, onEditing: setEditing }} /> : <>
       <ProjectNotion url={projectChoiceUrls(projectId).notion} mode={mode} search={query}
-        blocked={busy} onBack={onClose} onKeeping={setKeeping} onKept={() => setKept(true)} onWriteSettled={onRefresh} />
+        blocked={busy} onEditing={setEditing} onBack={onClose} onKeeping={setKeeping} onKept={() => setKept(true)} onWriteSettled={onRefresh} />
       {kept && <p role="status">Link added to Saved.</p>}
     </>}
     {preview && <PinPreview id={preview} projectId={projectId} mode={mode} onClose={() => setPreview(null)} />}

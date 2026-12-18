@@ -173,7 +173,7 @@ Open a star onto its **Desk** over the same sky. Keep the APEX mark, Orbit retur
 
 Replace Browse results with inspection in the same pane. Return to the originating row and scroll position. Keep adding results possible without closing Browse. Show the insertion point during a drag and provide a button for placement. Show which roles would clear before returning an assigned object to the Library. Keep moving, assigning and removing objects available by keyboard and tap.
 
-Show a Desk preview beside **Library** when space allows. Offer a visible drop target and an explicit placement action. On compact screens give Library the full width. Keep searches separate by project and collection during the session. Show repository, item kind, number and known state beside GitHub results. Keep pending Notion notes separate from saved links.
+Give **Library** the main pane and start inspection at 37% on wide screens. Keep title inspection separate from selection for placement. Use Title, Source, State and Updated columns when space allows and compact rows when it does not. Preserve the selected item and scroll position across presentation changes. On compact screens, open inspection on demand and provide a visible Back action. Show repository, item kind, number and known state beside GitHub results. Keep pending Notion notes separate from saved links.
 
 In **Activity**, put **In flight** before **Shipped** in reading order. Use adjacent columns when space allows, then stack them at narrow widths. Show the latest release by name and keep individual merges above counted maintenance groups. Disclose the group's items with their source dates.
 

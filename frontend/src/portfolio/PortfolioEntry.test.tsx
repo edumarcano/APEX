@@ -464,7 +464,7 @@ it('places mixed selections across search pages in one Library save and undoes t
   await clickButton('Library')
   fireEvent.change(await screen.findByRole('searchbox', { name: 'Search collection' }), { target: { value: 'review' } })
   fireEvent.click(await screen.findByRole('checkbox', { name: /Review note/ }))
-  await clickButton('Next page')
+  await clickButton('Load more')
   fireEvent.click(await screen.findByRole('checkbox', { name: /Review the saved issue/ }))
   expect(searches.at(-1)).toMatchObject({ scope: 'all', query: 'review', cursor: 'second' })
   await screen.findByText(/2 selected/)
@@ -994,10 +994,9 @@ it.each([true, false])('rechecks pending notes on Back and opens management for 
   await click('Library')
   await screen.findByRole('searchbox', { name: 'Search collection' })
   if (denied) {
-    await screen.findByText(/Note unavailable/)
-    await click('Back')
-    await screen.findByText(/No local results/)
-    expect(screen.queryByText(page.title)).toBeNull()
+    await waitFor(() => expect(checked).toBe(true))
+    await waitFor(() => expect(screen.queryByText(page.title)).toBeNull())
+    expect(screen.queryByRole('button', { name: /Private title/ })).toBeNull()
   } else {
     await screen.findByRole('button', { name: 'Review in Library' })
     await click('Activity')
@@ -1033,4 +1032,73 @@ it('consumes a search shortcut once and restores inspection after switching view
   await screen.findByRole('searchbox', { name: 'Search collection' })
   await click('Desk')
   expect(await screen.findByRole('navigation', { name: 'Inspection' })).toBeVisible()
+})
+
+it('clears eligible selections after a rejected batch even when the same IDs return', async () => {
+  let writes = 0
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return Response.json({ ...emptyDesk, revision: writes })
+    if (url === urls.libraryQuery) return Response.json(JSON.parse(String(init?.body)).scope === 'all'
+      ? { ...issuePage, revision: writes, total: 2, rows: [noteRow, { ...issueRow, title: writes ? 'Changed' : issueRow.title }] }
+      : pinPage)
+    if (url === urls.placements) {
+      writes++
+      return new Response(null, { status: 409 })
+    }
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  await clickButton('Library')
+  await screen.findByRole('checkbox', { name: /Review note/ })
+  await clickButton('Select page')
+  await clickButton('Back')
+  await clickButton('Add to focus')
+  expect(await screen.findByRole('checkbox', { name: /Changed/ })).not.toBeChecked()
+  expect(screen.getByRole('checkbox', { name: /Review note/ })).not.toBeChecked()
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  expect(writes).toBe(1)
+})
+
+it('restores compact inspection on tab return and exposes retry after failed Next', async () => {
+  vi.stubGlobal('innerWidth', 640)
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return Response.json(emptyDesk)
+    if (url === urls.libraryQuery) {
+      const query = JSON.parse(String(init?.body))
+      if (query.cursor) return new Response(null, { status: 503 })
+      return Response.json(query.scope === 'all' ? { ...pinPage, total: 2, rows: [noteRow], next_cursor: 'next' } : pinPage)
+    }
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  await clickButton('Library')
+  await clickButton('Review note')
+  await clickButton('Desk')
+  await clickButton('Library')
+  const panel = within(await screen.findByRole('region', { name: 'Library inspector' }))
+  expect(await panel.findByText(noteRow.title)).toBeVisible()
+  fireEvent.click(panel.getByRole('button', { name: 'Next' }))
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible()
+})
+
+it('clears Library when a saved source inspection detects a mode change', async () => {
+  const link = { ...noteRow, key: { kind: 'reference', id: 'link' }, reference_id: 'link', source: 'links', state: 'saved' }
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === urls.desk) return Response.json(emptyDesk)
+    if (url === urls.libraryQuery) return Response.json(JSON.parse(String(init?.body)).scope === 'all'
+      ? { ...pinPage, total: 1, rows: [link] } : pinPage)
+    if (url === urls.references) return new Response(null, { status: 412 })
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  await clickButton('Library')
+  await screen.findByRole('button', { name: 'Reload Projects' })
+  expect(screen.queryByText(link.title)).toBeNull()
+  expect(screen.queryByRole('searchbox')).toBeNull()
 })

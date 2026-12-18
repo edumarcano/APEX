@@ -134,6 +134,8 @@ it('minimizes a draft before leaving management and restores its input', async (
   expect(address).not.toBeVisible()
   const resume = screen.getByRole('button', { name: 'Resume editing' })
   expect(resume).toHaveFocus()
+  fireEvent.keyDown(resume, { key: 'Escape' })
+  expect(props.onClose).not.toHaveBeenCalled()
   fireEvent.click(resume)
   expect(screen.getByLabelText('Address')).toHaveValue(link.url)
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -151,7 +153,7 @@ it('places a kept Notion link by saved ID and rejects a stale dismissal', async 
     .mockResolvedValueOnce(Response.json({ ...ready, notes: [other] }))
     .mockResolvedValueOnce(new Response(null, { status: 409 }))
     .mockResolvedValueOnce(refs(kept))
-  render(<DeskLibrary {...props} open search={{ section: 'notion', queries: { saved: '', github: '', pin: '', notion: '' }, nextUp: false }} />)
+  render(<DeskLibrary {...props} open search={{ section: 'notion', queries: { saved: '', notion: '' } }} />)
   fireEvent.click((await screen.findAllByRole('button', { name: 'Keep' }))[0])
   await waitFor(() => expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(1))
   expect(props.onPlace).not.toHaveBeenCalled()
@@ -163,4 +165,20 @@ it('places a kept Notion link by saved ID and rejects a stale dismissal', async 
   fireEvent.click(screen.getByRole('button', { name: 'Saved' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Place on Desk' }))
   expect(props.onPlace).toHaveBeenCalledExactlyOnceWith({ kind: 'reference', id: kept.id })
+})
+
+it('protects an unfinished Notion address until explicitly canceled', async () => {
+  fetchMock.mockResolvedValueOnce(refs()).mockResolvedValueOnce(Response.json({
+    configured: true, source: null, status: 'unlinked', last_success_at: null, notes: [], truncated: false,
+  }))
+  render(<DeskLibrary {...props} open />)
+  fireEvent.click(screen.getByRole('button', { name: 'Notion' }))
+  const input = await screen.findByLabelText('Parent page URL')
+  fireEvent.change(input, { target: { value: 'https://www.notion.so/partial' } })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(input).toHaveValue('https://www.notion.so/partial')
+  expect(props.onClose).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(props.onClose).toHaveBeenCalledOnce()
 })

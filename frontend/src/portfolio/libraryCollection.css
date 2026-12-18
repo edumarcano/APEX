@@ -1,3 +1,5 @@
+.library-workspace { height: max(22rem, calc(100dvh - 10rem)); }
+.library-workspace .library-tools select { width: auto; }
 .library-collection {
   display: flex;
   flex-direction: column;
@@ -47,6 +49,7 @@
 .library-line .library-title { flex: 1 0 100%; margin-left: -1.65rem; }
 .library-title { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .library-title button {
+  min-width: 0;
   display: flex;
   flex: 1;
   align-items: center;
@@ -59,6 +62,8 @@
   text-align: left;
   font-size: 1rem;
 }
+.library-title button > span { min-width: 0; }
+.library-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .library-title svg { flex: none; color: #a9d6ff; }
 .library-title small { display: block; color: #b7cae2; }
 .library-title button[aria-current="true"] { background: #6eb8ff1c; box-shadow: inset 3px 0 #a9d6ff; }

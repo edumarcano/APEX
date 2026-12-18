@@ -52,6 +52,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     query: string
     busy: boolean
     onRefresh: () => void
+    onEditing?: (editing: boolean) => void
     onStart: (reference: ProjectReference | null) => void
     placement: (reference: ProjectReference, disabled: boolean) => ReactNode
   }
@@ -109,6 +110,12 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
   if (page.query !== query) setPage({ query, index: 0 })
   if (draftConfirmed) setDraft(null)
 
+  const onEditing = library?.onEditing
+  const editingSource = showEditor || !!draft || fileBusy
+  useLayoutEffect(() => {
+    onEditing?.(editingSource)
+    return () => onEditing?.(false)
+  }, [onEditing, editingSource])
   useLayoutEffect(() => () => fileOperation.current?.abort(), [])
 
   useLayoutEffect(() => {
@@ -242,7 +249,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
           <h3>{group}</h3>
           <ul className="projects-list">{members.map(({ reference, name, ordinal, context }) => {
             const isStart = reference.id === snapshot.start_here_id
-            const startBlocked = blocked || (!!library && !isStart && !reference.available)
+            const startBlocked = blocked || (!!library && (showEditor || !!draft || !!confirm || (!isStart && !reference.available)))
             const duplicate = (counts.get(name) ?? 0) > 1
             const detail = [context, duplicate && `Reference ${ordinal}`].filter(Boolean).join(' \u00b7 ')
             const expanded = managing === reference.id || confirm === reference.id

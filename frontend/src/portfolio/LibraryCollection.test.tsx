@@ -29,7 +29,7 @@ function setup(read: (query: ProjectLibraryQuery) => Response | Promise<Response
   const props = {
     session, projectId: 'one', mode: 'sandbox' as const, version: '1', busy: false, initialQuery,
     items: [], onBatch: vi.fn().mockResolvedValue(false), onInspect: vi.fn(), searchRequest: 0,
-    onManage: vi.fn(), presentation: 'list' as const, onPresentation: vi.fn(), onResults: vi.fn(),
+    onManage: vi.fn(), onCursorConflict: vi.fn(), presentation: 'list' as const, onPresentation: vi.fn(), onResults: vi.fn(),
     linkPolicy: { repositoryLinksByMode: {}, recordRepositoryLinks: (_, links) => links } satisfies ReferenceLinkPolicy,
   }
   vi.stubGlobal('fetch', vi.fn((_url, init) => read(JSON.parse(init.body))))
@@ -47,9 +47,9 @@ it('selects only eligible rows per page and submits mixed identities in result o
     expect(await screen.findByRole('checkbox', { name: 'Select ' + name })).toBeDisabled()
   }
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-  await screen.findByRole('checkbox', { name: /Select Same · one/ })
+  await screen.findByRole('checkbox', { name: /Select Same · Link 2/ })
   fireEvent.click(screen.getByRole('button', { name: 'Select page' }))
-  const first = screen.getByRole('checkbox', { name: 'Select Same' })
+  const first = screen.getByRole('checkbox', { name: 'Select Same · Pin 1' })
   expect(first).not.toBeChecked()
   fireEvent.click(first)
   const add = screen.getByRole('button', { name: 'Add to focus' })
@@ -163,4 +163,19 @@ it('retains inspection while a requested page loads and releases the paging call
   expect(session.hasMore).toBe(true)
   unmount()
   expect(session.more).toBeUndefined()
+})
+
+it('discards selection before replaying a changed cursor with the same item ID', async () => {
+  let changed = false
+  const { props } = setup(query => {
+    if (!query.cursor) return page([pin('same', { title: changed ? 'Revised' : 'Original' })], 'next')
+    if (changed) return page([pin('Another')])
+    changed = true
+    return new Response(null, { status: 409 })
+  })
+  fireEvent.click(await screen.findByLabelText('Select Original'))
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  expect(await screen.findByLabelText('Select Revised')).not.toBeChecked()
+  expect(props.onCursorConflict).toHaveBeenCalledOnce()
+  expect(props.onBatch).not.toHaveBeenCalled()
 })

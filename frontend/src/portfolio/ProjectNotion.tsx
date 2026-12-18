@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { isNotionUrl, parseNotion } from './notion'
@@ -14,6 +14,7 @@ type Props = {
   blocked: boolean
   onBack: () => void
   onKeeping: (active: boolean) => void
+  onEditing?: (editing: boolean) => void
   onKept: () => void
   onWriteSettled?: () => void
 }
@@ -31,10 +32,16 @@ export function ProjectNotion(props: Props) {
   </details>
 }
 
-function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept, onWriteSettled }: Props) {
+function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept, onWriteSettled, onEditing }: Props) {
   const { snapshot, pending, problem, save, reload } = useProjectSnapshot(url, mode, parseNotion)
   const [invalid, setInvalid] = useState(false)
   const disabled = blocked || pending
+  const [address, setAddress] = useState('')
+  const editing = !!address && !!snapshot && !snapshot.source && (!problem || problem === 'invalid')
+  useLayoutEffect(() => {
+    onEditing?.(editing)
+    return () => onEditing?.(false)
+  }, [editing, onEditing])
 
   if (problem && (problem !== 'invalid' || !snapshot)) return <>
     <p role="alert">{problem === 'mode' ? 'The Portfolio mode changed.' :
@@ -73,13 +80,15 @@ function NotionPanel({ url, mode, search, blocked, onBack, onKeeping, onKept, on
     {(invalid || problem === 'invalid') && <p role="alert">{source ? 'APEX could not apply this change.' : 'Enter a Notion page URL.'}</p>}
     {!source ? <form className="projects-actions" onSubmit={event => {
       event.preventDefault()
-      const page_url = String(new FormData(event.currentTarget).get('page') ?? '').trim()
+      const page_url = address.trim()
       if (!isNotionUrl(page_url)) return setInvalid(true)
       setInvalid(false)
       void save(url, projectWrite('PUT', { page_url }), mode, { returnsSnapshot: true, onWriteSettled })
+        .then(saved => { if (saved) setAddress('') })
     }}>
-      <label>Parent page URL <input name="page" type="url" required placeholder="https://www.notion.so/…" disabled={disabled} /></label>
+      <label>Parent page URL <input name="page" type="url" value={address} onChange={event => setAddress(event.target.value)} required placeholder="https://www.notion.so/…" disabled={disabled} /></label>
       <button type="submit" disabled={disabled}>Connect page</button>
+      {editing && <button type="button" disabled={disabled} onClick={() => { setAddress(''); setInvalid(false) }}>Cancel</button>}
     </form> : <>
       <div className="projects-context">
         <ExternalAnchor href={source.url} target="_blank" rel="noreferrer">{source.title || 'Parent page'}</ExternalAnchor>

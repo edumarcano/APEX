@@ -20,6 +20,7 @@ export type ProjectInspectorProps = Omit<DeskProps, 'workspace' | 'onCollection'
   row: ProjectLibraryRow
   version: string
   onRefresh?: () => void
+  onDenied?: () => void
 }
 
 const kinds = { issue: 'Issue', pull_request: 'Pull request', release: 'Release' }
@@ -74,11 +75,15 @@ function SavedSource(props: ProjectInspectorProps) {
   </>
 }
 
-function PendingNote({ projectId, mode, row, onSearch, search, onLibrary, busy }: ProjectInspectorProps) {
+function PendingNote({ projectId, mode, row, onSearch, search, onLibrary, busy, onDenied }: ProjectInspectorProps) {
   const read = useProjectSnapshot(projectChoiceUrls(projectId).notion, mode, parseNotion)
+  const note = read.snapshot?.notes.find(note => note.id === row.key.id && note.version === row.review_version)
+  const missing = !!read.snapshot && !note
+  useLayoutEffect(() => {
+    if (missing) onDenied?.()
+  }, [missing, onDenied])
   if (read.pending) return <p role="status">Checking saved note…</p>
   if (read.problem) return <p role="alert">Could not confirm this note. <button onClick={() => read.reload()}>Retry</button></p>
-  const note = read.snapshot?.notes.find(note => note.id === row.key.id && note.version === row.review_version)
   if (!note) return <p role="status">Note unavailable</p>
   return <>
     <small>Notion · Review</small>
@@ -87,7 +92,7 @@ function PendingNote({ projectId, mode, row, onSearch, search, onLibrary, busy }
     <div className="projects-actions">
       <ExternalAnchor href={note.url} target="_blank" rel="noreferrer">Open in Notion</ExternalAnchor>
       <button disabled={busy} onClick={() => {
-        onSearch({ section: 'notion', nextUp: false, queries: { saved: '', github: '', pin: '', ...search?.queries, notion: '' } })
+        onSearch({ section: 'notion', queries: { saved: '', ...search?.queries, notion: '' } })
         onLibrary()
       }}>Review in Library</button>
     </div>
