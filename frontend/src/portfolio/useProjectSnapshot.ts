@@ -23,9 +23,14 @@ export function useProjectSnapshot<T>(
   const [snapshot, setSnapshot] = useState<T | null>(null)
   const [problem, setProblem] = useState<Problem | null>(null)
   const invalidate = useContext(ProjectModeConflict)
-  useEffect(() => {
-    if (problem === 'mode') invalidate?.()
-  }, [problem, invalidate])
+
+  function reportProblem(failure: Problem) {
+    // Retire the session before a local reload button can accept a click.
+    if (failure === 'mode' && invalidate) invalidate()
+    else setProblem(failure)
+  }
+
+  const reportReadProblem = useEffectEvent(reportProblem)
   const [pending, setPending] = useState(true)
   const [attempt, setAttempt] = useState(0)
   const operation = useRef<AbortController | null>(null)
@@ -45,7 +50,7 @@ export function useProjectSnapshot<T>(
     void load(controller).then((value) => {
       if (!controller.signal.aborted) setSnapshot(value)
     }, (error: unknown) => {
-      if (!controller.signal.aborted) setProblem(projectProblem(error))
+      if (!controller.signal.aborted) reportReadProblem(projectProblem(error))
     }).finally(() => {
       if (!controller.signal.aborted) {
         operation.current = null
@@ -93,7 +98,7 @@ export function useProjectSnapshot<T>(
         }
       }
       if (!controller.signal.aborted) {
-        setProblem(wrote && failure === 'invalid' ? 'unavailable' : failure)
+        reportProblem(wrote && failure === 'invalid' ? 'unavailable' : failure)
         if (failure === 'mode') setSnapshot(null)
       }
       return false
