@@ -1,21 +1,47 @@
 .activity-workspace {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(17rem, 1fr);
   height: max(27rem, calc(100dvh - 11rem));
   gap: .85rem;
 }
-.activity-workspace > .projects-actions { flex-wrap: wrap; }
-.activity-workspace > .projects-actions > button[aria-pressed] {
+.activity-views, .activity-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: .25rem;
+}
+.activity-tools { margin-inline-start: auto; justify-content: flex-end; gap: .6rem; }
+.activity-views, .activity-tools small {
   border-radius: 999px;
   background: var(--hud-obsidian);
   border: var(--hud-elevated-border);
   color: var(--hud-slate);
+  padding: .2rem;
 }
-.activity-workspace > .projects-actions > button[aria-pressed=true] {
-  border-color: var(--hud-active);
-  color: var(--hud-active);
+.activity-tools small { padding: .45rem .85rem; overflow-wrap: anywhere; }
+.portfolio .activity-views button { border-radius: 999px; border-color: transparent; background: transparent; }
+.portfolio .activity-views button[aria-pressed=true] {
+  border-color: #60a5fa66;
+  background: #3b82f638;
+  color: #dbeafe;
 }
+.activity-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  border-radius: 999px;
+  padding: .2rem .5rem;
+  font-size: .75rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: #94a3b820;
+}
+[data-kind="release"] .activity-kind { color: #bfdbfe; background: #60a5fa22; }
+[data-kind="opened"] .activity-kind { color: #a7f3d0; background: #34d3991a; }
+[data-kind="closed"] .activity-kind { color: #fda4af; background: #fb71851a; }
 .activity-coverage {
   display: flex;
   align-items: baseline;
@@ -27,7 +53,6 @@
   overflow: auto;
 }
 .activity-coverage .portfolio-row-coverage { margin: 0; min-width: 0; }
-.activity-workspace aside { padding: .4rem; }
 .activity-workspace aside > p { color: #b7c9dd; font-size: .85rem; }
 .activity-workspace .project-split-main { min-height: 0; }
 .activity-workspace .project-feed { height: 100%; }

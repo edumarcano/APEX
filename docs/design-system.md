@@ -196,9 +196,11 @@ Give **Library** the main pane and start inspection at 37% on wide screens. Keep
 
 Open project **Activity** on **Feed**. Group releases and merges by local day, newest first. Give each row a time, source icon, event kind, title and unread indicator. Identify prereleases. Group routine merges behind an expandable count and keep pinned or unclassified events individual. Place **Mark shown as read** with the Feed filters. Keep open issues and pull requests in Desk Browse and Library.
 
-Lay out the project **Timeline** from **This week** on the left to older weeks on the right. Give each local Monday–Sunday week a thin top rule, a heading and an accessible date range. Show the observed range so partial weeks are clear. Stack events without boxes, with an icon beside an uppercase stamp and the title below. Distinguish merges and releases by their icons and labels in neutral slate. Leave quiet weeks open and show one empty state when the whole range is quiet.
+Use a filled segment for the active **Feed** or **Timeline** view. Place the observed local date range and latest usable sync beside **Inspect** on the right. Put unread dots before Feed timestamps and label event types with an icon and a pill.
 
-Aim for four readable weeks across on wide screens. Show fewer as space narrows and support horizontal scrolling and keyboard navigation within Timeline. Selecting a title in either view opens the project inspector. Highlight the selected event and keep its week in sight. Restore the reading position when inspection closes or the user returns from Feed.
+Stack nonempty local Monday through Sunday weeks vertically in **Timeline**, newest first. Make each date heading collapsible. When a pull request opens and merges or closes in one week, show the final event with both dates. Keep events in separate weeks distinct. Show one empty state when the whole range is quiet.
+
+Keep Timeline readable without horizontal scrolling while the shared inspector is open. Support keyboard navigation and limit **Prev** and **Next** to visible events. Highlight the selected event and restore the reading position when inspection closes or the user returns from Feed.
 
 Put coverage next to the work it describes. **Manage projects** is available in **All projects** for enrollment, project focus, tracking, refresh, and collection details. Return focus to the opening control when the dialog closes.
 

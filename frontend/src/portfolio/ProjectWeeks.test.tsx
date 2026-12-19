@@ -15,20 +15,45 @@ function setup() {
   }
 }
 
-it('reaches partial and quiet weeks by keyboard and inspects the correct PR event', async () => {
+it('skips quiet weeks, keeps calendar headings and inspects the terminal event by keyboard', async () => {
   const user = userEvent.setup()
   const props = setup()
-  render(<ProjectWeeks {...props} />)
-  const timeline = screen.getByRole('region', { name: /timeline/i })
-  timeline.focus()
-  await user.keyboard('{End}')
-  expect(screen.getByRole('region', { name: props.weeks[0].label })).toHaveFocus()
-  await user.keyboard('{Home}{ArrowRight}')
-  expect(screen.getByRole('region', { name: props.weeks.at(-2)!.label })).toHaveFocus()
-  await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{Enter}')
-  expect(props.onInspect).toHaveBeenCalledWith(props.marks.find(mark => mark.label === 'PR opened'))
+  const [opened, merged, release] = props.marks
+  const view = render(<ProjectWeeks {...props} />)
+  const week = screen.getByRole('button', { name: /two weeks ago/i })
+  expect(screen.getAllByRole('heading')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: /PR opened/ })).toBeNull()
+  const row = screen.getByRole('button', { name: /PR merged/ })
+  expect(Array.from(row.querySelectorAll('time'), time => time.dateTime)).toEqual([opened.at, merged.at])
+  screen.getByRole('region', { name: /timeline/i }).focus()
+  await user.keyboard('{End}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}')
+  expect(props.onInspect).toHaveBeenCalledWith(merged)
   await user.keyboard('{ArrowUp}')
-  expect(screen.getByRole('button', { name: /PR merged/ })).toHaveFocus()
+  expect(screen.getByRole('button', { name: /Editor release/ })).toHaveFocus()
+  await user.click(week)
+  expect(props.onOrder).toHaveBeenLastCalledWith([])
+  view.unmount()
+  render(<ProjectWeeks {...props} />)
+  expect(screen.queryByRole('button', { name: /PR merged/ })).toBeNull()
+  await user.click(screen.getByRole('button', { name: /two weeks ago/i }))
+  expect(props.onOrder).toHaveBeenLastCalledWith([release.id, merged.id])
+})
+
+it('combines same-week closes but keeps both events across a local Monday boundary', async () => {
+  const props = setup()
+  const [opened, merged] = props.marks
+  const closed = { ...merged, label: 'PR closed' }
+  const view = render(<ProjectWeeks {...props} marks={[opened, closed]} />)
+  expect(props.onOrder).toHaveBeenLastCalledWith([closed.id])
+  expect(screen.getByRole('button', { name: /PR closed/ }).querySelectorAll('time')).toHaveLength(2)
+  const monday = props.weeks.at(-3)!.start
+  view.rerender(<ProjectWeeks {...props} marks={[
+    { ...opened, at: new Date(monday - 1).toISOString() }, { ...closed, at: new Date(monday).toISOString() },
+  ]} />)
+  expect(props.onOrder).toHaveBeenLastCalledWith([closed.id, opened.id])
+  screen.getByRole('region', { name: /timeline/i }).focus()
+  await userEvent.keyboard('{Home}{ArrowRight}')
+  expect(screen.getByRole('region', { name: props.weeks.at(-4)!.label })).toHaveFocus()
 })
 
 it('keeps an oldest-boundary prerelease visible and replaces an entirely quiet window with one message', () => {
@@ -47,14 +72,14 @@ it('keeps an oldest-boundary prerelease visible and replaces an entirely quiet w
 
 it('reports only visible events, retains maintenance details and promotes pinned routine work', async () => {
   const props = setup()
-  const [opened, merged, release] = props.marks
+  const [, merged, release] = props.marks
   merged.item.routine = true
   const view = render(<ProjectWeeks {...props} />)
   expect(props.onOrder).toHaveBeenCalledWith([release.id])
   view.rerender(<ProjectWeeks {...props} marks={[...props.marks]} />)
   expect(props.onOrder).toHaveBeenCalledTimes(1)
   await userEvent.click(screen.getByText(/maintenance/))
-  expect(props.onOrder).toHaveBeenLastCalledWith([release.id, merged.id, opened.id])
+  expect(props.onOrder).toHaveBeenLastCalledWith([release.id, merged.id])
   view.unmount()
   const returned = render(<ProjectWeeks {...props} />)
   expect(screen.getByRole('button', { name: /PR merged/ })).toBeVisible()

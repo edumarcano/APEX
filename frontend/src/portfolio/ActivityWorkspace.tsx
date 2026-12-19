@@ -72,6 +72,11 @@ export function ActivityWorkspace({ portfolio, project, desk, session, onManage 
   const end = snapshot?.window_end ?? ''
   const blocked = new Set(project.repositories.filter(repo => !repo.url ||
     !sameRepositoryLink(repositoryLinks[repo.id] ?? repositoryLink(repo), repositoryLink(repo))).map(repo => repo.id))
+  const syncing = pending?.kind === 'refresh' && project.repositories.some(repo => repo.id === pending.repositoryId)
+  const latest = project.repositories.reduce<string | null>((last, repo) => {
+    if (blocked.has(repo.id) || !repo.last_usable_at) return last
+    return !last || Date.parse(repo.last_usable_at) > Date.parse(last) ? repo.last_usable_at : last
+  }, null)
   const marks = projectMarks(project, start, end).filter(mark => !blocked.has(mark.item.repository_id))
   const pinCounts = new Map<string, number>()
   for (const { item_id } of project.pin_markers) {
@@ -132,7 +137,7 @@ export function ActivityWorkspace({ portfolio, project, desk, session, onManage 
       reloadingProjects={pending !== null} onReloadProjects={() => void portfolio.reloadProjects()} />
     <ProjectWeeks {...shared} hidden={!timeline} session={session.weeks} weeks={timelineWeeks(start, end)} onOrder={weeks} />
   </>
-  const panel = current && selection && <aside aria-label="Activity inspection">
+  const panel = current && selection && <aside className="project-browse" aria-label="Activity inspection">
     <InspectorNavigation focusRef={backButton} onBack={related.length ? back : undefined} onClose={close}
       onPrevious={index > 0 ? () => inspect(order[index - 1]) : undefined}
       onNext={index >= 0 && index + 1 < order.length ? () => inspect(order[index + 1]) : undefined} />
@@ -143,15 +148,23 @@ export function ActivityWorkspace({ portfolio, project, desk, session, onManage 
   </aside>
   return <section className="activity-workspace" aria-label="Project activity" ref={root}>
     <div className="projects-actions">
-      {['Feed', 'Timeline'].map((label, i) => <button key={label} aria-pressed={timeline === !!i} onClick={() => {
-        if (timeline !== !!i) { setTimeline(!!i); select(undefined) }
-      }}>{label}</button>)}
-      <button ref={toggle} aria-keyshortcuts="b" aria-expanded={open} aria-disabled={!open && !order.length}
-        onClick={toggleInspection}>{open ? 'Close inspection' : 'Inspect'}</button>
+      <div className="activity-views" role="group" aria-label="Activity view">
+        {['Feed', 'Timeline'].map((label, i) => <button key={label} aria-pressed={timeline === !!i} onClick={() => {
+          if (timeline !== !!i) { setTimeline(!!i); select(undefined) }
+        }}>{label}</button>)}
+      </div>
       {!open && hasUndo && <ProjectDesk {...desk} inspection={() => null} />}
+      <div className="activity-tools">
+        <small>
+          {project.focus === 'paused' && 'Paused \u00b7 '}
+          <LocalTime value={start} dateOnly /> &ndash; <LocalTime value={end} dateOnly /> &middot; Local time &middot;{' '}
+          {syncing ? 'Syncing' : latest ? <>Latest usable sync <LocalTime value={latest} /></> : 'No usable sync'}
+        </small>
+        <button ref={toggle} aria-keyshortcuts="b" aria-expanded={open} aria-disabled={!open && !order.length}
+          onClick={toggleInspection}>{open ? 'Close inspection' : 'Inspect'}</button>
+      </div>
     </div>
     <div className="activity-coverage">
-      <small>{project.focus === 'paused' && 'Paused · '}<LocalTime value={start} dateOnly /> – <LocalTime value={end} dateOnly /> · Local time</small>
       {project.repositories.map(repo => blocked.has(repo.id) ? <span key={repo.id}>Source unavailable</span> :
         <RepositoryCoverage key={repo.id} repository={repo} asOf={Date.parse(end)} notice={refreshNotices[repo.id]}
           windowHasActivity={marks.some(mark => mark.item.repository_id === repo.id)} onManage={onManage} />)}

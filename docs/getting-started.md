@@ -108,7 +108,7 @@ Open **Activity** in the project header. **Feed** shows releases and merges from
 
 Expand a maintenance group to include its individual merges before choosing **Mark shown as read**. The action covers only releases and merges shown by the current filter when you choose it. It skips hidden events and anything that arrives while APEX saves the change. Opening an event or refreshing the project leaves its read status unchanged.
 
-Switch to **Timeline** to see when pull requests opened or closed alongside releases and merges. Scroll right from **This week** to older weeks in your local time zone.
+Switch to **Timeline** to see when pull requests opened or closed alongside releases and merges. Scroll down for older weeks. Select a week heading to collapse or expand it. Timeline skips quiet weeks and combines a pull request's opening and final event when both fall in the same local week.
 
 Select an issue in Browse or Library and choose **Read issue** in the inspector. APEX shows the description, status, labels, and assigned milestone. Use **Open in GitHub** for comments and actions. A saved issue can still open after it closes. If GitHub is unreachable, the saved title remains available. A pasted issue URL stays a regular browser link.
 
