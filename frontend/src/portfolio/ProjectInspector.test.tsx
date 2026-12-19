@@ -122,6 +122,22 @@ it('invalidates the session on an anchored save mode conflict', async () => {
   await waitFor(() => expect(invalidate).toHaveBeenCalled())
 })
 
+it('preserves a minimized reference draft when handing a pending note to Sources', async () => {
+  const props = setup()
+  const id = 'a'.repeat(32)
+  const page = { id, title: 'Private note', url: 'https://www.notion.so/' + id }
+  request.mockResolvedValueOnce(Response.json({ source: { ...page, generation: id }, configured: true, status: 'ready',
+    last_success_at: null, notes: [{ ...page, preview: 'Private preview', version: 'v1' }], truncated: false }))
+  const referenceDraft = { id: 'draft', kind: 'link' as const, title: '', locator: 'https://example.org/draft', collapsed: false }
+  render(<ProjectInspector {...props} search={{ section: 'saved', queries: { saved: 'link', notion: 'old' },
+    referenceDraft, resumeManagement: true }} row={{ ...row, source: 'notion', key: { kind: 'notion', id },
+    title: page.title, review_version: 'v1', state: 'review' }} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Review in Library' }))
+  expect(props.onSearch).toHaveBeenCalledWith({ section: 'notion', queries: { saved: 'link', notion: '' },
+    referenceDraft, resumeManagement: true })
+  expect(props.onLibrary).toHaveBeenCalledOnce()
+})
+
 it('keeps a stale Notion title and preview hidden when the saved version changes', async () => {
   const id = 'a'.repeat(32)
   const page = { id, title: 'Private note', url: 'https://www.notion.so/' + id }

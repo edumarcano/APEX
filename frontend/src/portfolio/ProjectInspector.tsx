@@ -118,7 +118,7 @@ function PendingNote({ projectId, mode, row, onSearch, search, onLibrary, busy, 
     <div className="projects-actions">
       <ExternalAnchor href={note.url} target="_blank" rel="noreferrer">Open in Notion</ExternalAnchor>
       <button disabled={busy} onClick={() => {
-        onSearch({ section: 'notion', queries: { saved: '', ...search?.queries, notion: '' } })
+        onSearch({ ...search, section: 'notion', queries: { saved: '', ...search?.queries, notion: '' } })
         onLibrary()
       }}>Review in Library</button>
       <AskLynx />
