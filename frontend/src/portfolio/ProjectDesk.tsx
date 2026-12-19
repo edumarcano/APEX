@@ -88,7 +88,7 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
     function undoShortcut(event: KeyboardEvent) {
       if (!currentUndo || event.defaultPrevented || event.repeat || event.isComposing ||
           event.key.toLowerCase() !== 'z' || event.ctrlKey === event.metaKey || event.altKey || event.shiftKey ||
-          document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') || window.getSelection()?.toString() ||
+          document.querySelector('dialog[open]:not(.desk-library), [role="dialog"][aria-modal="true"]') || window.getSelection()?.toString() ||
           (event.target instanceof HTMLElement && (event.target.isContentEditable ||
             event.target.closest('input,textarea,select,[role="textbox"]')))) return
       event.preventDefault()
@@ -154,21 +154,26 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
     const checked = guardReferenceLink(item, links)
     return checked.available ? checked : { ...checked, title: 'Unavailable reference', url: null }
   }) ?? []
+  const managing = !!(library && !props.inspection && snapshot && !problem &&
+    (props.repairId || props.workspace.collection.managing || props.search?.resumeManagement))
+  const feedback = <>
+    {currentUndo && !problem && <button disabled={pending} aria-keyshortcuts="Control+z Meta+z"
+      onClick={() => save({ layout: currentUndo.previous, reversing: true })}>Undo</button>}
+    {pending && <p role="status">{snapshot ? 'Updating Desk…' : 'Opening Desk…'}</p>}
+    {conflict && !pending && !problem && <p role="alert">This project changed elsewhere. The latest Desk was loaded. Try your change again.</p>}
+  </>
   return <section aria-label={library || props.inspection ? undefined : 'Desk'} className="project-desk">
     <div className="projects-actions">
       {!props.inspection && <h2>{library ? 'Library' : 'Desk'}</h2>}
-      {currentUndo && !problem && <button disabled={pending} aria-keyshortcuts="Control+z Meta+z"
-        onClick={() => save({ layout: currentUndo.previous, reversing: true })}>Undo</button>}
+      {!managing && feedback}
     </div>
-    {pending && <p role="status">{snapshot ? 'Updating Desk…' : 'Opening Desk…'}</p>}
-    {conflict && !pending && !problem && <p role="alert">This project changed elsewhere. The latest Desk was loaded. Try your change again.</p>}
     {problem && problem !== 'mode' && <div role="alert">{problem === 'missing' ? 'This project or source is unavailable.' :
       problem === 'invalid' ? 'This Desk change is invalid.' : 'The Desk could not be confirmed.'}
       <button onClick={() => request.reload()}>Reload Desk</button>
     </div>}
     {snapshot && !problem && (props.inspection ? props.inspection({ ...props, busy: pending, onPlace: place, onStart: assignStart,
       version: JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation]) }) :
-      <DeskWorkspace {...props} reconcilePins={reconcilePins} deskRevision={snapshot.desk_revision} revision={snapshot.revision} invalidation={invalidation} items={items} busy={pending} locate={locate}
+      <DeskWorkspace {...props} managing={managing} feedback={feedback} reconcilePins={reconcilePins} deskRevision={snapshot.desk_revision} revision={snapshot.revision} invalidation={invalidation} items={items} busy={pending} locate={locate}
         version={JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation])}
         startHereId={snapshot.start_here_id} waiting={snapshot.waiting} onPlace={place} onBatch={sources => save({ sources })}
         onChange={(ids, start, waiting) => save({ layout: { items: ids, start_here_id: start, waiting_id: waiting } })}

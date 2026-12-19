@@ -19,6 +19,7 @@ export type LibraryVisit = {
 }
 
 type Props = LibraryScope & {
+  managing: boolean
   visit: LibraryVisit
   layout: ReturnType<typeof useProjectLayout>
   busy: boolean
@@ -53,7 +54,7 @@ export function LibraryWorkspace(props: Props) {
   const first = rows?.[index] ?? rows?.[0]
   const open = compact === false ? !collapsed && !!first : mobile
   const selected = path.length > 1 && index >= 0 ? path.at(-1) : undefined
-  const external = useLibraryResults(scope, open && selected
+  const external = useLibraryResults(scope, !props.managing && open && selected
     ? { key: selected, source: selected.kind === 'pin' ? 'pins' : 'github' } : null, 1)
   const current = selected ? external.page?.rows.find(row => identity(row.key) === identity(selected)) : first
 

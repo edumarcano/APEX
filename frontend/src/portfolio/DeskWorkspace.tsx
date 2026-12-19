@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Pin, Plus } from 'lucide-react'
 
 import { LibraryWorkspace } from './LibraryWorkspace'
@@ -18,7 +18,7 @@ import { useDeskPins } from './useDeskPins'
 import { useProjectPins } from './useProjectPins'
 import './deskPins.css'
 
-type Props = DeskProps & Pick<ComponentProps<typeof DeskSurface>,
+type Props = DeskProps & { managing: boolean; feedback: ReactNode } & Pick<ComponentProps<typeof DeskSurface>,
   'items' | 'busy' | 'startHereId' | 'waiting' | 'onChange' | 'renderOpen'> &
   Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { deskRevision: number; reconcilePins: (value?: ReturnType<typeof parseDesk>) => void; onBatch: (sources: DeskSource[]) => Promise<boolean>; version: string; revision: number; invalidation: number; locate: { id: string } | null }
 
@@ -60,7 +60,7 @@ export function DeskWorkspace(props: Props) {
   const [pinRevision, refreshPins] = useState(0)
   const toggle = useRef<HTMLButtonElement>(null)
   const workspaceRoot = useRef<HTMLDivElement>(null)
-  const managing = library && (props.repairId || workspace.collection.managing || search?.resumeManagement)
+  const { managing } = props
   const open = compact ? mobileOpen : temporary || !layout.collapsed
   const browse = workspace.browse
   const [searchView, setSearchView] = useState(library)
@@ -231,15 +231,6 @@ export function DeskWorkspace(props: Props) {
           </li>)}</ul>
       </section>
     </div>
-  if (managing) return <div ref={workspaceRoot}>
-    {toast}
-    <DeskLibrary open revision={props.revision} invalidation={props.invalidation} repairId={props.repairId ?? null} projectId={projectId} mode={mode}
-      search={search} onSearch={onSearch} linkPolicy={linkPolicy} items={labeled} busy={busy}
-      onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={() => {
-        if (search?.resumeManagement) onSearch({ ...search, resumeManagement: false })
-        onCollection()
-      }} />
-  </div>
   const resultVersion = version + ':' + pinRevision
   const renderInspector = (row: ProjectLibraryRow, onDenied?: () => void) => <>
     <ProjectInspector {...props} busy={busy} row={row} onDenied={onDenied} onRefresh={refresh} />
@@ -251,7 +242,18 @@ export function DeskWorkspace(props: Props) {
   </>
   if (library) return <>{toast}{pinDialog}<LibraryWorkspace {...props} busy={busy} layout={layout} visit={workspace.collection}
     onCursorConflict={() => { props.setUndo(null); props.onRefresh() }}
-    version={resultVersion} searchRequest={focusSearch} renderInspector={renderInspector} /></>
+    version={resultVersion} searchRequest={focusSearch} renderInspector={renderInspector} />
+    {managing && <div ref={workspaceRoot}>
+      <DeskLibrary open feedback={props.feedback} onMinimize={props.onDesk}
+        revision={props.revision} invalidation={props.invalidation} repairId={props.repairId ?? null}
+        projectId={projectId} mode={mode} search={search} onSearch={onSearch} linkPolicy={linkPolicy}
+        items={labeled} busy={busy} onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh}
+        onClose={() => {
+          if (search?.resumeManagement) onSearch({ ...search, resumeManagement: false })
+          onCollection()
+        }} />
+    </div>}
+  </>
   const results = <ProjectBrowse session={browse} pinRequest={props.pinRequest}
     startHereId={props.startHereId} waitingId={props.waiting?.reference_id} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
     version={resultVersion} busy={busy} items={labeled} onPlace={onPlace}

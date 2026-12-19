@@ -176,7 +176,8 @@ it('filters pending notes locally and keeps the selected duplicate with its own 
   vi.stubGlobal('fetch', fetch)
   const props = { url: notion, mode: 'demo' as const, blocked: false, onBack: vi.fn(), onKeeping: vi.fn(), onKept: vi.fn() }
   const view = render(<ProjectNotion {...props} search="reading" />)
-  const groups = await screen.findAllByRole('group', { name: /Reading/ })
+  const panel = screen.getByRole('region', { name: 'Notion notes' })
+  const groups = await within(panel).findAllByRole('group', { name: /Reading/ })
   expect(groups[0].getAttribute('aria-label')).not.toEqual(groups[1].getAttribute('aria-label'))
   view.rerender(<ProjectNotion {...props} search="missing" />)
   expect(screen.queryByRole('group')).toBeNull()

@@ -86,11 +86,11 @@ On a wide Desk, **Browse** starts closed and remembers your preference. Open it 
 
 Use the plus button to add several results without leaving Browse. Press **B** to toggle the pane. Drag the divider or focus it and use the arrow keys to change its width. On smaller screens choose **Back to Desk** to return.
 
-Open **Library** to search the whole project. Choose **Full Library** from Browse to carry over its scope, search and sort order. Filter by source or state, group by source, or switch between list and table. The search uses local data. An unknown issue status means APEX cannot confirm whether the issue is open.
+Open **Library** to search the whole project. Choose **Full Library** from Browse to carry over its scope, search and sort order. Choose **PRs**, **Issues**, **Pins** or **Notion** to narrow the results. **All work** clears filters and keeps your search. Scroll across the filter row for more sources and states, grouping and sort order. Switch between list and table on wider screens. Hover over the coverage icon or focus it with the keyboard to see the last GitHub checks. The search uses local data. An unknown issue status means APEX cannot confirm whether the issue is open.
 
-Select a title to inspect it. **Back** returns to the results. **Locate on Desk** takes you to an existing object. To place several items, use their checkboxes or **Select page**. Load more results to extend your selection up to 100 items. Changing the search or filters clears the selection. **Add to focus** places the selected items in result order as one change.
+Select a title to inspect it. **Back** returns to the results. **Locate on Desk** takes you to an existing object. Check one item to reveal the selection controls. Check more items individually or use **Select page** to include all eligible items on the latest page. Load more results to extend your selection up to 100 items. Changing the search or filters clears the selection. **Add to focus** places the selected items in result order as one change.
 
-Choose **Manage Library** to save a link or thread, attach or relink a local file in the desktop app, or edit and remove saved references. In **Notion**, refresh explicitly and review pending notes. **Keep** saves an ordinary link that you can add to focus. **Dismiss** removes the suggestion.
+Choose **+ Sources** to manage sources without leaving the collection. In **Saved References**, save a link or thread, attach or relink a local file in the desktop app, or edit and remove saved references. In **Notion Notes**, refresh explicitly and review pending notes. **Keep** saves an ordinary link that you can add to focus. **Dismiss** removes the suggestion. Use **Minimize to Desk** to leave an unfinished link, thread or Notion address and resume it when you return to Library.
 
 A closed issue stays on your Desk until you move it. Clear **Waiting** when the dependency is resolved.
 

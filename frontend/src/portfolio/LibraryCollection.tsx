@@ -4,11 +4,14 @@ import { Fragment, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { LibraryCoverage } from './LibraryRows'
 import { LocalTime } from './PortfolioTime'
 import { placedReference, type DeskSource, type ProjectReference } from './projectChoices'
-import { duplicateLabels, type ProjectLibraryQuery, type ProjectLibraryRow } from './projectLibrary'
+import { duplicateLabels, libraryLabels, type ProjectLibraryQuery, type ProjectLibraryRow } from './projectLibrary'
 import { useLibraryResults, type LibraryScope } from './useLibraryResults'
 import './libraryCollection.css'
 
 const limit = 100
+const shortcuts = [
+  ['All work', null], ['PRs', 'pull_request'], ['Issues', 'issue'], ['Pins', 'pins'], ['Notion', 'notion'],
+] as const
 const scopes = { all: 'All work', issues: 'Open issues', pull_requests: 'Open PRs', pins: 'Active pins', saved: 'Saved material' }
 const sources = { github: 'GitHub', pins: 'Pins', documents: 'Documents', links: 'Links', threads: 'Threads', notion: 'Notion' }
 const icons = { github: CircleDot, pins: Pin, documents: FileText, links: Link2, threads: MessagesSquare, notion: NotebookPen }
@@ -37,6 +40,7 @@ export type LibrarySession = {
 }
 
 type Props = LibraryScope & {
+  managing?: boolean
   busy: boolean
   session: LibrarySession
   initialQuery?: ProjectLibraryQuery
@@ -70,7 +74,8 @@ function Collection(props: Props & { owner: string }) {
   const [visit, setVisit] = useState(() => session.owner === owner && session.visit || start(initialQuery))
   if (initialQuery && visit.initial !== initialQuery) setVisit(start(initialQuery))
   const { query, depth, selected } = visit
-  const results = useLibraryResults(props, query, depth, query.query ? 180 : 0, () => {
+  // Resume from a fresh local snapshot after curation, even when a note changed without a Desk revision.
+  const results = useLibraryResults(props, props.managing ? null : query, depth, query.query ? 180 : 0, () => {
     setVisit(current => ({ ...current, selected: new Set() }))
     props.onCursorConflict()
   })
@@ -184,22 +189,33 @@ function Collection(props: Props & { owner: string }) {
     <div className="library-tools">
       <input type="search" ref={search} aria-label="Search collection" placeholder="Search Library"
         value={query.query} maxLength={200} onChange={event => change({ query: event.target.value })} />
-      <button type="button" onClick={props.onManage}>Manage Library</button>
-      {(['list', 'table'] as const).map(value => <button key={value} type="button"
-        disabled={!wide} aria-pressed={(table ? 'table' : 'list') === value} onClick={() => props.onPresentation(value)}>
-        {value === 'list' ? 'List' : 'Table'}
-      </button>)}
+      <div className="library-presentation">
+        {(['list', 'table'] as const).map(value => <button key={value} type="button"
+          disabled={!wide} aria-pressed={(table ? 'table' : 'list') === value} onClick={() => props.onPresentation(value)}>
+          {value === 'list' ? 'List' : 'Table'}
+        </button>)}
+      </div>
+      {page && <LibraryCoverage compact page={page} kind={query.scope === 'issues' ? 'issue' :
+        query.scope === 'pull_requests' ? 'pull_request' : undefined} />}
+      <button type="button" aria-haspopup="dialog" onClick={props.onManage}>+ Sources</button>
     </div>
-    <div className="library-tools">
-      {filter('scope', 'Scope', scopes)}
-      {filter('source', 'Source', { '': 'All sources', ...sources })}
-      {filter('state', 'State or kind', { '': 'All states', ...states })}
+    <div className="library-tools library-filters">
+      {shortcuts.map(([label, value]) => {
+        const source = value === 'pins' || value === 'notion' ? value : null
+        const state = value === 'issue' || value === 'pull_request' ? value : null
+        return <button key={label} type="button"
+          aria-pressed={query.scope === 'all' && (query.source ?? null) === source && (query.state ?? null) === state}
+          onClick={() => change({ scope: 'all', source, state })}>{label}</button>
+      })}
       {filter('sort', 'Sort', sorts)}
       <label><input type="checkbox" checked={!!query.group_by_source}
         onChange={event => change({ group_by_source: event.target.checked })} /> Group by source</label>
+      {filter('scope', 'Scope', scopes)}
+      {filter('source', 'Source', { '': 'All sources', ...sources })}
+      {filter('state', 'State or kind', { '': 'All states', ...states })}
       {filtered && <button type="button" onClick={() => change({ scope: 'all', source: null, state: null })}>Search everything</button>}
     </div>
-    <div className="library-tools">
+    {selected.size > 0 && <div className="library-tools library-bulk">
       <span role="status">{selected.size} selected · Limit {limit}</span>
       <button type="button" disabled={busy || pending || !additions.length || selected.size + additions.length > limit}
         onClick={() => setVisit({ ...visit, selected: new Set([...selected, ...additions]) })}>Select page</button>
@@ -207,7 +223,7 @@ function Collection(props: Props & { owner: string }) {
       <button type="button" disabled={busy || !selected.size}
         onClick={() => setVisit({ ...visit, selected: new Set() })}>Clear</button>
       <button type="button" disabled={busy || pending || !chosen.length} onClick={add}>Add to focus</button>
-    </div>
+    </div>}
     <div ref={list} className="library-scroll" onScroll={event => {
       if (!rows || pending) return
       const element = event.currentTarget
@@ -229,12 +245,7 @@ function Collection(props: Props & { owner: string }) {
     }}>
       {results.failed && <p role="alert">Library could not load. <button type="button" onClick={results.retry}>Retry</button></p>}
       {page && rows && <>
-        <div className="library-tools">
-          <small>{page.total} local results</small>
-          {!!Object.keys(page.coverage).length && query.scope !== 'saved' && (!query.source || query.source === 'github') &&
-            (['issue', 'pull_request'] as const).map(kind => query.scope === (kind === 'issue' ? 'pull_requests' : 'issues')
-              ? null : <div key={kind}>{kind === 'issue' ? 'Issues' : 'PRs'} <LibraryCoverage page={page} kind={kind} /></div>)}
-        </div>
+        <small>{page.total} local results</small>
         {!rows.length && <p>{filtered || query.query ? 'No local matches. Try another search or filter.' : 'No local items yet.'}</p>}
         {!!rows.length && <div role={table ? 'table' : 'list'} aria-label="Library results">
           {table && <div role="row" className="library-columns">
@@ -267,11 +278,17 @@ function Collection(props: Props & { owner: string }) {
                     <span><span className="library-summary">{row.title}</span>{context && <small>{context}</small>}</span>
                   </button>
                 </div>
-                <span role={cell}>{row.item_kind?.replace('_', ' ') ?? sources[row.source]}</span>
-                <span role={cell}>{[row.draft && 'Draft', states[row.state], placed.has(key) && 'In focus',
-                  row.start_here && 'Start here', row.waiting && 'Waiting',
-                  !row.available && row.state !== 'unavailable' && row.source !== 'notion' && 'Unavailable'].filter(Boolean).join(' · ')}</span>
-                <span role={cell}>{row.updated_at ? <>{row.time_kind !== 'updated' && row.time_kind + ' '}
+                <span role={cell}><span className="hud-pill">{row.item_kind === 'pull_request' ? 'PR' :
+                  row.item_kind === 'issue' ? 'Issue' : row.item_kind === 'release' ? 'Release' : libraryLabels[row.source]}</span></span>
+                <span role={cell} className="library-states">
+                  {row.draft && <span className="hud-pill">Draft</span>}
+                  <span className={row.state === 'open' ? 'hud-pill hud-pill-open' : 'hud-pill'}>{states[row.state]}</span>
+                  {placed.has(key) && <span className="hud-pill">In focus</span>}
+                  {row.start_here && <span className="hud-pill hud-pill-active">Start here</span>}
+                  {row.waiting && <span className="hud-pill hud-pill-waiting">Waiting</span>}
+                  {!row.available && row.state !== 'unavailable' && row.source !== 'notion' && <span className="hud-pill">Unavailable</span>}
+                </span>
+                <span role={cell} className="library-date">{row.updated_at ? <>{row.time_kind !== 'updated' && row.time_kind + ' '}
                   <LocalTime value={row.updated_at} dateOnly /></> : 'Time unknown'}</span>
               </div>
             </Fragment>

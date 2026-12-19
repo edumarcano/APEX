@@ -51,7 +51,7 @@ export function LibraryRows({ rows, onInspect, action, onMore }: {
   </ol>
 }
 
-export function LibraryCoverage({ page, kind, compact }: { page: ProjectLibraryPage; kind: OpenWorkKind; compact?: boolean }) {
+export function LibraryCoverage({ page, kind, compact }: { page: ProjectLibraryPage; kind?: OpenWorkKind; compact?: boolean }) {
   const id = useId()
   const [visible, setVisible] = useState(false)
   useEffect(() => {
@@ -64,17 +64,19 @@ export function LibraryCoverage({ page, kind, compact }: { page: ProjectLibraryP
     document.addEventListener('keydown', dismiss, true)
     return () => document.removeEventListener('keydown', dismiss, true)
   }, [visible])
-  const feeds = Object.entries(page.coverage).map(([id, coverage]) => ({
+  const kinds: OpenWorkKind[] = kind ? [kind] : ['issue', 'pull_request']
+  const feeds = Object.entries(page.coverage).flatMap(([id, coverage]) => kinds.map(type => ({
     name: page.repository_links[id].url?.replace(/^https:\/\/github.com\//, '') ?? 'Disconnected repository',
-    feed: coverage[kind]!,
-  }))
+    label: kind ? '' : type === 'issue' ? 'Issues' : 'PRs',
+    feed: coverage[type]!,
+  })))
   if (!compact && !feeds.length) return <small>No repository coverage</small>
   const dates = feeds.flatMap(({ feed }) => feed.last_usable_at ? [feed.last_usable_at] : [])
   const oldest = dates.sort((a, b) => Date.parse(a) - Date.parse(b))[0]
   const complete = feeds.length > 0 && feeds.every(({ feed }) => feed.status === 'complete')
   const label = !feeds.length ? 'No repository coverage' : complete ? 'Complete coverage' : 'Incomplete coverage'
   const summary = <>{label}{oldest && <> &middot; Oldest check <LocalTime value={oldest} /></>}</>
-  const entries = feeds.map(({ name, feed }, index) => <p key={index}>{name} · {feed.status.replace('_', ' ')}
+  const entries = feeds.map(({ name, label, feed }, index) => <p key={index}>{label} {name} · {feed.status.replace('_', ' ')}
     {feed.last_usable_at && <> · {feed.confirmed_count} confirmed · Last usable <LocalTime value={feed.last_usable_at} /></>}
   </p>)
   if (!compact) return <details><summary>{summary}</summary>{entries}</details>
