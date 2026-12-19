@@ -10,7 +10,7 @@ afterEach(() => vi.unstubAllGlobals())
 function pin(id: string, state: 'note' | 'done' | 'next_up' = 'note'): ProjectLibraryRow {
   return {
     key: { kind: 'pin', id }, source: 'pins', title: 'Edited ' + id, reference_id: 'ref-' + id,
-    in_focus: true, start_here: false, waiting: false, available: true, state,
+    in_focus: false, start_here: false, waiting: false, available: true, state,
     updated_at: '2026-01-01T00:00:00Z', time_kind: 'updated', repository: null,
     item_kind: null, number: null, number_label: null, draft: null, anchor_title: null, anchor_id: null, review_version: null,
   }
@@ -35,13 +35,14 @@ function setup() {
 
 it('shows six recent notes and reuses the rest of the active page for focus without rereading', async () => {
   const { fetch, render } = setup()
-  const rows = Array.from({ length: 7 }, (_, i) => pin(String(i), 'next_up'))
+  const rows = Array.from({ length: 6 }, (_, i) => pin(String(i), 'next_up'))
+  rows.splice(1, 0, { ...pin('6'), in_focus: true })
   fetch.mockResolvedValueOnce(page(rows, 'more'))
   const { result, rerender } = render(['6'])
   await waitFor(() => expect(result.current.loading).toBe(false))
   rerender({ version: 'a', links: {} })
-  expect(result.current.recent).toEqual(rows.slice(0, 6))
-  expect(result.current.placed.get('6')).toEqual(rows[6])
+  expect(result.current.recent).toEqual(rows.filter(row => !row.in_focus))
+  expect(result.current.placed.get('6')).toEqual(rows[1])
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ scope: 'pins', sort: 'recent' })
 })
@@ -49,7 +50,7 @@ it('shows six recent notes and reuses the rest of the active page for focus with
 it('pages through focus by pin ID including Done and stops once requested pins are found', async () => {
   const { fetch, render } = setup()
   fetch.mockResolvedValueOnce(page([])).mockResolvedValueOnce(page([pin('other')], 'more'))
-    .mockResolvedValueOnce(page([pin('target', 'done')], 'unused'))
+    .mockResolvedValueOnce(page([{ ...pin('target', 'done'), in_focus: true }], 'unused'))
   const { result } = render(['target'])
   await waitFor(() => expect(result.current.placed.get('target')).toMatchObject({ title: 'Edited target', state: 'done' }))
   expect(result.current.placed.size).toBe(1)
@@ -75,7 +76,7 @@ it('hides stale results immediately and retries with the current link policy', a
   const { fetch, render } = setup()
   const before = { repo: { url: 'https://github.com/example/repo', revision: 1 } }
   const after = { repo: { url: null, revision: 2 } }
-  fetch.mockResolvedValueOnce(page([pin('a')], null, before)).mockResolvedValueOnce(page([pin('b')], null, after))
+  fetch.mockResolvedValueOnce(page([{ ...pin('a'), in_focus: true }], null, before)).mockResolvedValueOnce(page([pin('b')], null, after))
   const { result, rerender } = render(['a'], before)
   await waitFor(() => expect(result.current.placed.has('a')).toBe(true))
   rerender({ version: 'a', links: after })

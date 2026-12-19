@@ -116,6 +116,7 @@ class ReferenceContext(ProjectContract):
 
 
 class ProjectReference(ReferenceContext):
+    pin_completed: bool = False
     id: str
     project_id: str
     title: str

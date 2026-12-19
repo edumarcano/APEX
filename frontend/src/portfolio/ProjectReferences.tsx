@@ -7,27 +7,12 @@ import {
   guardReferenceLink, parseProjectReferences, projectChoiceUrls, projectWrite,
   type ProjectChoice, type ProjectReference, type ReferenceLinkPolicy, type ReferenceSource,
 } from './projectChoices'
-import { isPin } from './data'
-import { pinUrl } from './requests'
 import { LibraryCandidates } from './LibraryCandidates'
 import { managementEscape } from './managementEscape'
 import { ReferenceAction } from './ReferenceAction'
 import { ProjectNotion } from './ProjectNotion'
 import type { Portfolio, RepositoryLinks } from './types'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
-
-// Saved references carry the pin identity but no status. Check only visible rows.
-function ActivePinActions({ id, mode, projectId, children }: {
-  id: string; mode: Portfolio['mode']; projectId: string; children: ReactNode
-}) {
-  const pin = useProjectSnapshot(pinUrl(id), mode, value => {
-    if (!isPin(value) || value.id !== id || value.project_id !== projectId) throw new Error('Invalid saved pin')
-    return value.status
-  })
-  if (pin.problem) return <button type="button" onClick={() => pin.reload()}>Retry pin status</button>
-  if (pin.pending) return null
-  return pin.snapshot === 'done' ? <span>Reopen this pin in Library before placing it.</span> : children
-}
 
 const noLinks: RepositoryLinks = {}
 const noReferences: ProjectReference[] = []
@@ -315,9 +300,8 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
                 {detail && <small>{detail}</small>}
               </div>
               <div className="projects-actions">
-                {reference.source.kind === 'pin' && !isStart
-                  ? reference.available && <ActivePinActions key={reference.source.pin_id} id={reference.source.pin_id}
-                      projectId={projectId} mode={mode}>{actions}</ActivePinActions>
+                {reference.source.kind === 'pin' && reference.pin_completed
+                  ? <span>Reopen this pin in Library before placing it.</span>
                   : actions}
                 {desktop && reference.source.kind === 'local_file' &&
                   <button type="button" ref={reference.id === repairId ? relinkFocus : undefined}

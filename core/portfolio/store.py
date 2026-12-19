@@ -386,7 +386,7 @@ _SAVED_SOURCES = """
     )
 """
 _REFERENCE_ROWS = f"""
-    SELECT ref.*, p.id AS matched_pin, p.text AS pin_text, pin_repo.links_blocked AS pin_blocked,
+    SELECT ref.*, p.id AS matched_pin, p.status AS pin_status, p.text AS pin_text, pin_repo.links_blocked AS pin_blocked,
            {_GITHUB_FIELDS}
     FROM portfolio_references ref
     LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
@@ -957,7 +957,7 @@ class PortfolioStore:
             elif home or row["pin_blocked"]:
                 title = row["pin_text"][:512]
         return ProjectReference(id=row["id"], project_id=row["project_id"], title=title,
-                                source=source, available=available, url=url)
+                                source=source, available=available, url=url, pin_completed=row["pin_status"] == "done")
 
     @staticmethod
     def _create_pin_reference(conn: sqlite3.Connection, pin: sqlite3.Row) -> str:

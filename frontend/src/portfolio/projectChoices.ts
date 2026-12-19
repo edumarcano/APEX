@@ -8,6 +8,7 @@ type CachedSource = { kind: 'github'; item_id: string } | { kind: 'pin'; pin_id:
 export type ReferenceSource = { kind: 'link'; locator: string } | CachedSource | DesktopFileSource
 
 export type ProjectReference = {
+  pin_completed?: boolean
   id: string
   project_id: string
   title: string
@@ -118,6 +119,7 @@ function isCachedSource(source: unknown): source is CachedSource {
 
 export function isReference(value: unknown, projectId: string): value is ProjectReference {
   return isRecord(value) && value.project_id === projectId && typeof value.id === 'string' && typeof value.title === 'string' &&
+    (value.pin_completed === undefined || typeof value.pin_completed === 'boolean') &&
     typeof value.available === 'boolean' && isNullableString(value.url) &&
     (value.repository === null || isRecord(value.repository) && typeof value.repository.id === 'string' &&
       (value.repository.full_name === undefined || typeof value.repository.full_name === 'string') &&

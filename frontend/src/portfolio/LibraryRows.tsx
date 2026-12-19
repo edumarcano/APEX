@@ -1,5 +1,5 @@
 import { CircleCheck, CircleAlert, CircleDot, FileText, GitPullRequest, Link2, MessagesSquare, NotebookPen, Pin, Tag } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 
 import { LocalTime } from './PortfolioTime'
 import { duplicateLabels, libraryLabels as labels, type ProjectLibraryPage, type ProjectLibraryRow } from './projectLibrary'
@@ -54,6 +54,16 @@ export function LibraryRows({ rows, onInspect, action, onMore }: {
 export function LibraryCoverage({ page, kind, compact }: { page: ProjectLibraryPage; kind: OpenWorkKind; compact?: boolean }) {
   const id = useId()
   const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    if (!visible) return
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      event.preventDefault()
+      setVisible(false)
+    }
+    document.addEventListener('keydown', dismiss, true)
+    return () => document.removeEventListener('keydown', dismiss, true)
+  }, [visible])
   const feeds = Object.entries(page.coverage).map(([id, coverage]) => ({
     name: page.repository_links[id].url?.replace(/^https:\/\/github.com\//, '') ?? 'Disconnected repository',
     feed: coverage[kind]!,
@@ -73,13 +83,7 @@ export function LibraryCoverage({ page, kind, compact }: { page: ProjectLibraryP
     onMouseLeave={event => { if (!event.currentTarget.matches(':focus-within')) setVisible(false) }}
     onBlur={() => setVisible(false)}>
     <button type="button" aria-label={label} aria-describedby={visible ? id : undefined}
-      onClick={() => setVisible(true)} onFocus={() => setVisible(true)}
-      onKeyDown={event => {
-        if (event.key === 'Escape' && visible) {
-          event.preventDefault()
-          setVisible(false)
-        }
-      }}>
+      onClick={() => setVisible(true)} onFocus={() => setVisible(true)}>
       <Icon size={17} aria-hidden="true" color={complete ? 'currentColor' : 'var(--hud-waiting)'} />
     </button>
     {visible && <div role="tooltip" id={id}>{summary}{entries}</div>}

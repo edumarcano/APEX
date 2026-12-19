@@ -449,6 +449,7 @@ class PortfolioProjectsTests(unittest.TestCase):
             action="complete", expected_revision=1, revision=placed["revision"], desk_revision=placed["desk_revision"],
         ), now=self.now)
         self.assertEqual(done.desk.items, [])
+        self.assertTrue(self.store.read_references(*keys).references[0].pin_completed)
         empty = self.store.project_desk(*keys)
         change.update(revision=empty["revision"], desk_revision=empty["desk_revision"])
         for source in (("pin", pin.id), ("reference", ref.id)):
