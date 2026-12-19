@@ -1,3 +1,4 @@
+import { Profiler } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -1350,7 +1351,11 @@ it.each(['Resume', 'Private pins', 'Open work', 'Orbit'])('clears private sessio
     if (url === urls.choices || url === projectPinsUrl('project-a') || String(url).includes('/open-work?')) return conflict()
     throw new Error('Unexpected request')
   }))
-  render(<PortfolioApp />)
+  // A click on the first recovery control must not be lost to a second recovery screen.
+  let firstReload: HTMLElement | null = null
+  render(<Profiler id="recovery" onRender={() => {
+    if (surface === 'Orbit') firstReload ??= screen.queryByRole('button', { name: /^Reload projects$/i })
+  }}><PortfolioApp /></Profiler>)
   await clickButton('Example project')
   fireEvent.change(await screen.findByRole('textbox', { name: 'Pin text' }), { target: { value: 'Private draft' } })
   await clickButton('Orbit')
@@ -1364,7 +1369,9 @@ it.each(['Resume', 'Private pins', 'Open work', 'Orbit'])('clears private sessio
   }
   await screen.findByRole('alert')
   expect(screen.queryAllByText('Example project')).toHaveLength(0)
-  await clickButton(/^Reload projects$/i)
+  const reload = await screen.findByRole('button', { name: /^Reload projects$/i })
+  if (surface === 'Orbit') expect(reload).toBe(firstReload)
+  fireEvent.click(reload)
   await clickButton('Example project')
   expect(await screen.findByRole('textbox', { name: 'Pin text' })).toHaveValue('')
 })

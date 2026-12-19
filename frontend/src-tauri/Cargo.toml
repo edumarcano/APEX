@@ -1,6 +1,6 @@
 [package]
 name = "apex-desktop"
-version = "2.2.0-alpha.1"
+version = "2.2.0-alpha.2"
 description = "APEX desktop shell"
 authors = ["APEX"]
 edition = "2021"
