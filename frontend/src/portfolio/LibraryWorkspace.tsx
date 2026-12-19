@@ -132,7 +132,7 @@ export function LibraryWorkspace(props: Props) {
     }
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
-          event.altKey || event.shiftKey || document.querySelector('dialog[open]') || window.getSelection()?.toString()) return
+          event.altKey || event.shiftKey || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') || window.getSelection()?.toString()) return
       if (event.key === 'Escape' && open) {
         event.preventDefault()
         back()

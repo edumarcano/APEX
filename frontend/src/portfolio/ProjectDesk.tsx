@@ -77,7 +77,7 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
     function undoShortcut(event: KeyboardEvent) {
       if (!currentUndo || event.defaultPrevented || event.repeat || event.isComposing ||
           event.key.toLowerCase() !== 'z' || event.ctrlKey === event.metaKey || event.altKey || event.shiftKey ||
-          document.querySelector('dialog[open]') || window.getSelection()?.toString() ||
+          document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') || window.getSelection()?.toString() ||
           (event.target instanceof HTMLElement && (event.target.isContentEditable ||
             event.target.closest('input,textarea,select,[role="textbox"]')))) return
       event.preventDefault()

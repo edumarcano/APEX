@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsPanel from './SettingsPanel'
+import UnifiedSettings from '../UnifiedSettings'
 import {
   buildSettingsResponse,
   buildMcpStatusResponse,
@@ -52,6 +53,7 @@ function buildLlamaCppStatusResponse(
 
 function mockSettingsPanelFetches(
   handlers: {
+    agent?: Response
     settings?: Response | (() => Response)
     patch?: Response | (() => Response)
   } = {},
@@ -59,6 +61,7 @@ function mockSettingsPanelFetches(
   vi.mocked(fetch).mockImplementation(async (input, init) => {
     const url = String(input)
     const method = (init?.method ?? 'GET').toUpperCase()
+    if (url === API_ENDPOINTS.cortexAgent && handlers.agent) return handlers.agent
     if (url === API_ENDPOINTS.settings && method === 'GET') {
       const value = handlers.settings ?? jsonResponse(buildSettingsResponse())
       return typeof value === 'function' ? value() : value
@@ -104,6 +107,32 @@ describe('SettingsPanel', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('skips voice controls in Unified Settings and shows the live Agent catalog', async () => {
+    mockSettingsPanelFetches({
+      agent: jsonResponse({
+        key: 'apex',
+        display_name: 'Lynx',
+        description: '',
+        selected_model: 'local',
+        model_catalog: [
+          { runtime: 'local', active: true, status: 'available', loaded_model: { model: 'Test model' } },
+        ],
+      }),
+    })
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(<UnifiedSettings onClose={onClose} />)
+
+    expect(screen.queryByRole('tab', { name: /voice/i })).toBeNull()
+    await user.click(screen.getByRole('tab', { name: /integrations/i }))
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('tab', { name: /^desktop/i })).toHaveFocus()
+    await user.click(screen.getByRole('tab', { name: /system status/i }))
+    expect(await screen.findByText('Test model')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it('traps focus inside the dialog while settings are loading', async () => {

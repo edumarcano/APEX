@@ -111,7 +111,7 @@ export function ActivityWorkspace({ portfolio, project, desk, session, onManage 
   useLayoutEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
-          event.altKey || event.shiftKey || document.querySelector('dialog[open]') || window.getSelection()?.toString()) return
+          event.altKey || event.shiftKey || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') || window.getSelection()?.toString()) return
       if (event.key === 'Escape' && open) {
         event.preventDefault()
         back()
@@ -153,7 +153,6 @@ export function ActivityWorkspace({ portfolio, project, desk, session, onManage 
       <button ref={toggle} aria-keyshortcuts="b" aria-expanded={open} aria-disabled={!open && !order.length}
         onClick={toggleInspection}>{open ? 'Close inspection' : 'Inspect'}</button>
       {!open && hasUndo && <ProjectDesk {...desk} inspection={() => null} />}
-      <button aria-haspopup="dialog" onClick={event => onManage(event.currentTarget)}>Manage projects</button>
     </div>
     <div className="activity-coverage">
       <small>{project.focus === 'paused' && 'Paused · '}<LocalTime value={start} dateOnly /> – <LocalTime value={end} dateOnly /> · Local time</small>

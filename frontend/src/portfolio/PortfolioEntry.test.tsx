@@ -126,7 +126,7 @@ it('restores minimized management edits without overwriting a replaced target', 
   fireEvent.keyDown(address, { key: 'Escape' })
   await clickButton('Desk')
   replace()
-  for (const name of ['Orbit', 'Example project', 'Library', 'Resume editing']) await clickButton(name)
+  for (const name of ['Home', 'Example project', 'Library', 'Resume editing']) await clickButton(name)
   expect(screen.getByLabelText(/Title/)).toHaveValue('Unfinished')
   expect(screen.getByLabelText('Address')).toHaveValue('https://example.org/draft')
   expect(screen.getByRole('button', { name: 'Save reference' })).toBeDisabled()
@@ -135,17 +135,17 @@ it('restores minimized management edits without overwriting a replaced target', 
   expect(writes).toEqual([])
 })
 
-it('keeps an unfinished management Notion address across Escape, Desk and Orbit', async () => {
+it('keeps an unfinished management Notion address across Escape, Desk and Home', async () => {
   await openManagement()
   await clickButton('Notion')
   const address = await screen.findByLabelText('Parent page URL')
   fireEvent.change(address, { target: { value: 'https://www.notion.so/partial' } })
   fireEvent.keyDown(address, { key: 'Escape' })
-  for (const name of ['Desk', 'Orbit', 'Example project', 'Library']) await clickButton(name)
+  for (const name of ['Desk', 'Home', 'Example project', 'Library']) await clickButton(name)
   expect(await screen.findByLabelText('Parent page URL')).toHaveValue('https://www.notion.so/partial')
 })
 
-it('resumes a management draft started directly from Orbit repair', async () => {
+it('resumes a management draft started directly from Home repair', async () => {
   const broken = { ...reference, available: false, url: null, repository: null }
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
     if (url === projectsHomeUrl) {
@@ -190,9 +190,12 @@ it('renders the narrow home before collecting due repositories once across view 
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(refreshUrl, expect.objectContaining({
       method: 'POST', headers: { 'X-APEX-Portfolio-Mode': 'production' },
     })))
-    fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
+    await clickButton('All projects')
+    await clickButton('Manage projects')
     expect(await screen.findByRole('dialog', { name: 'Manage projects' })).toBeVisible()
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Manage projects' })).toHaveFocus())
+    await clickButton('Close')
     await screen.findByRole('button', { name: 'Example project' })
     await act(async () => refresh.resolve(Response.json({ ...repo, status: 'failed', reason_code: 'network_error' })))
     await waitFor(() => expect(reads).toBe(2))
@@ -220,7 +223,7 @@ it('opens only the selected local Desk in sandbox and rejects a mode change befo
 
 const emptyDesk = { revision: 0, desk_revision: 0, waiting: null, start_here_id: null, items: [] }
 
-it('keeps Browse search scoped to the current mode across Orbit and respects typing shortcuts', async () => {
+it('keeps Browse search scoped to the current mode across Home and respects typing shortcuts', async () => {
   let mode = 'sandbox'
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode })
@@ -235,7 +238,7 @@ it('keeps Browse search scoped to the current mode across Orbit and respects typ
   fireEvent.change(search, { target: { value: 'private phrase' } })
   for (const key of ['b', '2', 'n', '/']) expect(fireEvent.keyDown(search, { key })).toBe(true)
   expect(search).toBeVisible()
-  await click('Orbit')
+  await click('Home')
   await click('Example project')
   expect(await screen.findByRole('searchbox')).toHaveValue('private phrase')
   fireEvent.keyDown(window, { key: 'b' })
@@ -244,12 +247,12 @@ it('keeps Browse search scoped to the current mode across Orbit and respects typ
   await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus())
   expect(screen.getByRole('searchbox')).toHaveValue('private phrase')
   mode = 'demo'
-  await click('Orbit')
+  await click('Home')
   await click('Example project')
   expect(await screen.findByRole('searchbox')).toHaveValue('')
 })
 
-it.each(['Orbit', 'Activity'])('forgets private drafts and searches when untracking and restoring from %s', async view => {
+it.each(['Home', 'Activity'])('forgets private drafts and searches when untracking and restoring from %s', async view => {
   installDialogStub()
   const project = { ...cached.projects[0], repositories: [{ ...repo, last_usable_at: '2020-01-01T00:00:00Z' }] }
   let tracked = true
@@ -276,15 +279,23 @@ it.each(['Orbit', 'Activity'])('forgets private drafts and searches when untrack
   await click('Library')
   fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'private search' } })
   await click(view)
-  if (view === 'Orbit') await click('Manage projects')
-  else fireEvent.click(await screen.findByRole('button', { name: /View coverage/ }))
+  if (view === 'Home') {
+    await click('All projects')
+    await click('Manage projects')
+  } else fireEvent.click(await screen.findByRole('button', { name: /View coverage/ }))
   await click('Untrack')
   await screen.findByText('Project untracked.')
+  if (view === 'Activity') {
+    const switcher = screen.getByRole('combobox', { name: 'Switch project' })
+    expect(within(switcher).queryByRole('option', { name: project.name })).toBeNull()
+  }
   await click('Inactive projects')
   await click('Restore ' + project.name)
   await screen.findByText('No inactive projects.')
   await click('Close')
-  await click(view === 'Orbit' ? project.name : 'Desk')
+  if (view === 'Home') await click('Close')
+  else expect(screen.getByRole('combobox', { name: 'Switch project' })).toHaveDisplayValue(project.name)
+  await click(view === 'Home' ? project.name : 'Desk')
   expect(await screen.findByRole('textbox')).toHaveValue('')
   await click('Library')
   expect(await screen.findByRole('searchbox')).toHaveValue('')
@@ -326,7 +337,7 @@ it.each(['DELETE response', 'follow-up read'])('reconciles removal when leaving 
   expect(screen.queryByText(item.title)).toBeNull()
 })
 
-it('keeps the Library search across Activity failure and Orbit, without collecting or switching modes with private state', async () => {
+it('keeps the Library search across Activity failure and Home, without collecting or switching modes with private state', async () => {
   const slow = deferred<Response>()
   let mode = 'sandbox'
   const fetch = vi.fn<typeof globalThis.fetch>(async url => {
@@ -357,7 +368,7 @@ it('keeps the Library search across Activity failure and Orbit, without collecti
   expect(await screen.findByRole('searchbox')).toHaveValue('private search')
   expect(navigation).toContainElement(button('Library'))
   for (mode of ['sandbox', 'demo']) {
-    fireEvent.click(button('Orbit'))
+    fireEvent.click(button('Home'))
     const star = await screen.findByRole('button', { name: 'Example project' })
     if (mode === 'sandbox') expect(star).toHaveFocus()
     fireEvent.click(star)
@@ -368,7 +379,7 @@ it('keeps the Library search across Activity failure and Orbit, without collecti
   expect(fetch.mock.calls.some(([url, init]) => init?.method === 'POST' && url !== urls.libraryQuery)).toBe(false)
 })
 
-it('opens an unavailable Orbit source directly in the Library editor and restores its trigger', async () => {
+it('opens an unavailable Home source directly in the Library editor and restores its trigger', async () => {
   const broken = { ...reference, available: false, url: null, repository: null }
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
     if (url === projectsHomeUrl) {
@@ -384,11 +395,11 @@ it('opens an unavailable Orbit source directly in the Library editor and restore
   fireEvent.click(await screen.findByRole('button', { name: 'Repair source' }))
   expect(await screen.findByLabelText('Address')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Library' })).toHaveAttribute('aria-current', 'page')
-  fireEvent.click(screen.getByRole('button', { name: 'Orbit' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Home' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Repair source' })).toHaveFocus())
 })
 
-it('opens the exact Next up pin on Desk and keeps global Resume and Timeline outside project navigation', async () => {
+it('opens the exact Next up pin on Desk and limits Timeline to project Activity', async () => {
   const pin = {
     id: 'pin-a', project_id: cached.projects[0].id, text: 'Current pin body', status: 'next_up', item_id: null,
     anchor_title: null, source_url: null, created_at: '2026-11-12T00:00:00Z', updated_at: '2026-11-12T00:00:00Z', revision: 1,
@@ -422,16 +433,11 @@ it('opens the exact Next up pin on Desk and keeps global Resume and Timeline out
   await screen.findByRole('button', { name: 'Browse work' })
   fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
   expect(await screen.findByRole('button', { name: 'Timeline' })).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(screen.getByRole('button', { name: 'Orbit' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Home' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Pin shortcut' })).toHaveFocus())
   expect(sky).toHaveAttribute('data-mode', 'home')
-  for (const name of ['Resume', 'Timeline']) {
-    fireEvent.click(await screen.findByRole('button', { name }))
-    expect(screen.queryByRole('navigation', { name: 'Project views' })).toBeNull()
-    await screen.findByRole('region', { name: name === 'Timeline' ? 'Project timeline' : 'Project workspace' })
-    fireEvent.click(screen.getByRole('button', { name: 'Orbit' }))
-  }
-  expect(fetch.mock.calls.some(([url]) => url === portfolioResumeUrl)).toBe(true)
+  expect(screen.queryByRole('button', { name: /^(Resume|Timeline|Manage projects)$/ })).toBeNull()
+  expect(fetch.mock.calls.some(([url]) => url === portfolioResumeUrl)).toBe(false)
 })
 
 it.each([false, true])('invalidates a conflicting Undo without replay, including when reload fails (%s)', async failReload => {
@@ -832,7 +838,7 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   fireEvent.click(saved.getByRole('button', { name: pasted.title }))
   expect(await saved.findByRole('link', { name: pasted.title })).toHaveAttribute('href', issueUrl)
   expect(saved.queryByRole('button', { name: /Read issue/ })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Orbit' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Home' }))
   const card = within(await screen.findByRole('article', { name: 'Example project' }))
   expect(card.getByText('Source unavailable')).toBeVisible()
   expect(card.queryByRole('link', { name: reference.title })).toBeNull()
@@ -936,7 +942,7 @@ it('keeps separate project and item drafts across project navigation and scopes 
   fireEvent.keyDown(window, { key: 'n' })
   expect(screen.getByRole('textbox')).toHaveFocus()
   expect(screen.getByRole('textbox')).toHaveValue('project draft')
-  await click('Orbit')
+  await click('Home')
   await click('Example project')
   await click('Library')
   await clickButton(/^Review the saved issue/)
@@ -1333,49 +1339,81 @@ it('retires the project session when management rejects the displayed mode', asy
   render(<PortfolioApp />)
   await clickButton('Example project')
   await clickButton('Activity')
-  await clickButton('Manage projects')
+  expect(screen.queryByRole('button', { name: 'Manage projects' })).toBeNull()
+  await clickButton(/View coverage/)
   await clickButton('Pause')
   await screen.findByRole('alert')
   expect(screen.queryByRole('navigation', { name: 'Project views' })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it.each(['Resume', 'Private pins', 'Open work', 'Orbit'])('clears private session state on mode rejection from %s', async surface => {
+it('clears private session state on mode rejection from Home', async () => {
   installDialogStub()
-  const projection = portfolioFixture()
-  const preview = { items: [], coverage: { ...feed, cached_count: 3 } }
-  projection.projects[0].repositories[0].open_work = { issue: preview, pull_request: preview }
   const conflict = () => new Response(null, { status: 412 })
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
     if (url === urls.desk) return Response.json(emptyDesk)
     if (url === urls.libraryQuery) return Response.json(pinPage)
-    if (url === API_ENDPOINTS.portfolio) return Response.json(projection)
-    if (url === portfolioResumeUrl) return surface === 'Resume' ? conflict() : Response.json({ projects: [] })
-    if (url === urls.choices || url === projectPinsUrl('project-a') || String(url).includes('/open-work?')) return conflict()
+    if (url === urls.choices) return conflict()
     throw new Error('Unexpected request')
   }))
   // A click on the first recovery control must not be lost to a second recovery screen.
   let firstReload: HTMLElement | null = null
   render(<Profiler id="recovery" onRender={() => {
-    if (surface === 'Orbit') firstReload ??= screen.queryByRole('button', { name: /^Reload projects$/i })
+    firstReload ??= screen.queryByRole('button', { name: /^Reload projects$/i })
   }}><PortfolioApp /></Profiler>)
   await clickButton('Example project')
   fireEvent.change(await screen.findByRole('textbox', { name: 'Pin text' }), { target: { value: 'Private draft' } })
-  await clickButton('Orbit')
-  if (surface === 'Orbit') {
-    await clickButton('Options for Example project')
-    await clickButton('Pause project')
-  } else {
-    await clickButton('Resume')
-    if (surface === 'Private pins') await clickButton('Private pins (1)')
-    if (surface === 'Open work') await clickButton(/Show more .*issues/i)
-  }
+  await clickButton('Home')
+  await clickButton('Options for Example project')
+  await clickButton('Pause project')
   await screen.findByRole('alert')
   expect(screen.queryAllByText('Example project')).toHaveLength(0)
   const reload = await screen.findByRole('button', { name: /^Reload projects$/i })
-  if (surface === 'Orbit') expect(reload).toBe(firstReload)
+  expect(reload).toBe(firstReload)
   fireEvent.click(reload)
   await clickButton('Example project')
   expect(await screen.findByRole('textbox', { name: 'Pin text' })).toHaveValue('')
+})
+
+it('opens the selected Desk without sharing drafts between projects', async () => {
+  const other = projectChoiceUrls('project-b')
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
+    if (url === urls.desk || url === other.desk) return Response.json(emptyDesk)
+    if (url === urls.libraryQuery || url === other.libraryQuery) return Response.json(pinPage)
+    throw new Error('Unexpected request')
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  const draft = () => screen.findByRole('textbox', { name: 'Pin text' })
+  fireEvent.change(await draft(), { target: { value: 'Keep in A' } })
+  const switchTo = (value: string) => fireEvent.change(screen.getByRole('combobox', { name: 'Switch project' }), { target: { value } })
+  switchTo('project-b')
+  expect(await draft()).toHaveValue('')
+  expect(screen.getByRole('heading', { name: 'Quiet project' })).toBeVisible()
+  switchTo('project-a')
+  expect(await draft()).toHaveValue('Keep in A')
+})
+
+it('opens Settings above the Desk and suspends project shortcuts until close', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'demo' })
+    if (url === urls.desk) return Response.json(emptyDesk)
+    if (url === urls.libraryQuery) return Response.json(pinPage)
+    return new Response(null, { status: 503 })
+  }))
+  render(<PortfolioApp />)
+  await clickButton('Example project')
+  await screen.findByRole('textbox', { name: 'Pin text' })
+  const gear = screen.getByRole('button', { name: 'Settings' })
+  gear.focus()
+  fireEvent.click(gear)
+  const settings = await screen.findByRole('dialog', { name: /settings/i })
+  fireEvent.keyDown(settings, { key: '2' })
+  expect(screen.getByRole('button', { name: 'Desk' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(within(settings).getByRole('button', { name: /close settings/i }))
+  expect(gear).toHaveFocus()
+  fireEvent.keyDown(gear, { key: '2' })
+  expect(screen.getByRole('button', { name: 'Library' })).toHaveAttribute('aria-current', 'page')
 })

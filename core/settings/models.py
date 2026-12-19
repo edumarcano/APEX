@@ -464,7 +464,7 @@ class UiSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    experience: UiExperience = "classic"
+    experience: UiExperience = "portfolio"
     project_layout: ProjectLayout = Field(default_factory=ProjectLayout)
 
 

@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
+import { HeaderTools, type SyncState } from './HeaderTools'
 import { inverseMove, type OrbitUndo } from './orbitUndo'
 import type { ActivityEntry } from './PortfolioActivity'
 import {
@@ -28,7 +29,8 @@ export type HomePosition = {
 }
 export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], position: HomePosition, repairId?: string) => void
 
-export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }: {
+export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady, sync = 'idle' }: {
+  sync?: SyncState
   onOpen: OpenProjectView; returnPosition?: HomePosition; linkPolicy?: ReferenceLinkPolicy; onHomeReady?: (home: HomeSnapshot) => void
 }) {
   const home = useProjectSnapshot(projectsHomeUrl, undefined, (value) => {
@@ -177,19 +179,13 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady }
 
   return <>
     <header ref={header} className="projects-header">
-      <div>
-        <h1 id="projects-heading" tabIndex={-1}>Projects</h1>
-        {mode === 'sandbox' && <p>Sandbox data</p>}
-        {mode === 'demo' && <p>Synthetic demo data. Changes reset when the backend restarts.</p>}
-      </div>
-      {snapshot && <nav className="projects-actions" aria-label="Project views">
-        {!!projects.length && <button type="button" id="projects-all" aria-haspopup="dialog"
-          onClick={() => setDrawer({ trigger: 'projects-all', query: '', mode: snapshot.mode })}>All projects</button>}
-        {(['resume', 'timeline', 'manage'] as const).map((kind) => <button key={kind} id={`projects-${kind}`}
-          type="button" aria-disabled={blocked} onClick={(event) => open({ kind }, event.currentTarget.id)}>
-          {kind === 'manage' ? 'Manage projects' : kind === 'resume' ? 'Resume' : 'Timeline'}</button>)}
-      </nav>}
+      <button type="button" id="projects-all" disabled={!snapshot} aria-haspopup="dialog"
+        onClick={() => snapshot && setDrawer({ trigger: 'projects-all', query: '', mode: snapshot.mode })}>All projects</button>
+      <HeaderTools sync={problem ? 'warning' : pending ? 'busy' : sync} />
     </header>
+    <h1 id="projects-heading" className="sr-only" tabIndex={-1}>Home</h1>
+    {mode === 'sandbox' && <p>Sandbox data</p>}
+    {mode === 'demo' && <p>Synthetic demo data. Changes reset when the backend restarts.</p>}
     {!showing && feedback}
     {drag.message && <p className="orbit-preview" data-above={drag.above} role="status">{drag.message}</p>}
     {snapshot && <>

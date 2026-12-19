@@ -1,20 +1,17 @@
 import type { ApexDataState, AgentInitialSelection, CloudEffort } from '../types/telemetry'
-import type { UiExperience } from '../types/settings'
 import { isAgentKey } from './agents'
 
 export type ClassicBootSettings = Partial<Pick<ApexDataState,
   'agentInitialSelection' | 'defaultAgent' | 'agentQueriesEnabled' | 'marketEnabled' |
   'demoModeActive' | 'devModeActive' | 'voiceMode'>>
 
-export type BootConfig = { experience: UiExperience; classic: ClassicBootSettings }
-
-export function parseBootConfig(value: unknown): BootConfig | null {
+export function parseBootConfig(value: unknown): ClassicBootSettings | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const body = value as Record<string, unknown>
   if (body.ui_experience !== undefined && body.ui_experience !== 'classic' && body.ui_experience !== 'portfolio') return null
   const classic = parseClassicBootSettings(body)
   if (body.ui_experience === undefined && Object.keys(classic).length === 0) return null
-  return { experience: body.ui_experience ?? 'classic', classic }
+  return classic
 }
 
 export function parseClassicBootSettings(body: Record<string, unknown>): ClassicBootSettings {

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import { StandalonePortfolioActivity as PortfolioApp } from './PortfolioActivity'
+import { ProjectModeConflict } from './useProjectSnapshot'
+import { portfolioResumeUrl, projectPinsUrl } from './requests'
 import type { OpenWorkItem, OpenWorkPreview, PortfolioPin } from './types'
 
 const portfolioUrl = API_ENDPOINTS.portfolio
@@ -626,4 +628,23 @@ it('keeps an issue pin write and its selection alive while switching to Timeline
   expect(screen.getByRole('button', { name: 'Private pins (2)' })).toBeVisible()
   expect(fetchMock.mock.calls.map(([requestUrl]) => requestUrl)).toEqual([portfolioUrl, url, url])
   expect(url).toBe(`${portfolioUrl}/projects/project-a/pins`)
+})
+
+it.each(['Resume', 'Private pins', 'Open work'])('reports a mode rejection from standalone %s to the session owner', async surface => {
+  const projection = openWorkFixture()
+  projection.projects[0].repositories[0].open_work!.issue = preview([issue], { cached_count: 3 })
+  const invalidate = vi.fn()
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === portfolioUrl) return Response.json(projection)
+    if (url === portfolioResumeUrl && surface !== 'Resume') return Response.json({ projects: [] })
+    if (url === portfolioResumeUrl || url === projectPinsUrl('project-a') || url === issuesUrl) {
+      return new Response(null, { status: 412 })
+    }
+    throw new Error('Unexpected request')
+  }))
+  render(<ProjectModeConflict value={invalidate}><PortfolioApp /></ProjectModeConflict>)
+  if (surface !== 'Resume') fireEvent.click(await screen.findByRole('button', {
+    name: surface === 'Private pins' ? 'Private pins (1)' : 'Show more issues',
+  }))
+  await waitFor(() => expect(invalidate).toHaveBeenCalled())
 })

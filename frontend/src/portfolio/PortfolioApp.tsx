@@ -4,6 +4,7 @@ import { ApexLogo } from '../components/ApexLogo'
 import { CelestialBackground } from '../components/CelestialBackground'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 import type { LibrarySearch } from './DeskLibrary'
+import { HeaderTools, type SyncState } from './HeaderTools'
 import { IssueLinkContext } from './issueDetail'
 import { createPinDrafts, type PinDrafts } from './pinDrafts'
 import type { ActivitySession } from './ActivityWorkspace'
@@ -17,7 +18,8 @@ import { ProjectModeConflict } from './useProjectSnapshot'
 import './portfolio.css'
 import './orbit.css'
 
-const loadActivity = () => import('./PortfolioActivity')
+// Import only the project route so the standalone workspace stays out of the app.
+const loadActivity = () => import('./PortfolioActivity').then(({ default: Activity }) => ({ default: Activity }))
 const loadDesk = () => import('./ProjectDesk')
 
 const views = {
@@ -26,12 +28,13 @@ const views = {
   activity: { label: 'Activity', path: 'M2 12h5l3-8 4 16 3-8h5' },
 }
 type View = keyof typeof views
+type ProjectOption = { id: string; name: string }
 type Session = { workspace?: DeskSession; drafts?: PinDrafts; search?: LibrarySearch; undo?: DeskUndo | null; activity?: ActivitySession }
 type Destination = {
   mode: Portfolio['mode']
   position: HomePosition
 } & (
-  | { entry: Exclude<ActivityEntry, { kind: 'project' }>; view: 'global' }
+  | { entry: Exclude<ActivityEntry, { kind: 'project' }>; view: 'management' }
   | { entry: Extract<ActivityEntry, { kind: 'project' }>; view: View; repairId?: string; drafts: PinDrafts }
 )
 
@@ -51,8 +54,9 @@ function PortfolioSession({ initialPosition, onModeChange }: {
   const [destination, setDestination] = useState<Destination | null>(null)
   const [sessions, setSessions] = useState(new Map<string, Session>())
   const [returnPosition, setReturnPosition] = useState(initialPosition)
-  const [homeMode, setHomeMode] = useState<Portfolio['mode']>()
-  const [openingCollection, setOpeningCollection] = useState(false)
+  const [homeSnapshot, setHomeSnapshot] = useState<HomeSnapshot>()
+  const homeMode = homeSnapshot?.mode
+  const openingCollection = homeSnapshot?.mode === 'production' && homeSnapshot.projects.length > 0
   const [activityRequested, setActivityRequested] = useState(false)
   const portfolio = usePortfolio({
     enabled: openingCollection || activityRequested, expectedMode: homeMode,
@@ -63,15 +67,14 @@ function PortfolioSession({ initialPosition, onModeChange }: {
         next.set(id, { activity: { feed: {}, weeks: {} }, workspace: { layout: {}, browse: {}, collection: { session: {} } } })
         return next
       })
-      setDestination(current => current && current.view !== 'global' && current.entry.projectId === id
+      setDestination(current => current && current.view !== 'management' && current.entry.projectId === id
         ? { ...current, drafts: createPinDrafts() } : current)
     },
   })
   const onHomeReady = useCallback((home: HomeSnapshot) => {
     const tracked = new Set(home.projects.map(project => project.id))
     setSessions(previous => new Map([...previous].filter(([id]) => homeMode === home.mode && tracked.has(id))))
-    setHomeMode(home.mode)
-    setOpeningCollection(home.mode === 'production' && home.projects.length > 0)
+    setHomeSnapshot(home)
   }, [homeMode])
 
   const open: OpenProjectView = (entry, mode, position, repairId) => {
@@ -85,7 +88,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     if (needsActivity) setActivityRequested(true)
     setDestination(entry.kind === 'project'
       ? { entry, mode, position, drafts, repairId, view: repairId ? 'library' : 'desk' }
-      : { entry, mode, position, view: 'global' })
+      : { entry, mode, position, view: 'management' })
     if (needsActivity && portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === mode) portfolio.syncProjection()
   }
   const back = () => {
@@ -94,7 +97,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
   }
 
   function navigate(view: View, repairId?: string) {
-    if (!destination || destination.view === 'global') return
+    if (!destination || destination.view === 'management') return
     if (view === 'activity' && destination.view !== view) {
       setActivityRequested(true)
       if (portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === homeMode) portfolio.syncProjection()
@@ -107,25 +110,36 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     if (projectId) setSessions(previous => new Map(previous).set(projectId, { ...previous.get(projectId), ...update }))
   }
 
+  const sync: SyncState = portfolio.state.phase === 'failed' || portfolio.feedback?.kind === 'reload' ||
+    Object.values(portfolio.refreshNotices).some(Boolean) ? 'warning' :
+    portfolio.pending || ((openingCollection || activityRequested) && portfolio.state.phase === 'loading') ? 'busy' : 'idle'
+
   return <main className="portfolio projects-shell">
     <div className="orbit-sky"><CelestialBackground mode={destination ? 'workspace' : 'home'} /></div>
     <div className="projects-frame">
       <IssueLinkContext value={portfolio.recordRepositoryLinks}>
         <ProjectModeConflict value={() => onModeChange(destination?.position)}>
-          {destination ? <ProjectView destination={destination} portfolio={portfolio} onBack={back} navigate={navigate}
+          {destination ? <ProjectView key={projectId} destination={destination} sync={sync}
+            projects={portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === destination.mode
+              ? portfolio.state.portfolio.projects.filter(project => project.tracked)
+              : homeSnapshot?.projects ?? []}
+            onSwitch={project => open({ kind: 'project', projectId: project.id, name: project.name }, destination.mode, destination.position)}
+            portfolio={portfolio} onBack={back} navigate={navigate}
             session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
-            <ProjectsHome onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+            <ProjectsHome sync={sync} onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
         </ProjectModeConflict>
       </IssueLinkContext>
     </div>
   </main>
 }
 
-function ProjectView({ destination, portfolio, onBack, navigate, session, remember }: {
+function ProjectView({ destination, portfolio, onBack, navigate, session, remember, sync, projects, onSwitch }: {
+  sync: SyncState; projects: ProjectOption[]; onSwitch: (project: ProjectOption) => void
   destination: Destination; portfolio: ActivityProps['portfolio']; onBack: () => void
   navigate: (view: View, repairId?: string) => void; session?: Session; remember: (update: Session) => void
 }) {
   const { entry, mode, view } = destination
+  const selected = entry.kind === 'project' ? projects.find(project => project.id === entry.projectId) : undefined
   const header = useRef<HTMLElement>(null)
   const help = useRef<HTMLDialogElement>(null)
   const [search, requestSearch] = useState<{ view: View; id: number }>()
@@ -135,17 +149,17 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
     const current = header.current
     current?.closest('main')?.scrollTo?.(0, 0)
     if (view === 'desk' && captureRequest.id) return
-    current?.querySelector<HTMLButtonElement>(view === 'global' ? 'button' : 'button[aria-current]')?.focus()
+    current?.querySelector<HTMLButtonElement>(view === 'management' ? 'button' : 'button[aria-current]')?.focus()
   }, [view, captureRequest])
   function capture(item?: ProjectReference) {
     setCaptureRequest(value => ({ id: value.id + 1, item }))
     if (view !== 'desk') navigate('desk')
   }
   useLayoutEffect(() => {
-    if (view === 'global') return
+    if (view === 'management') return
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || !['n', '/', '?', '1', '2', '3'].includes(event.key.toLowerCase()) || event.repeat || event.isComposing ||
-          event.ctrlKey || event.altKey || event.metaKey || (event.shiftKey && event.key !== '?') || document.querySelector('dialog[open]') ||
+          event.ctrlKey || event.altKey || event.metaKey || (event.shiftKey && event.key !== '?') || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
           window.getSelection()?.toString() || (event.target instanceof HTMLElement &&
             (event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"]')))) return
       event.preventDefault()
@@ -165,7 +179,7 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   })
-  const desk: DeskProps | null = view !== 'global'
+  const desk: DeskProps | null = view !== 'management'
     ? { projectId: entry.projectId, mode, drafts: destination.drafts, pinRequest: entry.pinRequest, captureRequest, onCapture: capture,
       workspace: session?.workspace ?? { layout: {}, browse: {}, collection: { session: {} } }, searchRequest: search?.id ?? 0,
       onCollection: query => {
@@ -187,31 +201,46 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
 
   return <>
     <header ref={header} className="projects-header projects-detail-header">
-      <button type="button" className="projects-identity" onClick={onBack}>
-        <span className="projects-mark" aria-hidden="true"><ApexLogo status="idle" /></span>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
-          <path d="M10 3 5 8l5 5" stroke="currentColor" strokeWidth="1.5" fill="none" />
-        </svg>Orbit
-      </button>
-      {entry.kind !== 'manage' && <h1 title={entry.kind === 'project' ? entry.name : undefined}>
-        {entry.kind === 'project' ? entry.name : entry.kind === 'resume' ? 'Resume' : 'Timeline'}
-      </h1>}
-      {view !== 'global' && <nav aria-label="Project views">
-        {(Object.keys(views) as View[]).map(key => {
-          const { path, label } = views[key]
-          return <button key={key} type="button" aria-current={key === view ? 'page' : undefined}
-            onClick={() => { if (key !== view) { setCaptureRequest({ id: 0 }); navigate(key) } }}>
-            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
-              <path d={path} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" fill="none" />
-            </svg>
-            {label}
+      <div className="projects-navigation">
+        <div className="projects-identity">
+          <button type="button" onClick={onBack} aria-label="Home" title="Home">
+            <span className="projects-mark" aria-hidden="true"><ApexLogo status="idle" /></span>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+              <path d="M10 3 5 8l5 5" stroke="currentColor" strokeWidth="1.5" fill="none" />
+            </svg><span>Home</span>
           </button>
-        })}
-        <button type="button" aria-keyshortcuts="n" onClick={() => capture()}>New pin <kbd>N</kbd></button>
-        <button type="button" aria-label="Project shortcuts" aria-keyshortcuts="?" onClick={() => help.current?.showModal()}>?</button>
-      </nav>}
+          {entry.kind === 'project' && <>
+            <h1 className="sr-only">{selected?.name ?? entry.name}</h1>
+            <select aria-label="Switch project" title={selected?.name} value={selected?.id ?? ''} onChange={event => {
+              const project = projects.find(item => item.id === event.currentTarget.value)
+              if (project && project.id !== entry.projectId) onSwitch(project)
+            }}>
+              {!selected && <option value="" disabled>Choose a project</option>}
+              {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select>
+          </>}
+        </div>
+        {view !== 'management' && <>
+          <nav aria-label="Project views">
+            {(Object.keys(views) as View[]).map(key => {
+              const { path, label } = views[key]
+              return <button key={key} type="button" aria-current={key === view ? 'page' : undefined}
+                onClick={() => { if (key !== view) { setCaptureRequest({ id: 0 }); navigate(key) } }}>
+                <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
+                  <path d={path} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" fill="none" />
+                </svg>
+                {label}
+              </button>
+            })}
+          </nav>
+          <button type="button" className="projects-capture" aria-keyshortcuts="n" onClick={() => capture()}>New pin <kbd>N</kbd></button>
+        </>}
+      </div>
+      <HeaderTools sync={sync} />
     </header>
-    {view !== 'global' && <dialog ref={help} aria-label="Project shortcuts" className="portfolio-management">
+    {view !== 'management' && <button type="button" className="sr-only focus:not-sr-only" aria-label="Project shortcuts"
+      aria-keyshortcuts="?" onClick={() => help.current?.showModal()}>Project shortcuts</button>}
+    {view !== 'management' && <dialog ref={help} aria-label="Project shortcuts" className="portfolio-management">
       <div className="portfolio-management-body">
         <h2>Project shortcuts</h2>
         <p>1 Desk &middot; 2 Library &middot; 3 Activity</p>

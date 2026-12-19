@@ -79,13 +79,13 @@ Device location has a separate opt-in in Runtime Settings > Desktop and an expli
 
 ## Source organization
 
-`ExperienceRoot.tsx` reads boot configuration and loads either Classic (`App.tsx`) or Portfolio (`portfolio/PortfolioApp.tsx`). Classic composes the four workspaces and coordinates their shared flows. Components own presentation, hooks own focused state and API workflows, and `lib/` holds API endpoints and parsing or presentation helpers. Shared contracts live in `types/`; `test/` supplies test setup and fixtures. `index.css` defines tokens, materials, layout, and motion, while `main.tsx` starts the application.
+`ExperienceRoot.tsx` reads boot configuration and loads Home (`portfolio/PortfolioApp.tsx`). Classic (`App.tsx`) is a recovery option if startup fails. Components own presentation, hooks own focused state and API workflows, and `lib/` holds API endpoints and parsing or presentation helpers. Shared contracts live in `types/`; `test/` supplies test setup and fixtures. `index.css` defines tokens, materials, layout, and motion, while `main.tsx` starts the application.
 
 ## State ownership
 
 Keep state with the owner that manages its lifecycle. `App.tsx` coordinates those owners without duplicating their state machines. `useApexData` accepts the admitted boot settings and handles reminders inside Classic. Its standalone component/test path can still fetch boot configuration.
 
-`PortfolioApp` opens Projects through the local home projection. It loads `PortfolioActivity` when the user opens a project, Resume, Timeline, or Manage projects. The app-level `usePortfolio` controller owns the cached activity projection, inactive projects, and refresh operations across navigation. After the home renders, it uses the cached projection to check which production repositories are due for one opening pass. Project references share the controller's repository link revisions. Project detail reads private pin history on demand, and Workspace requests more cached open work when the user expands a feed.
+`PortfolioApp` opens Home through the local project projection. Desk, Library and Activity share a project header and retain per-project session state. The app-level `usePortfolio` controller owns the cached activity projection, inactive projects, and refresh operations across navigation. After the home renders, it uses the cached projection to check which production repositories are due for one opening pass. Project references share the controller's repository link revisions. Project detail reads private pin history on demand, and Workspace requests more cached open work when the user expands a feed.
 
 Workspace shows Recent shipping until the first catch-up. It then highlights unseen releases and merges in the displayed eight-week window, keeps the latest release named, and puts earlier acknowledged work in a disclosure. The project’s catch-up control submits the IDs represented by its named entries and counted groups in batches of up to 100. A retry submits the unconfirmed IDs from the previous attempt that still appear in the window. `usePortfolio` applies confirmed IDs to the displayed cache and preserves them across overlapping refresh reads.
 
@@ -104,7 +104,7 @@ App-level owners survive workspace navigation. Hooks mounted inside a workspace 
 
 ## Presentation loading
 
-The browser first reads the selected experience with a five-second boot timeout. Windows performs this step after native admission. Both experience roots load on demand, and only the chosen root mounts. A backend replacement remounts the selector and reloads its boot configuration.
+The browser reads boot configuration with a five-second timeout. Windows performs this step after native admission. APEX loads the unified interface for existing profiles, including those with a saved Classic preference. Only one root mounts at a time. A backend replacement remounts the selector and reloads its boot configuration.
 
 Within Classic, Launch and Overview load with its shell. Settings loads on its first open; Cortex, Reports, and Briefing load when selected. These boundaries defer presentation code while `ApexAssistantRuntime` and app-level state owners stay mounted. Navigating between workspaces or returning to Launch preserves conversation drafts, history, and active work.
 

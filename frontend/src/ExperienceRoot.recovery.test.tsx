@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import ExperienceRoot from './ExperienceRoot'
 
 vi.mock('./portfolio/PortfolioApp', () => new Promise(() => {}))
-vi.mock('./App', () => ({ default: () => <p>Classic recovered</p> }))
+vi.mock('./App', () => ({ default: ({ bootConfig }: { bootConfig: unknown }) =>
+  <p data-testid="classic">{JSON.stringify(bootConfig)}</p> }))
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -12,10 +13,10 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('bounds a stalled Portfolio import and mounts Classic on explicit fallback', async () => {
+it('bounds a stalled workspace import and mounts Classic on explicit fallback', async () => {
   vi.useFakeTimers()
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ui_experience":"portfolio"}')))
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ market_enabled: false, voice_mode: 'manual' })))
   render(<ExperienceRoot />)
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
   expect(screen.getByRole('status')).toHaveTextContent('Opening your workspace')
@@ -23,6 +24,7 @@ it('bounds a stalled Portfolio import and mounts Classic on explicit fallback', 
   expect(screen.getByRole('heading', { name: 'Your workspace could not load' })).toBeInTheDocument()
   vi.useRealTimers()
   fireEvent.click(screen.getByRole('button', { name: 'Open Classic' }))
-  expect(await screen.findByText('Classic recovered')).toBeInTheDocument()
+  expect(await screen.findByTestId('classic')).toHaveTextContent('"marketEnabled":false')
+  expect(screen.getByTestId('classic')).toHaveTextContent('"voiceMode":"manual"')
   expect(fetch).toHaveBeenCalledTimes(1)
 })
