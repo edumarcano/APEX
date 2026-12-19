@@ -252,6 +252,7 @@ class AgentReportToolTests(unittest.TestCase):
         self.mocks[2].return_value.get_snapshot.return_value = _settings(cloud_enabled=False)
         with patch("core.settings.get_settings_store") as settings_store:
             settings_store.return_value.get_snapshot.return_value = SimpleNamespace(
+                features=SimpleNamespace(calendar=False),
                 ask_apex=SimpleNamespace(
                     selected_model="gemma-4-E2B-Q4_K_M.gguf",
                     sandbox_mode=False,
@@ -281,6 +282,7 @@ class AgentReportToolTests(unittest.TestCase):
 
         with patch("core.settings.get_settings_store") as settings_store:
             settings_store.return_value.get_snapshot.return_value = SimpleNamespace(
+                features=SimpleNamespace(calendar=False),
                 ask_apex=SimpleNamespace(
                     selected_model="gemma-4-E2B-Q4_K_M.gguf",
                     sandbox_mode=False,

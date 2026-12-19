@@ -1,10 +1,10 @@
-import type { Ref, SubmitEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { isStale } from './data'
 import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
 import { LocalTime } from './PortfolioTime'
-import { openWorkKinds, type CoverageStatus, type Portfolio, type PortfolioProject, type PortfolioRepository } from './types'
+import { openWorkKinds, type CoverageStatus, type PortfolioRepository } from './types'
 import type { RefreshNotice, usePortfolio } from './usePortfolio'
 
 const coverageLabels: Record<CoverageStatus, string> = {
@@ -46,15 +46,16 @@ export function ProjectFeedback({ feedback, pending, reloadProjects }: FeedbackP
   </div>
 }
 
-export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projects, actions }: {
-  dialogRef: Ref<HTMLDialogElement>
-  open: boolean
-  onClose: () => void
-  mode: Portfolio['mode']
-  asOf: number
-  projects: PortfolioProject[]
-  actions: ManagementActions
-}) {
+export function ProjectManagement({ actions, visible }: { actions: ReturnType<typeof usePortfolio>; visible: boolean }) {
+  const [editing, setEditing] = useState<string>()
+  const { state } = actions
+  if (state.phase === 'loading') return <p role="status">Loading projects...</p>
+  if (state.phase === 'failed') return <div role="alert">
+    Projects could not be loaded. <button type="button" onClick={actions.retryInitialRead}>Retry</button>
+  </div>
+  const { mode, window_end } = state.portfolio
+  const projects = state.portfolio.projects.filter(project => project.tracked)
+  const asOf = Date.parse(window_end)
   const { inactive, feedback, pending, refreshNotices, openInactive, closeInactive, save, refresh } = actions
   const blocked = pending !== null || feedback?.kind === 'reload'
   const fieldsDisabled = blocked && pending?.kind !== 'refresh'
@@ -68,16 +69,9 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projec
     void save({ kind: 'enroll', name, repository }, () => form.reset())
   }
 
-  return <dialog ref={dialogRef} aria-labelledby="portfolio-manage-heading" className="portfolio-management"
-    onCancel={(event) => { event.preventDefault(); onClose() }}>
-    <header className="portfolio-management-header">
-      <div className="portfolio-heading-actions">
-        <h2 id="portfolio-manage-heading">Manage projects</h2>
-        <button className="hud-button hud-ghost" type="button" onClick={onClose}>Close</button>
-      </div>
-      {open && <ProjectFeedback {...actions} />}
-    </header>
-    <div className="portfolio-management-body">
+  return <div className="portfolio settings-projects">
+    {visible && <ProjectFeedback {...actions} />}
+    <div>
       <section aria-labelledby="enroll-project" className="portfolio-enrollment">
         <h3 id="enroll-project">Enroll a project</h3>
         <form onSubmit={enroll}>
@@ -92,21 +86,28 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projec
         <h3 id="tracked-projects">Tracked projects</h3>
         {projects.map((project) => <section key={`${mode}:${project.id}`} aria-label={project.name} className="portfolio-managed-project">
           <h4>{project.name} <span className="portfolio-focus-label">{project.focus === 'paused' ? 'Paused' : 'Active'}</span></h4>
-          <form key={project.name} onSubmit={(event) => {
+          <div className="settings-project-actions">
+            <button type="button" aria-expanded={editing === project.id}
+              onClick={() => setEditing(editing === project.id ? undefined : project.id)}>
+              {editing === project.id ? 'Cancel rename' : 'Rename'}
+            </button>
+            <button type="button" disabled={blocked} onClick={() => void save({
+              kind: 'focus', id: project.id, focus: project.focus === 'paused' ? 'active' : 'paused',
+            })}>{project.focus === 'paused' ? 'Resume' : 'Pause'}</button>
+            <button type="button" className="hud-button hud-destructive" disabled={blocked}
+              onClick={() => void save({ kind: 'tracking', id: project.id, tracked: false })}>Untrack</button>
+          </div>
+          {editing === project.id && <form key={project.name} onSubmit={event => {
             event.preventDefault()
             const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
-            if (name !== project.name) void save({ kind: 'rename', id: project.id, name })
+            if (name === project.name) setEditing(undefined)
+            else void save({ kind: 'rename', id: project.id, name }, () => setEditing(undefined))
           }}>
             <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
               <label>Display name<input name="name" required defaultValue={project.name} /></label>
               <button className="hud-button" disabled={blocked}>Save name</button>
-              <button type="button" disabled={blocked} onClick={() => void save({
-                kind: 'focus', id: project.id, focus: project.focus === 'paused' ? 'active' : 'paused',
-              })}>{project.focus === 'paused' ? 'Set active' : 'Pause'}</button>
-              <button type="button" className="hud-button hud-destructive" disabled={blocked}
-                onClick={() => void save({ kind: 'tracking', id: project.id, tracked: false })}>Untrack</button>
             </fieldset>
-          </form>
+          </form>}
           {project.repositories.map((repository) => <RepositoryManagement key={repository.id} repository={repository}
             asOf={asOf} blocked={blocked} refreshing={pending?.kind === 'refresh' && pending.repositoryId === repository.id}
             notice={refreshNotices[repository.id]} onRefresh={mode === 'production' ? () => void refresh(repository) : undefined} />)}
@@ -115,7 +116,7 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projec
       <div className="portfolio-inactive">
         <button type="button" aria-expanded={inactive !== null} aria-controls="inactive-projects" disabled={pending !== null}
           onClick={() => inactive ? closeInactive() : void openInactive(mode)}>
-          Inactive projects
+          Restore untracked projects
         </button>
         <div id="inactive-projects" hidden={!inactive}>
           {inactive?.phase === 'loading' && <p role="status">Loading inactive projects…</p>}
@@ -133,7 +134,7 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projec
         </div>
       </div>
     </div>
-  </dialog>
+  </div>
 }
 
 export function RepositoryCoverage({ repository, windowHasActivity, asOf, notice, onManage }: {
@@ -181,7 +182,7 @@ function RepositoryManagement({ repository, asOf, blocked, refreshing, notice, o
 
   return <div className="portfolio-repository-management">
     <h5 id={repositoryCoverageId(repository.id)} tabIndex={-1}>{repository.full_name}</h5>
-    <span data-status={status}>{coverageLabels[status]}</span>
+    <span className="settings-sync-pill" data-status={status}>{coverageLabels[status]}</span>
     {(status === 'partial' || status === 'failed') && <p>{reason ??
       (status === 'partial' ? 'Some source activity may be missing.' : 'GitHub activity could not be refreshed.')}</p>}
     <ul className="portfolio-feed-notes">{openWorkKinds.map((kind) => <OpenWorkCoverageNote key={kind}

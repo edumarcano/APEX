@@ -567,7 +567,12 @@ def get_capability_descriptor(name: str) -> CapabilityDescriptor | None:
 
 def list_agent_capabilities() -> list[CapabilityDescriptor]:
     _ensure_native_capabilities_loaded()
-    return _REGISTRY.list_agent_capabilities()
+    from core.settings import get_settings_store
+
+    descriptors = _REGISTRY.list_agent_capabilities()
+    if not get_settings_store().get_snapshot().features.calendar:
+        return [item for item in descriptors if item.name != "get_upcoming_calendar_events"]
+    return descriptors
 
 
 def is_client_display_enabled(name: str) -> bool:

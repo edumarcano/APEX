@@ -47,7 +47,7 @@ A cloud model request can include your message, selected conversation history, t
 
 Provider-hosted grounding is separate from APEX tool calls. It is available only when the cloud model supports it and its Runtime Settings switch is enabled. Search or map grounding can send information from the request to the provider's hosted service.
 
-Calendar reads use only the calendars selected in Runtime Settings. Event titles, times, locations, and calendar labels can enter briefing or Agent prompts. Turning off **Show calendar names with events** removes calendar attribution labels from model-visible context; it does not remove the event metadata.
+Calendar defaults to off. When enabled, APEX requests read-only Google Calendar access and reads events only from selected calendars. Event titles, times, locations, and calendar labels can enter briefing or Agent prompts. Turning off **Show calendar names with events** hides the labels. Other event metadata remains available to the model. APEX ignores legacy Gmail settings and rejects Gmail tool requests before authorization.
 
 Tools send the arguments needed for their operation to the relevant service, and their results can be returned to the selected model as untrusted data. Native write operations require local approval and create action evidence. Ambiguous outcomes are not replayed automatically.
 

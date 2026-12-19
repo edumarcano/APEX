@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type SubmitEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
+import type { usePortfolio } from './usePortfolio'
 import { HeaderTools, type SyncState } from './HeaderTools'
 import { inverseMove, type OrbitUndo } from './orbitUndo'
 import type { ActivityEntry } from './PortfolioActivity'
@@ -39,8 +40,10 @@ export type HomePosition = {
 }
 export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], position: HomePosition, repairId?: string) => void
 
-export function ProjectsHome({ portfolio, onHalo, onOpen, returnPosition, linkPolicy, onHomeReady, sync = 'idle' }: {
+export function ProjectsHome({ portfolio, projectSettings, requestPortfolio, onHalo, onOpen, returnPosition, linkPolicy, onHomeReady, sync = 'idle' }: {
   portfolio?: Portfolio
+  projectSettings?: ReturnType<typeof usePortfolio>
+  requestPortfolio?: () => void
   onHalo?: (dot: HTMLElement | null) => void
   sync?: SyncState
   onOpen: OpenProjectView; returnPosition?: HomePosition; linkPolicy?: ReferenceLinkPolicy; onHomeReady?: (home: HomeSnapshot) => void
@@ -53,6 +56,14 @@ export function ProjectsHome({ portfolio, onHalo, onOpen, returnPosition, linkPo
     return result
   })
   const { snapshot, problem, pending } = home
+  const managementRevision = projectSettings?.managementRevision
+  const seenRevision = useRef(managementRevision)
+  useEffect(() => {
+    if (!pending && seenRevision.current !== managementRevision) {
+      seenRevision.current = managementRevision
+      home.reload(true)
+    }
+  }, [home, managementRevision, pending])
   const mode = snapshot?.mode
   const links = mode ? linkPolicy?.repositoryLinksByMode[mode] ?? noLinks : noLinks
   const referenced = useMemo(() =>
@@ -236,7 +247,8 @@ export function ProjectsHome({ portfolio, onHalo, onOpen, returnPosition, linkPo
     <header ref={header} className="projects-header">
       <button type="button" id="projects-all" disabled={!snapshot} aria-haspopup="dialog"
         onClick={() => snapshot && setDrawer({ trigger: 'projects-all', query: '', mode: snapshot.mode })}>All projects</button>
-      <HeaderTools sync={problem ? 'warning' : pending ? 'busy' : sync} />
+      <HeaderTools sync={problem ? 'warning' : pending ? 'busy' : sync}
+        portfolio={projectSettings} onRequest={requestPortfolio} />
     </header>
     <h1 id="projects-heading" className="sr-only" tabIndex={-1}>Home</h1>
     {mode === 'sandbox' && <p>Sandbox data</p>}

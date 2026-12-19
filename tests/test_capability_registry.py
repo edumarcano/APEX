@@ -38,7 +38,9 @@ class CapabilityRegistryTests(unittest.TestCase):
         register_native_capabilities()
 
     def test_native_capabilities_are_registered_with_expected_risks(self) -> None:
-        capabilities = list_agent_capabilities()
+        with mock.patch("core.settings.get_settings_store") as store:
+            store.return_value.get_snapshot.return_value.features.calendar = True
+            capabilities = list_agent_capabilities()
         names = {capability.name for capability in capabilities}
         self.assertEqual(
             names,
@@ -52,7 +54,6 @@ class CapabilityRegistryTests(unittest.TestCase):
                 "get_briefing_history",
                 "search_activity_reports",
                 "get_activity_report",
-                "search_gmail",
                 "list_microsoft_todo_lists",
                 "list_microsoft_todo_tasks",
                 "create_microsoft_todo_task",
@@ -60,7 +61,6 @@ class CapabilityRegistryTests(unittest.TestCase):
                 "complete_microsoft_todo_task",
                 "reopen_microsoft_todo_task",
                 "delete_microsoft_todo_task",
-                "get_gmail_message",
                 "remember_personal_context",
             },
         )
@@ -86,11 +86,8 @@ class CapabilityRegistryTests(unittest.TestCase):
             self.assertFalse(capability.expose_to_mcp_server)
 
     def test_calendar_capability_defaults_to_fourteen_days(self) -> None:
-        calendar = next(
-            capability
-            for capability in list_agent_capabilities()
-            if capability.name == "get_upcoming_calendar_events"
-        )
+        calendar = get_capability_descriptor("get_upcoming_calendar_events")
+        self.assertIsNotNone(calendar)
         days_schema = calendar.input_schema["properties"]["days"]
 
         self.assertEqual(days_schema["minimum"], 1)
@@ -107,12 +104,12 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertFalse(capability.expose_to_mcp_server)
 
     def test_gmail_capabilities_are_bounded_and_read_only(self) -> None:
-        capabilities = {
-            capability.name: capability
-            for capability in list_agent_capabilities()
-        }
-        search = capabilities["search_gmail"]
-        message = capabilities["get_gmail_message"]
+        search = get_capability_descriptor("search_gmail")
+        message = get_capability_descriptor("get_gmail_message")
+        for descriptor in (search, message):
+            self.assertIsNotNone(descriptor)
+            self.assertFalse(descriptor.expose_to_agent)
+            self.assertFalse(descriptor.expose_to_client_display)
 
         self.assertEqual(search.risk, "read")
         self.assertEqual(message.risk, "read")

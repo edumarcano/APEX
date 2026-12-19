@@ -2,10 +2,8 @@ import type { ReactElement } from 'react'
 import { Folder } from 'lucide-react'
 
 import McpSettingsSection from '../McpSettingsSection'
-import MicrosoftTodoSettingsSection from '../MicrosoftTodoSettingsSection'
 import { SettingsCard, SettingsToggle, StatusRow } from '../SettingsControls'
 import type { McpStatusState } from '../../hooks/useMcpStatus'
-import type { useMicrosoftTodoStatus } from '../../hooks/useMicrosoftTodoStatus'
 import type { useActivityReportFolderStatus } from '../../hooks/useActivityReportFolderStatus'
 import type { RuntimeSettings, SettingsEffectiveTiming } from '../../types/settings'
 
@@ -16,7 +14,6 @@ interface IntegrationsViewProps {
   setDraft: (updater: (prev: RuntimeSettings) => RuntimeSettings) => void
   mcpTiming: SettingsEffectiveTiming
   mcpRuntime: McpStatusState
-  microsoftTodoRuntime: ReturnType<typeof useMicrosoftTodoStatus>
   reportFolderStatusMessage: string
   reportFolderStatus: ReturnType<typeof useActivityReportFolderStatus>['status']
 }
@@ -28,7 +25,6 @@ export default function IntegrationsView({
   setDraft,
   mcpTiming,
   mcpRuntime,
-  microsoftTodoRuntime,
   reportFolderStatusMessage,
   reportFolderStatus,
 }: IntegrationsViewProps): ReactElement {
@@ -48,23 +44,6 @@ export default function IntegrationsView({
             setDraft((prev) => ({
               ...prev,
               mcp: updater(prev.mcp),
-            }))
-          }
-        />
-      </div>
-
-      {/* Microsoft To Do Card */}
-      <div className="hud-corner-brackets hud-glass relative flex flex-col rounded-xl border border-white/10 bg-white/[0.02] p-4">
-        <span className="hud-corner-bl" aria-hidden />
-        <span className="hud-corner-br" aria-hidden />
-        <MicrosoftTodoSettingsSection
-          sectionId={`${titleId}-microsoft-todo`}
-          runtime={microsoftTodoRuntime}
-          reminderListId={draft.microsoft_todo.reminder_list_id}
-          onReminderListIdChange={(reminder_list_id) =>
-            setDraft((prev) => ({
-              ...prev,
-              microsoft_todo: { ...prev.microsoft_todo, reminder_list_id },
             }))
           }
         />

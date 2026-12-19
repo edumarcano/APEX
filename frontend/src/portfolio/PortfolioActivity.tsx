@@ -1,10 +1,11 @@
-import { useCallback, useId, useImperativeHandle, useRef, useState } from 'react'
+import { useId, useImperativeHandle, useRef, useState } from 'react'
 import type { CSSProperties, Ref } from 'react'
 
+import UnifiedSettings from '../UnifiedSettings'
 import { projectMarks, repositoryLink, sameRepositoryLink, timelineWeeks, type TimelineWeek } from './data'
 import { OpenWorkCoverageNote } from './OpenWorkCoverageNote'
 import type { PinActions } from './ProjectActivity'
-import { ProjectFeedback, ProjectManagement, RepositoryCoverage, enrollmentInputId } from './ProjectManagement'
+import { ProjectFeedback, RepositoryCoverage, enrollmentInputId } from './ProjectManagement'
 import { ActivityWorkspace, type ProjectActivityProps } from './ActivityWorkspace'
 import { ProjectPins, type PinEditorTarget } from './ProjectPins'
 import { PortfolioTimeline } from './PortfolioTimeline'
@@ -52,7 +53,7 @@ type ProjectActions = Pick<ReturnType<typeof usePortfolio>, 'getReloadAttempt' |
 export default function PortfolioActivity({ portfolio, entry, standalone: Standalone, projectActivity, expectedMode, onBack }: ActivityProps) {
   const { state, pending, projectionRevision, refreshNotices, reloadProjects, applyPinMarker, repositoryLinks, observeOpenWorkLinks } = portfolio
   const [managementOpen, setManagementOpen] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
+  const [focusTarget, setFocusTarget] = useState<string>()
   const manageButton = useRef<HTMLButtonElement>(null)
   const opener = useRef<HTMLButtonElement | null>(null)
   const tracked = state.phase === 'ready' ? state.portfolio.projects.filter((project) => project.tracked &&
@@ -61,29 +62,22 @@ export default function PortfolioActivity({ portfolio, entry, standalone: Standa
 
   function openManagement(trigger: HTMLButtonElement, focusId?: string) {
     opener.current = trigger
-    dialog.current?.showModal()
-    if (focusId) document.getElementById(focusId)?.focus()
+    setFocusTarget(focusId)
     setManagementOpen(true)
   }
 
   function closeManagement() {
-    dialog.current?.close()
     const trigger = opener.current?.isConnected ? opener.current : manageButton.current
     trigger?.focus()
     setManagementOpen(false)
   }
 
-  const showManagement = useCallback((node: HTMLDialogElement | null) => {
-    if (node && !node.open) node.showModal()
-  }, [])
-
   if (state.phase === 'ready' && expectedMode && state.portfolio.mode !== expectedMode) return <div role="alert">
     <p>The Portfolio mode changed. Reload Projects to continue.</p>
     <button type="button" onClick={onBack}>Reload Projects</button>
   </div>
-  if (state.phase === 'ready' && entry?.kind === 'manage') {
-    return <ProjectManagement dialogRef={showManagement} open onClose={() => onBack?.()} mode={state.portfolio.mode}
-      asOf={Date.parse(state.portfolio.window_end)} projects={projects} actions={portfolio} />
+  if (entry?.kind === 'manage') {
+    return <UnifiedSettings manageProjects portfolio={portfolio} onClose={() => onBack?.()} />
   }
 
   const Container = entry ? 'div' : 'main'
@@ -120,8 +114,8 @@ export default function PortfolioActivity({ portfolio, entry, standalone: Standa
         getReloadAttempt={portfolio.getReloadAttempt} lastSuccessfulReload={portfolio.lastSuccessfulReload}
         repositoryLinks={repositoryLinks} observeOpenWorkLinks={observeOpenWorkLinks} projectionRevision={projectionRevision}
       />}
-      <ProjectManagement dialogRef={dialog} open={managementOpen} onClose={closeManagement} mode={state.portfolio.mode}
-        asOf={Date.parse(state.portfolio.window_end)} projects={projects} actions={portfolio} />
+      {(!entry || managementOpen) && <UnifiedSettings manageProjects open={managementOpen}
+        focusTarget={focusTarget} portfolio={portfolio} onClose={closeManagement} />}
     </>}
   </Container>
 }

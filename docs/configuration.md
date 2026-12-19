@@ -98,6 +98,15 @@ Runtime Settings changes apply in the running process. Keep credentials out of b
 
 ## Runtime Settings
 
+**Lynx & Models** stores two independent project permissions. Both default to off for new profiles and upgrades. Configuring a model, a search provider, or an MCP server grants neither permission.
+
+| Setting | What it permits |
+| --- | --- |
+| `ask_apex.allow_project_cloud` | Cloud models may read project metadata and pins. |
+| `ask_apex.allow_project_search` | External searches may use project data, including through Brave Search, Gemini Search, and Gemini Maps. |
+
+**App & Display** stores `ui.reduced_motion` (off by default) and `ui.show_backdrop` (on by default).
+
 Briefing and Cortex use the same APEX Agent model selection. The following `ask_apex` section shows the tracked model defaults:
 
 ```json
@@ -208,7 +217,7 @@ Enable only the services you intend to use. Disabled telemetry connectors do not
 |---|---|
 | Weather | Optional permissioned device location in the Windows desktop app, with `TARGET_LOCATION` in `.env` as fallback; Open-Meteo needs no API key |
 | Football | `FOOTBALL_API_KEY` in `.env` and followed teams in Runtime Settings |
-| Gmail and Google Calendar | Desktop OAuth `credentials.json` in the selected data directory; first authorization creates `token.json` there |
+| Google Calendar | Place Desktop OAuth `credentials.json` in the selected data directory. First authorization creates `token.json` there. |
 | Microsoft To Do | `MICROSOFT_TODO_CLIENT_ID`, optional tenant and token-cache path; a public/native Entra app with device-code flow and delegated `Tasks.ReadWrite` |
 | Google Cloud speech | Service-account key with its absolute path in `GOOGLE_APPLICATION_CREDENTIALS` |
 | MCP services | Enable MCP and the chosen server preset, then configure its environment credential or OAuth authorization |
@@ -217,11 +226,13 @@ The tracked MCP presets cover GitHub, Brave Search, and Alpha Vantage. GitHub us
 
 APEX no longer collects headlines through a News telemetry connector, so `GNEWS_API_KEY` is not required. Existing copies of that variable have no effect. News search tools available through Brave Search or Alpha Vantage are separate from Overview telemetry.
 
-Google authorization uses shared Gmail and Calendar scopes. If those scopes change, remove the local `token.json` and authorize again. Keep credential files and tokens out of source control.
-
 ## Google Calendar selection
 
-When Calendar is enabled, Runtime Settings lists readable primary, secondary, subscribed, and hidden Google calendars. APEX reads only the selected IDs; a fresh configuration selects `primary`, but it may be unchecked and an empty selection remains empty. Calendar labels are shown with events by default in Overview, briefings, and Agent tool results. Turning off `calendar.show_calendar_names` suppresses those event labels without changing the picker.
+Calendar defaults to off. While it is off, APEX skips calendar discovery, collection, and tool calls before requesting authorization. APEX ignores legacy email enablement and no longer reads Gmail.
+
+If you previously authorized Gmail and Calendar together, enable Calendar in **Settings ? Sources & MCP** and grant read-only Calendar access when prompted. APEX replaces the shared token only after successful Calendar-only authorization. Cancelling leaves the previous token on disk. APEX will not use it for Calendar requests. Your calendar selection stays in place. Keep credentials and tokens out of source control.
+
+When Calendar is enabled, **Sources & MCP** lists readable primary, secondary, subscribed, and hidden Google calendars. APEX reads events only from selected calendars. A fresh configuration selects `primary`. You can clear that selection and leave the list empty. Turning off `calendar.show_calendar_names` hides calendar labels in briefings and Agent tool results without changing the picker.
 
 Calendar IDs and this display preference are local runtime settings:
 

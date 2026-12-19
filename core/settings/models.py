@@ -173,6 +173,8 @@ class AgentSettings(BaseModel):
     enabled: bool = True
     selected_model: str = DEFAULT_APEX_MODEL
     sandbox_mode: bool = False
+    allow_project_cloud: StrictBool = False
+    allow_project_search: StrictBool = False
     cloud: CloudSettings = Field(default_factory=CloudSettings)
     local: LocalSettings = Field(default_factory=LocalSettings)
 
@@ -191,7 +193,6 @@ class FeaturesSettings(BaseModel):
 
     weather: bool = False
     sports: bool = False
-    email: bool = False
     calendar: bool = False
     market: bool = False
 
@@ -465,6 +466,8 @@ class UiSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     experience: UiExperience = "portfolio"
+    reduced_motion: StrictBool = False
+    show_backdrop: StrictBool = True
     project_layout: ProjectLayout = Field(default_factory=ProjectLayout)
 
 
@@ -474,6 +477,8 @@ class UiPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     experience: UiExperience | None = None
+    reduced_motion: StrictBool | None = None
+    show_backdrop: StrictBool | None = None
     project_layout: ProjectLayout | None = None
 
 
@@ -517,8 +522,7 @@ class FeaturesPatch(BaseModel):
 
     weather: bool | None = None
     sports: bool | None = None
-    email: bool | None = None
-    calendar: bool | None = None
+    calendar: StrictBool | None = None
     market: bool | None = None
 
 
@@ -639,6 +643,8 @@ class AgentSettingsPatch(BaseModel):
     enabled: bool | None = None
     selected_model: str | None = None
     sandbox_mode: bool | None = None
+    allow_project_cloud: StrictBool | None = None
+    allow_project_search: StrictBool | None = None
     cloud: CloudSettingsPatch | None = None
     local: LocalSettingsPatch | None = None
 
@@ -784,3 +790,5 @@ class SettingsResponse(BaseModel):
     load_warning: str | None = None
     dev_mode_active: bool
     demo_mode_active: bool
+    github_configured: bool
+    notion_configured: bool

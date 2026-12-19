@@ -20,6 +20,8 @@ export interface ProjectLayout {
 }
 
 export interface UiSettings {
+  reduced_motion?: boolean
+  show_backdrop?: boolean
   project_layout?: ProjectLayout
   experience: UiExperience
 }
@@ -74,7 +76,6 @@ export interface ActivityReportFolderStatusResponse {
 export interface FeaturesSettings {
   weather: boolean
   sports: boolean
-  email: boolean
   calendar: boolean
   market: boolean
 }
@@ -137,6 +138,8 @@ export interface LocalSettings {
 }
 
 export interface AgentSettings {
+  allow_project_cloud: boolean
+  allow_project_search: boolean
   enabled: boolean
   selected_model: string
   sandbox_mode: boolean
@@ -197,7 +200,6 @@ export interface RuntimeSettings {
 export interface FeaturesPatch {
   weather?: boolean
   sports?: boolean
-  email?: boolean
   calendar?: boolean
   market?: boolean
 }
@@ -250,6 +252,8 @@ export interface LocalSettingsPatch {
 }
 
 export interface AgentSettingsPatch {
+  allow_project_cloud?: boolean
+  allow_project_search?: boolean
   enabled?: boolean
   selected_model?: string
   sandbox_mode?: boolean
@@ -324,6 +328,8 @@ export interface LlamaCppServerStatusResponse {
 
 export interface SettingsPatch {
   ui?: {
+    reduced_motion?: boolean
+    show_backdrop?: boolean
     experience?: UiExperience
     project_layout?: Partial<ProjectLayout>
   }
@@ -347,6 +353,8 @@ export interface SettingsPatch {
 }
 
 export interface SettingsResponse {
+  github_configured?: boolean
+  notion_configured?: boolean
   settings: RuntimeSettings
   local_file_present: boolean
   local_override_active: boolean

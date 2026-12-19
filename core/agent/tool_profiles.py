@@ -37,12 +37,10 @@ BUILT_IN_TOOL_PROFILES: tuple[ToolProfile, ...] = (
     _profile(
         "personal_ops",
         "Personal Ops",
-        "Schedule, mail, reminders, Microsoft To Do, briefing history, and received reports.",
+        "Schedule, reminders, Microsoft To Do, briefing history, and received reports.",
         (
             "get_upcoming_calendar_events",
             "get_active_reminders",
-            "search_gmail",
-            "get_gmail_message",
             "list_microsoft_todo_lists",
             "list_microsoft_todo_tasks",
             "create_microsoft_todo_task",
@@ -125,7 +123,16 @@ def list_tool_profiles() -> list[ToolProfile]:
         for profile in _custom_profiles()
         if profile.id not in _BUILT_IN_BY_ID
     )
-    return profiles
+    # Omit retired or disabled tools from discovery without rewriting saved selections.
+    hidden = {"search_gmail", "get_gmail_message"}
+    if not get_settings_store().get_snapshot().features.calendar:
+        hidden.add("get_upcoming_calendar_events")
+    return [
+        profile.model_copy(update={
+            "tool_names": tuple(name for name in profile.tool_names if name not in hidden)
+        })
+        for profile in profiles
+    ]
 
 
 def get_tool_profile(profile_id: str | None) -> ToolProfile | None:

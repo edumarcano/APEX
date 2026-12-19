@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { DeferredPresentation } from './components/DeferredPresentation'
+import { applyDisplayPreferences } from './lib/display'
 import { API_ENDPOINTS } from './lib/api'
 import { parseBootConfig, type ClassicBootSettings } from './lib/bootConfig'
 
@@ -42,9 +43,13 @@ function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
       try {
         const response = await fetch(API_ENDPOINTS.config, { signal: controller.signal, cache: 'no-store' })
         if (!response.ok) throw new Error('Boot configuration unavailable')
-        const config = parseBootConfig(await response.json())
+        const body = await response.json()
+        const config = parseBootConfig(body)
         if (!config) throw new Error('Invalid boot configuration')
-        if (active && !controller.signal.aborted) setState({ phase: 'unified', config })
+        if (active && !controller.signal.aborted) {
+          applyDisplayPreferences(body)
+          setState({ phase: 'unified', config })
+        }
       } catch {
         if (active) setState({ phase: 'failed' })
       } finally {

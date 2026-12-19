@@ -86,7 +86,7 @@ paths = initialize_environment()
 _assert_no_write_violations()
 
 from core import database
-from core.settings.models import SettingsPatch
+from core.settings.models import FeaturesPatch, SettingsPatch
 from core.settings.store import RuntimeSettingsStore
 from clients import google_auth, market_client, sports_client
 
@@ -98,7 +98,7 @@ database.initialize_db()
 reminder_id = database.save_reminder("runtime profile rehearsal")
 
 settings = RuntimeSettingsStore()
-settings.apply_patch(SettingsPatch(user_designation="Profile Operator"))
+settings.apply_patch(SettingsPatch(user_designation="Profile Operator", features=FeaturesPatch(calendar=True)))
 
 market_cache = market_client._empty_cache()
 market_cache["collection_revision"] = 17
@@ -119,6 +119,8 @@ football_fixture = {
 sports_client._write_football_cache({71: [football_fixture]})
 
 class _Credentials:
+    scopes = google_auth.SCOPES
+    granted_scopes = None
     valid = True
     expired = False
     refresh_token = None
@@ -126,7 +128,7 @@ class _Credentials:
         return json.dumps({"token": "runtime-profile-token"})
 
 class _Flow:
-    def run_local_server(self, *, port):
+    def run_local_server(self, *, port, prompt):
         assert port == 0
         return _Credentials()
 
@@ -192,6 +194,8 @@ football = sports_client._read_football_cache(now=now)
 assert football[71][1][0]["fixture_id"] == "profile-fixture"
 
 class _Credentials:
+    scopes = google_auth.SCOPES
+    granted_scopes = None
     valid = True
     expired = False
     refresh_token = None

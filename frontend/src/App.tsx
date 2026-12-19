@@ -265,6 +265,7 @@ export default function App({ bootConfig }: { bootConfig?: ClassicBootSettings }
     dismissUnknownReminder,
     applyBootSettings,
   } = apexData
+  const projectMode = demoModeActive ? 'demo' : devModeActive && sandboxMode ? 'sandbox' : 'production'
   const activityPartition = sandboxMode ? 'sandbox' : 'production'
   const activityReports = useActivityReports(
     workspace === 'reports' && !demoModeActive,
@@ -1698,6 +1699,7 @@ export default function App({ bootConfig }: { bootConfig?: ClassicBootSettings }
         </header> : null}
 
         <DeferredSettingsPanel
+          classicMode={projectMode}
           open={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}
           restoreFocusRef={settingsButtonRef}
@@ -1714,7 +1716,7 @@ export default function App({ bootConfig }: { bootConfig?: ClassicBootSettings }
         />
 
         <ApexAssistantRuntime
-          key={`${demoModeActive ? 'demo' : devModeActive && sandboxMode ? 'sandbox' : 'production'}`}
+          key={projectMode}
           config={{
             agent: effectiveWorkspaceAgent,
             effort: effectiveWorkspaceRuntime === 'cloud' ? (usesSharedAgentTurn ? agentTurnOverrides.effort : cloudEffort) : null,

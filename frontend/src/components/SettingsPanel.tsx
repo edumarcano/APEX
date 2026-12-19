@@ -1,6 +1,8 @@
 import {
   useCallback,
+  useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,7 +17,10 @@ import { Loader2, RotateCcw, Settings, X } from 'lucide-react'
 import DataSourcesView from './settings/DataSourcesView'
 import IntelligenceView from './settings/IntelligenceView'
 import IntegrationsView from './settings/IntegrationsView'
-import VoiceAudioView from './settings/VoiceAudioView'
+import { ProjectManagement } from '../portfolio/ProjectManagement'
+import type { Portfolio } from '../portfolio/types'
+import { usePortfolio } from '../portfolio/usePortfolio'
+import { applyDisplayPreferences } from '../lib/display'
 import SystemStatusView from './settings/SystemStatusView'
 import DesktopView from './settings/DesktopView'
 import {
@@ -27,19 +32,22 @@ import { useFocusTrap } from '../hooks/useFocusTrap'
 import { useLlamaCppStatus } from '../hooks/useLlamaCppStatus'
 import { useMcpStatus, type McpStatusState } from '../hooks/useMcpStatus'
 import { useActivityReportFolderStatus } from '../hooks/useActivityReportFolderStatus'
-import { useMicrosoftTodoStatus } from '../hooks/useMicrosoftTodoStatus'
 import { useSettingsEditor } from '../hooks/useSettingsEditor'
 import {
   buildSettingsTimingRuntime,
   resolveEffectiveTiming,
+  resolveHistoryPartition,
 } from '../lib/settings'
 import type { ModelCatalogEntry } from '../types/telemetry'
 import type { RuntimeSettings, SettingsResponse } from '../types/settings'
-
-const NON_VOICE_CATEGORIES = SETTINGS_CATEGORIES.filter((category) => category.key !== 'voice_audio')
+import '../portfolio/portfolio.css'
 
 interface SettingsPanelProps {
-  showVoiceAudio?: boolean
+  classicMode?: Portfolio['mode']
+  portfolio?: ReturnType<typeof usePortfolio>
+  manageProjects?: boolean
+  focusTarget?: string
+  onRuntimeRequested?: () => void
   open: boolean
   onClose: () => void
   restoreFocusRef?: RefObject<HTMLElement | null>
@@ -55,9 +63,29 @@ interface SettingsPanelProps {
   mcpRuntime?: McpStatusState
 }
 
-export default function SettingsPanel({
+export default function SettingsPanel(props: SettingsPanelProps): ReactElement | null {
+  // Classic keeps the lazy bundle mounted between openings. Never reuse a previous
+  // partition's settings envelope or project snapshot while the next read resolves.
+  if (!props.open && !props.manageProjects) return null
+  return <SettingsSession key={props.classicMode} {...props} />
+}
+
+function ClassicProjects({ mode, onConflict, children }: {
+  mode: Portfolio['mode']
+  onConflict: () => void
+  children: (projects: ReturnType<typeof usePortfolio>) => ReactElement
+}) {
+  const projects = usePortfolio({ expectedMode: mode, refreshOnOpen: false, onModeConflict: onConflict })
+  return children(projects)
+}
+
+function SettingsSession({
+  classicMode,
   open,
-  showVoiceAudio = true,
+  portfolio,
+  manageProjects,
+  focusTarget,
+  onRuntimeRequested,
   onClose,
   restoreFocusRef,
   briefingRunning,
@@ -71,11 +99,25 @@ export default function SettingsPanel({
   onApplied,
   mcpRuntime: sharedMcpRuntime,
 }: SettingsPanelProps): ReactElement | null {
-  const categories = showVoiceAudio ? SETTINGS_CATEGORIES : NON_VOICE_CATEGORIES
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const [activeTab, setActiveTab] = useState<SettingsCategoryKey>('data_sources')
+  const categories = SETTINGS_CATEGORIES
+  const [activeTab, selectTab] = useState<SettingsCategoryKey>(manageProjects ? 'projects' : 'integrations')
+  const [requested, setRequested] = useState(!manageProjects)
+  const runtimeOpen = open && requested
+  const [projectsRequested, setProjectsRequested] = useState(!!manageProjects)
+  const [modeConflict, setModeConflict] = useState(false)
+  const setActiveTab = useCallback((key: SettingsCategoryKey) => {
+    if (contentRef.current) contentRef.current.scrollTop = 0
+    selectTab(key)
+    if (key === 'projects' || key === 'system_status') setProjectsRequested(true)
+    if (key !== 'projects') {
+      setRequested(true)
+      onRuntimeRequested?.()
+    }
+  }, [onRuntimeRequested])
 
   const {
     loadStatus,
@@ -89,18 +131,29 @@ export default function SettingsPanel({
     setDraft,
     save,
     resetDraft,
-  } = useSettingsEditor({ open, onApplied })
+  } = useSettingsEditor({
+    open: runtimeOpen,
+    onApplied(response, previous) {
+      applyDisplayPreferences(response.settings.ui)
+      onApplied(response, previous)
+    },
+  })
 
-  const polledMcpRuntime = useMcpStatus(open && sharedMcpRuntime === undefined)
+  const polledMcpRuntime = useMcpStatus(runtimeOpen && sharedMcpRuntime === undefined)
   const mcpRuntime = sharedMcpRuntime ?? polledMcpRuntime
-  const llamaCppRuntime = useLlamaCppStatus(open)
-  const activityReportFolderRuntime = useActivityReportFolderStatus(open)
+  const llamaCppRuntime = useLlamaCppStatus(runtimeOpen)
+  const activityReportFolderRuntime = useActivityReportFolderStatus(runtimeOpen)
   const refreshActivityReportFolderStatus = activityReportFolderRuntime.refresh
   const reportFolderStatus = activityReportFolderRuntime.status
   const reportFolderAvailability = activityReportFolderRuntime.unavailable
 
-  const microsoftTodoRuntime = useMicrosoftTodoStatus(open)
   useFocusTrap(open, dialogRef, restoreFocusRef)
+  useLayoutEffect(() => {
+    if (open) tabRefs.current[activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeTab, open])
+  useEffect(() => {
+    if (open && focusTarget) document.getElementById(focusTarget)?.focus()
+  }, [open, focusTarget])
 
   const timingRuntime = useMemo(
     () =>
@@ -113,12 +166,8 @@ export default function SettingsPanel({
     [briefingRunning, briefingStep, isSpeaking, isCortexQuerying],
   )
 
-  const featuresTiming = resolveEffectiveTiming('features', timingRuntime)
-  const marketTiming = resolveEffectiveTiming('market', timingRuntime)
   const calendarTiming = resolveEffectiveTiming('calendar', timingRuntime)
-  const modulesTiming = resolveEffectiveTiming('modules', timingRuntime)
   const agentQueriesTiming = resolveEffectiveTiming('agent_queries', timingRuntime)
-  const voiceTiming = resolveEffectiveTiming('voice', timingRuntime)
   const mcpTiming = resolveEffectiveTiming('mcp', timingRuntime)
   const llamaCppTiming = resolveEffectiveTiming('llama_cpp', timingRuntime)
 
@@ -223,7 +272,7 @@ export default function SettingsPanel({
         tabRefs.current[nextKey]?.focus()
       }
     },
-    [activeTab, categories],
+    [activeTab, categories, setActiveTab],
   )
 
   const handleSave = useCallback(() => {
@@ -273,28 +322,37 @@ export default function SettingsPanel({
     }
   }, [cortexAgentHydrated, modelCatalog])
 
-  if (!open) {
-    return null
-  }
+  if (!open && manageProjects && activeTab !== 'projects') selectTab('projects')
+
+  const savedMode = envelope && (envelope.demo_mode_active ? 'demo' :
+    resolveHistoryPartition(envelope.dev_mode_active, envelope.settings.ask_apex.sandbox_mode))
+  const invalidMode = modeConflict || (classicMode && savedMode && classicMode !== savedMode)
+  const projectViews = (projects: ReturnType<typeof usePortfolio>) => <>
+    <div hidden={activeTab !== 'projects'}>
+      <ProjectManagement actions={projects} visible={open && activeTab === 'projects'} />
+    </div>
+    {activeTab === 'system_status' && loadStatus === 'ready' && <SystemStatusView
+      titleId={titleId} envelope={envelope} baseline={baseline} portfolio={projects.state}
+      providerRows={providerRows} failedConnectors={failedConnectors} hasTelemetryEvidence={hasTelemetryEvidence}
+    />}
+  </>
 
   return createPortal(
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 sm:p-6 backdrop-blur-md transition-opacity duration-300 motion-reduce:transition-none"
+      hidden={!open}
       onClick={handleBackdropClick}
       role="presentation"
     >
       <div
         ref={dialogRef}
-        className="hud-corner-brackets hud-glass relative flex h-[82vh] max-h-[820px] min-h-[480px] w-full max-w-5xl flex-col rounded-2xl border border-white/10 p-4 sm:p-6 shadow-2xl outline-none transition-all duration-300 motion-reduce:transition-none"
+        className="relative flex h-[min(90dvh,820px)] overflow-auto settings-overlay w-full max-w-5xl flex-col rounded-2xl p-4 sm:p-6 outline-none transition-all duration-300 motion-reduce:transition-none"
         role="dialog"
-        aria-modal="true"
+        aria-modal={open}
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={handleDialogKeyDown}
       >
-        <span className="hud-corner-bl" aria-hidden />
-        <span className="hud-corner-br" aria-hidden />
-
         {/* Modal Header */}
         <header className="mb-4 flex shrink-0 items-center justify-between gap-4 border-b border-white/10 pb-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -306,7 +364,7 @@ export default function SettingsPanel({
                 id={titleId}
                 className="font-orbitron text-sm font-semibold tracking-[0.14em] text-[color:var(--hud-text)] uppercase"
               >
-                Runtime Settings
+                Settings
               </h2>
               <span className="font-mono text-xs text-zinc-500" aria-hidden="true">
                 //
@@ -327,13 +385,12 @@ export default function SettingsPanel({
         </header>
 
         {/* Two-Pane Body Container */}
-        <div className="flex flex-1 min-h-0 flex-col lg:flex-row gap-4 lg:gap-6 overflow-hidden">
-          {/* Category Navigation Rail (horizontal scroll strip on <lg, vertical rail on >=lg) */}
+        <div className="flex flex-1 min-h-64 lg:min-h-0 flex-col lg:flex-row gap-3 lg:gap-6 overflow-hidden">
           <nav
             role="tablist"
             aria-label="Settings categories"
             onKeyDown={handleTabListKeyDown}
-            className="flex shrink-0 flex-row lg:flex-col gap-1.5 overflow-x-auto lg:overflow-x-visible border-b lg:border-b-0 lg:border-r border-white/10 pb-2.5 lg:pb-0 lg:pr-4 w-full lg:w-60 scrollbar-thin"
+            className="flex shrink-0 flex-wrap lg:flex-nowrap lg:flex-col gap-1.5 border-b lg:border-b-0 lg:border-r border-white/10 pb-2.5 lg:pb-0 lg:pr-4 w-full lg:w-60 scrollbar-thin"
           >
             <div className="hidden lg:block mb-1 px-2 font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-500">
               Categories
@@ -350,11 +407,12 @@ export default function SettingsPanel({
                   }}
                   id={`settings-tab-${cat.key}`}
                   role="tab"
+                  aria-label={cat.label}
                   aria-selected={isSelected}
                   aria-controls={`settings-tabpanel-${cat.key}`}
                   tabIndex={isSelected ? 0 : -1}
                   onClick={() => setActiveTab(cat.key)}
-                  className={`group relative flex shrink-0 items-center justify-between rounded-lg lg:rounded-xl border px-3 py-1.5 lg:p-2.5 text-left transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--hud-accent)] ${
+                  className={`group relative flex min-w-0 flex-[1_1_7rem] sm:flex-[1_1_10rem] lg:flex-none items-center justify-between rounded-lg lg:rounded-xl border px-2 py-1.5 lg:p-2.5 text-left transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--hud-accent)] ${
                     isSelected
                       ? 'border-[color:var(--hud-accent)]/50 bg-[color:var(--hud-accent)]/15 text-white shadow-[0_0_16px_rgba(15,77,184,0.2)]'
                       : 'border-white/5 bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:bg-white/[0.05] hover:text-zinc-200'
@@ -362,7 +420,7 @@ export default function SettingsPanel({
                 >
                   <div className="flex min-w-0 items-center gap-2 lg:gap-3">
                     <span
-                      className={`hud-icon-badge size-6 lg:size-8 shrink-0 transition-colors ${
+                      className={`hud-icon-badge size-6 lg:size-8 shrink-0 transition-colors max-sm:!hidden ${
                         isSelected
                           ? 'border-[color:var(--hud-accent)]/40 bg-[color:var(--hud-accent)]/20 text-white'
                           : 'text-zinc-400 group-hover:text-zinc-200'
@@ -371,7 +429,7 @@ export default function SettingsPanel({
                       <Icon className="size-3 lg:size-4" aria-hidden="true" />
                     </span>
                     <div className="min-w-0">
-                      <div className="font-orbitron text-xs font-semibold uppercase tracking-[0.12em] whitespace-nowrap lg:whitespace-normal truncate">
+                      <div className="text-xs font-semibold lg:font-orbitron lg:uppercase lg:tracking-[0.1em] break-words">
                         {cat.label}
                       </div>
                       <div className="hidden lg:block font-mono text-[10px] text-zinc-500 truncate group-hover:text-zinc-400">
@@ -395,12 +453,20 @@ export default function SettingsPanel({
           {/* Right Content Canvas */}
           <div
             id={`settings-tabpanel-${activeTab}`}
+            ref={contentRef}
             role="tabpanel"
             aria-labelledby={`settings-tab-${activeTab}`}
             tabIndex={0}
-            className="flex-1 min-h-0 overflow-y-auto pr-1 sm:pr-2 scrollbar-thin focus-visible:outline-none"
+            className="flex-1 min-w-0 min-h-0 overflow-y-auto pr-1 sm:pr-2 scrollbar-thin focus-visible:outline-none"
           >
-            {loadStatus === 'loading' || loadStatus === 'idle' ? (
+            {portfolio ? projectViews(portfolio) : projectsRequested && savedMode && (
+              invalidMode ? (activeTab === 'projects' || activeTab === 'system_status') &&
+                <p role="alert">The project mode changed. Close and reopen Settings to reload projects.</p> :
+                <ClassicProjects key={savedMode} mode={savedMode} onConflict={() => setModeConflict(true)}>
+                  {projectViews}
+                </ClassicProjects>
+            )}
+            {(!portfolio || activeTab !== 'projects') && (loadStatus === 'loading' || loadStatus === 'idle') ? (
               <div className="space-y-3 py-6" aria-busy="true" aria-live="polite">
                 <div className="h-4 w-full animate-pulse rounded bg-white/5" />
                 <div className="h-4 w-5/6 animate-pulse rounded bg-white/5" />
@@ -408,7 +474,7 @@ export default function SettingsPanel({
               </div>
             ) : null}
 
-            {loadStatus === 'error' ? (
+            {(!portfolio || activeTab !== 'projects') && loadStatus === 'error' ? (
               <p
                 className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200"
                 role="alert"
@@ -419,20 +485,9 @@ export default function SettingsPanel({
 
             {loadStatus === 'ready' && draft ? (
               <>
-                {activeTab === 'data_sources' ? (
-                  <DataSourcesView
-                    titleId={titleId}
-                    draft={draft}
-                    setDraft={setDraft}
-                    featuresTiming={featuresTiming}
-                    marketTiming={marketTiming}
-                    calendarTiming={calendarTiming}
-                    modulesTiming={modulesTiming}
-                  />
-                ) : null}
-
                 {activeTab === 'intelligence' ? (
                   <IntelligenceView
+                    cloudStatus={providerRows.cloud.value}
                     titleId={titleId}
                     draft={draft}
                     setDraft={setDraft}
@@ -443,6 +498,9 @@ export default function SettingsPanel({
                 ) : null}
 
                 {activeTab === 'integrations' ? (
+                  <div className="space-y-4">
+                  {envelope && <DataSourcesView titleId={titleId} envelope={envelope} draft={draft}
+                    setDraft={setDraft} calendarTiming={calendarTiming} />}
                   <IntegrationsView
                     titleId={titleId}
                     baseline={baseline}
@@ -450,34 +508,14 @@ export default function SettingsPanel({
                     setDraft={setDraft}
                     mcpTiming={mcpTiming}
                     mcpRuntime={mcpRuntime}
-                    microsoftTodoRuntime={microsoftTodoRuntime}
                     reportFolderStatusMessage={reportFolderStatusMessage}
                     reportFolderStatus={reportFolderStatus}
                   />
-                ) : null}
-
-                {activeTab === 'voice_audio' ? (
-                  <VoiceAudioView
-                    titleId={titleId}
-                    draft={draft}
-                    setDraft={setDraft}
-                    voiceTiming={voiceTiming}
-                  />
-                ) : null}
-
-                {activeTab === 'system_status' ? (
-                  <SystemStatusView
-                    titleId={titleId}
-                    envelope={envelope}
-                    baseline={baseline}
-                    providerRows={providerRows}
-                    failedConnectors={failedConnectors}
-                    hasTelemetryEvidence={hasTelemetryEvidence}
-                  />
+                  </div>
                 ) : null}
 
                 {activeTab === 'desktop' ? (
-                  <DesktopView titleId={titleId} baseline={baseline} draft={draft} setDraft={setDraft} demoMode={envelope?.demo_mode_active ?? false} />
+                  <DesktopView titleId={titleId} baseline={baseline} draft={draft} setDraft={setDraft} />
                 ) : null}
               </>
             ) : null}
@@ -514,7 +552,8 @@ export default function SettingsPanel({
                     aria-hidden="true"
                   />
                   <span className="font-mono text-xs text-zinc-500">
-                    All settings in sync with runtime
+                    {activeTab === 'projects' ? 'Project actions save immediately.' :
+                      loadStatus === 'ready' ? 'All settings in sync with runtime' : ''}
                   </span>
                 </>
               )}
@@ -522,7 +561,7 @@ export default function SettingsPanel({
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto shrink-0">
             <button
               type="button"
               onClick={resetDraft}

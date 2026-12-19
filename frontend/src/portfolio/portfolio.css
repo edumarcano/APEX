@@ -36,7 +36,20 @@
 .portfolio-management::backdrop { background: var(--hud-scrim); }
 .portfolio-management-header { padding: 1rem; border-bottom: 1px solid var(--hud-border-color); }
 .portfolio-management-body { padding: 1rem; overflow: auto; overscroll-behavior: contain; }
-.portfolio-management h3 { color: #dbeafe; font-weight: 600; }
+.portfolio.settings-projects { padding: 0.25rem; background: transparent; overflow: visible; font-size: 0.875rem; }
+.settings-projects .portfolio-managed-project { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.settings-projects h4 { flex: 1 1 10rem; }
+.settings-projects form, .settings-projects .portfolio-repository-management { width: 100%; }
+.settings-projects button { padding: 0.35rem 0.65rem; }
+.settings-projects .hud-destructive { color: #fda4af; border-color: #9f3652; }
+.settings-project-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.settings-projects .portfolio-fields label { flex: 1 1 10rem; }
+.settings-projects .portfolio-fields input { width: 100%; }
+.settings-projects .portfolio-repository-management { margin: 0; }
+.settings-projects h5 { display: inline; }
+.settings-sync-pill { display: inline-block; margin-left: 0.5rem; border: 1px solid var(--hud-border-color); border-radius: 2rem; padding: 0.15rem 0.55rem; font-size: 0.75rem; }
+.settings-sync-pill[data-status="complete"] { color: #86efac; }
+.settings-projects h3, .portfolio-management h3 { color: #dbeafe; font-weight: 600; }
 .portfolio-managed-project { padding-block: 0.75rem; border-bottom: 1px solid var(--hud-border-color); }
 .portfolio-managed-project h4 { font-weight: 600; overflow-wrap: anywhere; }
 .portfolio-management .portfolio-fields input { background: var(--hud-bg); }

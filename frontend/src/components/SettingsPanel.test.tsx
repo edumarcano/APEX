@@ -1,5 +1,6 @@
 import { createRef, type ComponentProps } from 'react'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -16,6 +17,7 @@ import {
   buildMcpStatusResponse,
   jsonResponse,
 } from '../test/settingsFixtures'
+import { portfolioFixture } from '../test/portfolioFixture'
 import { API_ENDPOINTS } from '../lib/api'
 
 const DEFAULT_PROPS: ComponentProps<typeof SettingsPanel> = {
@@ -53,6 +55,8 @@ function buildLlamaCppStatusResponse(
 
 function mockSettingsPanelFetches(
   handlers: {
+    portfolio?: (url: string, init?: RequestInit) => Promise<Response>
+    readiness?: Response
     agent?: Response
     settings?: Response | (() => Response)
     patch?: Response | (() => Response)
@@ -61,6 +65,8 @@ function mockSettingsPanelFetches(
   vi.mocked(fetch).mockImplementation(async (input, init) => {
     const url = String(input)
     const method = (init?.method ?? 'GET').toUpperCase()
+    if (url.startsWith(API_ENDPOINTS.portfolio) && handlers.portfolio) return handlers.portfolio(url, init)
+    if (url === API_ENDPOINTS.readiness && handlers.readiness) return handlers.readiness
     if (url === API_ENDPOINTS.cortexAgent && handlers.agent) return handlers.agent
     if (url === API_ENDPOINTS.settings && method === 'GET') {
       const value = handlers.settings ?? jsonResponse(buildSettingsResponse())
@@ -109,6 +115,64 @@ describe('SettingsPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  it('clears Classic project details while reopening into a delayed sandbox read', async () => {
+    const production = { ...portfolioFixture(), mode: 'production' }
+    const sandbox = { ...portfolioFixture(), mode: 'sandbox', projects: [] }
+    let finish!: (response: Response) => void
+    const delayed = new Promise<Response>(resolve => { finish = resolve })
+    const portfolio = vi.fn().mockResolvedValueOnce(Response.json(production)).mockReturnValueOnce(delayed)
+    const settings = structuredClone(buildSettingsResponse())
+    settings.dev_mode_active = true
+    mockSettingsPanelFetches({ portfolio, settings: () => jsonResponse(settings) })
+    const { rerender } = renderPanel()
+    fireEvent.click(screen.getByRole('tab', { name: 'Projects' }))
+    await screen.findByRole('region', { name: 'Example project' })
+    rerender(<SettingsPanel {...DEFAULT_PROPS} open={false} />)
+    settings.settings.ask_apex.sandbox_mode = true
+    rerender(<SettingsPanel {...DEFAULT_PROPS} open />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Projects' }))
+    await waitFor(() => expect(portfolio).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText('example/project-a')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Example project' })).toBeNull()
+    await act(async () => finish(Response.json(sandbox)))
+    expect(await screen.findByRole('button', { name: 'Enroll project' })).toBeEnabled()
+    expect(screen.queryByText('example/project-a')).toBeNull()
+  })
+
+  it('drops an open Classic session on partition change and refuses a mismatched portfolio read', async () => {
+    const settings = structuredClone(buildSettingsResponse())
+    settings.dev_mode_active = true
+    const production = { ...portfolioFixture(), mode: 'production' }
+    mockSettingsPanelFetches({
+      portfolio: async () => Response.json(production),
+      settings: () => jsonResponse(settings),
+    })
+    const { rerender } = renderPanel({ classicMode: 'production' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Projects' }))
+    await screen.findByRole('region', { name: 'Example project' })
+    settings.settings.ask_apex.sandbox_mode = true
+    rerender(<SettingsPanel {...DEFAULT_PROPS} classicMode="sandbox" />)
+    expect(screen.queryByText('example/project-a')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Projects' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/mode changed/i)
+    expect(screen.queryByText('example/project-a')).toBeNull()
+  })
+
+  it('retires Classic project data and sync details immediately after a mode conflict', async () => {
+    const production = { ...portfolioFixture(), mode: 'production' }
+    mockSettingsPanelFetches({ portfolio: async (_, init) => init?.method === 'PATCH'
+      ? new Response(null, { status: 412 }) : Response.json(production) })
+    renderPanel()
+    fireEvent.click(screen.getByRole('tab', { name: 'Projects' }))
+    const row = within(await screen.findByRole('region', { name: 'Example project' }))
+    fireEvent.click(row.getByRole('button', { name: 'Pause' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('example/project-a')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Example project' })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'System & Diagnostics' }))
+    expect(screen.queryByText('example/project-a')).toBeNull()
+  })
+
   it('skips voice controls in Unified Settings and shows the live Agent catalog', async () => {
     mockSettingsPanelFetches({
       agent: jsonResponse({
@@ -126,10 +190,10 @@ describe('SettingsPanel', () => {
     render(<UnifiedSettings onClose={onClose} />)
 
     expect(screen.queryByRole('tab', { name: /voice/i })).toBeNull()
-    await user.click(screen.getByRole('tab', { name: /integrations/i }))
+    await user.click(screen.getByRole('tab', { name: /sources & mcp/i }))
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: /^desktop/i })).toHaveFocus()
-    await user.click(screen.getByRole('tab', { name: /system status/i }))
+    expect(screen.getByRole('tab', { name: /^app & display/i })).toHaveFocus()
+    await user.click(screen.getByRole('tab', { name: /system & diagnostics/i }))
     expect(await screen.findByText('Test model')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledOnce()
@@ -142,7 +206,7 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    const dialog = screen.getByRole('dialog', { name: 'Runtime Settings' })
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
     expect(dialog).toContainElement(document.activeElement as HTMLElement)
 
     await user.tab()
@@ -156,7 +220,7 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(await screen.findByRole('tab', { name: /integrations/i }))
+    await user.click(await screen.findByRole('tab', { name: /sources & mcp/i }))
     expect(await screen.findByRole('switch', { name: 'Enable report folder' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByLabelText('Absolute folder path')).toBeInTheDocument()
     expect(screen.queryByLabelText(/client id/i)).not.toBeInTheDocument()
@@ -168,8 +232,8 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await screen.findByRole('switch', { name: 'Weather' })
-    const dialog = screen.getByRole('dialog', { name: 'Runtime Settings' })
+    await screen.findByRole('switch', { name: 'Calendar' })
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
 
     for (let index = 0; index < 18; index += 1) {
       await user.tab()
@@ -196,9 +260,9 @@ describe('SettingsPanel', () => {
         <SettingsPanel {...props} open />
       </>,
     )
-    await screen.findByRole('switch', { name: 'Weather' })
+    await screen.findByRole('switch', { name: 'Calendar' })
     fireEvent.keyDown(
-      screen.getByRole('dialog', { name: 'Runtime Settings' }),
+      screen.getByRole('dialog', { name: 'Settings' }),
       { key: 'Escape' },
     )
     expect(onClose).toHaveBeenCalledOnce()
@@ -217,7 +281,7 @@ describe('SettingsPanel', () => {
     const onClose = vi.fn()
     renderPanel({ onClose })
 
-    const dialog = await screen.findByRole('dialog', { name: 'Runtime Settings' })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     fireEvent.click(dialog.parentElement as HTMLElement)
 
     expect(onClose).toHaveBeenCalledOnce()
@@ -230,9 +294,9 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel({ onClose })
 
-    await user.click(await screen.findByRole('switch', { name: 'Weather' }))
+    await user.click(await screen.findByRole('switch', { name: 'Calendar' }))
     fireEvent.keyDown(
-      screen.getByRole('dialog', { name: 'Runtime Settings' }),
+      screen.getByRole('dialog', { name: 'Settings' }),
       { key: 'Escape' },
     )
 
@@ -241,7 +305,7 @@ describe('SettingsPanel', () => {
 
     confirm.mockReturnValue(true)
     fireEvent.click(
-      screen.getByRole('dialog', { name: 'Runtime Settings' }).parentElement as HTMLElement,
+      screen.getByRole('dialog', { name: 'Settings' }).parentElement as HTMLElement,
     )
     expect(onClose).toHaveBeenCalledOnce()
   })
@@ -251,38 +315,35 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await screen.findByRole('switch', { name: 'Weather' })
-    expect(screen.getByRole('tab', { name: /data sources/i })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText('Data Sources', { selector: 'header *' })).toBeVisible()
+    await screen.findByRole('switch', { name: 'Calendar' })
+    expect(screen.getByRole('tab', { name: /sources & mcp/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Sources & MCP', { selector: 'header *' })).toBeVisible()
 
     // Switch to Intelligence
-    await user.click(screen.getByRole('tab', { name: /intelligence/i }))
-    expect(screen.getByRole('tab', { name: /intelligence/i })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('tab', { name: /lynx & models/i }))
+    expect(screen.getByRole('tab', { name: /lynx & models/i })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { name: 'Personalization' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Agent queries' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'llama.cpp' })).toBeVisible()
 
     // Switch to Integrations
-    await user.click(screen.getByRole('tab', { name: /integrations/i }))
-    expect(screen.getByRole('tab', { name: /integrations/i })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('tab', { name: /sources & mcp/i }))
+    expect(screen.getByRole('tab', { name: /sources & mcp/i })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { name: 'External MCP Tools' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Microsoft To Do' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Microsoft To Do' })).toBeNull()
     expect(screen.getByRole('heading', { name: 'Local report folder' })).toBeVisible()
 
-    // Switch to Voice & Audio
-    await user.click(screen.getByRole('tab', { name: /voice & audio/i }))
-    expect(screen.getByRole('tab', { name: /voice & audio/i })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('heading', { name: 'Voice' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Operational Notes' })).toBeVisible()
+    expect(screen.queryByRole('tab', { name: /voice/i })).toBeNull()
+    expect(screen.queryByRole('switch', { name: /weather|market|sports|email|gmail/i })).toBeNull()
 
-    await user.click(screen.getByRole('tab', { name: /^desktop/i }))
+    await user.click(screen.getByRole('tab', { name: /^app & display/i }))
     expect(screen.getByRole('heading', { name: 'Desktop services' })).toBeVisible()
     expect(screen.getByRole('switch', { name: 'Launch APEX at sign-in' })).toBeDisabled()
     expect(screen.getByRole('switch', { name: 'Completion notifications' })).toBeDisabled()
 
     // Switch to System Status
-    await user.click(screen.getByRole('tab', { name: /system status/i }))
-    expect(screen.getByRole('tab', { name: /system status/i })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('tab', { name: /system & diagnostics/i }))
+    expect(screen.getByRole('tab', { name: /system & diagnostics/i })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { name: 'Runtime Status' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'AI Providers' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Environment Flags' })).toBeVisible()
@@ -293,20 +354,23 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    const firstTab = await screen.findByRole('tab', { name: /data sources/i })
-    firstTab.focus()
+    const firstTab = await screen.findByRole('tab', { name: /projects/i })
+    await user.click(firstTab)
 
     await user.keyboard('{ArrowDown}')
-    expect(screen.getByRole('tab', { name: /intelligence/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /lynx & models/i })).toHaveAttribute('aria-selected', 'true')
 
     await user.keyboard('{ArrowDown}')
-    expect(screen.getByRole('tab', { name: /integrations/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /sources & mcp/i })).toHaveAttribute('aria-selected', 'true')
 
+    const diagnostics = screen.getByRole('tab', { name: /system & diagnostics/i })
+    diagnostics.scrollIntoView = vi.fn()
     await user.keyboard('{End}')
-    expect(screen.getByRole('tab', { name: /system status/i })).toHaveAttribute('aria-selected', 'true')
+    expect(diagnostics).toHaveAttribute('aria-selected', 'true')
+    expect(diagnostics.scrollIntoView).toHaveBeenCalled()
 
     await user.keyboard('{Home}')
-    expect(screen.getByRole('tab', { name: /data sources/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /projects/i })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('shows category dirty badges and enables reset draft which restores baseline', async () => {
@@ -320,23 +384,23 @@ describe('SettingsPanel', () => {
     expect(saveButton).toBeDisabled()
     expect(screen.getByText('All settings in sync with runtime')).toBeVisible()
 
-    // Edit a Data Sources field
-    const weatherToggle = screen.getByRole('switch', { name: 'Weather' })
-    await user.click(weatherToggle)
+    // Edit a Sources & MCP field
+    const calendarToggle = screen.getByRole('switch', { name: 'Calendar' })
+    await user.click(calendarToggle)
 
     expect(resetButton).toBeEnabled()
     expect(saveButton).toBeEnabled()
-    expect(screen.getByText(/1 unsaved change in Data Sources/i)).toBeVisible()
-    expect(screen.getByRole('tab', { name: /data sources/i })).toContainElement(
+    expect(screen.getByText(/1 unsaved change in Sources & MCP/i)).toBeVisible()
+    expect(screen.getByRole('tab', { name: /sources & mcp/i })).toContainElement(
       screen.getByTitle('Unsaved changes in this category'),
     )
 
     // Edit an Intelligence field
-    await user.click(screen.getByRole('tab', { name: /intelligence/i }))
+    await user.click(screen.getByRole('tab', { name: /lynx & models/i }))
     const designationInput = screen.getByRole('textbox', { name: 'User designation' })
     await user.type(designationInput, 'Commander')
 
-    expect(screen.getByText(/2 unsaved changes in Data Sources, Intelligence/i)).toBeVisible()
+    expect(screen.getByText(/2 unsaved changes in Lynx & Models, Sources & MCP/i)).toBeVisible()
 
     // Click Reset Draft
     await user.click(resetButton)
@@ -347,9 +411,9 @@ describe('SettingsPanel', () => {
     expect(screen.queryByTitle('Unsaved changes in this category')).not.toBeInTheDocument()
     expect(designationInput).toHaveValue('')
 
-    // Verify Data Sources baseline was restored
-    await user.click(screen.getByRole('tab', { name: /data sources/i }))
-    expect(screen.getByRole('switch', { name: 'Weather' })).toHaveAttribute('aria-checked', 'true')
+    // Verify Sources & MCP baseline was restored
+    await user.click(screen.getByRole('tab', { name: /sources & mcp/i }))
+    expect(screen.getByRole('switch', { name: 'Calendar' })).toHaveAttribute('aria-checked', 'false')
   })
 
   it('keeps runtime status bound to persisted settings while editing the draft', async () => {
@@ -357,19 +421,28 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(await screen.findByRole('switch', { name: 'Weather' }))
-    await user.click(screen.getByRole('tab', { name: /system status/i }))
+    await user.click(await screen.findByRole('switch', { name: 'Calendar' }))
+    await user.click(screen.getByRole('tab', { name: /system & diagnostics/i }))
     const runtimeSection = screen
       .getByRole('heading', { name: 'Runtime Status' })
       .closest('section')
 
     expect(runtimeSection).not.toBeNull()
-    const weatherStatusRow = within(runtimeSection as HTMLElement)
-      .getByText('Weather')
+    const calendarStatusRow = within(runtimeSection as HTMLElement)
+      .getByText('Calendar')
       .parentElement
-    expect(weatherStatusRow).not.toBeNull()
-    expect(within(weatherStatusRow as HTMLElement).getByText('Clear last refresh')).toBeVisible()
-    expect(within(weatherStatusRow as HTMLElement).queryByText('Disabled')).not.toBeInTheDocument()
+    expect(calendarStatusRow).not.toBeNull()
+    expect(within(calendarStatusRow as HTMLElement).getByText('Disabled')).toBeVisible()
+    expect(within(calendarStatusRow as HTMLElement).queryByText('Clear last refresh')).not.toBeInTheDocument()
+  })
+
+  it('distinguishes a SQLite probe failure from an unreachable backend', async () => {
+    mockSettingsPanelFetches({ readiness: jsonResponse({ detail: 'Database unavailable.' }, { status: 503 }) })
+    const user = userEvent.setup()
+    renderPanel()
+    await user.click(screen.getByRole('tab', { name: /system & diagnostics/i }))
+    expect(await screen.findByText('Database unavailable')).toBeVisible()
+    expect(screen.getByText('Reachable')).toBeVisible()
   })
 
   it('keeps assistant configuration in Cortex while retaining the global enable switch', async () => {
@@ -377,21 +450,22 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(await screen.findByRole('tab', { name: /intelligence/i }))
+    await user.click(await screen.findByRole('tab', { name: /lynx & models/i }))
     expect(await screen.findByRole('switch', { name: 'Agent queries enabled' })).toBeVisible()
     expect(screen.queryByLabelText('Agent runtime')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Cloud profile')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Local profile')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Cloud effort')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Google Search grounding')).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Gemini Google Search' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Gemini Google Maps' })).toBeChecked()
   })
 
-  it('exposes llama.cpp enablement and router URL in Runtime Settings', async () => {
+  it('exposes llama.cpp enablement and router URL in Settings', async () => {
     mockSettingsPanelFetches()
     const user = userEvent.setup()
     renderPanel({ cortexAgentHydrated: true })
 
-    await user.click(await screen.findByRole('tab', { name: /intelligence/i }))
+    await user.click(await screen.findByRole('tab', { name: /lynx & models/i }))
     expect(await screen.findByRole('heading', { name: 'llama.cpp' })).toBeVisible()
     expect(screen.getByRole('switch', { name: 'Enable llama.cpp' })).toBeVisible()
     expect(
@@ -421,7 +495,7 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(await screen.findByRole('tab', { name: /intelligence/i }))
+    await user.click(await screen.findByRole('tab', { name: /lynx & models/i }))
     const designation = await screen.findByRole('textbox', { name: 'User designation' })
     await user.type(designation, 'Chief')
     await user.click(screen.getByRole('button', { name: /save changes/i }))
@@ -450,29 +524,49 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    const weather = await screen.findByRole('switch', { name: 'Weather' })
-    await user.click(weather)
+    const calendar = await screen.findByRole('switch', { name: 'Calendar' })
+    await user.click(calendar)
     await user.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Write failed.'))
-    expect(weather).toHaveAttribute('aria-checked', 'false')
+    expect(calendar).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('surfaces Market enablement in settings and runtime status', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(buildSettingsResponse()))
+  it('waits for a saved Calendar opt-in before loading choices and preserves the selection', async () => {
+    const saved = structuredClone(buildSettingsResponse())
+    saved.settings.features.calendar = true
+    mockSettingsPanelFetches({ patch: jsonResponse(saved) })
     const user = userEvent.setup()
     renderPanel()
+    await user.click(await screen.findByRole('switch', { name: 'Calendar' }))
+    expect(fetch).not.toHaveBeenCalledWith(API_ENDPOINTS.googleCalendarCalendars)
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(API_ENDPOINTS.googleCalendarCalendars))
+    expect(fetch).toHaveBeenCalledWith(API_ENDPOINTS.settings, expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ features: { calendar: true } }),
+    }))
+    expect(fetch).not.toHaveBeenCalledWith(API_ENDPOINTS.microsoftTodoStatus, expect.anything())
+  })
 
-    expect(await screen.findByRole('switch', { name: 'Market' })).toBeVisible()
-    const market = screen.getByRole('switch', { name: 'Market' }).closest('div')
-    expect(market).toHaveTextContent('Active')
-
-    await user.click(screen.getByRole('tab', { name: /system status/i }))
-    const runtimeSection = screen.getByRole('heading', { name: 'Runtime Status' }).closest('section')
-    expect(runtimeSection).not.toBeNull()
-    const marketStatus = within(runtimeSection as HTMLElement).getByText('Market').parentElement
-    expect(marketStatus).not.toBeNull()
-    expect(within(marketStatus as HTMLElement).getByText('Enabled')).toBeVisible()
+  it.each([
+    ['allow_project_cloud', /allow cloud models/i],
+    ['allow_project_search', /allow external search/i],
+  ] as const)('saves %s independently of hosted tools and the other project permission', async (key, label) => {
+    const saved = structuredClone(buildSettingsResponse())
+    saved.settings.ask_apex[key] = true
+    mockSettingsPanelFetches({ patch: jsonResponse(saved) })
+    const user = userEvent.setup()
+    renderPanel()
+    await user.click(screen.getByRole('tab', { name: /lynx & models/i }))
+    const permission = await screen.findByRole('switch', { name: label })
+    expect(permission).not.toBeChecked()
+    await user.click(permission)
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    expect(fetch).toHaveBeenCalledWith(API_ENDPOINTS.settings, expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ ask_apex: { [key]: true } }),
+    }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled())
+    expect(permission).toBeChecked()
   })
 
   it('gates MCP providers behind the master toggle and applies them on Save', async () => {
@@ -505,7 +599,7 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(await screen.findByRole('tab', { name: /integrations/i }))
+    await user.click(await screen.findByRole('tab', { name: /sources & mcp/i }))
     const master = await screen.findByRole('switch', { name: 'External MCP tools' })
     const github = screen.getByRole('switch', { name: 'GitHub' })
     expect(github).toBeDisabled()
@@ -559,7 +653,7 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(await screen.findByRole('tab', { name: /integrations/i }))
+    await user.click(await screen.findByRole('tab', { name: /sources & mcp/i }))
     expect(await screen.findByText('Connected')).toBeVisible()
     expect(screen.getByText('github_search_code')).toBeVisible()
     expect(screen.queryByText(/should-never-render/)).not.toBeInTheDocument()
@@ -571,7 +665,7 @@ describe('SettingsPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(await screen.findByRole('tab', { name: /intelligence/i }))
+    await user.click(await screen.findByRole('tab', { name: /lynx & models/i }))
     await screen.findByRole('switch', { name: 'Agent queries enabled' })
     expect(screen.queryByLabelText('Default mode')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Briefing' })).not.toBeInTheDocument()

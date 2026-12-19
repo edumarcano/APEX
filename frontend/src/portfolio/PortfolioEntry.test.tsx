@@ -217,7 +217,7 @@ it('renders the narrow home before collecting due repositories once across view 
     })))
     await clickButton('All projects')
     await clickButton('Manage projects')
-    expect(await screen.findByRole('dialog', { name: 'Manage projects' })).toBeVisible()
+    expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeVisible()
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Manage projects' })).toHaveFocus())
     await clickButton('Close')
@@ -319,7 +319,7 @@ it.each(['Home', 'Activity'])('forgets private drafts and searches when untracki
     const switcher = screen.getByRole('combobox', { name: 'Switch project' })
     expect(within(switcher).queryByRole('option', { name: project.name })).toBeNull()
   }
-  await click('Inactive projects')
+  await click('Restore untracked projects')
   await click('Restore ' + project.name)
   await screen.findByText('No inactive projects.')
   await click('Close')
@@ -1476,7 +1476,9 @@ it('retires the project session when management rejects the displayed mode', asy
   await clickButton('Activity')
   expect(screen.queryByRole('button', { name: 'Manage projects' })).toBeNull()
   await clickButton(/View coverage/)
-  await clickButton('Pause')
+  const settings = within(await screen.findByRole('dialog', { name: 'Settings' }))
+  const project = within(settings.getByRole('region', { name: 'Example project' }))
+  fireEvent.click(project.getByRole('button', { name: 'Pause' }))
   await screen.findByRole('alert')
   expect(screen.queryByRole('navigation', { name: 'Project views' })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -1529,6 +1531,37 @@ it('opens the selected Desk without sharing drafts between projects', async () =
   expect(screen.getByRole('heading', { name: 'Quiet project' })).toBeVisible()
   switchTo('project-a')
   expect(await draft()).toHaveValue('Keep in A')
+})
+
+it('refreshes Home after a project rename from the Settings gear', async () => {
+  const projection = portfolioFixture()
+  const project = projection.projects[0]
+  const snapshot = await home().json()
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    if (url === projectsHomeUrl) return Response.json({ ...snapshot, mode: 'demo' })
+    if (url === API_ENDPOINTS.portfolio) return Response.json(projection)
+    if (url === API_ENDPOINTS.portfolio + '/projects/' + project.id && init?.method === 'PATCH') {
+      project.name = 'Renamed project'
+      snapshot.projects[0].name = project.name
+      return Response.json(project)
+    }
+    return new Response(null, { status: 503 })
+  }))
+  render(<PortfolioApp />)
+  await screen.findByRole('button', { name: project.name })
+  const gear = screen.getByRole('button', { name: 'Settings' })
+  gear.focus()
+  fireEvent.click(gear)
+  const settings = within(await screen.findByRole('dialog', { name: 'Settings' }))
+  fireEvent.click(settings.getByRole('tab', { name: 'Projects' }))
+  const row = within(await settings.findByRole('region', { name: project.name }))
+  fireEvent.click(row.getByRole('button', { name: 'Rename' }))
+  fireEvent.change(row.getByLabelText('Display name'), { target: { value: 'Renamed project' } })
+  fireEvent.click(row.getByRole('button', { name: 'Save name' }))
+  await settings.findByRole('region', { name: 'Renamed project' })
+  fireEvent.click(settings.getByRole('button', { name: 'Close' }))
+  expect(await screen.findByRole('button', { name: 'Renamed project' })).toBeVisible()
+  expect(gear).toHaveFocus()
 })
 
 it('opens Settings above the Desk and suspends project shortcuts until close', async () => {

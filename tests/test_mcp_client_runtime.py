@@ -424,7 +424,9 @@ class McpClientRuntimeTests(unittest.IsolatedAsyncioTestCase):
         manager = MCPClientManager(McpRuntimeConfig(enabled=False, servers={}))
         self._manager = manager
         await manager.start()
-        names = {cap.name for cap in list_agent_capabilities()}
+        with patch("core.settings.get_settings_store") as store:
+            store.return_value.get_snapshot.return_value.features.calendar = True
+            names = {cap.name for cap in list_agent_capabilities()}
         self.assertTrue(names.issuperset({
             "get_weather_forecast",
             "get_f1_driver_standings",

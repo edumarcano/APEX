@@ -1,9 +1,11 @@
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { applyDisplayPreferences } from '../lib/display'
 import { CelestialBackground } from './CelestialBackground'
 
 afterEach(() => {
+  applyDisplayPreferences({})
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -64,6 +66,24 @@ describe('CelestialBackground', () => {
     setReduced(false)
     move(0, 0)
     expect(plane.style.transform).toBe('')
+  })
+
+  it('stops parallax for either app preference and preserves the system motion override', () => {
+    const setReduced = motionPreference(false)
+    const { container } = render(<CelestialBackground mode="home" />)
+    const plane = container.querySelector('svg')!
+    for (const preferences of [{ reduced_motion: true }, { show_backdrop: false }]) {
+      applyDisplayPreferences(preferences)
+      move(0, 0)
+      expect(plane.style.transform).toBe('')
+    }
+    setReduced(true)
+    applyDisplayPreferences({ reduced_motion: false, show_backdrop: true })
+    move(0, 0)
+    expect(plane.style.transform).toBe('')
+    setReduced(false)
+    move(0, 0)
+    expect(plane.style.transform).not.toBe('')
   })
 
   it('suspends pointer response while the presentation is hidden and resumes when visible', () => {

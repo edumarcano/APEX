@@ -47,7 +47,7 @@ function visibility(initial: DocumentVisibilityState) {
 
 async function openManagement() {
   fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
-  return within(screen.getByRole('dialog', { name: 'Manage projects' }))
+  return within(screen.getByRole('dialog', { name: 'Settings' }))
 }
 
 describe('Portfolio repository refresh', () => {
@@ -170,6 +170,7 @@ describe('Portfolio repository refresh', () => {
     const row = await screen.findByRole('article', { name: 'Example project' })
     const management = await openManagement()
     const projectControls = within(management.getByRole('region', { name: 'Example project' }))
+    fireEvent.click(projectControls.getByRole('button', { name: 'Rename' }))
     const rename = projectControls.getByLabelText('Display name')
     fireEvent.change(rename, { target: { value: 'Editor draft' } })
     fireEvent.click(management.getByRole('button', { name: 'Refresh example/project-a' }))
@@ -281,7 +282,7 @@ describe('Portfolio repository refresh', () => {
 
     render(<PortfolioApp />)
     const management = await openManagement()
-    fireEvent.click(management.getByRole('button', { name: 'Inactive projects' }))
+    fireEvent.click(management.getByRole('button', { name: 'Restore untracked projects' }))
     expect(await screen.findByRole('button', { name: `Restore ${project.name}` })).toBeInTheDocument()
     const form = within(screen.getByRole('region', { name: 'Enroll a project' }))
     fireEvent.change(form.getByLabelText('Display name'), { target: { value: project.name } })

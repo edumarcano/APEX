@@ -383,7 +383,6 @@ function settingsResponse(
       features: {
         weather: false,
         sports: false,
-        email: false,
         calendar: false,
         market: false,
       },
@@ -391,6 +390,8 @@ function settingsResponse(
       football: { teams: [] },
       market: { symbols: [] },
       ask_apex: {
+        allow_project_cloud: false,
+        allow_project_search: false,
         enabled: true,
         selected_model: 'z-ai/glm-5.3-flash',
         sandbox_mode: sandboxMode,

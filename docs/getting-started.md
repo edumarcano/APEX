@@ -57,14 +57,16 @@ Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily 
 </p>
 
 <p align="center">
-  <em>APEX opens on Launch. Choose a workspace or open Settings; Overview waits for an explicit telemetry collection.</em>
+  <em>The Classic fallback shows Launch. APEX normally opens on Home.</em>
 </p>
 
 ### Try Portfolio
 
 APEX opens on **Home**. If startup fails, retry or choose **Open Classic**. See [frontend experience settings](configuration.md#frontend-experience) for existing profiles. Demo starts with synthetic projects and resets project changes when the demo backend restarts.
 
-In production, open **All projects** and choose **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
+In production, choose **All projects → Manage projects** to open the **Projects** tab in Settings. Enter a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
+
+The gear opens the same Settings dialog. Use **Lynx & Models** for model preferences and project permissions, **Sources & MCP** for connections, **App & Display** for desktop and motion preferences, and **System & Diagnostics** to check backend and SQLite health.
 
 Home shows your first four active priorities as stars. Select a star or its name to open the project. Hover over a star or focus it with Tab to read the full cue and confirmed open pull request and issue counts. With incomplete coverage, more work may be open. Press Escape to dismiss the card or select **Open Desk** to enter the project.
 
@@ -260,7 +262,7 @@ Confirm the connector is enabled, its required credential is present, and the pr
 
 ### Google authorization changed
 
-If Gmail or Calendar scopes change, remove the local `token.json` and authorize again. Never commit OAuth tokens or credential files.
+Google Calendar is optional and defaults to off. If you previously connected Gmail and Calendar together, follow the [Calendar reauthorization steps](configuration.md#google-calendar-selection) before reconnecting. APEX no longer reads Gmail.
 
 ## Next references
 

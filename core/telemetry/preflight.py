@@ -256,14 +256,14 @@ def _connector_credential_blockers(names: set[str]) -> list[PreflightBlocker]:
             missing.append("weather")
     if "football" in names and not os.getenv("FOOTBALL_API_KEY"):
         missing.append("football")
-    if names & {"email", "calendar"}:
+    if "calendar" in names:
         paths = get_runtime_paths()
         oauth_files = (
             paths.google_token_path,
             paths.google_credentials_path,
         )
         if not any(path.is_file() for path in oauth_files):
-            missing.extend(sorted(names & {"email", "calendar"}))
+            missing.append("calendar")
 
     if not missing:
         return []

@@ -70,6 +70,12 @@ class StableAgentErrorTests(unittest.TestCase):
                 self.assertNotIn("private-provider-detail", str(result))
 
     def test_calendar_tool_does_not_return_provider_exception_text(self) -> None:
+        from core.settings import CalendarSettings
+
+        store = self.enterContext(mock.patch("core.settings.get_settings_store"))
+        snapshot = store.return_value.get_snapshot.return_value
+        snapshot.features.calendar = True
+        snapshot.calendar = CalendarSettings()
         with mock.patch(
             "clients.google_auth.get_service", return_value=object()
         ), mock.patch(
