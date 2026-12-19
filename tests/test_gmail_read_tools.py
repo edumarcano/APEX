@@ -13,6 +13,7 @@ from core.agent.capabilities import (
     CapabilityError,
     CapabilityErrorCategory,
     invoke_capability,
+    invoke_read_only_capability,
 )
 
 
@@ -239,73 +240,18 @@ class GmailClientTests(unittest.TestCase):
 
 
 class GmailCapabilityTests(unittest.TestCase):
-    def test_search_capability_uses_existing_google_service_and_clamps_count(
-        self,
-    ) -> None:
-        service = object()
-        with mock.patch(
-            "clients.google_auth.get_service",
-            return_value=service,
-        ) as get_service, mock.patch(
-            "clients.gmail_client.search_gmail",
-            return_value={"query": "is:unread", "result_count": 0, "messages": []},
-        ) as search:
-            result = invoke_capability(
-                "search_gmail",
-                {"query": "is:unread", "max_results": 99},
-            )
-
-        get_service.assert_called_once_with("gmail", "v1")
-        search.assert_called_once_with(service, "is:unread", max_results=20)
-        self.assertEqual(result["result_count"], 0)
-
-    def test_missing_google_service_is_authentication_error(self) -> None:
-        with mock.patch("clients.google_auth.get_service", return_value=None):
-            with self.assertRaises(CapabilityError) as raised:
-                invoke_capability("get_gmail_message", {"message_id": "message-1"})
-
-        self.assertEqual(
-            raised.exception.category,
-            CapabilityErrorCategory.AUTHENTICATION,
-        )
-        self.assertEqual(
-            raised.exception.message,
-            "Gmail authentication is required.",
-        )
-
-    def test_blank_gmail_arguments_are_invalid_input(self) -> None:
-        for name, arguments in (
-            ("search_gmail", {"query": "   "}),
-            ("get_gmail_message", {"message_id": "   "}),
-        ):
-            with self.subTest(name=name):
-                with self.assertRaises(CapabilityError) as raised:
-                    invoke_capability(name, arguments)
-                self.assertEqual(
-                    raised.exception.category,
-                    CapabilityErrorCategory.INVALID_INPUT,
-                )
-
-    def test_insufficient_scope_is_authentication_error(self) -> None:
-        with mock.patch(
-            "clients.google_auth.get_service",
-            return_value=object(),
-        ), mock.patch(
-            "clients.gmail_client.search_gmail",
-            side_effect=gmail_client.GmailInsufficientScopeError("private"),
-        ):
-            with self.assertRaises(CapabilityError) as raised:
-                invoke_capability("search_gmail", {"query": "is:unread"})
-
-        self.assertEqual(
-            raised.exception.category,
-            CapabilityErrorCategory.AUTHENTICATION,
-        )
-        self.assertEqual(
-            raised.exception.message,
-            "Gmail read permission is required.",
-        )
-        self.assertNotIn("private", raised.exception.message)
+    def test_stale_gmail_requests_are_unavailable_before_authentication(self) -> None:
+        with mock.patch("clients.google_auth.get_service") as auth:
+            for name, arguments in (
+                ("search_gmail", {"query": "is:unread"}),
+                ("get_gmail_message", {"message_id": "message-1"}),
+            ):
+                for invoke in (invoke_capability, invoke_read_only_capability):
+                    with self.subTest(name=name, invoke=invoke):
+                        with self.assertRaises(CapabilityError) as raised:
+                            invoke(name, arguments)
+                        self.assertEqual(raised.exception.category, CapabilityErrorCategory.UNAVAILABLE)
+            auth.assert_not_called()
 
 
 if __name__ == "__main__":

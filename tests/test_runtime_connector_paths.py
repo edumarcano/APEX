@@ -71,6 +71,8 @@ class ConnectorCacheRuntimePathTests(unittest.TestCase):
                 google_credentials_path=root / "credentials.json",
                 google_token_path=root / "token.json",
             )
+            store = self.enterContext(patch("core.settings.get_settings_store"))
+            store.return_value.get_snapshot.return_value.features.calendar = True
             telemetry_service = Mock(latest=Mock(return_value=None))
             with patch.object(preflight, "get_runtime_paths", return_value=paths), patch.object(
                 tool_catalog, "get_runtime_paths", return_value=paths
@@ -78,13 +80,13 @@ class ConnectorCacheRuntimePathTests(unittest.TestCase):
                 "core.telemetry.service.get_telemetry_service",
                 return_value=telemetry_service,
             ):
-                blockers = preflight._connector_credential_blockers({"email"})
-                available_without_markers = tool_catalog._native_availability("search_gmail")
+                blockers = preflight._connector_credential_blockers({"calendar"})
+                available_without_markers = tool_catalog._native_availability("get_upcoming_calendar_events")
 
                 root.mkdir(parents=True)
                 paths.google_credentials_path.touch()
                 paths.google_token_path.touch()
-                available_with_markers = tool_catalog._native_availability("search_gmail")
+                available_with_markers = tool_catalog._native_availability("get_upcoming_calendar_events")
 
             self.assertEqual(blockers[0].code, "missing_credentials")
             self.assertFalse(available_without_markers[0])

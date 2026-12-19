@@ -78,12 +78,6 @@ APEX_TOOL_FAMILIES: tuple[ApexToolFamily, ...] = (
         ("get_f1_driver_standings", "get_f1_season_calendar"),
     ),
     ApexToolFamily(
-        "mail",
-        "Mail",
-        "Search Gmail and retrieve a selected message.",
-        ("search_gmail", "get_gmail_message"),
-    ),
-    ApexToolFamily(
         "web_search",
         "Web Search",
         "Search capabilities from connected public-web providers.",
@@ -250,6 +244,13 @@ def _native_availability(name: str) -> tuple[bool, str | None]:
     environment/configuration, persisted credential markers, and the latest
     in-memory connector snapshot. It never authenticates or calls a provider.
     """
+    if name == "get_upcoming_calendar_events":
+        from core.settings import get_settings_store
+
+        if not get_settings_store().get_snapshot().features.calendar:
+            return False, "Calendar is disabled."
+    if name in {"search_gmail", "get_gmail_message"}:
+        return False, "Gmail is disabled."
     if name == "search_apex_docs":
         if DEMO_MODE:
             return False, "APEX documentation search is unavailable in demo mode."
@@ -268,8 +269,6 @@ def _native_availability(name: str) -> tuple[bool, str | None]:
     connector_name = {
         "get_weather_forecast": "weather",
         "get_upcoming_calendar_events": "calendar",
-        "search_gmail": "email",
-        "get_gmail_message": "email",
     }.get(name)
     weather_device_eligible = False
     if name == "get_weather_forecast":
@@ -306,7 +305,7 @@ def _native_availability(name: str) -> tuple[bool, str | None]:
         if not default_weather_available():
             return False, "Weather is not configured (TARGET_LOCATION is missing)."
 
-    if name in {"get_upcoming_calendar_events", "search_gmail", "get_gmail_message"}:
+    if name == "get_upcoming_calendar_events":
         paths = get_runtime_paths()
         credentials_path = paths.google_credentials_path
         token_path = paths.google_token_path
@@ -534,7 +533,8 @@ def build_tool_catalog(
 
     # Keep explicit profile references visible even when a capability vanished
     # from both the registry and MCP configuration.
-    for profile in _profile_metadata():
+    profiles = _profile_metadata()
+    for profile in profiles:
         for name in profile.tool_names:
             if name in catalog_tools:
                 continue
@@ -662,10 +662,10 @@ def build_tool_catalog(
         agent=agent_key,  # type: ignore[arg-type]
         groups=groups,
         tools=list(catalog_tools.values()),
-        profiles=_profile_metadata(),
+        profiles=profiles,
         default_profile_id=profile_id,
         default_profile_name=profile_name,
-        default_selected_tool_names=default_tools,
+        default_selected_tool_names=[name for name in default_tools if name in catalog_tools],
         provider_hosted_tools=sorted(hosted_tools),
         context_window=context_window,
         reserved_response_tokens=reserved_response_tokens,

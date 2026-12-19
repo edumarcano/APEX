@@ -68,6 +68,49 @@ class _Service:
 
 
 class MultipleGoogleCalendarsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        store = mock.Mock()
+        self.snapshot = store.get_snapshot.return_value
+        self.snapshot.features.calendar = True
+        self.snapshot.calendar = CalendarSettings(selected_calendar_ids=("team",))
+        for module in ("core.connectors.collect", "core.api.routers.system", "core.settings"):
+            self.enterContext(mock.patch(f"{module}.get_settings_store", return_value=store))
+
+    def test_classic_and_direct_requests_obey_disabled_connectors(self) -> None:
+        from core.agent.capabilities import CapabilityError, invoke_capability, list_agent_capabilities
+        from core.connectors.collect import collect_email
+
+        self.snapshot.features.calendar = False
+        self.snapshot.features.email = True
+        with mock.patch("clients.google_auth.get_service") as auth:
+            with self.assertRaises(HTTPException) as raised:
+                get_google_calendar_choices()
+            self.assertEqual(raised.exception.status_code, 403)
+            self.assertEqual(collect_calendar(settings=self.snapshot.calendar).status, "disabled")
+            self.assertEqual(collect_email().status, "disabled")
+            results = collect_connector_results(
+                features=self.snapshot.features,
+                modules=ModulesSettings(),
+                connectors=["calendar", "email"],
+            )
+            for name in ("calendar", "email"):
+                self.assertEqual(results[name].status, "disabled")
+            tool = "get_upcoming_calendar_events"
+            self.assertNotIn(tool, {item.name for item in list_agent_capabilities()})
+            with self.assertRaises(CapabilityError):
+                invoke_capability(tool)
+            auth.assert_not_called()
+
+    def test_enabling_calendar_uses_saved_selection(self) -> None:
+        from core.agent.capabilities import invoke_capability
+
+        service = _Service([], {"team": [{"items": []}]})
+        with mock.patch("clients.google_auth.get_service", return_value=service) as auth:
+            result = invoke_capability("get_upcoming_calendar_events")
+        auth.assert_called_once_with("calendar", "v3")
+        self.assertEqual(result["selected_calendar_count"], 1)
+        self.assertEqual(service.events().calls[0]["calendarId"], "team")
+
     def test_discovery_filters_unreadable_entries_and_sorts_primary_first(self) -> None:
         service = _Service([
             {"items": [

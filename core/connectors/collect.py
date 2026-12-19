@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from clients import calendar_client, gmail_client, google_auth
+from clients import calendar_client, google_auth
 from core import database
 from core.connectors.models import ConnectorResult, utc_now_iso
 from core.settings import CalendarSettings, get_settings_store
@@ -17,65 +17,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def collect_email() -> ConnectorResult:
-    """Collect unread Gmail telemetry as a typed connector result."""
-    observed_at = utc_now_iso()
-    try:
-        email_service = google_auth.get_service("gmail", "v1")
-        email_data = gmail_client.get_unread_gmail_data(email_service)
-        count = int(email_data.get("count", 0) or 0)
-        items = email_data.get("emails", [])
-        if not isinstance(items, list):
-            items = []
-
-        recent: list[dict[str, str]] = []
-        for email in items[:8]:
-            if not isinstance(email, dict):
-                continue
-            recent.append(
-                {
-                    "id": str(email.get("id", "")),
-                    "thread_id": str(email.get("thread_id", "")),
-                    "revision": str(email.get("revision", "")),
-                    "subject": str(email.get("subject", "")),
-                    "time": str(email.get("time", "")),
-                    "sender": str(email.get("sender", "")),
-                    "received_at": str(email.get("received_at", "")),
-                    "snippet": str(email.get("snippet", ""))[:500],
-                }
-            )
-
-        if recent:
-            recent_emails = [
-                f"'{item['subject']}' at {item['time']}" for item in recent
-            ]
-            recent_emails_str = ", ".join(recent_emails)
-        else:
-            recent_emails_str = "Email Telemetry (24h): No unread emails"
-
-        display = (
-            f"Email Telemetry: {count} unread primary emails. "
-            f"Most recent: {recent_emails_str}"
-        )
-        return ConnectorResult(
-            name="email",
-            status="healthy",
-            freshness="live",
-            reason_code="ok",
-            observed_at=observed_at,
-            display_text=display,
-            data={"count": count, "emails": recent},
-        )
-    except Exception:
-        _LOGGER.warning("Email fetch failed: connection_error")
-        return ConnectorResult(
-            name="email",
-            status="unavailable",
-            freshness="none",
-            reason_code="connection_error",
-            observed_at=observed_at,
-            display_text="ERROR: Check connection",
-            data={"count": 0, "emails": []},
-        )
+    """Keep the Classic connector result shape without accessing Gmail."""
+    return ConnectorResult(name="email", status="disabled", reason_code="disabled")
 
 
 _CALENDAR_WINDOW_DAYS = 14
@@ -198,7 +141,10 @@ def _calendar_data(
 def collect_calendar(*, now: datetime | None = None, settings: CalendarSettings | None = None) -> ConnectorResult:
     """Collect upcoming calendar events as a typed connector result."""
     observed_at = utc_now_iso()
-    calendar_settings = settings or get_settings_store().get_snapshot().calendar
+    snapshot = get_settings_store().get_snapshot()
+    if not snapshot.features.calendar:
+        return ConnectorResult(name="calendar", status="disabled", reason_code="disabled")
+    calendar_settings = settings or snapshot.calendar
     if not calendar_settings.selected_calendar_ids:
         return ConnectorResult(
             name="calendar", status="unavailable", freshness="none", reason_code="no_calendars_selected", observed_at=observed_at,

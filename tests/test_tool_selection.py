@@ -115,6 +115,24 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             p.stop()
         self._temp_dir.cleanup()
 
+    def test_saved_google_tools_cannot_restore_disabled_catalog_entries(self) -> None:
+        hidden = {"search_gmail", "get_gmail_message", "get_upcoming_calendar_events"}
+        profile = ToolProfile(id="old", name="Old", tool_names=tuple(sorted(hidden)))
+        self.store.apply_patch(SettingsPatch(tool_profiles=ToolProfilesPatch(
+            custom_profiles=(profile,), default_profile_by_runtime={"cloud": "old"},
+        )))
+        model = "z-ai/glm-5.3-flash"
+        with patch("clients.google_auth.get_service") as auth:
+            catalog = build_tool_catalog("apex", model_id=model)
+            self.assertTrue(hidden.isdisjoint(tool.name for tool in catalog.tools))
+            self.assertTrue(hidden.isdisjoint(catalog.default_selected_tool_names))
+            for item in catalog.profiles:
+                self.assertTrue(hidden.isdisjoint(item.tool_names))
+            selected = resolve_selected_tools("apex", sorted(hidden), model_id=model)
+            self.assertEqual(selected.descriptors, ())
+            self.assertEqual({item.name for item in selected.diagnostics.rejected_tools}, hidden)
+            auth.assert_not_called()
+
     def test_catalog_groups_native_and_configured_mcp_tools(self) -> None:
         catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
         self.assertEqual(catalog.default_profile_id, "all_allowed")

@@ -23,7 +23,7 @@ def is_connector_enabled(
     if name == "weather":
         return features.weather
     if name == "email":
-        return features.email
+        return False
     if name == "calendar":
         return features.calendar
     if name == "f1":
@@ -123,12 +123,8 @@ def collect_connector_results(
             results["football"] = disabled_result("football")
 
     if _wanted("email"):
-        if is_connector_enabled("email", features=features, modules=modules):
-            _before("email")
-            results["email"] = collect_email()
-        else:
-            _LOGGER.info("Email module bypassed via user preference")
-            results["email"] = disabled_result("email")
+        results["email"] = collect_email()
+
 
     if _wanted("calendar"):
         if is_connector_enabled("calendar", features=features, modules=modules):

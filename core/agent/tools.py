@@ -204,7 +204,10 @@ def get_upcoming_calendar_events(days: int = 14) -> dict[str, Any]:
     from core.config import DEMO_MODE
     from core.settings import get_settings_store
 
-    settings = get_settings_store().get_snapshot().calendar
+    snapshot = get_settings_store().get_snapshot()
+    if not snapshot.features.calendar:
+        raise CapabilityError(CapabilityErrorCategory.UNAVAILABLE, "Calendar is disabled.")
+    settings = snapshot.calendar
     if not settings.selected_calendar_ids:
         return {"days_queried": days, "events": [], "selected_calendar_count": 0}
 
@@ -253,114 +256,12 @@ def get_upcoming_calendar_events(days: int = 14) -> dict[str, Any]:
         return {"error": "Calendar data unavailable."}
 
 
-def _gmail_service() -> Any:
-    from google.auth.exceptions import GoogleAuthError
-
-    try:
-        from clients.google_auth import get_service
-
-        service = get_service("gmail", "v1")
-    except (FileNotFoundError, GoogleAuthError) as exc:
-        raise CapabilityError(
-            CapabilityErrorCategory.AUTHENTICATION,
-            "Gmail authentication is required.",
-        ) from exc
-    except Exception as exc:
-        _LOGGER.warning(
-            "Agent tool unavailable: tool=gmail error_type=%s",
-            type(exc).__name__,
-        )
-        raise CapabilityError(
-            CapabilityErrorCategory.UNAVAILABLE,
-            "Gmail service is unavailable.",
-        ) from exc
-    if not service:
-        raise CapabilityError(
-            CapabilityErrorCategory.AUTHENTICATION,
-            "Gmail authentication is required.",
-        )
-    return service
+def search_gmail(query: str, max_results: int = 10) -> NoReturn:
+    raise CapabilityError(CapabilityErrorCategory.UNAVAILABLE, "Gmail is disabled.")
 
 
-def _raise_gmail_capability_error(exc: Exception) -> NoReturn:
-    from clients.gmail_client import (
-        GmailAuthenticationRequiredError,
-        GmailInsufficientScopeError,
-    )
-
-    error_category = CapabilityErrorCategory.AUTHENTICATION
-    if isinstance(exc, GmailAuthenticationRequiredError):
-        message = "Gmail authentication is required."
-    elif isinstance(exc, GmailInsufficientScopeError):
-        message = "Gmail read permission is required."
-    else:
-        error_category = CapabilityErrorCategory.UPSTREAM_FAILURE
-        message = "Gmail data is unavailable."
-        _LOGGER.warning(
-            "Agent tool unavailable: tool=gmail error_type=%s",
-            type(exc).__name__,
-        )
-    raise CapabilityError(
-        error_category,
-        message,
-    ) from exc
-
-
-def _invoke_gmail(
-    operation: Callable[..., dict[str, Any]],
-    /,
-    *args: Any,
-    **kwargs: Any,
-) -> dict[str, Any]:
-    try:
-        return operation(_gmail_service(), *args, **kwargs)
-    except CapabilityError:
-        raise
-    except Exception as exc:
-        _raise_gmail_capability_error(exc)
-
-
-def search_gmail(query: str, max_results: int = 10) -> dict[str, Any]:
-    """Search Gmail without changing any messages.
-
-    Args:
-        query: Gmail search expression, such as ``from:example.com is:unread``.
-        max_results: Maximum number of results to return, clamped to 1–20.
-
-    Returns:
-        A bounded list of message identifiers, thread identifiers, sender,
-        subject, date, labels, and snippets.
-    """
-    from clients.gmail_client import search_gmail as fetch_messages
-
-    query = query.strip()
-    if not query:
-        raise CapabilityError(
-            CapabilityErrorCategory.INVALID_INPUT,
-            "Gmail search query cannot be empty.",
-        )
-    return _invoke_gmail(
-        fetch_messages,
-        query,
-        max_results=max(1, min(_GMAIL_SEARCH_MAX_RESULTS, max_results)),
-    )
-
-
-def get_gmail_message(message_id: str) -> dict[str, Any]:
-    """Retrieve one Gmail message as bounded, sanitized plain text.
-
-    Attachments, embedded resources, active HTML, and raw MIME data are never
-    returned.
-    """
-    from clients.gmail_client import get_gmail_message as fetch_message
-
-    message_id = message_id.strip()
-    if not message_id:
-        raise CapabilityError(
-            CapabilityErrorCategory.INVALID_INPUT,
-            "Gmail message identifier cannot be empty.",
-        )
-    return _invoke_gmail(fetch_message, message_id)
+def get_gmail_message(message_id: str) -> NoReturn:
+    raise CapabilityError(CapabilityErrorCategory.UNAVAILABLE, "Gmail is disabled.")
 
 
 def _raise_microsoft_todo_capability_error(exc: Exception) -> NoReturn:
@@ -917,6 +818,8 @@ def register_native_capabilities() -> None:
             },
             **{
                 **native_common,
+                "expose_to_agent": False,
+                "expose_to_client_display": False,
                 "max_output_chars": _GMAIL_OUTPUT_MAX_CHARS,
             },
         ),
@@ -948,6 +851,8 @@ def register_native_capabilities() -> None:
             },
             **{
                 **native_common,
+                "expose_to_agent": False,
+                "expose_to_client_display": False,
                 "max_output_chars": _GMAIL_OUTPUT_MAX_CHARS,
             },
         ),

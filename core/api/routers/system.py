@@ -104,6 +104,8 @@ def get_global_config() -> dict[str, Any]:
     runtime, model_id, effort = resolve_model_selection(snapshot.ask_apex)
     return {
         "ui_experience": snapshot.ui.experience,
+        "reduced_motion": snapshot.ui.reduced_motion,
+        "show_backdrop": snapshot.ui.show_backdrop,
         "ask_apex_enabled": snapshot.ask_apex.enabled,
         "market_enabled": snapshot.features.market,
         "max_recent_conversation_messages": config.MAX_RECENT_CONVERSATION_MESSAGES,
@@ -324,6 +326,8 @@ async def patch_runtime_settings(
 @router.get("/api/v1/google-calendar/calendars")
 def get_google_calendar_choices() -> dict[str, Any]:
     """Return bounded, sanitized Google Calendar picker choices."""
+    if not get_settings_store().get_snapshot().features.calendar:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Calendar is disabled.")
     try:
         from clients.calendar_client import list_readable_calendars
         from clients.google_auth import get_service
