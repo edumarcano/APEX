@@ -110,7 +110,11 @@ export function useProjectSnapshot<T>(
     }
   }
 
-  return { snapshot, problem, pending, reload, save }
+  function adopt(value: T) {
+    if (!operation.current && !problem) setSnapshot(value)
+  }
+
+  return { snapshot, problem, pending, reload, save, adopt }
 }
 
 export function useRefreshReferenceLinks(

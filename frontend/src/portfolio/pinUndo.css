@@ -1,0 +1,14 @@
+.pin-undo {
+  position: fixed;
+  inset: auto 50% 1.5rem auto;
+  transform: translateX(50%);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 1rem;
+  border: 1px solid #93c5fd55;
+  border-radius: 0.75rem;
+  background: #111c30;
+  color: #e2edf9;
+}

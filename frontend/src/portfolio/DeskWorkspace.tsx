@@ -10,8 +10,8 @@ import { DeskLibrary } from './DeskLibrary'
 import { DeskSurface } from './DeskSurface'
 import { PinComposer } from './PinComposer'
 import type { DeskProps } from './ProjectDesk'
-import { PinEditor, type PinEditorTarget } from './ProjectPins'
-import { guardReferenceLink, type DeskSource } from './projectChoices'
+import { PinEditor, PinUndo, type PinEditorTarget } from './ProjectPins'
+import { guardReferenceLink, type parseDesk, type DeskSource } from './projectChoices'
 import type { ProjectLibraryRow } from './projectLibrary'
 import { pinStatuses, type PinStatus } from './types'
 import { useDeskPins } from './useDeskPins'
@@ -20,7 +20,7 @@ import './deskPins.css'
 
 type Props = DeskProps & Pick<ComponentProps<typeof DeskSurface>,
   'items' | 'busy' | 'startHereId' | 'waiting' | 'onChange' | 'renderOpen'> &
-  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { onBatch: (sources: DeskSource[]) => Promise<boolean>; version: string; revision: number; invalidation: number; locate: { id: string } | null }
+  Pick<ComponentProps<typeof DeskLibrary>, 'onPlace' | 'onStart' | 'onRefresh'> & { deskRevision: number; reconcilePins: (value?: ReturnType<typeof parseDesk>) => void; onBatch: (sources: DeskSource[]) => Promise<boolean>; version: string; revision: number; invalidation: number; locate: { id: string } | null }
 
 function pinStatus(row: ProjectLibraryRow) {
   return pinStatuses.find(status => row.state === status)
@@ -28,7 +28,7 @@ function pinStatus(row: ProjectLibraryRow) {
 
 export function DeskWorkspace(props: Props) {
   const { projectId, mode, linkPolicy, version, library, captureRequest, onCapture,
-    items, busy, onPlace, onMarker, onSearch, search } = props
+    items, onPlace, onMarker, onSearch, search } = props
   const placedIds = items.flatMap(item => item.source.kind === 'pin' && item.available ? [item.source.pin_id] : [])
   const notes = useDeskPins(projectId, mode, linkPolicy, version, placedIds)
   const [editor, setEditor] = useState<Extract<PinEditorTarget, { kind: 'edit' | 'remove' }> | null>(null)
@@ -39,11 +39,14 @@ export function DeskWorkspace(props: Props) {
   const itemId = current?.available && current.source.kind === 'github' ? current.source.item_id : null
   const pins = useProjectPins({
     projectId, mode, readVersion: version, visible: false, onMarker,
+    desk: { revision: props.revision, desk_revision: props.deskRevision, policy: linkPolicy, reconcile: props.reconcilePins },
     onSaved: refresh, onResumeChanged: refresh,
     onPinObserved: (_, pin, previous) => {
       if (!pin || previous && previous.revision !== pin.revision) notes.retry()
     },
   })
+  const busy = props.busy || pins.pending !== null
+  const toast = <PinUndo pins={pins} disabled={busy} />
   useLayoutEffect(() => {
     if (editor) dialog.current?.showModal()
   }, [editor])
@@ -155,12 +158,12 @@ export function DeskWorkspace(props: Props) {
       return
     }
     if (row.title !== pin.text || row.state !== pin.status || row.updated_at !== pin.updated_at) {
-      notes.retry()
+      refresh()
       setMessage('This pin changed. Review the latest note before changing its status.')
       return
     }
     const result = await pins.save({ kind: 'edit', pin, patch: { status } })
-    if (result?.ok) setMessage(status === 'done' ? 'Pin marked done.' : status === 'note' ? 'Pin reopened.' : 'Pin marked Next up.')
+    if (result?.ok) setMessage(status === 'done' ? '' : status === 'note' ? 'Pin reopened.' : 'Pin marked Next up.')
     else if (result && result.status !== 412) {
       notes.retry()
       setMessage('Could not confirm this change. Check the latest pin and try again.')
@@ -168,7 +171,7 @@ export function DeskWorkspace(props: Props) {
   }
 
   function actions(row: ProjectLibraryRow) {
-    const disabled = pins.pending !== null || pins.modeChanged
+    const disabled = busy || pins.modeChanged
     return <div className="desk-pin-actions">
       {row.state === 'note' && <button disabled={disabled} onClick={() => void change(row, 'next_up')}>Next up</button>}
       <button disabled={disabled} onClick={() => void change(row, row.state === 'done' ? 'note' : 'done')}>
@@ -224,12 +227,13 @@ export function DeskWorkspace(props: Props) {
                 {row.in_focus && ' · In focus'}</small>
             </div>
             {actions(row)}
-            {!row.in_focus && <button disabled={busy} onClick={() => onPlace({ kind: 'pin', id: row.key.id })}>
+            {!row.in_focus && row.state !== 'done' && <button disabled={busy} onClick={() => onPlace({ kind: 'pin', id: row.key.id })}>
               <Plus size={14} aria-hidden="true" /> Add to focus</button>}
           </li>)}</ul>
       </section>
     </div>
   if (managing) return <div ref={workspaceRoot}>
+    {toast}
     <DeskLibrary open revision={props.revision} invalidation={props.invalidation} repairId={props.repairId ?? null} projectId={projectId} mode={mode}
       search={search} onSearch={onSearch} linkPolicy={linkPolicy} items={labeled} busy={busy}
       onPlace={onPlace} onStart={props.onStart} onRefresh={props.onRefresh} onClose={() => {
@@ -239,14 +243,14 @@ export function DeskWorkspace(props: Props) {
   </div>
   const resultVersion = version + ':' + pinRevision
   const renderInspector = (row: ProjectLibraryRow, onDenied?: () => void) => <>
-    <ProjectInspector {...props} row={row} onDenied={onDenied} onRefresh={refresh} />
+    <ProjectInspector {...props} busy={busy} row={row} onDenied={onDenied} onRefresh={refresh} />
     {row.available && row.key.kind === 'pin' && <div className="projects-actions">
-      <button disabled={!!pins.pending} onClick={() => void change(row)}>Edit pin</button>
+      {actions(row)}
       <button disabled={!!pins.pending} onClick={() => void change(row, 'remove')}>Remove pin</button>
       {message && <p role="status">{message}</p>}
     </div>}
   </>
-  if (library) return <>{pinDialog}<LibraryWorkspace {...props} layout={layout} visit={workspace.collection}
+  if (library) return <>{toast}{pinDialog}<LibraryWorkspace {...props} busy={busy} layout={layout} visit={workspace.collection}
     onCursorConflict={() => { props.setUndo(null); props.onRefresh() }}
     version={resultVersion} searchRequest={focusSearch} renderInspector={renderInspector} /></>
   const results = <ProjectBrowse session={browse} pinRequest={props.pinRequest}
@@ -254,7 +258,7 @@ export function DeskWorkspace(props: Props) {
     version={resultVersion} busy={busy} items={labeled} onPlace={onPlace}
     onLibrary={onCollection} searchRequest={focusSearch} visible={open} renderInspector={renderInspector} />
   return <div data-browse-workspace="" ref={workspaceRoot}>
-    {pinDialog}
+    {toast}{pinDialog}
     <ProjectSplit main={main} width={layout.width} onWidth={width => layout.save({ width })}
       onCompact={setCompact} open={open} busy={busy} panel={<>
         {compact && <button type="button" onClick={togglePanel}>Back to Desk</button>}

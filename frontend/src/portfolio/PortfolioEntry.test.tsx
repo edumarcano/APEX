@@ -1021,7 +1021,7 @@ it('saves from an empty Desk and updates recent notes without loading Activity o
   expect(fetch.mock.calls.some(([url, init]) => url === portfolioResumeUrl || init?.method === 'PUT')).toBe(false)
 })
 
-it('changes a placed pin by revision without changing roles or revealing a stale reference on read failure', async () => {
+it('completes and restores both roles by receipt without revealing a stale reference on read failure', async () => {
   installDialogStub()
   const now = '2026-12-03T14:00:00Z'
   const saved = { ...reference, source: { kind: 'pin', pin_id: 'pin-a' }, title: 'Stale title', repository: null, url: null }
@@ -1042,14 +1042,15 @@ it('changes a placed pin by revision without changing roles or revealing a stale
         state: pin.status, updated_at: now, time_kind: 'updated', repository: null, item_kind: null, number: null,
         number_label: null, draft: null, anchor_title: null, anchor_id: null, review_version: null }] })
     }
-    if (url === pinUrl(pin.id)) {
-      if (init?.method === 'PATCH') {
-        const patch = JSON.parse(String(init.body))
-        writes.push(patch)
-        pin.status = patch.status
-        pin.revision++
-      }
-      return Response.json(pin)
+    if (url === pinUrl(pin.id)) return Response.json(pin)
+    if (url === `${API_ENDPOINTS.portfolio}/projects/${pin.project_id}/pins/${pin.id}/lifecycle`) {
+      const body = JSON.parse(String(init?.body))
+      writes.push([init?.method, new Headers(init?.headers).get('X-APEX-Portfolio-Mode'), body])
+      pin.status = body.action === 'complete' ? 'done' : 'next_up'
+      pin.revision++
+      return Response.json({ pin, desk: pin.status === 'done'
+        ? { ...emptyDesk, revision: 8, desk_revision: 6, waiting: { reference_id: null, reason: 'Needs review' } }
+        : { ...desk, revision: 9, desk_revision: 7 } })
     }
     throw new Error('Unexpected request')
   })
@@ -1066,14 +1067,23 @@ it('changes a placed pin by revision without changing roles or revealing a stale
   expect(reopened.getByRole('textbox')).toHaveValue('Unfinished edit')
   fireEvent.click(reopened.getByRole('button', { name: 'Cancel' }))
   fireEvent.click(await focus.findByRole('button', { name: 'Mark done' }))
-  expect(await focus.findByRole('button', { name: 'Reopen' })).toBeVisible()
-  expect(focus.getByText('Needs review')).toBeVisible()
-  expect(focus.getByRole('button', { name: 'Current note' })).toBeVisible()
+  const undo = await screen.findByRole('button', { name: 'Undo' })
+  expect(screen.getByText('Needs review')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Current note' })).toBeNull()
+  fireEvent.click(undo)
+  const restored = within(await screen.findByRole('region', { name: 'Desk objects' }))
+  expect(await restored.findByRole('button', { name: 'Current note' })).toBeVisible()
+  expect(restored.getByText('Needs review')).toBeVisible()
+  expect(restored.getByText('Start here', { selector: 'strong' })).toBeVisible()
   failed = true
-  fireEvent.click(focus.getByRole('button', { name: 'Reopen' }))
+  fireEvent.click(restored.getByRole('button', { name: 'Mark done' }))
   await screen.findByRole('button', { name: 'Retry pins' })
   expect(screen.queryByText('Stale title')).toBeNull()
-  expect(writes).toEqual([{ status: 'done', expected_revision: 3 }, { status: 'note', expected_revision: 4 }])
+  expect(writes).toEqual([
+    ['POST', 'sandbox', { action: 'complete', expected_revision: 3, revision: 0, desk_revision: 0 }],
+    ['POST', 'sandbox', { action: 'undo', expected_revision: 4, revision: 8, desk_revision: 6 }],
+    ['POST', 'sandbox', { action: 'complete', expected_revision: 5, revision: 9, desk_revision: 7 }],
+  ])
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
 })
 

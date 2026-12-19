@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 
+import './pinUndo.css'
 import { ExternalAnchor } from '../components/ExternalAnchor'
 import { repositoryLink } from './data'
 import { IssueAction } from './IssueAction'
@@ -14,14 +15,23 @@ type Pins = ReturnType<typeof useProjectPins>
 export type PinEditorTarget =
   | { kind: 'add'; item: Pick<PortfolioItem, 'id' | 'title'> | null }
   | { kind: 'edit' | 'remove'; pin: PortfolioPin }
-  | { kind: 'status'; pin: PortfolioPin; status: 'next_up' | 'done'; failure: 'conflict' | 'retry' }
+  | { kind: 'status'; pin: PortfolioPin; status: 'note' | 'done'; failure: 'conflict' | 'retry' }
 
 type Conflict = { kind: 'pending' } | { kind: 'review'; pin: PortfolioPin } | { kind: 'missing' }
 
 const textLimit = 2000
 const textHelp = 'Enter 1 to 2,000 characters.'
 const statusLabels: Record<PinStatus, string> = { note: 'Note', next_up: 'Next up', done: 'Done' }
-const statusActions = { next_up: 'Reopen as Next up', done: 'Mark done' }
+const statusActions = { note: 'Reopen', done: 'Mark done' }
+
+export function PinUndo({ pins, disabled }: { pins: Pins; disabled: boolean }) {
+  const { undo } = pins
+  if (pins.undoFailed) return <p role="alert">Could not undo completion. Review the latest pin and Desk.</p>
+  if (!undo) return null
+  return <div className="pin-undo" role="status">Pin marked done.
+    <button type="button" disabled={disabled} onClick={() => void undo()}>Undo</button>
+  </div>
+}
 
 function anchorLabel(pin: PortfolioPin) {
   return pin.anchor_title ?? (pin.item_id === null ? 'Project' : 'Saved activity')
@@ -70,11 +80,11 @@ export function ProjectPins({ id, projectName, open, pins, drafts, target, onEdi
     void load(filter)
   }
 
-  async function changeStatus(pin: PortfolioPin, nextStatus: 'next_up' | 'done') {
+  async function changeStatus(pin: PortfolioPin, nextStatus: 'note' | 'done') {
     setStatus('')
     const result = await pins.save({ kind: 'edit', pin, patch: { status: nextStatus } })
     if (result?.ok) {
-      finish(nextStatus === 'done' ? 'Pin marked done.' : 'Pin reopened.')
+      finish(nextStatus === 'done' ? '' : 'Pin reopened.')
     } else if (result && result.status !== 412) {
       onEdit({ kind: 'status', pin, status: nextStatus, failure: result.status === 409 || result.status === 404 ? 'conflict' : 'retry' })
     }
@@ -82,7 +92,7 @@ export function ProjectPins({ id, projectName, open, pins, drafts, target, onEdi
 
   function pinContent(pin: PortfolioPin) {
     const repo = pin.source_url && sourceRepository(pin.source_url)
-    const nextStatus = pin.status === 'next_up' ? 'done' : pin.status === 'done' ? 'next_up' : null
+    const nextStatus = pin.status === 'done' ? 'note' : 'done'
     return <>
       <div className="portfolio-pin-meta">
         {pin.source_url && repo
@@ -108,6 +118,7 @@ export function ProjectPins({ id, projectName, open, pins, drafts, target, onEdi
   return <section id={id} className="portfolio-pins" aria-labelledby={`${id}-heading`} hidden={!open}>
     <h3 id={`${id}-heading`} tabIndex={-1} ref={heading}>Private pins for {projectName}</h3>
     <p role="status">{pending === 'list' ? 'Loading pins…' : pending === 'focus' ? 'Loading saved pin…' : target ? '' : status}</p>
+    <PinUndo pins={pins} disabled={blocked || !!target || !open} />
     {modeChanged && <>
       <p role="alert">The portfolio mode changed. {target && (target.kind === 'add' || target.kind === 'edit')
         ? 'Copy your draft before reloading projects.' : 'Reload projects before editing pins.'}</p>
@@ -163,7 +174,7 @@ export function ProjectPins({ id, projectName, open, pins, drafts, target, onEdi
 export function PinEditor({ target, pins, drafts, onFinish }: { drafts: PinDrafts; target: Exclude<PinEditorTarget, { kind: 'add' }>; pins: Pins; onFinish: (message?: string) => void }) {
   const [draft] = useState(() => target.kind === 'edit' ? drafts.edits.get(target.pin.id) : undefined)
   const [text, setText] = useState(draft?.text ?? target.pin.text)
-  const [status, setStatus] = useState<PinStatus>(draft?.status ?? target.pin.status)
+  const [status, setStatus] = useState<PinStatus>(target.pin.status === 'done' || draft?.status === 'done' ? target.pin.status : draft?.status ?? target.pin.status)
   const [conflict, setConflict] = useState<Conflict | null>(
     (target.kind === 'status' && target.failure === 'conflict') || (draft && draft.revision !== target.pin.revision)
       ? { kind: 'pending' } : null)
@@ -175,10 +186,10 @@ export function PinEditor({ target, pins, drafts, onFinish }: { drafts: PinDraft
   const removing = target.kind === 'remove'
   const editingText = target.kind === 'edit'
   const textChanged = target.kind === 'edit' && text.trim() !== target.pin.text
-  const statusChanged = target.kind === 'edit' && status !== target.pin.status
+  const currentPin = conflict?.kind === 'review' ? conflict.pin : target.pin
+  const statusChanged = target.kind === 'edit' && status !== target.pin.status && currentPin.status !== 'done'
   const canSave = !busy && !pins.modeChanged && conflict?.kind !== 'pending' && conflict?.kind !== 'missing' &&
     (target.kind !== 'edit' || textChanged || statusChanged)
-  const currentPin = conflict?.kind === 'review' ? conflict.pin : target.pin
 
   function rememberEdit(text: string, status: PinStatus) {
     if (text === target.pin.text && status === target.pin.status) drafts.edits.delete(target.pin.id)
@@ -208,7 +219,7 @@ export function PinEditor({ target, pins, drafts, onFinish }: { drafts: PinDraft
     if (result.ok) {
       if (target.kind !== 'status') drafts.edits.delete(target.pin.id)
       onFinish(removing ? 'Pin removed.' : target.kind === 'status'
-        ? target.status === 'done' ? 'Pin marked done.' : 'Pin reopened.' : 'Pin saved.')
+        ? target.status === 'done' ? '' : 'Pin reopened.' : 'Pin saved.')
     } else if (result.status === 409 || result.status === 404) {
       setConflict({ kind: 'pending' })
     } else if (result.status === 422) {
@@ -263,9 +274,9 @@ export function PinEditor({ target, pins, drafts, onFinish }: { drafts: PinDraft
       </label>
       <p id={helpId} className="portfolio-pin-meta">{textHelp}</p>
       <label>Pin status
-        <select value={status} disabled={busy || pins.modeChanged}
+        <select value={status} disabled={busy || pins.modeChanged || target.pin.status === 'done'}
           onChange={(event) => rememberEdit(text, event.target.value as PinStatus)}>
-          {pinStatuses.map((choice) => <option key={choice} value={choice}>{statusLabels[choice]}</option>)}
+          {pinStatuses.filter(choice => target.pin.status === 'done' ? choice === 'done' : choice !== 'done').map((choice) => <option key={choice} value={choice}>{statusLabels[choice]}</option>)}
         </select>
       </label>
     </> : conflict?.kind !== 'review' && <p className="portfolio-pin-text">{target.pin.text}</p>}

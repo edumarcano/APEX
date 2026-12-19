@@ -224,7 +224,7 @@ function Browse(props: Props & { owner: string }) {
 
   function action(entry: ProjectLibraryRow, index: number) {
     const { kind, id } = entry.key
-    if (kind === 'notion' || !entry.available) return null
+    if (kind === 'notion' || !entry.available || entry.state === 'done') return null
     const source = { kind, id }
     if (entry.in_focus || placedReference(items, source)) return <small>In focus</small>
     return <BrowsePlacement title={entry.title} items={items} disabled={busy || !visible}
