@@ -60,6 +60,26 @@ function home(referenceResponse: typeof reference | null = null) {
   })
 }
 
+it.each(['demo', 'sandbox'])('loads local %s Home counts without refreshing repositories', async mode => {
+  const projection = portfolioFixture()
+  const repository = projection.projects[0].repositories[0]
+  repository.open_work = {
+    issue: { items: [], coverage: { ...repository, status: 'complete', cached_count: 3, confirmed_count: 3 } },
+    pull_request: { items: [], coverage: { ...repository, status: 'complete', cached_count: 0, confirmed_count: 0 } },
+  }
+  const fetch = vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode })
+    if (url === API_ENDPOINTS.portfolio) return Response.json({ ...projection, mode })
+    throw new Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<PortfolioApp />)
+  fireEvent.mouseEnter(await screen.findByRole('button', { name: 'Example project' }))
+  expect(await screen.findByText('Issues 3')).toBeVisible()
+  expect(screen.getByText('PRs 0')).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectsHomeUrl, API_ENDPOINTS.portfolio])
+})
+
 async function openManagement(deskRevision?: number) {
   let revision = 0
   const writes: RequestInit[] = []
@@ -208,6 +228,7 @@ it('renders the narrow home before collecting due repositories once across view 
 it('opens only the selected local Desk in sandbox and rejects a mode change before showing saved material', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async (url) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === API_ENDPOINTS.portfolio) return Response.json({ ...cached, mode: 'sandbox' })
     if (url === urls.desk) return new Response(null, { status: 412 })
     throw new Error(`Unexpected request ${url}`)
   })
@@ -215,8 +236,8 @@ it('opens only the selected local Desk in sandbox and rejects a mode change befo
   render(<PortfolioApp />)
   fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(/mode changed/i)
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectsHomeUrl, urls.desk])
-  expect(fetch.mock.calls[1][1]).toMatchObject({ cache: 'no-store', headers: { 'X-APEX-Portfolio-Mode': 'sandbox' } })
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectsHomeUrl, API_ENDPOINTS.portfolio, urls.desk])
+  expect(fetch.mock.calls[2][1]).toMatchObject({ cache: 'no-store', headers: { 'X-APEX-Portfolio-Mode': 'sandbox' } })
   fireEvent.click(screen.getByRole('button', { name: 'Reload Projects' }))
   expect(await screen.findByRole('button', { name: 'Example project' })).toHaveFocus()
 })
@@ -426,7 +447,7 @@ it('opens the exact Next up pin on Desk and limits Timeline to project Activity'
   const browse = await screen.findByRole('region', { name: 'Browse' })
   expect(await within(browse).findByText(pin.text)).toBeVisible()
   expect(screen.getByRole('button', { name: 'Desk' })).toHaveAttribute('aria-current', 'page')
-  expect(fetch.mock.calls.some(([url]) => url === API_ENDPOINTS.portfolio)).toBe(false)
+  expect(fetch.mock.calls.filter(([url]) => url === API_ENDPOINTS.portfolio)).toHaveLength(1)
   await clickButton('Activity')
   await clickButton('Timeline')
   fireEvent.click(screen.getByRole('button', { name: 'Desk' }))
@@ -969,6 +990,7 @@ it('saves from an empty Desk and updates recent notes without loading Activity o
   let rows: unknown[] = []
   const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
     if (url === projectsHomeUrl) return Response.json({ ...await home().json(), mode: 'sandbox' })
+    if (url === API_ENDPOINTS.portfolio) return Response.json({ ...cached, mode: 'sandbox' })
     if (url === urls.libraryQuery) return Response.json(JSON.parse(String(init?.body)).scope === 'pins'
       ? { ...pinPage, total: rows.length, rows } : pinPage)
     if (init?.method === 'POST' && url === projectPinsUrl(projectId)) {
@@ -995,7 +1017,8 @@ it('saves from an empty Desk and updates recent notes without loading Activity o
   expect(field).toHaveFocus()
   expect(field).toHaveValue('')
   expect(writes).toEqual([{ id: expect.any(String), item_id: null, text: 'pick this up' }])
-  expect(fetch.mock.calls.some(([url, init]) => url === API_ENDPOINTS.portfolio || init?.method === 'PUT')).toBe(false)
+  expect(fetch.mock.calls.filter(([url]) => url === API_ENDPOINTS.portfolio)).toHaveLength(1)
+  expect(fetch.mock.calls.some(([url, init]) => url === portfolioResumeUrl || init?.method === 'PUT')).toBe(false)
 })
 
 it('changes a placed pin by revision without changing roles or revealing a stale reference on read failure', async () => {

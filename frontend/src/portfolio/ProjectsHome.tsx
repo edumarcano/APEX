@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
 import { HeaderTools, type SyncState } from './HeaderTools'
@@ -12,6 +12,16 @@ import { ReferenceAction } from './ReferenceAction'
 import type { Portfolio, RepositoryLinks } from './types'
 import { exchangePreview, useOrbitDrag, type OrbitHandle } from './useOrbitDrag'
 import { useProjectSnapshot, useRefreshReferenceLinks } from './useProjectSnapshot'
+
+const starLimit = 4
+
+function starPoint(index: number, count: number) {
+  // Distribute each side along an arc, keeping the central mark clear.
+  const side = index % 2 ? 1 : -1
+  const rows = Math.ceil((count - index % 2) / 2)
+  const angle = rows === 1 ? -0.35 : (Math.floor(index / 2) / (rows - 1) - 0.5) * Math.PI / 2
+  return { x: (50 + side * 27 * Math.cos(angle)) + '%', y: (50 + 34 * Math.sin(angle)) + '%', lower: angle > 0 }
+}
 
 const noLinks: RepositoryLinks = {}
 
@@ -29,7 +39,9 @@ export type HomePosition = {
 }
 export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], position: HomePosition, repairId?: string) => void
 
-export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady, sync = 'idle' }: {
+export function ProjectsHome({ portfolio, onHalo, onOpen, returnPosition, linkPolicy, onHomeReady, sync = 'idle' }: {
+  portfolio?: Portfolio
+  onHalo?: (dot: HTMLElement | null) => void
   sync?: SyncState
   onOpen: OpenProjectView; returnPosition?: HomePosition; linkPolicy?: ReferenceLinkPolicy; onHomeReady?: (home: HomeSnapshot) => void
 }) {
@@ -129,6 +141,28 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady, 
   const scope = snapshot && !blocked && !showing ? `${snapshot.mode}:${snapshot.revision}` : null
   const drag = useOrbitDrag(scope, shortlist, ranks, save)
 
+  const [hover, setHover] = useState<string>()
+  const [focused, setFocused] = useState<string>()
+  const stars = shortlist.slice(0, starLimit)
+  const active = !showing && !drag.message ? hover ?? focused : undefined
+  const activeStar = stars.find(project => project.id === active)
+  useLayoutEffect(() => {
+    if (!activeStar) return
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return
+      if (focused) document.getElementById('project-row-' + focused)?.focus()
+      setHover(undefined)
+      setFocused(undefined)
+    }
+    window.addEventListener('keydown', dismiss)
+    return () => window.removeEventListener('keydown', dismiss)
+  }, [activeStar, focused])
+  useLayoutEffect(() => {
+    if (!activeStar || !onHalo) return
+    onHalo(document.getElementById('star-' + activeStar.id))
+    return () => onHalo(null)
+  }, [activeStar, onHalo, snapshot])
+
   const feedback = <>
     {conflict && !pending && !problem && <p role="alert" id="projects-error" tabIndex={-1}>
       Projects changed elsewhere. The latest choices are shown. Your edit wasn’t applied.
@@ -155,20 +189,41 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady, 
   function item(project: ProjectHomeEntry, surface: Surface) {
     if (!snapshot) return null
     const rank = ranks.get(project.id) ?? 0
-    return <li key={project.id}
-      {...(surface === 'star' || surface === 'more' ? drag.dropZone(rank) : {})} className={surface === 'star' ? 'orbit-star' : undefined}>
-      <OrbitProject project={project} mode={snapshot.mode} rank={rank} shortlist={shortlist}
-        revision={snapshot.revision} handle={drag.handle(project)}
-        surface={surface} expanded={drawer?.expanded?.includes(project.id) ?? false}
-        blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
-        onOptions={(trigger) => {
-          if (surface === 'drawer' && drawer) {
-            const ids = drawer.expanded ?? []
-            setDrawer({ ...drawer, expanded: ids.includes(project.id) ? ids.filter(id => id !== project.id) : [...ids, project.id] })
-          } else {
-            setDrawer({ trigger, projectId: project.id, query: '', mode: snapshot.mode })
-          }
-        }} />
+    const point = surface === 'star' ? starPoint(rank - 1, stars.length) : null
+    const lit = active === project.id && !!point
+    const status = project.waiting ? 'waiting' : project.start_here ? 'start' : 'idle'
+    return <li key={project.id} data-status={status} className={point ? 'orbit-star' : undefined} data-lit={lit}>
+      {point && <svg aria-hidden="true" className="orbit-tether">
+        <line x1="50%" y1="50%" x2={point.x} y2={point.y} />
+      </svg>}
+      <div {...(point || surface === 'more' ? drag.dropZone(rank) : {})}
+        className={point ? 'star-node' : undefined} style={point ? { left: point.x, top: point.y } : undefined}
+        data-side={rank % 2 ? 'left' : 'right'} data-lower={point?.lower}
+        {...(point && {
+          onMouseEnter: () => setHover(project.id), onMouseLeave: () => setHover(undefined),
+          onFocus: () => {
+            setHover(undefined)
+            setFocused(project.id)
+          },
+          onBlur: (event: FocusEvent<HTMLDivElement>) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined)
+          },
+        })}>
+        <OrbitProject lit={lit} counts={lit && portfolio?.mode === snapshot.mode
+          ? portfolio.projects.find(item => item.id === project.id && item.tracked) : undefined}
+          project={project} mode={snapshot.mode} rank={rank} shortlist={shortlist}
+          revision={snapshot.revision} handle={drag.handle(project)}
+          surface={surface} expanded={drawer?.expanded?.includes(project.id) ?? false}
+          blocked={blocked} onOpen={open} onSave={save} repositoryLinks={links} linkPolicy={linkPolicy}
+          onOptions={(trigger) => {
+            if (surface === 'drawer' && drawer) {
+              const ids = drawer.expanded ?? []
+              setDrawer({ ...drawer, expanded: ids.includes(project.id) ? ids.filter(id => id !== project.id) : [...ids, project.id] })
+            } else {
+              setDrawer({ trigger, projectId: project.id, query: '', mode: snapshot.mode })
+            }
+          }} />
+      </div>
     </li>
   }
 
@@ -192,20 +247,22 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady, 
       <section className="orbit-field" aria-labelledby="orbit-heading">
         <h2 id="orbit-heading" {...drag.dropZone('enter')}>In focus</h2>
         <span className="orbit-core" aria-hidden="true"><ApexLogo status="idle" /></span>
-        {shortlist.length ? <ol className="orbit-stars">{shortlist.slice(0, 3).map((project) => item(project, 'star'))}</ol> :
+        {shortlist.length ? <ol className="orbit-stars">{stars.map((project) => item(project, 'star'))}</ol> :
           projects.length ? <button className="orbit-empty" {...drag.dropZone('enter')} type="button" id="projects-choose" aria-haspopup="dialog"
             onClick={() => setDrawer({ trigger: 'projects-choose', query: '', mode: snapshot.mode })}>Choose a project</button> :
             <button className="orbit-empty" type="button" id="projects-enroll" aria-disabled={blocked}
               onClick={() => open({ kind: 'manage' }, 'projects-enroll')}>Enroll your first project</button>}
       </section>
-      {shortlist.length > 3 && <section aria-label="More in focus">
-        <h2>More in focus</h2>
-        <ol className="orbit-more" start={4} ref={more}>{shortlist.slice(3).map((project) => item(project, 'more'))}</ol>
-      </section>}
-      {(!!onDeck.length || drag.showDeck) && <section aria-label="On deck" {...drag.dropZone('deck')}>
-        <h2>On deck</h2>
-        <ul className="orbit-deck" ref={deck}>{onDeck.map((project) => item(project, 'deck'))}</ul>
-      </section>}
+      <div className="orbit-dock">
+        {shortlist.length > starLimit && <section aria-label="More in focus">
+          <h2>More in focus</h2>
+          <ol className="orbit-more" start={starLimit + 1} ref={more}>{shortlist.slice(starLimit).map((project) => item(project, 'more'))}</ol>
+        </section>}
+        {(!!onDeck.length || drag.showDeck) && <section aria-label="On deck" {...drag.dropZone('deck')}>
+          <h2>On deck</h2>
+          <ul className="orbit-deck" ref={deck}>{onDeck.map((project) => item(project, 'deck'))}</ul>
+        </section>}
+      </div>
     </>}
     {showing && drawer && <dialog ref={panel} className="portfolio-management orbit-drawer" aria-labelledby="orbit-drawer-title"
       onCancel={(event) => {
@@ -220,22 +277,43 @@ export function ProjectsHome({ onOpen, returnPosition, linkPolicy, onHomeReady, 
       <div className="portfolio-management-body" ref={body}>
         {feedback}
         {selected ? <ul className="projects-list">{item(selected, 'options')}</ul> : <>
-          <label>Search projects<input type="search" value={drawer.query}
+          <label className="orbit-search">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 6 6" />
+            </svg>
+            <input aria-label="Search projects" placeholder="Search projects" type="search" value={drawer.query}
             onChange={(event) => setDrawer({ ...drawer, query: event.currentTarget.value })} /></label>
           {groups.every(({ members }) => !members.length) && <p role="status">No matching projects.</p>}
           {groups.map(({ title, members }) => members.length > 0 && <section key={title} aria-label={title} className="projects-group">
             <h3>{title}</h3>
             <ul className="projects-list">{members.map((project) => item(project, 'drawer'))}</ul>
           </section>)}
-          <button type="button" id="drawer-manage" aria-disabled={blocked}
-            onClick={() => open({ kind: 'manage' }, 'drawer-manage')}>Manage projects</button>
         </>}
       </div>
+      {!selected && <footer><button type="button" id="drawer-manage" aria-disabled={blocked}
+        onClick={() => open({ kind: 'manage' }, 'drawer-manage')}>Manage projects</button></footer>}
     </dialog>}
   </>
 }
 
-function OrbitProject({ project, mode, blocked, rank, shortlist, revision, handle, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, expanded }: {
+type CountProject = Portfolio['projects'][number]
+
+function OpenCounts({ project }: { project?: CountProject }) {
+  return <div className="orbit-counts">Confirmed open
+    {(['pull_request', 'issue'] as const).map(kind => {
+      const coverage = project?.repositories.map(repo => repo.open_work?.[kind].coverage) ?? []
+      const complete = coverage.length > 0 && coverage.every(item => item?.status === 'complete')
+      const total = coverage.reduce((sum, item) => sum + (item?.confirmed_count ?? 0), 0)
+      return <span key={kind}>{kind === 'issue' ? 'Issues' : 'PRs'} {complete || total ? total : 'unknown'}
+        {!complete && ' (incomplete coverage)'}</span>
+    })}
+  </div>
+}
+
+function OrbitProject({ lit, counts, project, mode, blocked, rank, shortlist, revision, handle, onOpen, onSave, repositoryLinks, linkPolicy, surface, onOptions, expanded }: {
+  lit: boolean
+  counts?: CountProject
   project: ProjectHomeEntry
   mode: Portfolio['mode']
   blocked: boolean
@@ -280,13 +358,14 @@ function OrbitProject({ project, mode, blocked, rank, shortlist, revision, handl
     }}>{label}</button>
   }
 
+  const cue = waiting ? ['Waiting', waiting.reason, waitRef?.title] : start ? ['Start here', start.title]
+    : next ? ['Next up', next.text] : ['No cue']
   const title = (
     <h3><button type="button" id={headingId} className={editing ? 'projects-title' : 'orbit-open'}
       aria-disabled={blocked} {...(!editing && handle)} onClick={() => open()}>
-      {surface === 'star' && <span className="orbit-light" aria-hidden="true">
-        <span className="hoverHalo" data-status={waiting ? 'waiting' : start ? 'start' : 'neutral'} />
-      </span>}
-      <span className="orbit-name">{name}</span>
+      {surface === 'star' && <span id={'star-' + id} className="orbit-light" aria-hidden="true" />}
+      {surface === 'drawer' && <span className="orbit-dot" aria-hidden="true" />}
+      <span className="orbit-name star-label">{name}</span>
       {rank > 0 && <span className="orbit-rank" aria-hidden="true">{rank}</span>}
     </button></h3>
   )
@@ -331,10 +410,24 @@ function OrbitProject({ project, mode, blocked, rank, shortlist, revision, handl
       <div className="orbit-entry-header">
         {title}
         <button type="button" aria-label={`Options for ${name}`} aria-expanded={expanded}
-          onClick={() => onOptions(headingId)}>Options</button>
+          onClick={() => onOptions(headingId)}>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
+          </svg>
+        </button>
       </div>
+      {!expanded && <p className="orbit-summary">{cue.filter(Boolean).join(' · ')}</p>}
       {expanded && contents}
-    </> : <>{title}{contents}</>}
+    </> : <>{title}{contents}
+      {lit && <div className="orbit-card">
+        <p>{cue.filter(Boolean).join(' · ')}</p>
+        <OpenCounts project={counts} />
+        <div className="projects-actions">
+          <button type="button" onClick={() => open()} aria-disabled={blocked}>Open Desk</button>
+          <button type="button" className="projects-lynx" disabled title="Lynx is not available yet">Ask Lynx</button>
+        </div>
+      </div>}
+    </>}
   </article>
 }
 

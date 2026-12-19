@@ -313,7 +313,7 @@
 .orbit-drawer :is(ol, ul) { list-style: none; padding: 0; }
 .orbit-drawer li { border-block-end: 1px solid var(--hud-border-color); padding-block: 0.65rem; }
 .orbit-drawer h2 { font-size: 1.45rem; }
-.orbit-drawer section > h3, .projects-frame > section:has(.orbit-deck, .orbit-more) > h2, .portfolio #orbit-heading {
+.orbit-drawer section > h3, .portfolio .orbit-dock h2, .portfolio #orbit-heading {
   font-family: var(--hud-display);
   color: #abbfdc;
   text-transform: uppercase;
@@ -328,9 +328,6 @@
 .orbit-entry-header > button { font-size: 0.85rem; border-color: transparent; color: #b9d1f7; }
 .orbit-drawer .projects-title { display: flex; gap: 0.6rem; align-items: center; }
 .orbit-drawer .orbit-rank { color: #9db7dc; font-size: 0.85rem; }
-.projects-frame > section:has(.orbit-deck, .orbit-more) {
-  margin-block-start: 1rem;
-}
 .orbit-deck, .orbit-more {
   display: flex;
   gap: 1rem;

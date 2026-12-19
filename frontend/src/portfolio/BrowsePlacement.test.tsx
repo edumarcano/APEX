@@ -39,6 +39,9 @@ it('shows the insertion point before committing and suppresses the captured clic
       if (cancel) expect(onPlace).not.toHaveBeenCalled()
     }
     expect(onPlace).toHaveBeenCalledExactlyOnceWith('saved')
+    fireEvent.click(button, { detail: 0 })
+    expect(onPlace).toHaveBeenLastCalledWith()
+    expect(onPlace).toHaveBeenCalledTimes(2)
   } finally {
     if (prior) Object.defineProperty(document, 'elementFromPoint', prior)
     else Reflect.deleteProperty(document, 'elementFromPoint')

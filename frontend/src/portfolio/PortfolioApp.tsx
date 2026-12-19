@@ -51,12 +51,15 @@ export default function PortfolioApp() {
 function PortfolioSession({ initialPosition, onModeChange }: {
   initialPosition?: HomePosition; onModeChange: (position?: HomePosition) => void
 }) {
+  const [halo, setHalo] = useState<HTMLElement | null>(null)
   const [destination, setDestination] = useState<Destination | null>(null)
   const [sessions, setSessions] = useState(new Map<string, Session>())
   const [returnPosition, setReturnPosition] = useState(initialPosition)
   const [homeSnapshot, setHomeSnapshot] = useState<HomeSnapshot>()
   const homeMode = homeSnapshot?.mode
-  const openingCollection = homeSnapshot?.mode === 'production' && homeSnapshot.projects.length > 0
+  const openingCollection = homeSnapshot?.mode === 'production'
+    ? homeSnapshot.projects.length > 0
+    : !!homeSnapshot?.projects.some(project => project.focus === 'active' && project.shortlist_position !== null)
   const [activityRequested, setActivityRequested] = useState(false)
   const portfolio = usePortfolio({
     enabled: openingCollection || activityRequested, expectedMode: homeMode,
@@ -115,7 +118,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     portfolio.pending || ((openingCollection || activityRequested) && portfolio.state.phase === 'loading') ? 'busy' : 'idle'
 
   return <main className="portfolio projects-shell">
-    <div className="orbit-sky"><CelestialBackground mode={destination ? 'workspace' : 'home'} /></div>
+    <div className="orbit-sky"><CelestialBackground hoverHalo={destination ? null : halo} mode={destination ? 'workspace' : 'home'} /></div>
     <div className="projects-frame">
       <IssueLinkContext value={portfolio.recordRepositoryLinks}>
         <ProjectModeConflict value={() => onModeChange(destination?.position)}>
@@ -126,7 +129,8 @@ function PortfolioSession({ initialPosition, onModeChange }: {
             onSwitch={project => open({ kind: 'project', projectId: project.id, name: project.name }, destination.mode, destination.position)}
             portfolio={portfolio} onBack={back} navigate={navigate}
             session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
-            <ProjectsHome sync={sync} onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+            <ProjectsHome onHalo={setHalo} portfolio={portfolio.state.phase === 'ready' ? portfolio.state.portfolio : undefined}
+              sync={sync} onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
         </ProjectModeConflict>
       </IssueLinkContext>
     </div>

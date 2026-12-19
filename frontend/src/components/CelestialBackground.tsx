@@ -3,6 +3,7 @@ import { usePresentationVisibility } from '../hooks/usePresentationVisibility'
 
 export interface CelestialBackgroundProps {
   mode: 'home' | 'workspace'
+  hoverHalo?: HTMLElement | null
   lynxOpen?: boolean
   /** Classic workspaces retain their operational glow. */
   atmosphereGlowColor?: string
@@ -32,8 +33,29 @@ const far = starPlane(0x41504558, 90, 0.45)
 const near = starPlane(0x53544152, 36, 0.85)
 
 export const CelestialBackground = memo(function CelestialBackground({
-  mode, lynxOpen = false, atmosphereGlowColor,
+  mode, hoverHalo, lynxOpen = false, atmosphereGlowColor,
 }: CelestialBackgroundProps) {
+  const halo = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const bloom = halo.current
+    if (!hoverHalo || !bloom) return
+    const update = () => {
+      const { x, y, width, height } = hoverHalo.getBoundingClientRect()
+      bloom.style.left = (x + width / 2) + 'px'
+      bloom.style.top = (y + height / 2) + 'px'
+      bloom.style.color = getComputedStyle(hoverHalo).getPropertyValue('--star-color')
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(hoverHalo.closest('.orbit-stars') ?? hoverHalo)
+    window.addEventListener('scroll', update, true)
+    window.addEventListener('resize', update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', update)
+    }
+  }, [hoverHalo])
   const visible = usePresentationVisibility()
   const distant = useRef<SVGSVGElement>(null)
   const nearby = useRef<SVGSVGElement>(null)
@@ -76,6 +98,7 @@ export const CelestialBackground = memo(function CelestialBackground({
 
   return <div aria-hidden="true" className="celestial" data-mode={mode} data-lynx-open={lynxOpen}>
     <div className="celestial-nebula" />
+    {hoverHalo && <div ref={halo} className="hoverHalo" />}
     {atmosphereGlowColor && <div className="celestial-classic"
       style={{ background: `radial-gradient(ellipse, rgba(${atmosphereGlowColor}, 0.18), transparent 68%)` }} />}
     <svg ref={distant} focusable="false">{far}</svg>
