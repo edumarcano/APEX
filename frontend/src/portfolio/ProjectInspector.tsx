@@ -37,6 +37,7 @@ function currentRepository({ row, linkPolicy, mode }: ProjectInspectorProps) {
 function FocusActions({ row, busy, onPlace, onStart }: ProjectInspectorProps) {
   const { kind, id } = row.key
   if (kind === 'notion') return null
+  if (row.state === 'done') return <p>Reopen this pin before adding it to focus.</p>
   const source = row.reference_id ? { kind: 'reference' as const, id: row.reference_id } : { kind, id }
   return <div className="projects-actions">
     <button disabled={busy} onClick={() => onPlace(source)}>{row.in_focus ? 'Locate on Desk' : 'Add to focus'}</button>

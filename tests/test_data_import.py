@@ -160,7 +160,7 @@ class DataImportTests(unittest.TestCase):
             )
             self.assertEqual(copied.read("sandbox", mode="sandbox", now=now).projects, [])
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 12)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 13)
             self.assertEqual(conn.execute("SELECT rowid, source_id FROM portfolio_items").fetchone(), (20, "205"))
             self.assertEqual(
                 dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
@@ -289,7 +289,7 @@ class DataImportTests(unittest.TestCase):
             self.assertEqual(home.projects[0].next_up.id, "beacon-pin")
             self.assertTrue(all(p.shortlist_position is None and p.start_here is None for p in home.projects))
         with closing(sqlite3.connect(path)) as copied:
-            self.assertEqual(PortfolioStore.validate_schema(copied), 12)
+            self.assertEqual(PortfolioStore.validate_schema(copied), 13)
             self.assertEqual({table: copied.execute(f"SELECT rowid, * FROM {table} ORDER BY rowid").fetchall()
                               for table in tables}, baseline)
             self.assertEqual(copied.execute("PRAGMA foreign_key_check").fetchall(), [])

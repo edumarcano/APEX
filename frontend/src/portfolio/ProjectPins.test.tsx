@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,6 +7,7 @@ import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test
 import { StandalonePortfolioActivity as PortfolioApp } from './PortfolioActivity'
 import { PinComposer } from './PinComposer'
 import { createPinDrafts, type PinDrafts } from './pinDrafts'
+import { ProjectModeConflict } from './useProjectSnapshot'
 import { useProjectPins } from './useProjectPins'
 import { portfolioResumeUrl } from './requests'
 import type { PortfolioPin } from './types'
@@ -153,7 +154,7 @@ describe('Portfolio private pins', () => {
     expect(resumeMock).toHaveBeenCalledTimes(readsWhilePaused)
     fireEvent.click(management.getByRole('button', { name: 'Close' }))
     fireEvent.click(expand)
-    expect(await panel.findByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+    expect(await panel.findByRole('button', { name: 'Reopen' })).toBeVisible()
     fireEvent.click(panel.getByRole('button', { name: 'Edit pin' }))
     const draft = panel.getByRole('textbox', { name: 'Pin text' })
     fireEvent.change(draft, { target: { value: 'Draft kept after reactivation' } })
@@ -178,7 +179,7 @@ describe('Portfolio private pins', () => {
     expect(row.getByRole('button', { name: /Next up New next step after reactivation/ })).toBeVisible()
     expect(draft).toHaveFocus()
     fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
-    expect(panel.getByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+    expect(panel.getByRole('button', { name: 'Reopen' })).toBeVisible()
     expect(row.getByRole('button', { name: 'Private pins (1)' })).toBeVisible()
     expect(resumeMock).toHaveBeenCalledTimes(readsWhilePaused + 1)
   })
@@ -250,7 +251,7 @@ describe('Portfolio private pins', () => {
 
     await act(async () => finishNewResume(queue(...peers)))
     fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
-    expect(panel.getByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+    expect(panel.getByRole('button', { name: 'Reopen' })).toBeVisible()
     expect(row.getByRole('button', { name: 'Private pins (1)' })).toBeVisible()
     expect(row.getByText('1 pin')).toBeVisible()
     expect(resumeMock).toHaveBeenCalledTimes(3)
@@ -293,7 +294,7 @@ describe('Portfolio private pins', () => {
     expect(draft).toHaveFocus()
     fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
     expect(panel.getByText(leader.text)).toBeVisible()
-    expect(panel.getByRole('button', { name: 'Reopen as Next up' })).toBeVisible()
+    expect(panel.getByRole('button', { name: 'Reopen' })).toBeVisible()
 
     fireEvent.click(row.getByRole('button', { name: /Next up Check the release/ }))
     expect(await panel.findByText(successor.text)).toBeVisible()
@@ -368,20 +369,22 @@ describe('Portfolio private pins', () => {
     }
     const peer = { ...pin, status: 'next_up' as const, text: 'Review the release notes' }
     const done = { ...aged, status: 'done' as const, revision: 2 }
-    const reopened = { ...aged, revision: 3 }
+    const reopened = { ...aged, status: 'note' as const, revision: 3 }
+    const desk = { revision: 7, desk_revision: 5, items: [], start_here_id: null, waiting: null }
     project.pin_count = 2
     project.pin_markers.push({ id: aged.id, item_id: aged.item_id, created_at: aged.created_at })
     const exactUrl = `${portfolioUrl}/pins/${aged.id}`
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json(portfolio))
       .mockResolvedValueOnce(Response.json(aged))
-      .mockResolvedValueOnce(Response.json(done))
+      .mockResolvedValueOnce(Response.json(desk))
+      .mockResolvedValueOnce(Response.json({ pin: done, desk }))
       .mockResolvedValueOnce(page([peer, done]))
       .mockResolvedValueOnce(Response.json(reopened))
     const resumeMock = vi.fn()
       .mockResolvedValueOnce(resumePage({ ...aged, text: 'Previous draft text' }, 2))
       .mockResolvedValueOnce(resumePage(peer, 1))
-      .mockResolvedValueOnce(resumePage(reopened, 2))
+
     stubPortfolioFetch(fetchMock, resumeMock)
 
     render(<PortfolioApp />)
@@ -406,17 +409,20 @@ describe('Portfolio private pins', () => {
     expect(await updated.findByRole('button', { name: /1 next up Review the release notes/ })).toBeVisible()
     expect(updated.queryByText(aged.text)).not.toBeInTheDocument()
     expect(row.getByRole('button', { name: 'Private pins (2)' })).toBeVisible()
-    expect(fetchMock.mock.calls[2]).toEqual([exactUrl, expect.objectContaining({
-      method: 'PATCH', body: JSON.stringify({ status: 'done', expected_revision: 1 }),
+    expect(fetchMock.mock.calls[2]).toEqual([`${portfolioUrl}/projects/project-a/desk`, expect.objectContaining({ headers: demoHeaders })])
+    expect(fetchMock.mock.calls[3]).toEqual([`${listUrl}/${aged.id}/lifecycle`, expect.objectContaining({
+      method: 'POST', headers: expect.objectContaining(demoHeaders),
+      body: JSON.stringify({ action: 'complete', expected_revision: 1, revision: 7, desk_revision: 5 }),
     })])
 
     await user.click(panel.getByRole('button', { name: 'Pin history' }))
     const retained = within((await panel.findByText(aged.text)).closest('li')!)
     expect(retained.getByText('Done')).toBeVisible()
-    await user.click(retained.getByRole('button', { name: 'Reopen as Next up' }))
-    expect(await screen.findByRole('button', { name: /2 next up Continue the old draft/ })).toBeVisible()
-    expect(fetchMock.mock.calls[4]).toEqual([exactUrl, expect.objectContaining({
-      method: 'PATCH', body: JSON.stringify({ status: 'next_up', expected_revision: 2 }),
+    await user.click(retained.getByRole('button', { name: 'Reopen' }))
+    expect(await retained.findByText('Note')).toBeVisible()
+    expect(updated.queryByText(aged.text)).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls[5]).toEqual([exactUrl, expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ status: 'note', expected_revision: 2 }),
     })])
   })
 
@@ -709,6 +715,58 @@ describe('Portfolio private pins', () => {
     expect(await panel.findByText(peer.text)).toBeInTheDocument()
     expect(panel.queryByText(older.text)).not.toBeInTheDocument()
     expect(fetchMock.mock.calls[2][1].signal.aborted).toBe(true)
+  })
+})
+
+describe('pin completion receipts', () => {
+  const desk = { revision: 4, desk_revision: 6, items: [], start_here_id: null, waiting: null }
+  function setup() {
+    const reconcile = vi.fn()
+    const invalidate = vi.fn()
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      pin: { ...pin, revision: 2, status: 'done' }, desk,
+    }))
+    vi.stubGlobal('fetch', request)
+    const { result } = renderHook(() => useProjectPins({
+      mode: 'demo', projectId: pin.project_id, readVersion: '', visible: false,
+      onMarker: vi.fn(), onResumeChanged: vi.fn(), onPinObserved: vi.fn(),
+      desk: { ...desk, policy: { repositoryLinksByMode: {}, recordRepositoryLinks: vi.fn() }, reconcile },
+    }), { wrapper: ({ children }) => <ProjectModeConflict.Provider value={invalidate}>{children}</ProjectModeConflict.Provider> })
+    const complete = () => act(async () => { await result.current.save({ kind: 'edit', pin, patch: { status: 'done' } }) })
+    return { request, reconcile, invalidate, result, complete }
+  }
+
+  it('expires Undo after five seconds even for a retained click handler', async () => {
+    vi.useFakeTimers()
+    try {
+      const { result, request, complete } = setup()
+      await complete()
+      act(() => { vi.advanceTimersByTime(4999) })
+      const undo = result.current.undo!
+      expect(undo).toBeTypeOf('function')
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(result.current.undo).toBeNull()
+      await act(async () => { await undo() })
+      expect(request).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([409, 412])('retires Undo without retrying after HTTP %i', async status => {
+    const { request, reconcile, invalidate, result, complete } = setup()
+    await complete()
+    request.mockResolvedValueOnce(new Response(null, { status }))
+    await act(async () => { await result.current.undo!() })
+    expect(result.current.undo).toBeNull()
+    expect(request).toHaveBeenCalledTimes(2)
+    if (status === 412) {
+      expect(invalidate).toHaveBeenCalledOnce()
+      expect(reconcile).toHaveBeenCalledTimes(1)
+    } else {
+      expect(reconcile).toHaveBeenLastCalledWith()
+      expect(result.current.undoFailed).toBe(true)
+    }
   })
 })
 

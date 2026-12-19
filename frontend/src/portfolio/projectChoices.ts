@@ -8,6 +8,7 @@ type CachedSource = { kind: 'github'; item_id: string } | { kind: 'pin'; pin_id:
 export type ReferenceSource = { kind: 'link'; locator: string } | CachedSource | DesktopFileSource
 
 export type ProjectReference = {
+  pin_completed?: boolean
   id: string
   project_id: string
   title: string
@@ -118,6 +119,7 @@ function isCachedSource(source: unknown): source is CachedSource {
 
 export function isReference(value: unknown, projectId: string): value is ProjectReference {
   return isRecord(value) && value.project_id === projectId && typeof value.id === 'string' && typeof value.title === 'string' &&
+    (value.pin_completed === undefined || typeof value.pin_completed === 'boolean') &&
     typeof value.available === 'boolean' && isNullableString(value.url) &&
     (value.repository === null || isRecord(value.repository) && typeof value.repository.id === 'string' &&
       (value.repository.full_name === undefined || typeof value.repository.full_name === 'string') &&
@@ -180,7 +182,7 @@ export function parseProjectReferences(
   return { revision: value.revision, start_here_id: value.start_here_id, references: value.references }
 }
 
-export function parseDesk(value: unknown, projectId: string, mode: Portfolio['mode'], policy: ReferenceLinkPolicy) {
+export function parseDesk(value: unknown, projectId: string, mode: Portfolio['mode'], policy?: ReferenceLinkPolicy) {
   if (!isRecord(value) || !isIndex(value.desk_revision) || !isIndex(value.revision) ||
     !isNullableString(value.start_here_id) || !Array.isArray(value.items) ||
     !value.items.every((item: unknown) => isReference(item, projectId)) ||
@@ -191,6 +193,6 @@ export function parseDesk(value: unknown, projectId: string, mode: Portfolio['mo
   const waiting = value.waiting as WaitingChoice | null
   if (ids.size !== items.length || (value.start_here_id !== null && !ids.has(value.start_here_id)) ||
     (waiting?.reference_id && !ids.has(waiting.reference_id))) throw new Error('Invalid placements')
-  policy.recordRepositoryLinks(mode, referenceRepositoryLinks(items))
+  policy?.recordRepositoryLinks(mode, referenceRepositoryLinks(items))
   return { revision: value.revision, desk_revision: value.desk_revision, items, start_here_id: value.start_here_id, waiting }
 }

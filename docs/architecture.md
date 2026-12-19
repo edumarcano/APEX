@@ -205,7 +205,9 @@ Portfolio v11 adds a page mapping and a note table keyed by partition and projec
 
 ### Project Desks
 
-Portfolio v12 gives each project a persistent Desk in its own partition. The upgrade places Start here, the Waiting reference and all Next up pins in that order. Pins sort newest first with a stable ID tie-break. A saved pin reference and its pin share a placement. New projects start with an empty Desk. The initialization record survives removal of the last object, so reopening an empty Desk leaves it empty.
+Each project has a persistent Desk in its own partition. Upgrading from before Portfolio v12 places Start here, the Waiting reference and all Next up pins in that order. Pins sort newest first with a stable ID tie-break. A saved pin reference and its pin share a placement. New projects start with an empty Desk. The initialization record survives removal of the last object, so reopening an empty Desk leaves it empty.
+
+Portfolio v13 removes completed pins from the Desk and clears their roles while retaining saved references, Library entries and independent Waiting reasons. Next up pins remain active notes with their existing placement and Resume metadata. Completion and Undo check the pin, Desk and project-choice revisions in one write transaction. A temporary SQLite table records the previous status, placement and roles for Undo in the running session. It contains no pin text.
 
 Layout records contain ordered identities. Saved references supply the displayed sources, and project choices own both roles and the independent Waiting reason. A placement transaction checks both displayed revisions and source availability, reuses placed or saved references, and commits missing references, order and role changes together. A failure rolls back the entire selection.
 

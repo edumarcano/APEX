@@ -18,10 +18,10 @@ The optional `ui.project_layout` object sets Portfolio desktop defaults. Widths 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `desk_width` | 48 | Desk panel width |
+| `desk_width` | 35 | Browse pane width as a percentage of the Desk |
 | `library_width` | 37 | Library inspection width |
 | `activity_width` | 38 | Activity inspection width |
-| `desk_collapsed` | `false` | Start with the Desk panel closed when true |
+| `desk_collapsed` | `true` | Start with Browse closed. Set to `false` to open it by default. |
 | `library_view` | `"list"` | Library presentation, `"list"` or `"table"` |
 
 Send `{"ui":{"project_layout":{"desk_width":52}}}` to `PATCH /api/v1/settings` to change only the Desk width. The selected profile's `config.local.json` overrides individual fields in `config.json`. Project-specific choices stay in session memory. The setting excludes project identifiers, searches, selections and drafts.

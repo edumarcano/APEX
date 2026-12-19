@@ -571,6 +571,19 @@ class PortfolioRouteTests(unittest.TestCase):
             missing = self.client.patch(pin_path, json={"text": "Stale", "expected_revision": 2})
             self.assertEqual(missing.status_code, 404)
 
+    def complete_pin(self, path, pin):
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        desk = self.client.get(path.removesuffix("/pins") + "/desk", headers=headers).json()
+        url = f"{path}/{pin['id']}/lifecycle"
+        payload = dict(action="complete", expected_revision=pin["revision"],
+                       revision=desk["revision"], desk_revision=desk["desk_revision"])
+        self.assertEqual(self.client.post(url, json=payload, headers={"X-APEX-Portfolio-Mode": "sandbox"}).status_code, 412)
+        response = self.client.post(url, json=payload, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json()["desk"], desk)
+        return response.json()["pin"]
+
     def test_status_only_edit_and_delayed_create_retry_use_original_status(self) -> None:
         with self._use_mode():
             path = self._pin_project("atlas")
@@ -581,16 +594,16 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertEqual(created.status_code, 200, created.text)
             self.assertEqual(created.json()["status"], "next_up")
             self.anchor += timedelta(minutes=1)
-            done = self.client.patch(pin_path, json={"status": "done", "expected_revision": 1})
-            self.assertEqual(done.status_code, 200, done.text)
-            self.assertEqual(done.json(), {
+            self.assertEqual(self.client.patch(pin_path, json={"status": "done", "expected_revision": 1}).status_code, 409)
+            done = self.complete_pin(path, created.json())
+            self.assertEqual(done, {
                 **created.json(), "status": "done", "revision": 2, "updated_at": "2026-12-08T14:31:00Z",
             })
-            self.assertEqual(self.client.post(path, json=payload).json(), done.json())
+            self.assertEqual(self.client.post(path, json=payload).json(), done)
             for status in ("note", "done"):
                 self.assertEqual(self.client.post(path, json={**payload, "status": status}).status_code, 409)
             self.assertEqual(self.client.patch(pin_path, json={"status": "next_up", "expected_revision": 1}).status_code, 409)
-            self.assertEqual(self.client.get(pin_path).json(), done.json())
+            self.assertEqual(self.client.get(pin_path).json(), done)
             self.assertEqual(self.client.delete(pin_path, params={"expected_revision": 2}).status_code, 204)
             self.assertEqual(self.client.post(path, json=payload).status_code, 409)
             self.assertEqual(self.client.get(pin_path).status_code, 404)
@@ -703,13 +716,12 @@ class PortfolioRouteTests(unittest.TestCase):
                 self.assertEqual(exact.headers["Cache-Control"], "no-store")
                 self.assertEqual(exact.json(), pin)
             pin_path = f"{ROOT}/pins/{older['id']}"
-            done = self.client.patch(pin_path, json={"status": "done", "expected_revision": older["revision"]})
-            done.raise_for_status()
-            self.assertEqual(self.client.get(pin_path).json(), done.json())
+            done = self.complete_pin(paths[0], older)
+            self.assertEqual(self.client.get(pin_path).json(), done)
             queue = self.client.get(f"{ROOT}/resume").json()["projects"]
             self.assertEqual(queue[0], {"project_id": project_ids[0], "pin": newer, "total": 2})
             reopened = self.client.patch(pin_path, json={
-                "text": "Private reopened step", "status": "next_up", "expected_revision": done.json()["revision"],
+                "text": "Private reopened step", "status": "next_up", "expected_revision": done["revision"],
             })
             reopened.raise_for_status()
             self.assertEqual(reopened.json()["text"], "Private reopened step")

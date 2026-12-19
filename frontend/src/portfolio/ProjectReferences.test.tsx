@@ -22,6 +22,12 @@ function open(references: ProjectReference[]) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('checks saved pin status before offering a role', async () => {
+  open([{ ...link('ref', 'example.org'), source: { kind: 'pin', pin_id: 'p' }, url: null, pin_completed: true }])
+  expect(await screen.findByText(/Reopen this pin/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Set as Start here' })).toBeNull()
+})
+
 it('prevents replacing a saved source with a blocked GitHub candidate', async () => {
   const { fetch } = open([link('a', 'example.org')])
   fetch.mockResolvedValueOnce(Response.json({

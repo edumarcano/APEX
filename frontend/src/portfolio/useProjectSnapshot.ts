@@ -19,6 +19,7 @@ function projectProblem(error: unknown): Problem {
 
 export function useProjectSnapshot<T>(
   url: string, mode: Portfolio['mode'] | undefined, parse: (value: unknown) => T, readOptions?: RequestInit,
+  isOlder?: (candidate: T, current: T) => boolean,
 ) {
   const [snapshot, setSnapshot] = useState<T | null>(null)
   const [problem, setProblem] = useState<Problem | null>(null)
@@ -42,13 +43,20 @@ export function useProjectSnapshot<T>(
     return parse(value)
   }
 
+  // A lifecycle write can finish on either side of a background read. Keep the
+  // read alive for mode conflicts and compare against the latest committed state.
+  function accept(value: T) {
+    setSnapshot(current => current !== null && isOlder?.(value, current) ? current : value)
+  }
+
   const load = useEffectEvent((controller: AbortController) => read(controller))
 
+  const acceptRead = useEffectEvent(accept)
   useEffect(() => {
     const controller = new AbortController()
     operation.current = controller
     void load(controller).then((value) => {
-      if (!controller.signal.aborted) setSnapshot(value)
+      if (!controller.signal.aborted) acceptRead(value)
     }, (error: unknown) => {
       if (!controller.signal.aborted) reportReadProblem(projectProblem(error))
     }).finally(() => {
@@ -110,7 +118,11 @@ export function useProjectSnapshot<T>(
     }
   }
 
-  return { snapshot, problem, pending, reload, save }
+  function adopt(value: T) {
+    if (!problem) accept(value)
+  }
+
+  return { snapshot, problem, pending, reload, save, adopt }
 }
 
 export function useRefreshReferenceLinks(

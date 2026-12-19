@@ -60,7 +60,8 @@ function clearLibrarySelection(session: LibrarySession) {
 export default function ProjectDesk(props: DeskProps & { inspection?: (actions: Omit<ProjectInspectorProps, 'row'>) => ReactNode }) {
   const { projectId, mode, linkPolicy, library, onLibrary, onDesk, undo, setUndo } = props
   const { desk: url, placements } = projectChoiceUrls(projectId)
-  const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy))
+  const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy), undefined,
+    (candidate, current) => candidate.revision < current.revision || candidate.desk_revision < current.desk_revision)
   const { snapshot, pending, problem } = request
   const links = linkPolicy.repositoryLinksByMode[mode] ?? {}
   useRefreshReferenceLinks(mode, snapshot?.items ?? [], links, request, props.projectionRevision)
@@ -69,6 +70,16 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
   if (library && locate !== null) setLocate(null)
   const [conflict, setConflict] = useState(false)
   const [invalidation, invalidate] = useState(0)
+  function reconcilePins(updated?: Desk) {
+    setUndo(null)
+    setConflict(!updated)
+    setLocate(null)
+    clearLibrarySelection(props.workspace.collection.session)
+    invalidate(value => value + 1)
+    if (updated) request.adopt(updated)
+    else request.reload(true)
+  }
+
   const currentUndo = snapshot && undo?.mode === mode && undo.projectId === projectId &&
     undo.revision === snapshot.revision && undo.desk_revision === snapshot.desk_revision ? undo : null
 
@@ -157,7 +168,7 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
     </div>}
     {snapshot && !problem && (props.inspection ? props.inspection({ ...props, busy: pending, onPlace: place, onStart: assignStart,
       version: JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation]) }) :
-      <DeskWorkspace {...props} revision={snapshot.revision} invalidation={invalidation} items={items} busy={pending} locate={locate}
+      <DeskWorkspace {...props} reconcilePins={reconcilePins} deskRevision={snapshot.desk_revision} revision={snapshot.revision} invalidation={invalidation} items={items} busy={pending} locate={locate}
         version={JSON.stringify([snapshot.revision, snapshot.desk_revision, props.projectionRevision, invalidation])}
         startHereId={snapshot.start_here_id} waiting={snapshot.waiting} onPlace={place} onBatch={sources => save({ sources })}
         onChange={(ids, start, waiting) => save({ layout: { items: ids, start_here_id: start, waiting_id: waiting } })}

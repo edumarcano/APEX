@@ -4,6 +4,8 @@ import { API_ENDPOINTS } from '../lib/api'
 import { isPanelWidth, parseProjectLayout } from '../lib/settings'
 import type { ProjectLayout, SettingsPatch } from '../types/settings'
 
+export const deskBrowseWidth = 35
+
 export type ProjectLayoutSession = { width?: number, collapsed?: boolean, libraryWidth?: number, activityWidth?: number, presentation?: ProjectLayout['library_view'] }
 
 // A new project should read the defaults after earlier desktop gestures commit.
@@ -71,6 +73,6 @@ export function useProjectLayout(session: ProjectLayoutSession) {
     persist(layout)
   }, [session])
 
-  return { width: session.width ?? 48, collapsed: session.collapsed ?? false,
+  return { width: session.width ?? deskBrowseWidth, collapsed: session.collapsed ?? true,
     activityWidth: session.activityWidth ?? 38, libraryWidth: session.libraryWidth ?? 37, presentation: session.presentation ?? 'list', save }
 }

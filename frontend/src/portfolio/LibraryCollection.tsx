@@ -87,7 +87,7 @@ function Collection(props: Props & { owner: string }) {
     const { kind, id } = row.key
     if (kind === 'notion') continue
     if (row.in_focus || placedReference(items, { kind, id })) placed.add(rowKey(row))
-    else if (row.available && row.state !== 'unavailable') eligible.set(rowKey(row), { kind, id })
+    else if (row.available && row.state !== 'unavailable' && row.state !== 'done') eligible.set(rowKey(row), { kind, id })
   }
   const duplicates = duplicateLabels(rows ?? [])
   const chosen = [...eligible.keys()].filter(key => selected.has(key))

@@ -5,6 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
 import type { ProjectLibraryRow } from './projectLibrary'
+import ProjectDesk, { type DeskProps } from './ProjectDesk'
+import { createPinDrafts } from './pinDrafts'
+import { ProjectModeConflict } from './useProjectSnapshot'
 import PortfolioApp from './PortfolioApp'
 import { pinUrl, portfolioResumeUrl, projectPinsUrl } from './requests'
 import { projectChoiceUrls, projectsHomeUrl } from './projectChoices'
@@ -255,6 +258,9 @@ it('keeps Browse search scoped to the current mode across Home and respects typi
   render(<PortfolioApp />)
   const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
   await click('Example project')
+  await screen.findByRole('button', { name: 'Browse work' })
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  fireEvent.keyDown(window, { key: 'b' })
   const search = await screen.findByRole('searchbox')
   fireEvent.change(search, { target: { value: 'private phrase' } })
   for (const key of ['b', '2', 'n', '/']) expect(fireEvent.keyDown(search, { key })).toBe(true)
@@ -270,6 +276,7 @@ it('keeps Browse search scoped to the current mode across Home and respects typi
   mode = 'demo'
   await click('Home')
   await click('Example project')
+  await click('Browse B')
   expect(await screen.findByRole('searchbox')).toHaveValue('')
 })
 
@@ -526,7 +533,19 @@ it('shows incomplete Browse coverage and preserves scope and search in Full Libr
   }))
   render(<PortfolioApp />)
   await clickButton('Example project')
-  expect(await screen.findByText(/Incomplete coverage/)).toBeVisible()
+  await clickButton('Browse B')
+  const coverage = await screen.findByRole('button', { name: /Incomplete coverage/ })
+  fireEvent.mouseEnter(coverage)
+  expect(screen.getByRole('tooltip')).toHaveTextContent(repo.full_name)
+  expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  fireEvent.mouseEnter(coverage)
+  fireEvent.mouseLeave(coverage)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  fireEvent.focus(coverage)
+  expect(screen.getByRole('tooltip')).toHaveTextContent(repo.full_name)
+  fireEvent.keyDown(coverage, { key: 'Escape' })
+  expect(screen.queryByRole('tooltip')).toBeNull()
   await clickButton('Pins')
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'review' } })
   await screen.findByRole('button', { name: /^Review note/ })
@@ -812,7 +831,7 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   })
   let projections = 0
   let referenceReads = 0
-  const fetch = vi.fn<typeof globalThis.fetch>((url) => {
+  const fetch = vi.fn<typeof globalThis.fetch>((url, init) => {
     if (url === projectsHomeUrl) return Promise.resolve(home(reference))
     if (url === API_ENDPOINTS.portfolio) return ++projections === 1 ? initialProjection.promise :
       Promise.resolve(Response.json({ ...cached, projects: [{ ...cached.projects[0], repositories: [recovered] }, cached.projects[1]] }))
@@ -820,6 +839,8 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
       revision: 0, start_here_id: null, references: [pasted],
     }))
     if (url === urls.libraryQuery) {
+      const query = JSON.parse(String(init?.body))
+      if (query.scope === 'pins') return Promise.resolve(Response.json(pinPage))
       const link = { url: renamedUrl, revision: 2 }
       const common = { in_focus: true, start_here: false, waiting: false, available: true, updated_at: null, time_kind: null,
         number: null, number_label: null, draft: null, anchor_title: null, anchor_id: null, review_version: null }
@@ -832,7 +853,7 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
       const coverage = { ...recovered, cached_count: 1, confirmed_count: 1 }
       return Promise.resolve(Response.json(referenceReads < 4 ? { ...pinPage, total: 1, rows: [row] } :
         { ...pinPage, total: 1, rows: [row], repository_links: { [repo.id]: link },
-          coverage: { [repo.id]: { issue: coverage, pull_request: coverage } } }))
+          coverage: { [repo.id]: query.scope === 'issues' ? { issue: coverage } : { issue: coverage, pull_request: coverage } } }))
     }
     if (url === urls.desk) {
       referenceReads += 1
@@ -1021,7 +1042,71 @@ it('saves from an empty Desk and updates recent notes without loading Activity o
   expect(fetch.mock.calls.some(([url, init]) => url === portfolioResumeUrl || init?.method === 'PUT')).toBe(false)
 })
 
-it('changes a placed pin by revision without changing roles or revealing a stale reference on read failure', async () => {
+it.each(['older read last', 'newer read first', 'newer read last', 'mode conflict'])(
+  'reconciles pin lifecycle with an overlapping Desk refresh (%s)', async order => {
+    const now = '2026-12-03T14:00:00Z'
+    const pin = { id: 'pin-a', project_id: reference.project_id, text: 'Current note', status: 'next_up',
+      item_id: null, anchor_title: null, source_url: null, created_at: now, updated_at: now, revision: 3 }
+    const saved = { ...reference, id: 'note', source: { kind: 'pin', pin_id: pin.id }, repository: null, url: null }
+    const initial = { ...emptyDesk, items: [saved, reference] }
+    const completed = { ...emptyDesk, desk_revision: 1, items: [reference] }
+    const restored = { ...initial, desk_revision: 2 }
+    const newer = { ...completed, revision: 1, items: [{ ...reference, title: 'Updated issue' }] }
+    const invalidate = vi.fn()
+    const props: DeskProps = {
+      projectId: pin.project_id, mode: 'production', drafts: createPinDrafts(), projectionRevision: 0,
+      workspace: { layout: {}, browse: {}, collection: { session: {} } }, searchRequest: 0, onCollection: vi.fn(),
+      captureRequest: { id: 0 }, onCapture: vi.fn(), onMarker: vi.fn(), onSearch: vi.fn(),
+      library: false, onLibrary: vi.fn(), onDesk: vi.fn(), undo: null, setUndo: vi.fn(),
+      linkPolicy: { repositoryLinksByMode: { production: issuePage.repository_links }, recordRepositoryLinks: () => issuePage.repository_links },
+    }
+    const reads = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(Response.json(initial))
+    const writes = vi.fn<() => Promise<Response>>()
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async url => {
+      if (url === urls.desk) return reads()
+      if (url === urls.libraryQuery) return Response.json({ ...pinPage, repository_links: issuePage.repository_links,
+        total: 1, rows: [{ ...noteRow, key: { kind: 'pin', id: pin.id }, title: pin.text, state: pin.status,
+          updated_at: now, time_kind: 'updated', reference_id: saved.id, in_focus: true }] })
+      if (url === pinUrl(pin.id)) return Response.json(pin)
+      if (url === `${projectPinsUrl(pin.project_id)}/${pin.id}/lifecycle`) return writes()
+      throw new Error('Unexpected request')
+    }))
+    const desk = (projectionRevision: number) => <ProjectModeConflict.Provider value={invalidate}>
+      <ProjectDesk {...props} projectionRevision={projectionRevision} />
+    </ProjectModeConflict.Provider>
+    const view = render(desk(0))
+    async function overlap(action: string, revision: number, read: Response, result: typeof restored) {
+      const write = deferred<Response>()
+      const refresh = deferred<Response>()
+      writes.mockReturnValueOnce(write.promise)
+      reads.mockReturnValueOnce(refresh.promise)
+      await clickButton(action)
+      await waitFor(() => expect(writes).toHaveBeenCalledTimes(revision))
+      view.rerender(desk(revision))
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(revision + 1))
+      if (order === 'newer read first') await act(async () => refresh.resolve(read))
+      pin.status = action === 'Undo' ? 'next_up' : 'done'
+      pin.revision++
+      await act(async () => write.resolve(Response.json({ pin, desk: result })))
+      if (order !== 'newer read first') await act(async () => refresh.resolve(read))
+    }
+    await overlap('Mark done', 1, order === 'mode conflict' ? new Response(null, { status: 412 })
+      : Response.json(order === 'older read last' ? initial : newer), completed)
+    if (order === 'mode conflict') {
+      expect(invalidate).toHaveBeenCalledOnce()
+    } else if (order === 'older read last') {
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+      expect(screen.queryByRole('button', { name: 'Current note' })).toBeNull()
+      await overlap('Undo', 2, Response.json(completed), restored)
+      expect(await screen.findByRole('button', { name: 'Current note' })).toBeVisible()
+    } else {
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+      expect(screen.getByText('Updated issue')).toBeVisible()
+    }
+  },
+)
+
+it('completes and restores both roles by receipt without revealing a stale reference on read failure', async () => {
   installDialogStub()
   const now = '2026-12-03T14:00:00Z'
   const saved = { ...reference, source: { kind: 'pin', pin_id: 'pin-a' }, title: 'Stale title', repository: null, url: null }
@@ -1042,14 +1127,15 @@ it('changes a placed pin by revision without changing roles or revealing a stale
         state: pin.status, updated_at: now, time_kind: 'updated', repository: null, item_kind: null, number: null,
         number_label: null, draft: null, anchor_title: null, anchor_id: null, review_version: null }] })
     }
-    if (url === pinUrl(pin.id)) {
-      if (init?.method === 'PATCH') {
-        const patch = JSON.parse(String(init.body))
-        writes.push(patch)
-        pin.status = patch.status
-        pin.revision++
-      }
-      return Response.json(pin)
+    if (url === pinUrl(pin.id)) return Response.json(pin)
+    if (url === `${API_ENDPOINTS.portfolio}/projects/${pin.project_id}/pins/${pin.id}/lifecycle`) {
+      const body = JSON.parse(String(init?.body))
+      writes.push([init?.method, new Headers(init?.headers).get('X-APEX-Portfolio-Mode'), body])
+      pin.status = body.action === 'complete' ? 'done' : 'next_up'
+      pin.revision++
+      return Response.json({ pin, desk: pin.status === 'done'
+        ? { ...emptyDesk, revision: 8, desk_revision: 6, waiting: { reference_id: null, reason: 'Needs review' } }
+        : { ...desk, revision: 9, desk_revision: 7 } })
     }
     throw new Error('Unexpected request')
   })
@@ -1057,7 +1143,9 @@ it('changes a placed pin by revision without changing roles or revealing a stale
   render(<PortfolioApp />)
   fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
   const focus = within(await screen.findByRole('region', { name: 'Desk objects' }))
-  fireEvent.click(await focus.findByRole('button', { name: 'Edit pin' }))
+  const editPin = await focus.findByRole('button', { name: 'Edit pin' })
+  expect(within(screen.getByRole('region', { name: 'Private pins' })).queryByText(pin.text)).toBeNull()
+  fireEvent.click(editPin)
   const editor = await screen.findByRole('dialog')
   fireEvent.change(within(editor).getByRole('textbox'), { target: { value: 'Unfinished edit' } })
   fireEvent(editor, new Event('cancel', { cancelable: true }))
@@ -1066,14 +1154,23 @@ it('changes a placed pin by revision without changing roles or revealing a stale
   expect(reopened.getByRole('textbox')).toHaveValue('Unfinished edit')
   fireEvent.click(reopened.getByRole('button', { name: 'Cancel' }))
   fireEvent.click(await focus.findByRole('button', { name: 'Mark done' }))
-  expect(await focus.findByRole('button', { name: 'Reopen' })).toBeVisible()
-  expect(focus.getByText('Needs review')).toBeVisible()
-  expect(focus.getByRole('button', { name: 'Current note' })).toBeVisible()
+  const undo = await screen.findByRole('button', { name: 'Undo' })
+  expect(screen.getByText('Needs review')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Current note' })).toBeNull()
+  fireEvent.click(undo)
+  const restored = within(await screen.findByRole('region', { name: 'Desk objects' }))
+  expect(await restored.findByRole('button', { name: 'Current note' })).toBeVisible()
+  expect(restored.getByText('Needs review')).toBeVisible()
+  expect(restored.getByText('Start here', { selector: 'strong' })).toBeVisible()
   failed = true
-  fireEvent.click(focus.getByRole('button', { name: 'Reopen' }))
+  fireEvent.click(restored.getByRole('button', { name: 'Mark done' }))
   await screen.findByRole('button', { name: 'Retry pins' })
   expect(screen.queryByText('Stale title')).toBeNull()
-  expect(writes).toEqual([{ status: 'done', expected_revision: 3 }, { status: 'note', expected_revision: 4 }])
+  expect(writes).toEqual([
+    ['POST', 'sandbox', { action: 'complete', expected_revision: 3, revision: 0, desk_revision: 0 }],
+    ['POST', 'sandbox', { action: 'undo', expected_revision: 4, revision: 8, desk_revision: 6 }],
+    ['POST', 'sandbox', { action: 'complete', expected_revision: 5, revision: 9, desk_revision: 7 }],
+  ])
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
 })
 
@@ -1166,6 +1263,7 @@ it('consumes a search shortcut once and restores inspection after switching view
   render(<PortfolioApp />)
   const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }))
   await click('Example project')
+  await click('Browse B')
   await click('Pins')
   fireEvent.keyDown(window, { key: '/' })
   expect(screen.getByRole('searchbox')).toHaveFocus()

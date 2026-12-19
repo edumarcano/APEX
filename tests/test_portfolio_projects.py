@@ -14,7 +14,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate, PortfolioPinPatch, PortfolioProjectPatch
 from core.portfolio.project_choices import (
-    FocusAction, GitHubSource, LinkSource, LocalFileSource, PinSource, PlacementAction, ProjectChoiceAction,
+    FocusAction, GitHubSource, LinkSource, LocalFileSource, PinLifecycleRequest, PinSource, PlacementAction, ProjectChoiceAction,
     ProjectDeskPlacementRequest, ReferenceWrite, ShortlistAction, StartHereAction,
     WaitingAction, WaitingChoice,
 )
@@ -445,16 +445,129 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertEqual(self.store.read_references(*keys).references, [])
         placed = self.store.update_project_desk(*keys, **change)
         ref, = placed["items"]
-        self.store.update_pin("production", pin.id, PortfolioPinPatch(expected_revision=1, status="done"), now=self.now)
-        again = self.store.update_project_desk(*keys, **{
-            **change, "items": [ref.id], "revision": placed["revision"], "desk_revision": placed["desk_revision"],
-        })
+        done = self.store.change_pin_lifecycle(*keys, pin.id, PinLifecycleRequest(
+            action="complete", expected_revision=1, revision=placed["revision"], desk_revision=placed["desk_revision"],
+        ), now=self.now)
+        self.assertEqual(done.desk.items, [])
+        self.assertTrue(self.store.read_references(*keys).references[0].pin_completed)
+        empty = self.store.project_desk(*keys)
+        change.update(revision=empty["revision"], desk_revision=empty["desk_revision"])
+        for source in (("pin", pin.id), ("reference", ref.id)):
+            with self.assertRaises(PortfolioConflictError):
+                self.store.place_project_desk(*keys, self.placement(empty, source))
+        for items in ([], [ref.id]):
+            with self.assertRaises(PortfolioConflictError):
+                self.store.update_project_desk(*keys, **{**change, "items": items})
+        with self.assertRaises(PortfolioConflictError):
+            self.choose(project.id, "start_here", reference_id=ref.id)
+        self.store.update_pin("production", pin.id, PortfolioPinPatch(expected_revision=2, status="note"), now=self.now)
+        self.assertEqual(self.store.project_desk(*keys), empty)
+        again = self.store.update_project_desk(*keys, **change)
         self.assertEqual(again["items"], [ref])
-        self.store.delete_pin("production", pin.id, 2)
+        self.store.delete_pin("production", pin.id, 3)
         missing, = self.store.project_desk(*keys)["items"]
         self.assertEqual(missing.id, ref.id)
         self.assertFalse(missing.available)
         self.assertNotIn(pin.text, missing.title)
+
+    def test_complete_and_undo_guard_all_revisions_and_restore_shared_roles_at_exact_rank(self):
+        keys = "production", "beacon"
+        pin = self.store.get_pin("production", "beacon-pin")
+        ref, = self.store.project_desk(*keys)["items"]
+        self.choose("beacon", "waiting", waiting={"reference_id": ref.id, "reason": "Approval"})
+        neighbors = [self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text=t), now=self.now)
+                     for t in ("Before", "After")]
+        for other, before in zip(neighbors, (ref.id, None)):
+            desk = self.store.project_desk(*keys)
+            self.store.place_project_desk(*keys, self.placement(desk, ("pin", other.id), before_reference_id=before))
+        self.choose("beacon", "start_here", reference_id=ref.id)
+        original = self.store.project_desk(*keys)
+        self.assertEqual(original["items"][1].id, ref.id)
+        for action in ("complete", "undo"):
+            before = self.store.project_desk(*keys)
+            current = self.store.get_pin(keys[0], pin.id)
+            revisions = dict(expected_revision=current.revision, revision=before["revision"],
+                             desk_revision=before["desk_revision"])
+            for field in revisions:
+                stale = PinLifecycleRequest(action=action, **{**revisions, field: revisions[field] + 1})
+                with self.subTest(action=action, field=field), self.assertRaises(PortfolioConflictError):
+                    self.store.change_pin_lifecycle(*keys, pin.id, stale, now=self.now)
+                self.assertEqual(self.store.project_desk(*keys), before)
+                self.assertEqual(self.store.get_pin(keys[0], pin.id), current)
+            result = self.store.change_pin_lifecycle(
+                *keys, pin.id, PinLifecycleRequest(action=action, **revisions), now=self.now,
+            )
+            if action == "complete":
+                self.assertEqual(result.pin.status, "done")
+                self.assertEqual(result.desk.items, original["items"][::2])
+                self.assertIsNone(result.desk.start_here_id)
+                self.assertEqual(result.desk.waiting, WaitingChoice(reason="Approval"))
+            else:
+                self.assertEqual(result.pin.status, pin.status)
+                self.assertEqual(result.desk.items, original["items"])
+                self.assertEqual(result.desk.start_here_id, ref.id)
+                self.assertEqual(result.desk.waiting, original["waiting"])
+
+    def test_undo_rolls_back_placement_roles_and_receipt_on_pin_write_failure(self):
+        keys = "production", "beacon"
+        ref, = self.store.project_desk(*keys)["items"]
+        self.choose("beacon", "start_here", reference_id=ref.id)
+        desk = self.store.project_desk(*keys)
+        done = self.store.change_pin_lifecycle(*keys, "beacon-pin", PinLifecycleRequest(
+            action="complete", expected_revision=1, revision=desk["revision"], desk_revision=desk["desk_revision"],
+        ), now=self.now)
+        undo = PinLifecycleRequest(action="undo", expected_revision=done.pin.revision,
+                                   revision=done.desk.revision, desk_revision=done.desk.desk_revision)
+        empty = self.store.project_desk(*keys)
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("""CREATE TRIGGER fail_status BEFORE UPDATE OF status ON portfolio_pins
+                            BEGIN SELECT RAISE(ABORT, 'pin write failed'); END""")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.change_pin_lifecycle(*keys, done.pin.id, undo, now=self.now)
+            conn.execute("DROP TRIGGER fail_status")
+        self.assertEqual(self.store.get_pin(keys[0], done.pin.id), done.pin)
+        self.assertEqual(self.store.project_desk(*keys), empty)
+        restored = self.store.change_pin_lifecycle(*keys, done.pin.id, undo, now=self.now)
+        self.assertEqual(restored.desk.start_here_id, ref.id)
+
+    def test_completed_pin_cannot_replace_placed_reference_or_undo_after_new_choices(self):
+        keys = "production", "beacon"
+        ref, = self.store.project_desk(*keys)["items"]
+        other = self.store.create_pin(*keys, PortfolioPinCreate(id=uuid4(), text="Other"), now=self.now)
+        desk = self.store.project_desk(*keys)
+        done = self.store.change_pin_lifecycle(*keys, other.id, PinLifecycleRequest(
+            action="complete", expected_revision=1, revision=desk["revision"], desk_revision=desk["desk_revision"],
+        ), now=self.now)
+        with self.assertRaises(PortfolioConflictError):
+            self.store.save_reference(*keys, ReferenceWrite(
+                expected_revision=done.desk.revision, source=PinSource(kind="pin", pin_id=other.id),
+            ), ref.id)
+        self.choose("beacon", "start_here", reference_id=ref.id)
+        changed = self.store.project_desk(*keys)
+        with self.assertRaises(PortfolioConflictError):
+            self.store.change_pin_lifecycle(*keys, other.id, PinLifecycleRequest(
+                action="undo", expected_revision=done.pin.revision, revision=changed["revision"],
+                desk_revision=changed["desk_revision"],
+            ), now=self.now)
+        self.assertEqual(self.store.get_pin(keys[0], other.id), done.pin)
+        self.assertEqual(self.store.project_desk(*keys), changed)
+
+    def test_v12_completed_pin_migration_keeps_reason_and_does_not_reseed_empty_desk(self):
+        keys = "production", "beacon"
+        ref, = self.store.project_desk(*keys)["items"]
+        self.choose("beacon", "waiting", waiting={"reference_id": ref.id, "reason": "Approval"})
+        self.choose("beacon", "start_here", reference_id=ref.id)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE portfolio_pins SET status='done' WHERE id='beacon-pin'")
+            conn.execute("DELETE FROM portfolio_desk_items WHERE project_id='atlas'")
+            conn.execute("UPDATE schema_versions SET version=12 WHERE domain='portfolio'")
+        with closing(PortfolioStore(sqlite3.connect(self.path))) as store:
+            desk = store.project_desk(*keys)
+            self.assertEqual(desk["items"], [])
+            self.assertIsNone(desk["start_here_id"])
+            self.assertEqual(desk["waiting"], WaitingChoice(reason="Approval"))
+            self.assertEqual(store.get_pin("production", "beacon-pin").status, "done")
+            self.assertEqual(store.project_desk("production", "atlas")["items"], [])
 
     def test_repair_uses_an_off_desk_pin_without_moving_the_assigned_object(self) -> None:
         keys = "production", "atlas"
@@ -705,7 +818,7 @@ class PortfolioProjectsTests(unittest.TestCase):
             self.assertEqual((home.revision, beacon.shortlist_position), (12, 0))
             self.assertEqual((beacon.start_here.id, beacon.waiting_reference.id), ("saved-plan", "saved-review"))
         with closing(sqlite3.connect(path)) as conn:
-            self.assertEqual(PortfolioStore.validate_schema(conn), 12)
+            self.assertEqual(PortfolioStore.validate_schema(conn), 13)
             after = [conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables]
             self.assertEqual(after[1:], before[1:])
             self.assertEqual(after[0][:len(before[0])], before[0])

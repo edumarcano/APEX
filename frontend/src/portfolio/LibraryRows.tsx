@@ -1,5 +1,5 @@
-import { CircleDot, FileText, GitPullRequest, Link2, MessagesSquare, NotebookPen, Pin, Tag } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { CircleCheck, CircleAlert, CircleDot, FileText, GitPullRequest, Link2, MessagesSquare, NotebookPen, Pin, Tag } from 'lucide-react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 
 import { LocalTime } from './PortfolioTime'
 import { duplicateLabels, libraryLabels as labels, type ProjectLibraryPage, type ProjectLibraryRow } from './projectLibrary'
@@ -51,20 +51,41 @@ export function LibraryRows({ rows, onInspect, action, onMore }: {
   </ol>
 }
 
-export function LibraryCoverage({ page, kind }: { page: ProjectLibraryPage; kind: OpenWorkKind }) {
+export function LibraryCoverage({ page, kind, compact }: { page: ProjectLibraryPage; kind: OpenWorkKind; compact?: boolean }) {
+  const id = useId()
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    if (!visible) return
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      event.preventDefault()
+      setVisible(false)
+    }
+    document.addEventListener('keydown', dismiss, true)
+    return () => document.removeEventListener('keydown', dismiss, true)
+  }, [visible])
   const feeds = Object.entries(page.coverage).map(([id, coverage]) => ({
     name: page.repository_links[id].url?.replace(/^https:\/\/github.com\//, '') ?? 'Disconnected repository',
     feed: coverage[kind]!,
   }))
-  if (!feeds.length) return <small>No repository coverage</small>
+  if (!compact && !feeds.length) return <small>No repository coverage</small>
   const dates = feeds.flatMap(({ feed }) => feed.last_usable_at ? [feed.last_usable_at] : [])
   const oldest = dates.sort((a, b) => Date.parse(a) - Date.parse(b))[0]
-  return <details>
-    <summary>{feeds.every(({ feed }) => feed.status === 'complete') ? 'Complete' : 'Incomplete'} coverage
-      {oldest && <> · Oldest check <LocalTime value={oldest} /></>}
-    </summary>
-    {feeds.map(({ name, feed }, index) => <p key={index}>{name} · {feed.status.replace('_', ' ')}
-      {feed.last_usable_at && <> · {feed.confirmed_count} confirmed · Last usable <LocalTime value={feed.last_usable_at} /></>}
-    </p>)}
-  </details>
+  const complete = feeds.length > 0 && feeds.every(({ feed }) => feed.status === 'complete')
+  const label = !feeds.length ? 'No repository coverage' : complete ? 'Complete coverage' : 'Incomplete coverage'
+  const summary = <>{label}{oldest && <> &middot; Oldest check <LocalTime value={oldest} /></>}</>
+  const entries = feeds.map(({ name, feed }, index) => <p key={index}>{name} · {feed.status.replace('_', ' ')}
+    {feed.last_usable_at && <> · {feed.confirmed_count} confirmed · Last usable <LocalTime value={feed.last_usable_at} /></>}
+  </p>)
+  if (!compact) return <details><summary>{summary}</summary>{entries}</details>
+  const Icon = complete ? CircleCheck : CircleAlert
+  return <div className="browse-coverage" onMouseEnter={() => setVisible(true)}
+    onMouseLeave={event => { if (!event.currentTarget.matches(':focus-within')) setVisible(false) }}
+    onBlur={() => setVisible(false)}>
+    <button type="button" aria-label={label} aria-describedby={visible ? id : undefined}
+      onClick={() => setVisible(true)} onFocus={() => setVisible(true)}>
+      <Icon size={17} aria-hidden="true" color={complete ? 'currentColor' : 'var(--hud-waiting)'} />
+    </button>
+    {visible && <div role="tooltip" id={id}>{summary}{entries}</div>}
+  </div>
 }

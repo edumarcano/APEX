@@ -224,7 +224,7 @@ function Browse(props: Props & { owner: string }) {
 
   function action(entry: ProjectLibraryRow, index: number) {
     const { kind, id } = entry.key
-    if (kind === 'notion' || !entry.available) return null
+    if (kind === 'notion' || !entry.available || entry.state === 'done') return null
     const source = { kind, id }
     if (entry.in_focus || placedReference(items, source)) return <small>In focus</small>
     return <BrowsePlacement title={entry.title} items={items} disabled={busy || !visible}
@@ -272,15 +272,17 @@ function Browse(props: Props & { owner: string }) {
       </div>
       <div className="browse-summary">
         <span role="status">{results.pending ? 'Searching…' : results.page && results.page.total + ' local results'}</span>
-        {onLibrary && <button type="button" onClick={() => onLibrary(query)}>Full Library</button>}
+        <div className="browse-links">
+          {results.page && (scope === 'issues' || scope === 'pull_requests') &&
+            <LibraryCoverage compact page={results.page} kind={scope === 'issues' ? 'issue' : 'pull_request'} />}
+          {onLibrary && <button type="button" onClick={() => onLibrary(query)}>Full Library</button>}
+        </div>
       </div>
       <div ref={list} className="browse-scroll" onScroll={event => {
         if (results.page) scroll.current.set(query, event.currentTarget.scrollTop)
       }}>
         {recovery}
         {results.page && <>
-          {(scope === 'issues' || scope === 'pull_requests') &&
-            <LibraryCoverage page={results.page} kind={scope === 'issues' ? 'issue' : 'pull_request'} />}
           {rows.length ? <LibraryRows rows={rows} action={action} onInspect={inspect} onMore={() => more()} /> :
             <p>{query.query ? 'No local matches. Try another search.' : 'No local results in this collection.'}</p>}
           {results.page.next_cursor && <button type="button" disabled={results.pending} onClick={() => more()}>Load more</button>}

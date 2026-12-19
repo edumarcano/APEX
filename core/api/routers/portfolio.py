@@ -37,6 +37,8 @@ from core.portfolio.notion import NotionDecision, NotionMapping, NotionService, 
 from core.portfolio.project_choices import (
     AttachmentContext,
     DeskWrite,
+    PinLifecycleRequest,
+    PinLifecycleResult,
     ProjectChoiceAction,
     ProjectDesk,
     ProjectDeskPlacementRequest,
@@ -462,6 +464,14 @@ def create_pin(
 ) -> PortfolioPin:
     with _pin_errors():
         return store.create_pin(_partition(mode), project_id, payload, now=now)
+
+
+@_private_router.post("/projects/{project_id}/pins/{pin_id}/lifecycle", response_model=PinLifecycleResult)
+def change_pin_lifecycle(
+    project_id: str, pin_id: str, payload: PinLifecycleRequest, mode: RequiredWriteMode, store: Store, now: Clock,
+) -> PinLifecycleResult:
+    with _pin_errors():
+        return store.change_pin_lifecycle(_partition(mode), project_id, pin_id, payload, now=now)
 
 
 @_private_router.patch("/pins/{pin_id}", response_model=PortfolioPin)

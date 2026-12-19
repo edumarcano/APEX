@@ -57,6 +57,8 @@ from core.portfolio.project_choices import (
     LinkSource,
     LocalFileSource,
     NextUp,
+    PinLifecycleRequest,
+    PinLifecycleResult,
     PinSource,
     PlacementAction,
     ProjectChoiceAction,
@@ -83,7 +85,7 @@ from core.portfolio.project_library import matches, ordered_page
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
 
-_SCHEMA_VERSION = 12
+_SCHEMA_VERSION = 13
 
 # UTC timestamps use datetime.isoformat() with the +00:00 offset for indexed comparisons.
 _SCHEMA = {
@@ -384,7 +386,7 @@ _SAVED_SOURCES = """
     )
 """
 _REFERENCE_ROWS = f"""
-    SELECT ref.*, p.id AS matched_pin, p.text AS pin_text, pin_repo.links_blocked AS pin_blocked,
+    SELECT ref.*, p.id AS matched_pin, p.status AS pin_status, p.text AS pin_text, pin_repo.links_blocked AS pin_blocked,
            {_GITHUB_FIELDS}
     FROM portfolio_references ref
     LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
@@ -664,6 +666,14 @@ class PortfolioStore:
                     for statement in _V12_DESK.values():
                         conn.execute(statement)
                     self._seed_desks(conn)
+                if version is None or version < 13:
+                    self._retire_completed_placements(conn)
+                # Undo belongs to this running session and never enters a profile backup.
+                conn.execute("""CREATE TEMP TABLE portfolio_pin_undo (
+                    partition TEXT, pin_id TEXT, pin_revision INTEGER, desk_revision INTEGER, revision INTEGER,
+                    status TEXT, reference_id TEXT, position INTEGER, was_start INTEGER, was_waiting INTEGER,
+                    PRIMARY KEY (partition, pin_id)
+                )""")
                 if version != _SCHEMA_VERSION:
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
@@ -682,7 +692,7 @@ class PortfolioStore:
             connection,
             domain="portfolio",
             version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}),
+            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
@@ -947,7 +957,7 @@ class PortfolioStore:
             elif home or row["pin_blocked"]:
                 title = row["pin_text"][:512]
         return ProjectReference(id=row["id"], project_id=row["project_id"], title=title,
-                                source=source, available=available, url=url)
+                                source=source, available=available, url=url, pin_completed=row["pin_status"] == "done")
 
     @staticmethod
     def _create_pin_reference(conn: sqlite3.Connection, pin: sqlite3.Row) -> str:
@@ -1006,6 +1016,46 @@ class PortfolioStore:
         )
 
     @staticmethod
+    def _completed_references(conn: sqlite3.Connection, keys: tuple[str, str]) -> set[str]:
+        return {row[0] for row in conn.execute(
+            """SELECT r.id FROM portfolio_references r JOIN portfolio_pins p
+               ON (p.partition, p.project_id, p.id) = (r.partition, r.project_id, r.source_value)
+               WHERE (r.partition, r.project_id) = (?, ?) AND r.source_kind = 'pin' AND p.status = 'done'""", keys,
+        )}
+
+    @classmethod
+    def _retire_completed_placements(cls, conn: sqlite3.Connection) -> None:
+        # Run after legacy seeding. Existing v12 Desks, including empty ones, never reseed.
+        projects = conn.execute(
+            """SELECT DISTINCT partition, project_id FROM portfolio_pins WHERE status = 'done'"""
+        ).fetchall()
+        for project in projects:
+            keys = tuple(project)
+            completed = cls._completed_references(conn, keys)
+            if not completed:
+                continue
+            current = cls._desk_choices(conn, keys)
+            start = current["start_here_id"] in completed
+            waiting = current["waiting_reference_id"] in completed
+            if start or waiting:
+                cls._clear_pin_roles(conn, keys, start, waiting)
+            removed = conn.executemany(
+                "DELETE FROM portfolio_desk_items WHERE (partition, project_id, reference_id) = (?, ?, ?)",
+                ((*keys, ref) for ref in completed),
+            )
+            if removed.rowcount:
+                cls._advance_desk(conn, keys)
+
+    @classmethod
+    def _clear_pin_roles(cls, conn: sqlite3.Connection, keys: tuple[str, str], start: bool, waiting: bool) -> None:
+        conn.execute(
+            """UPDATE portfolio_project_choices SET start_here_id = CASE WHEN NOT ? THEN start_here_id END,
+                   waiting_reference_id = CASE WHEN NOT ? THEN waiting_reference_id END
+               WHERE (partition, project_id) = (?, ?)""", (start, waiting, *keys),
+        )
+        cls._advance_home_revision(conn, keys[0])
+
+    @staticmethod
     def _desk_choices(conn: sqlite3.Connection, keys: tuple[str, str]) -> sqlite3.Row:
         row = conn.execute(
             """SELECT d.revision, c.start_here_id, c.waiting_reference_id, c.waiting_reason
@@ -1044,6 +1094,8 @@ class PortfolioStore:
     @classmethod
     def _reveal_reference(cls, conn: sqlite3.Connection, keys: tuple[str, str], reference_id: str) -> str:
         cls._require_reference(conn, keys, reference_id)
+        if reference_id in cls._completed_references(conn, keys):
+            raise PortfolioConflictError("Reopen the pin before placing it.")
         existing = conn.execute(
             """SELECT d.reference_id FROM portfolio_desk_items d
                JOIN portfolio_references placed ON (placed.partition, placed.project_id, placed.id)
@@ -1204,6 +1256,8 @@ class PortfolioStore:
         self, conn: sqlite3.Connection, keys: tuple[PortfolioScope, str], current: sqlite3.Row,
         ordered: list[str], start_here_id: str | None, waiting_id: str | None, created: bool,
     ) -> dict:
+        if self._completed_references(conn, keys).intersection(ordered):
+            raise PortfolioConflictError("Reopen the pin before placing it.")
         if any(role is not None and role not in ordered for role in (start_here_id, waiting_id)):
             raise PortfolioConflictError("Choose a Desk item for each assignment.")
         roles_changed = (start_here_id, waiting_id) != (current["start_here_id"], current["waiting_reference_id"])
@@ -1636,6 +1690,11 @@ class PortfolioStore:
                 row = self._pin_row(conn, scope, value)
                 if row is None or row["project_id"] != project_id:
                     raise PortfolioReferenceNotFoundError("Reference source was not found for this project.")
+                if row["status"] == "done" and reference_id is not None and conn.execute(
+                    "SELECT 1 FROM portfolio_desk_items WHERE (partition, project_id, reference_id) = (?, ?, ?)",
+                    (*keys, reference_id),
+                ).fetchone():
+                    raise PortfolioConflictError("Reopen the pin before placing it.")
                 default_title = row["anchor_title"] or row["text"]
             if isinstance(source, PinSource):
                 existing = conn.execute(
@@ -2048,10 +2107,83 @@ class PortfolioStore:
             raise PortfolioPinNotFoundError("Portfolio pin not found.")
         raise PortfolioConflictError("Portfolio pin revision changed. Reload pins before saving.")
 
+    def change_pin_lifecycle(
+        self, scope: PortfolioScope, project_id: str, pin_id: str, request: PinLifecycleRequest, *, now: datetime,
+    ) -> PinLifecycleResult:
+        keys = scope, project_id
+        with self.project_transaction(*keys, write=True) as conn:
+            pin = self._pin_row(conn, scope, pin_id)
+            if pin is None or pin["project_id"] != project_id:
+                raise PortfolioPinNotFoundError("Portfolio pin not found.")
+            if pin["revision"] != request.expected_revision:
+                self._raise_pin_write_error(conn, scope, pin_id)
+            self._check_home_revision(conn, scope, request.revision)
+            current = self._desk_choices(conn, keys)
+            if current["revision"] != request.desk_revision:
+                raise PortfolioConflictError("Desk changed. Reload the project before saving.")
+
+            if request.action == "complete":
+                if pin["status"] == "done":
+                    raise PortfolioConflictError("Pin is already complete.")
+                placed = conn.execute(
+                    """SELECT d.reference_id, d.position FROM portfolio_desk_items d JOIN portfolio_references r
+                       ON (r.partition, r.project_id, r.id) = (d.partition, d.project_id, d.reference_id)
+                       WHERE (r.partition, r.project_id, r.source_value) = (?, ?, ?) AND r.source_kind = 'pin'""",
+                    (*keys, pin_id),
+                ).fetchone()
+                ref, position = placed if placed else (None, None)
+                start = ref is not None and current["start_here_id"] == ref
+                waiting = ref is not None and current["waiting_reference_id"] == ref
+                if start or waiting:
+                    self._clear_pin_roles(conn, keys, start, waiting)
+                if placed:
+                    # Leave the position vacant. A later Desk write invalidates this receipt.
+                    conn.execute(
+                        "DELETE FROM portfolio_desk_items WHERE (partition, project_id, reference_id) = (?, ?, ?)",
+                        (*keys, ref),
+                    )
+                    self._advance_desk(conn, keys)
+                conn.execute(
+                    "INSERT OR REPLACE INTO portfolio_pin_undo VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (scope, pin_id, pin["revision"] + 1, self._desk_choices(conn, keys)["revision"],
+                     self._home_revision(conn, scope), pin["status"], ref, position, start, waiting),
+                )
+                status = "done"
+            else:
+                saved = conn.execute(
+                    """DELETE FROM portfolio_pin_undo WHERE partition = ? AND pin_id = ? AND pin_revision = ?
+                       AND desk_revision = ? AND revision = ? RETURNING *""",
+                    (scope, pin_id, request.expected_revision, request.desk_revision, request.revision),
+                ).fetchone()
+                if saved is None or pin["status"] != "done":
+                    raise PortfolioConflictError("Pin completion can no longer be undone.")
+                status = saved["status"]
+                ref = saved["reference_id"]
+                if ref is not None:
+                    conn.execute("INSERT INTO portfolio_desk_items VALUES (?, ?, ?, ?)", (*keys, ref, saved["position"]))
+                    self._advance_desk(conn, keys)
+                if saved["was_start"] or saved["was_waiting"]:
+                    conn.execute(
+                        """UPDATE portfolio_project_choices SET start_here_id = ?, waiting_reference_id = ?
+                           WHERE (partition, project_id) = (?, ?)""",
+                        (ref if saved["was_start"] else current["start_here_id"],
+                         ref if saved["was_waiting"] else current["waiting_reference_id"], *keys),
+                    )
+                    self._advance_home_revision(conn, scope)
+            conn.execute(
+                """UPDATE portfolio_pins SET status = ?, updated_at = ?, revision = revision + 1
+                   WHERE partition = ? AND id = ?""", (status, _timestamp(now), scope, pin_id),
+            )
+            return PinLifecycleResult(
+                pin=_pin(dict(self._pin_row(conn, scope, pin_id))), desk=self._desk_snapshot(conn, *keys),
+            )
+
     def update_pin(
         self, scope: PortfolioScope, pin_id: str, request: PortfolioPinPatch, *, now: datetime,
     ) -> PortfolioPin:
         with self._transaction(write=True) as conn:
+            if request.status == "done":
+                raise PortfolioConflictError("Complete the pin with the current Desk and project revisions.")
             # SQLite's integer affinity compares decimal parameters without a Python int64 packing limit.
             updated = conn.execute(
                 """UPDATE portfolio_pins SET text = COALESCE(?, text), status = COALESCE(?, status),

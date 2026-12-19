@@ -7,7 +7,7 @@ from unicodedata import category
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, StrictBool, StringConstraints, TypeAdapter, field_validator, model_validator
 
 from clients.github_client import GitHubItemKind, GitHubOpenKind
-from core.portfolio.models import OpenWorkCoverage, PinStatus, PortfolioItemId, PortfolioMode, ProjectFocus, RepositoryLink
+from core.portfolio.models import OpenWorkCoverage, PinStatus, PortfolioItemId, PortfolioPin, PortfolioMode, ProjectFocus, RepositoryLink
 
 MAX_POSITION = (1 << 53) - 1
 Revision = Annotated[int, Field(strict=True, ge=0, le=(1 << 53) - 1)]
@@ -116,6 +116,7 @@ class ReferenceContext(ProjectContract):
 
 
 class ProjectReference(ReferenceContext):
+    pin_completed: bool = False
     id: str
     project_id: str
     title: str
@@ -139,6 +140,18 @@ class ProjectDesk(ProjectContract):
     items: list[ProjectReference]
     start_here_id: PortfolioItemId | None
     waiting: WaitingChoice | None
+
+
+class PinLifecycleRequest(ProjectContract):
+    action: Literal["complete", "undo"]
+    expected_revision: Annotated[int, Field(strict=True, gt=0)]
+    revision: Revision
+    desk_revision: Revision
+
+
+class PinLifecycleResult(ProjectContract):
+    pin: PortfolioPin
+    desk: ProjectDesk
 
 
 class DeskPlacementSource(ProjectContract):

@@ -56,7 +56,7 @@ Home supports these additional `PATCH /choices` actions for active, tracked proj
 | `GET /desk` | Returns the project-choice `revision`, project `desk_revision`, ordered reference objects in `items`, nullable `start_here_id` and nullable `waiting` choice. |
 | `POST /desk/placements` | Add ordered sources and optionally assign a role in one transaction. Returns the complete saved Desk. |
 | `PUT /desk` | Send both displayed revisions, the complete ordered list of reference IDs in `items`, and nullable `start_here_id` and `waiting_id`. Supply at most one of `pin_id` or `github_item_id` to place a cached project source. The transaction reuses or creates its saved reference. Returns the saved Desk. |
-| `GET /references` | Returns the current `revision`, nullable `start_here_id`, and saved reference objects. |
+| `GET /references` | Returns the current `revision`, nullable `start_here_id`, and saved reference objects. The `pin_completed` flag identifies completed pins without fetching their contents. |
 | `GET /attachment-context` | Returns the current revision and desktop attachment metadata for an optional same-project `reference_id`. The source is null when the reference uses another kind or the request omits its ID. |
 | `POST /reference-candidates` | Searches the cache using a JSON body such as `{"kind":"github","query":"review","offset":0}`. Use `kind: "pin"` for private pins. Search by title, repository or number. Pin searches accept `next_up_only`. Use up to 200 characters for `query` and advance `offset` by 25 while `has_more` is true. Responses include `candidates`, saved reference IDs where available and per-repository open work `coverage` for GitHub. A null item state means the cache cannot confirm it. |
 | `POST /references` | Saves `source` and an optional `title` with `expected_revision`. Returns the reference with its new local ID on `201`. |
@@ -165,8 +165,11 @@ Pins attach to a project or a cached release, pull request, or issue. Item pins 
 | `GET /api/v1/portfolio/pins/{pin_id}` | Returns the exact saved pin, including pins on paused or untracked projects in the current partition. |
 | `GET /api/v1/portfolio/resume` | Returns `{"projects": [{"project_id": "...", "pin": {...}, "total": 2}]}` with one entry per tracked, active project that has Next up pins. Projects stay in enrollment order. Each entry contains the latest updated Next up pin, with descending pin ID breaking ties, and the project's total Next up count. |
 | `POST /api/v1/portfolio/projects/{project_id}/pins` | Creates a pin with a client-generated UUID `id`, `text`, and optional `item_id` and `status`. Status can be `note`, `next_up`, or `done`. New and migrated pins default to `note`. |
-| `PATCH /api/v1/portfolio/pins/{pin_id}` | Updates `text`, `status`, or both when `expected_revision` matches. Supply at least one edit. Null values return `422`. The response contains the updated pin and revision. |
+| `POST /api/v1/portfolio/projects/{project_id}/pins/{pin_id}/lifecycle` | Requires `X-APEX-Portfolio-Mode`. Send `{"action":"complete","expected_revision":1,"revision":4,"desk_revision":2}` with the pin revision and both revisions from the Desk. Returns the updated `pin` and `desk` objects. Use `"action":"undo"` with the three returned revisions to restore the prior status, position and roles in the same session. Stale revisions or unavailable Undo return `409`. |
+| `PATCH /api/v1/portfolio/pins/{pin_id}` | Updates `text`, `status`, or both when `expected_revision` matches. Use `note` to reopen without placement. Setting `done` returns `409`. Use the lifecycle route to complete a pin. Supply at least one edit. Null values return `422`. The response contains the updated pin and revision. |
 | `DELETE /api/v1/portfolio/pins/{pin_id}?expected_revision={revision}` | Removes the pin if its revision matches and returns `204`. The source item stays in the cache. |
+
+Completion removes the pin from focus and clears its roles while keeping any Waiting reason. Reopen a completed pin before placing it, assigning a role or using it to repair a Desk reference. These operations return `409` while the pin is complete.
 
 Set `limit` from 1 to 100 (default 25) on pin lists. Pass `next_cursor` as `cursor` to continue, keeping the same project, mode, and filter. A null cursor marks the end.
 
@@ -211,6 +214,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | GET | `/api/v1/portfolio/pins/{pin_id}` | Read one private pin |
 | GET | `/api/v1/portfolio/resume` | Read the leading Next up pin for each eligible project |
 | POST | `/api/v1/portfolio/projects/{project_id}/pins` | Create a private project or item pin |
+| POST | `/api/v1/portfolio/projects/{project_id}/pins/{pin_id}/lifecycle` | Complete a pin or undo completion |
 | PATCH | `/api/v1/portfolio/pins/{pin_id}` | Edit a private pin using its saved revision |
 | DELETE | `/api/v1/portfolio/pins/{pin_id}` | Remove a private pin using its saved revision |
 | GET | `/api/v1/settings` | Resolved runtime settings |

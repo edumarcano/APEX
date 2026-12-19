@@ -76,6 +76,17 @@ it('adds once and restores keyboard focus on the following result after the Desk
   await waitFor(() => expect(screen.getByText('B').closest('button')).toHaveFocus())
 })
 
+it('keeps a completed pin inspectable without offering placement', async () => {
+  const finished: ProjectLibraryRow = { ...issue('Finished'), key: { kind: 'pin', id: 'completed' },
+    source: 'pins', state: 'done', item_kind: null, number_label: null }
+  setup(() => page([finished]))
+  fireEvent.click(await screen.findByRole('button', { name: 'Pins' }))
+  const inspect = await screen.findByRole('button', { name: /Finished/ })
+  expect(screen.queryByRole('button', { name: /Add to focus/ })).toBeNull()
+  fireEvent.click(inspect)
+  expect(await screen.findByRole('heading', { name: 'Finished' })).toBeVisible()
+})
+
 it('propagates a mode conflict without displaying stale results', async () => {
   const { conflict } = setup(() => new Response(null, { status: 412 }))
   await waitFor(() => expect(conflict).toHaveBeenCalledOnce())

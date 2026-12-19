@@ -5,9 +5,9 @@ import { useProjectLayout, type ProjectLayoutSession } from './useProjectLayout'
 
 afterEach(() => vi.unstubAllGlobals())
 
-function settings(width: number) {
+function settings(width: number, collapsed = true) {
   return Response.json({ settings: { ui: { project_layout: {
-    desk_width: width, desk_collapsed: true, library_width: 37, activity_width: 38, library_view: 'list',
+    desk_width: width, desk_collapsed: collapsed, library_width: 37, activity_width: 38, library_view: 'list',
   } } } })
 }
 
@@ -23,18 +23,18 @@ it('renders immediately, merges late defaults around a gesture and restores the 
   vi.stubGlobal('fetch', fetch)
   const session = {}
   const { result, unmount } = renderHook(() => useProjectLayout(session))
-  expect(result.current).toMatchObject({ width: 48, collapsed: false })
+  expect(result.current).toMatchObject({ width: 35, collapsed: true })
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   act(() => result.current.save({ width: 57.5 }))
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
   const request = fetch.mock.calls[1][1]
   expect(request?.method).toBe('PATCH')
   expect(JSON.parse(String(request?.body))).toEqual({ ui: { project_layout: { desk_width: 57.5 } } })
-  await act(async () => read.resolve(settings(33)))
-  expect(result.current).toMatchObject({ width: 57.5, collapsed: true })
+  await act(async () => read.resolve(settings(33, false)))
+  expect(result.current).toMatchObject({ width: 57.5, collapsed: false })
   unmount()
   const other = renderHook(() => useProjectLayout(session))
-  expect(other.result.current).toMatchObject({ width: 57.5, collapsed: true })
+  expect(other.result.current).toMatchObject({ width: 57.5, collapsed: false })
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
@@ -50,7 +50,7 @@ it('discards a superseded project read and tolerates an unavailable profile', as
   rerender({})
   await act(async () => read.resolve(settings(55)))
   expect(first).toEqual({})
-  expect(result.current).toMatchObject({ width: 48, collapsed: false })
+  expect(result.current).toMatchObject({ width: 35, collapsed: true })
   expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true)
 })
 

@@ -2,10 +2,10 @@
   "ui": {
     "experience": "portfolio",
     "project_layout": {
-      "desk_width": 48,
+      "desk_width": 35,
       "library_width": 37,
       "activity_width": 38,
-      "desk_collapsed": false,
+      "desk_collapsed": true,
       "library_view": "list"
     }
   },

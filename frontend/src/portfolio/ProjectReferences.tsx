@@ -282,6 +282,16 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
             const duplicate = (counts.get(name) ?? 0) > 1
             const detail = [context, duplicate && `Reference ${ordinal}`].filter(Boolean).join(' \u00b7 ')
             const expanded = managing === reference.id || confirm === reference.id
+            const actions = <>
+              {library?.placement(reference, blocked || !!differentRevision || showEditor || confirm !== null || !!draft)}
+              <button type="button" aria-disabled={startBlocked} onClick={() => {
+                if (startBlocked) return
+                if (library) library.onStart(isStart ? null : reference)
+                else selectStartHere(isStart ? null : reference.id)
+              }}>
+                {isStart ? 'Clear Start here' : 'Set as Start here'}
+              </button>
+            </>
             return <li key={reference.id} className="projects-reference-row" aria-label={[reference.title, detail].filter(Boolean).join(', ')}>
               <div className="projects-context">
                 {isStart && <strong>Start here</strong>}
@@ -290,14 +300,9 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
                 {detail && <small>{detail}</small>}
               </div>
               <div className="projects-actions">
-                {library?.placement(reference, blocked || !!differentRevision || showEditor || confirm !== null || !!draft)}
-                <button type="button" aria-disabled={startBlocked} onClick={() => {
-                  if (startBlocked) return
-                  if (library) library.onStart(isStart ? null : reference)
-                  else selectStartHere(isStart ? null : reference.id)
-                }}>
-                  {isStart ? 'Clear Start here' : 'Set as Start here'}
-                </button>
+                {reference.source.kind === 'pin' && reference.pin_completed
+                  ? <span>Reopen this pin in Library before placing it.</span>
+                  : actions}
                 {desktop && reference.source.kind === 'local_file' &&
                   <button type="button" ref={reference.id === repairId ? relinkFocus : undefined}
                     disabled={blocked || draft !== null || showEditor || confirm !== null} onClick={() => void attach(reference)}>Relink file</button>}

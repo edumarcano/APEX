@@ -7,8 +7,8 @@ import { projectChoiceUrls } from './projectChoices'
 
 afterEach(() => vi.unstubAllGlobals())
 
-function home(revision: number, position: number | null) {
-  return Response.json({ revision, mode: 'sandbox', projects: [{
+function home(revision: number, position: number | null, mode = 'sandbox') {
+  return Response.json({ revision, mode, projects: [{
     id: 'atlas', name: 'Atlas', focus: 'active', shortlist_position: position,
     start_here: null, waiting: null, waiting_reference: null, next_up: null,
   }] })
@@ -42,6 +42,18 @@ it('restores the saved slot even when the visible rank was first', async () => {
 
 it('withholds Undo when another edit lands before the confirmation read', async () => {
   await leave(9)
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('discards a saved focus Undo after returning to a different mode at the same revision', async () => {
+  const open = vi.fn()
+  const { fetch, view } = await leave(8, open)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Atlas' }))
+  view.unmount()
+  fetch.mockResolvedValueOnce(home(8, null, 'demo'))
+  render(<ProjectsHome onOpen={open} returnPosition={open.mock.calls[0][2]} />)
+  await screen.findByRole('button', { name: 'All projects' })
+  await screen.findByRole('button', { name: 'Atlas' })
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
 })
 

@@ -1,10 +1,13 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
-import { isPin, isPinPage } from './data'
+import { parseDesk, projectChoiceUrls, type ReferenceLinkPolicy } from './projectChoices'
+import { isPin, isPinPage, isRecord } from './data'
 import { modeHeaders, pinUrl, projectPinsUrl, requestSignal } from './requests'
 import type { PinStatus, Portfolio, PortfolioPin, PortfolioPinMarker, PortfolioPinPage } from './types'
 import { ProjectModeConflict } from './useProjectSnapshot'
 
+type Desk = ReturnType<typeof parseDesk>
+type Receipt = Pick<Desk, 'revision' | 'desk_revision'> & { pin: PortfolioPin; expires: number }
 type PinPatch = { text: string; status?: PinStatus } | { text?: string; status: PinStatus }
 export type PinChange =
   | { kind: 'add'; id: string; itemId: string | null; text: string; status: PinStatus }
@@ -41,7 +44,8 @@ function mergePins(previous: PortfolioPin[], incoming: PortfolioPin[]) {
   return [...pins.values()]
 }
 
-export function useProjectPins({ mode, projectId, readVersion, visible, onMarker, onResumeChanged, onPinObserved, onSaved }: {
+export function useProjectPins({ mode, projectId, readVersion, visible, onMarker, onResumeChanged, onPinObserved, onSaved, desk }: {
+  desk?: { revision: number; desk_revision: number; policy: ReferenceLinkPolicy; reconcile: (value?: Desk) => void }
   mode: Portfolio['mode']
   projectId: string
   readVersion: string
@@ -51,6 +55,13 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
   onSaved?: (pin: PortfolioPin) => void
   onPinObserved: (pinId: string, pin: PortfolioPin | null, previous?: PortfolioPin) => void
 }) {
+  const [receipt, setReceipt] = useState<Receipt | null>(null)
+  const [undoFailed, setUndoFailed] = useState(false)
+  useEffect(() => {
+    if (!receipt) return
+    const timer = window.setTimeout(() => setReceipt(null), Math.max(0, receipt.expires - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [receipt])
   const invalidate = useContext(ProjectModeConflict)
   const [list, setList] = useState<PinList>({ filter: 'all', page: null, depth: 0, requestedDepth: 1 })
   const [focused, setFocused] = useState<FocusedPin | null>(null)
@@ -196,7 +207,52 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
     }
   }
 
+  async function lifecycle(pin: PortfolioPin, undo?: Receipt) {
+    if (modeChanged || operation.current || (undo && Date.now() >= undo.expires)) return null
+    setReceipt(null)
+    setUndoFailed(false)
+    const result = await run('edit', async signal => {
+      const headers = modeHeaders(mode)
+      async function readDesk() {
+        const response = await fetch(projectChoiceUrls(projectId).desk, { headers, signal })
+        if (!response.ok) throw new PinRequestError(response.status)
+        return parseDesk(await response.json(), projectId, mode)
+      }
+      const { revision, desk_revision } = undo ?? desk ?? await readDesk()
+      signal.throwIfAborted()
+      const response = await fetch(`${projectPinsUrl(projectId)}/${encodeURIComponent(pin.id)}/lifecycle`, {
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, signal,
+        body: JSON.stringify({ action: undo ? 'undo' : 'complete', expected_revision: pin.revision, revision, desk_revision }),
+      })
+      if (!response.ok) throw new PinRequestError(response.status)
+      const value: unknown = await response.json()
+      signal.throwIfAborted()
+      if (!isRecord(value) || !isPin(value.pin) || value.pin.id !== pin.id || value.pin.project_id !== projectId ||
+          value.pin.item_id !== pin.item_id || value.pin.revision !== pin.revision + 1 ||
+          (value.pin.status === 'done') === !!undo) throw new Error('Invalid pin lifecycle response')
+      return { pin: value.pin, desk: parseDesk(value.desk, projectId, mode, desk?.policy) }
+    })
+    if (!result || (!result.ok && result.status === 412)) return result
+    if (result.ok) {
+      const { pin: saved, desk: updated } = result.value
+      applySavedPin(saved, 'edit')
+      if (!undo) setReceipt({ pin: saved, revision: updated.revision, desk_revision: updated.desk_revision, expires: Date.now() + 5000 })
+      desk?.reconcile(updated)
+      if (!focused && list.filter === 'next_up') void load(list.filter, null, list.requestedDepth)
+    } else {
+      desk?.reconcile()
+      if (undo) setUndoFailed(true)
+      if (visible) {
+        if (focused) void focusPin(focused.id)
+        else void load(list.filter, null, list.requestedDepth)
+      }
+    }
+    onResumeChanged()
+    return result
+  }
+
   async function save(change: PinChange) {
+    if (change.kind === 'edit' && change.patch.status === 'done') return lifecycle(change.pin)
     if (modeChanged) return null
     const result = await run(change.kind, async (signal) => {
       const headers = modeHeaders(mode)
@@ -221,6 +277,7 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
       return pin
     })
     if (result?.ok) {
+      if (receipt?.pin.id === result.value.id) setReceipt(null)
       applySavedPin(result.value, change.kind)
       onSaved?.(result.value)
       const wasNextUp = change.kind === 'add' ? change.status === 'next_up' : change.pin.status === 'next_up'
@@ -245,5 +302,7 @@ export function useProjectPins({ mode, projectId, readVersion, visible, onMarker
     return result
   }
 
-  return { list, focused, pending, modeChanged, load, focusPin, save, checkCurrent }
+  const undo = receipt && !modeChanged && (!desk || (receipt.revision === desk.revision && receipt.desk_revision === desk.desk_revision))
+    ? () => lifecycle(receipt.pin, receipt) : null
+  return { list, focused, pending, modeChanged, load, focusPin, save, checkCurrent, undo, undoFailed }
 }

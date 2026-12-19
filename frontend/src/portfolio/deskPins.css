@@ -32,7 +32,7 @@
 .desk-pins textarea { scroll-margin-block: 10rem; }
 .desk-pins .pin-composer {
   max-width: none;
-  padding: 0.85rem;
+  padding: 0.55rem 0.85rem;
   border: 1px solid #93c5fd33;
   border-radius: 0.85rem;
   background: #11224080;
@@ -44,7 +44,18 @@
   color: #f1f6ff;
 }
 .desk-pins .pin-composer label { color: #b3c8e4; font-size: 0.85rem; }
-.desk-pins .pin-composer textarea { font-size: 1rem; }
+.desk-pins .pin-composer label > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.desk-pins .pin-composer textarea { font-size: 1rem; line-height: 1.5; }
+.desk-pins .pin-composer:focus-within textarea { min-height: 5rem; }
+.pin-composer[data-collapsible]:not(:focus-within) .portfolio-pin-actions {
+  display: none;
+}
 .desk-pins .pin-composer:focus-within { border-color: #93c5fd99; }
 .portfolio-management.desk-pin-edit { width: min(44rem, 94vw); padding: 1.25rem; }
 .desk-pin-edit textarea { min-height: 9rem; }

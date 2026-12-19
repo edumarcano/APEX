@@ -149,16 +149,16 @@ it('promotes Start here once while locating and moving by saved position', async
   expect(props.onChange).toHaveBeenCalledWith(['Plan', 'Notes', 'Review'], 'Notes', 'Plan')
 })
 
-it('uses pin identity for status and actions and keeps both roles on a completed pin', () => {
+it('keeps both roles and offers completion on a placed legacy Next up pin', () => {
   const props = setup()
   const pin = { ...props.items[0], source: { kind: 'pin' as const, pin_id: 'private' } }
-  render(<DeskSurface {...props} items={[pin]} pinStatuses={new Map([['private', 'done']])}
-    renderPinActions={id => <button>Reopen {id}</button>} />)
+  render(<DeskSurface {...props} items={[pin]} pinStatuses={new Map([['private', 'next_up']])}
+    renderPinActions={id => <button>Complete {id}</button>} />)
   const row = within(screen.getByRole('listitem'))
   expect(row.getByText('Start here')).toBeVisible()
   expect(row.getByText('Waiting')).toBeVisible()
-  expect(row.getByText(/Done/)).toBeVisible()
-  expect(button('Reopen private')).toBeEnabled()
+  expect(row.getByText(/Next up/)).toBeVisible()
+  expect(button('Complete private')).toBeEnabled()
 })
 
 it('offers capture only for available GitHub items and passes the cached item ID', async () => {
