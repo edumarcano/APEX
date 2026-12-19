@@ -165,8 +165,11 @@ Pins attach to a project or a cached release, pull request, or issue. Item pins 
 | `GET /api/v1/portfolio/pins/{pin_id}` | Returns the exact saved pin, including pins on paused or untracked projects in the current partition. |
 | `GET /api/v1/portfolio/resume` | Returns `{"projects": [{"project_id": "...", "pin": {...}, "total": 2}]}` with one entry per tracked, active project that has Next up pins. Projects stay in enrollment order. Each entry contains the latest updated Next up pin, with descending pin ID breaking ties, and the project's total Next up count. |
 | `POST /api/v1/portfolio/projects/{project_id}/pins` | Creates a pin with a client-generated UUID `id`, `text`, and optional `item_id` and `status`. Status can be `note`, `next_up`, or `done`. New and migrated pins default to `note`. |
-| `PATCH /api/v1/portfolio/pins/{pin_id}` | Updates `text`, `status`, or both when `expected_revision` matches. Supply at least one edit. Null values return `422`. The response contains the updated pin and revision. |
+| `POST /api/v1/portfolio/projects/{project_id}/pins/{pin_id}/lifecycle` | Requires `X-APEX-Portfolio-Mode`. Send `{"action":"complete","expected_revision":1,"revision":4,"desk_revision":2}` with the pin revision and both revisions from the Desk. Returns the updated `pin` and `desk` objects. Use `"action":"undo"` with the three returned revisions to restore the prior status, position and roles in the same session. Stale revisions or unavailable Undo return `409`. |
+| `PATCH /api/v1/portfolio/pins/{pin_id}` | Updates `text`, `status`, or both when `expected_revision` matches. Use `note` to reopen without placement. Setting `done` returns `409`. Use the lifecycle route to complete a pin. Supply at least one edit. Null values return `422`. The response contains the updated pin and revision. |
 | `DELETE /api/v1/portfolio/pins/{pin_id}?expected_revision={revision}` | Removes the pin if its revision matches and returns `204`. The source item stays in the cache. |
+
+Completion removes the pin from focus and clears its roles while keeping any Waiting reason. Reopen a completed pin before placing it, assigning a role or using it to repair a Desk reference. These operations return `409` while the pin is complete.
 
 Set `limit` from 1 to 100 (default 25) on pin lists. Pass `next_cursor` as `cursor` to continue, keeping the same project, mode, and filter. A null cursor marks the end.
 
@@ -211,6 +214,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | GET | `/api/v1/portfolio/pins/{pin_id}` | Read one private pin |
 | GET | `/api/v1/portfolio/resume` | Read the leading Next up pin for each eligible project |
 | POST | `/api/v1/portfolio/projects/{project_id}/pins` | Create a private project or item pin |
+| POST | `/api/v1/portfolio/projects/{project_id}/pins/{pin_id}/lifecycle` | Complete a pin or undo completion |
 | PATCH | `/api/v1/portfolio/pins/{pin_id}` | Edit a private pin using its saved revision |
 | DELETE | `/api/v1/portfolio/pins/{pin_id}` | Remove a private pin using its saved revision |
 | GET | `/api/v1/settings` | Resolved runtime settings |

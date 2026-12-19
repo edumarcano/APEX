@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from core.portfolio.models import PortfolioPinPatch
 from core.portfolio.notion import NotionService
 from core.portfolio.notion_client import NotionClient, NotionNote, NotionPage
-from core.portfolio.project_choices import ProjectLibraryQuery
+from core.portfolio.project_choices import PinLifecycleRequest, ProjectLibraryQuery
 from core.portfolio.store import PortfolioConflictError, PortfolioProjectNotFoundError, PortfolioStore
 from tests.support.portfolio import seed_version_eight_projects
 
@@ -172,10 +172,14 @@ class ProjectLibraryTests(unittest.TestCase):
         self.assertEqual(self.query(query="Private preview").total, 0)
         first = self.query()
         self.store.update_pin("production", "beacon-pin", PortfolioPinPatch(
-            expected_revision=1, text="Edited reminder", status="done"), now=NOW)
+            expected_revision=1, text="Edited reminder"), now=NOW)
+        desk = self.store.project_desk(*KEYS)
+        self.store.change_pin_lifecycle(*KEYS, "beacon-pin", PinLifecycleRequest(
+            action="complete", expected_revision=2, revision=desk["revision"], desk_revision=desk["desk_revision"],
+        ), now=NOW)
         self.assertEqual(self.query(scope="pins").total, 0)
         pin, = self.query(state="done", query="Edited").rows
-        self.assertTrue(pin.in_focus)
+        self.assertFalse(pin.in_focus)
         with self.assertRaises(PortfolioConflictError):
             self.query(cursor=first.next_cursor)
         edited = self.query()

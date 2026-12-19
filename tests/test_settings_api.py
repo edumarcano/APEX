@@ -176,8 +176,8 @@ class SettingsApiTests(unittest.TestCase):
     def test_layout_defaults_and_strict_patch_boundary(self) -> None:
         url = "/api/v1/settings"
         layout = self.client.get(url).json()["settings"]["ui"]["project_layout"]
-        self.assertEqual(layout["desk_width"], 48)
-        self.assertFalse(layout["desk_collapsed"])
+        self.assertEqual(layout["desk_width"], 35)
+        self.assertTrue(layout["desk_collapsed"])
         for bad in (
             {"desk_width": 9}, {"library_width": 91}, {"activity_width": "38"},
             {"desk_collapsed": 1}, {"library_view": "grid"}, {"query": "private"},

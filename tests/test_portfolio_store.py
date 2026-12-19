@@ -76,7 +76,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 PortfolioStore.validate_schema(connection)
                 self.assertEqual(
                     connection.execute("SELECT domain, version FROM schema_versions ORDER BY domain").fetchall(),
-                    [("classic_example", 7), ("portfolio", 12)],
+                    [("classic_example", 7), ("portfolio", 13)],
                 )
             connection.close()
 
@@ -165,7 +165,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertIsNone(repository.retry_at)
                 self.assertFalse(item.prerelease)
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as read_only:
-                self.assertEqual(PortfolioStore.validate_schema(read_only), 12)
+                self.assertEqual(PortfolioStore.validate_schema(read_only), 13)
 
     def test_version_five_migration_adds_active_focus_and_preserves_open_work(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -268,7 +268,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 with self.assertRaises(PortfolioConflictError):
                     store.create_pin("production", "p", PortfolioPinCreate(id=retired, text="Retry"), now=NOW)
             with closing(sqlite3.connect(path)) as conn:
-                self.assertEqual(PortfolioStore.validate_schema(conn), 12)
+                self.assertEqual(PortfolioStore.validate_schema(conn), 13)
                 self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
                 self.assertEqual(dict(conn.execute("SELECT id, creation_digest FROM portfolio_pin_receipts")),
                                  {pin_id: digest, retired: None})
@@ -299,7 +299,7 @@ class PortfolioSchemaTests(unittest.TestCase):
                 self.assertFalse(project.has_caught_up)
                 self.assertFalse(item.acknowledged)
             with closing(sqlite3.connect(path)) as conn:
-                self.assertEqual(PortfolioStore.validate_schema(conn), 12)
+                self.assertEqual(PortfolioStore.validate_schema(conn), 13)
                 self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_version_two_pin_replay_survives_edit_and_removal_across_reopen(self) -> None:

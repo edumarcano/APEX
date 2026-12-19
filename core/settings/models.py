@@ -452,10 +452,10 @@ class ProjectLayout(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    desk_width: PanelWidth = 48
+    desk_width: PanelWidth = 35
     library_width: PanelWidth = 37
     activity_width: PanelWidth = 38
-    desk_collapsed: StrictBool = False
+    desk_collapsed: StrictBool = True
     library_view: Literal["list", "table"] = "list"
 
 

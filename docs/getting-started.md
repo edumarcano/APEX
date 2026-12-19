@@ -74,15 +74,15 @@ Drag one star onto another to swap their ranks. Drag an **On deck** project onto
 
 For keyboard or touch, open the project's options. Choose **Bring into focus** to append it or use **Move up** and **Move down** to adjust its rank. Pausing preserves its place for when you resume it. **Set waiting** records a short reason, a saved reference, or both.
 
-Select a star to open its **Desk**. When you upgrade, existing projects bring in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. New projects start empty. The Desk remembers your arrangement, even if you clear every slot.
+Select a star to open its **Desk**. When you first upgrade from a version without Desks, existing projects bring in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. New projects start empty. The Desk remembers your arrangement, even if you clear every slot.
 
 Use the project header to switch between **Desk**, **Library** and **Activity**. Select the project name to switch projects or choose **Home** to return to your shortlist.
 
 Press **N** or choose **New pin** in any project view to write a private note on Desk. Press **Enter** to save or **Shift+Enter** for a new line. To attach a note to an issue or pull request, select its title in Browse and write the note in the inspector. APEX keeps separate drafts for the project and each item in memory during the session.
 
-Recent active notes appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes a pin from recent notes while preserving its position, Start here and Waiting. **Reopen** returns it to a note. Choose **All pins** to browse active pins. Find completed notes in **Library** with the **Done** filter.
+Recent active notes outside **In focus** appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes the pin from focus and clears its roles. The Waiting reason stays. Choose **Undo** within five seconds to restore the pin, its position and its roles. **Reopen** returns it to active notes. You can then add it to focus again. Choose **All pins** to browse active pins. Find completed notes in **Library** with the **Done** filter.
 
-On a wide Desk, **Browse** opens with confirmed open issues. Switch to **PRs**, **Pins** or **Saved**, or press **/** to search. Check the coverage before treating an empty list as complete. Select a title to inspect cached information. Reading live issue details requires a separate action.
+On a wide Desk, **Browse** starts closed and remembers your preference. Open it to see confirmed open issues. Switch to **PRs**, **Pins** or **Saved**, or press **/** to search. Check the coverage before treating an empty list as complete. Select a title to inspect cached information. Reading live issue details requires a separate action.
 
 Use the plus button to add several results without leaving Browse. Press **B** to toggle the pane. Drag the divider or focus it and use the arrow keys to change its width. On smaller screens choose **Back to Desk** to return.
 
