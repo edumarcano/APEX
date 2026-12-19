@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { createPinDrafts } from './pinDrafts'
-import { ProjectInspector, type ProjectInspectorProps } from './ProjectInspector'
+import { InspectorNavigation, ProjectInspector, type ProjectInspectorProps } from './ProjectInspector'
 import type { ProjectLibraryRow } from './projectLibrary'
 import { ProjectModeConflict } from './useProjectSnapshot'
 
@@ -27,6 +27,27 @@ function setup(): ProjectInspectorProps {
 
 beforeEach(() => { vi.stubGlobal('fetch', request.mockReset()) })
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps closing the inspector separate from stepping back through related items', () => {
+  const onClose = vi.fn()
+  const onBack = vi.fn()
+  const view = render(<InspectorNavigation focusRef={null} onClose={onClose} />)
+  expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+  view.rerender(<InspectorNavigation focusRef={null} onClose={onClose} onBack={onBack} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(onBack).toHaveBeenCalledOnce()
+  expect(onClose).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }))
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('keeps completed pins readable without offering Desk placement', () => {
+  render(<ProjectInspector {...setup()} row={{ ...row, key: { kind: 'pin', id: 'done' },
+    source: 'pins', state: 'done', title: 'Finished note' }} />)
+  expect(screen.getByText('Finished note')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /focus|Start here|Waiting/i })).toBeNull()
+})
 
 it.each(['9007199254740993', '9007199254740992'])('checks the exact issue number in a live response for %s', async number => {
   const url = link.url + '/issues/9007199254740993'
@@ -61,7 +82,9 @@ it('retires pending reads and masks only the blocked anchor of a private pin', (
 it('uses the selected reference for roles and keeps pull requests out of issue reads', () => {
   const props = setup()
   render(<ProjectInspector {...props} row={{ ...row, item_kind: 'pull_request', reference_id: 'selected', in_focus: true }} />)
-  expect(screen.getByRole('link')).toHaveAttribute('href', link.url + '/pull/7')
+  expect(screen.getByRole('link', { name: 'Open in GitHub' })).toHaveAttribute('href', link.url + '/pull/7')
+  expect(screen.getByRole('button', { name: 'Ask Lynx' })).toBeDisabled()
+  expect(request).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: /^Read issue/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /Set as Waiting/ }))
   expect(props.onPlace).toHaveBeenCalledWith({ kind: 'reference', id: 'selected' }, 'waiting')

@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 
 import { LibraryCollection, type LibrarySession } from './LibraryCollection'
 import { RelatedItems } from './ProjectBrowse'
+import { InspectorNavigation } from './ProjectInspector'
 import { ProjectSplit } from './ProjectSplit'
 import type { DeskSource, ProjectReference } from './projectChoices'
 import type { ProjectLibraryQuery, ProjectLibraryRow } from './projectLibrary'
@@ -156,19 +157,15 @@ export function LibraryWorkspace(props: Props) {
         selectedKey={open && first ? identity(first.key) : undefined} onResults={results}
         onInspect={row => inspect([row.key])} onManage={() => props.onLibrary()} />}
       panel={open && <section className="project-browse" aria-label="Library inspector">
-        <nav aria-label="Inspection">
-          <button ref={backButton} onClick={back}>Back</button>
-          {!selected && rows && <>
-            <button disabled={index <= 0} onClick={() => inspect([rows[index - 1].key])}>Previous</button>
-            <button disabled={index < 0 || index + 1 >= rows.length && !visit.session.hasMore} onClick={() => {
-              if (rows[index + 1]) inspect([rows[index + 1].key])
-              else {
-                advanceFrom.current = identity(rows[index].key)
-                visit.session.more?.()
-              }
-            }}>Next</button>
-          </>}
-        </nav>
+        <InspectorNavigation focusRef={backButton} onBack={selected ? back : undefined} onClose={close}
+          onPrevious={rows && index > 0 ? () => inspect([rows[index - 1].key]) : undefined}
+          onNext={rows && index >= 0 && (index + 1 < rows.length || visit.session.hasMore) ? () => {
+            if (rows[index + 1]) inspect([rows[index + 1].key])
+            else {
+              advanceFrom.current = identity(rows[index].key)
+              visit.session.more?.()
+            }
+          } : undefined} />
         {current ? <div className="browse-scroll" key={identity(current.key)}>
           {props.renderInspector(current, denied)}
           <RelatedItems row={current} scope={scope} onInspect={key => inspect([...path, key])} />

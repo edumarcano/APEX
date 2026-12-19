@@ -5,7 +5,7 @@ import { LocalTime } from './PortfolioTime'
 import { RelatedItems } from './ProjectBrowse'
 import ProjectDesk, { type DeskProps } from './ProjectDesk'
 import { ProjectFeed, type FeedSession } from './ProjectFeed'
-import { ProjectInspector, type ProjectInspectorProps } from './ProjectInspector'
+import { InspectorNavigation, ProjectInspector, type ProjectInspectorProps } from './ProjectInspector'
 import { RepositoryCoverage } from './ProjectManagement'
 import { ProjectSplit } from './ProjectSplit'
 import { ProjectWeeks, type WeeksSession } from './ProjectWeeks'
@@ -133,13 +133,9 @@ export function ActivityWorkspace({ portfolio, project, desk, session, onManage 
     <ProjectWeeks {...shared} hidden={!timeline} session={session.weeks} weeks={timelineWeeks(start, end)} onOrder={weeks} />
   </>
   const panel = current && selection && <aside aria-label="Activity inspection">
-    <nav className="projects-actions" aria-label="Inspection">
-      <button ref={backButton} onClick={back}>Back</button>
-      {!related.length && <>
-        <button disabled={index <= 0} onClick={() => inspect(order[index - 1])}>Previous</button>
-        <button disabled={index < 0 || index + 1 >= order.length} onClick={() => inspect(order[index + 1])}>Next</button>
-      </>}
-    </nav>
+    <InspectorNavigation focusRef={backButton} onBack={related.length ? back : undefined} onClose={close}
+      onPrevious={index > 0 ? () => inspect(order[index - 1]) : undefined}
+      onNext={index >= 0 && index + 1 < order.length ? () => inspect(order[index + 1]) : undefined} />
     {!related.length && <p>{current.label} · <LocalTime value={current.at} /></p>}
     <ProjectDesk {...desk} inspection={actions => <Inspection actions={{ ...actions, releaseUrl: !related.length && current.item.kind === 'release' ? current.item.url : null }}
       source={related.at(-1) ?? { kind: 'github', id: current.item.id }}
