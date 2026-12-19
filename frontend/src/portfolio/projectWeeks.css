@@ -1,38 +1,23 @@
 .project-weeks {
-  container: weeks / inline-size;
+  box-sizing: border-box;
   min-width: 0;
   min-height: 0;
   height: 100%;
-  overflow: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
   padding: 0.5rem 0.25rem;
 }
 
-.project-weeks:not([hidden]) {
-  display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-}
-
 .project-weeks section {
-  position: relative;
-  flex: none;
-  width: 100%;
-  min-width: 0;
-  border-top: 2px solid #75b2ea50;
+  border-top: 1px solid #75b2ea50;
   overflow-wrap: anywhere;
 }
 
-@container weeks (min-width: 25rem) {
-  .project-weeks section { width: calc((100% - 1rem) / 2); }
-}
-@container weeks (min-width: 38rem) {
-  .project-weeks section { width: calc((100% - 2rem) / 3); }
-}
-@container weeks (min-width: 51rem) {
-  .project-weeks section { width: calc((100% - 3rem) / 4); }
-}
+.project-weeks h3 button { align-items: center; flex-wrap: wrap; }
+.project-weeks h3 span { color: var(--hud-slate); }
+.project-weeks button > span { min-width: 0; overflow-wrap: anywhere; }
+.project-weeks details { padding-left: .5rem; border-left: 1px solid #75b2ea50; }
 
 .project-weeks h3, .project-weeks small {
   color: #afc1d9;
@@ -42,7 +27,7 @@
   font-weight: 600;
 }
 
-.project-weeks h3 { margin: 1rem 0 0.4rem; }
+.project-weeks h3 { margin: .25rem 0; }
 .project-weeks button, .project-weeks summary {
   padding: 0.75rem 0.25rem;
   border-radius: 0.5rem;
@@ -53,6 +38,7 @@
 }
 
 .portfolio .project-weeks button {
+  box-sizing: border-box;
   border: none;
   padding: .75rem .25rem;
   --event-color: #afc1d9;

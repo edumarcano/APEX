@@ -69,15 +69,19 @@ export function ProjectFeed({ marks, pinCounts, hidden, selectedId, onInspect, s
     onOrder(ids)
   })
 
+  function indicator(unread: boolean) {
+    return <span className="feed-marker">{unread && <span role="img" aria-label="Unread" className="feed-dot" />}</span>
+  }
+
   function row(mark: TimelineMark) {
     const Icon = mark.item.kind === 'release' ? Tag : GitMerge
     const count = pinCounts.get(mark.item.id) ?? 0
     return <button key={mark.id} type="button" data-activity-event={mark.id} data-kind={mark.item.kind}
       aria-current={mark.id === selectedId || undefined} onClick={() => onInspect(mark)}>
+      {indicator(!mark.item.acknowledged)}
       <time dateTime={mark.at}>{timeFormat.format(new Date(mark.at))}</time>
-      <span><Icon size={16} aria-hidden />{mark.label}</span>
+      <span className="activity-kind"><Icon size={16} aria-hidden />{mark.label}</span>
       <strong>{mark.item.title}{labels.has(mark.item.id) && <small> &middot; {labels.get(mark.item.id)}</small>}{count > 0 && <small> {pinCountLabel(count)}</small>}</strong>
-      {!mark.item.acknowledged && <span role="img" aria-label="Unread" className="feed-dot" />}
     </button>
   }
 
@@ -117,9 +121,9 @@ export function ProjectFeed({ marks, pinCounts, hidden, selectedId, onInspect, s
             else next.add(date)
             setExpanded(next)
           }}>
+            {indicator(maintenance.some(mark => !mark.item.acknowledged))}
             <Chevron aria-hidden size={16} />
             {maintenance.length} maintenance {maintenance.length === 1 ? 'merge' : 'merges'}
-            {maintenance.some(mark => !mark.item.acknowledged) && <span role="img" aria-label="Unread" className="feed-dot" />}
           </button>}
           {open && maintenance.map(row)}
         </section>

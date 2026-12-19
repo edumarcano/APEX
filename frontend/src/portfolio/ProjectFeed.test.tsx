@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { portfolioFixture } from '../test/portfolioFixture'
@@ -38,6 +38,9 @@ it('reports visible inspection order and restores the filter, disclosure and scr
   const selected = events.find(mark => mark.item === release)!
   const mergedId = (id: string) => events.find(mark => mark.item.id === id && mark.label === 'PR merged')!.id
   const first = screen.getByRole('button', { name: /Prerelease/ })
+  const unread = within(first).getByRole('img', { name: 'Unread' })
+  expect(unread.compareDocumentPosition(first.querySelector('time')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(screen.getByRole('button', { name: /Repair editor/ })).queryByRole('img')).toBeNull()
   expect(first).toHaveAttribute('data-activity-event', selected.id)
   expect(props.onOrder).toHaveBeenLastCalledWith([selected.id, mergedId('unknown'), mergedId(merge.id)])
   fireEvent.click(first)
