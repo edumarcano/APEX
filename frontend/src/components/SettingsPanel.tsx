@@ -36,7 +36,10 @@ import {
 import type { ModelCatalogEntry } from '../types/telemetry'
 import type { RuntimeSettings, SettingsResponse } from '../types/settings'
 
+const NON_VOICE_CATEGORIES = SETTINGS_CATEGORIES.filter((category) => category.key !== 'voice_audio')
+
 interface SettingsPanelProps {
+  showVoiceAudio?: boolean
   open: boolean
   onClose: () => void
   restoreFocusRef?: RefObject<HTMLElement | null>
@@ -54,6 +57,7 @@ interface SettingsPanelProps {
 
 export default function SettingsPanel({
   open,
+  showVoiceAudio = true,
   onClose,
   restoreFocusRef,
   briefingRunning,
@@ -67,6 +71,7 @@ export default function SettingsPanel({
   onApplied,
   mcpRuntime: sharedMcpRuntime,
 }: SettingsPanelProps): ReactElement | null {
+  const categories = showVoiceAudio ? SETTINGS_CATEGORIES : NON_VOICE_CATEGORIES
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
@@ -124,8 +129,8 @@ export default function SettingsPanel({
 
   const dirtyCategoryLabels = useMemo(
     () =>
-      SETTINGS_CATEGORIES.filter((c) => dirtyMap[c.key]).map((c) => c.label),
-    [dirtyMap],
+      categories.filter((c) => dirtyMap[c.key]).map((c) => c.label),
+    [categories, dirtyMap],
   )
 
   const dirtyCount = dirtyCategoryLabels.length
@@ -139,9 +144,9 @@ export default function SettingsPanel({
 
   const activeCategoryMeta = useMemo(
     () =>
-      SETTINGS_CATEGORIES.find((c) => c.key === activeTab) ??
-      SETTINGS_CATEGORIES[0],
-    [activeTab],
+      categories.find((c) => c.key === activeTab) ??
+      categories[0],
+    [activeTab, categories],
   )
 
   const reportFolderStatusMessage = reportFolderAvailability
@@ -194,31 +199,31 @@ export default function SettingsPanel({
 
   const handleTabListKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      const currentIndex = SETTINGS_CATEGORIES.findIndex((c) => c.key === activeTab)
+      const currentIndex = categories.findIndex((c) => c.key === activeTab)
       if (currentIndex === -1) return
 
       let nextIndex: number | null = null
       if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
         event.preventDefault()
-        nextIndex = (currentIndex + 1) % SETTINGS_CATEGORIES.length
+        nextIndex = (currentIndex + 1) % categories.length
       } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
         event.preventDefault()
-        nextIndex = (currentIndex - 1 + SETTINGS_CATEGORIES.length) % SETTINGS_CATEGORIES.length
+        nextIndex = (currentIndex - 1 + categories.length) % categories.length
       } else if (event.key === 'Home') {
         event.preventDefault()
         nextIndex = 0
       } else if (event.key === 'End') {
         event.preventDefault()
-        nextIndex = SETTINGS_CATEGORIES.length - 1
+        nextIndex = categories.length - 1
       }
 
       if (nextIndex !== null) {
-        const nextKey = SETTINGS_CATEGORIES[nextIndex].key
+        const nextKey = categories[nextIndex].key
         setActiveTab(nextKey)
         tabRefs.current[nextKey]?.focus()
       }
     },
-    [activeTab],
+    [activeTab, categories],
   )
 
   const handleSave = useCallback(() => {
@@ -333,7 +338,7 @@ export default function SettingsPanel({
             <div className="hidden lg:block mb-1 px-2 font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-500">
               Categories
             </div>
-            {SETTINGS_CATEGORIES.map((cat) => {
+            {categories.map((cat) => {
               const isSelected = activeTab === cat.key
               const isCategoryDirty = dirtyMap[cat.key]
               const Icon = cat.icon

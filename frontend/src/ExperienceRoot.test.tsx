@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import ExperienceRoot from './ExperienceRoot'
@@ -11,12 +11,12 @@ vi.mock('./App', () => ({ default: ({ bootConfig }: { bootConfig: unknown }) =>
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
-function useBoot(body: unknown) {
+function useBoot(body: unknown, home = portfolioFixture()) {
   const fetchMock = vi.fn<typeof fetch>(async (input) => {
     if (String(input) === API_ENDPOINTS.config) return new Response(JSON.stringify(body))
     if (String(input) === projectsHomeUrl) return Response.json({
-      mode: 'demo', revision: 0,
-      projects: portfolioFixture().projects.map(({ id, name, focus }) => ({
+      mode: home.mode, revision: 0,
+      projects: home.projects.map(({ id, name, focus }) => ({
         id, name, focus, shortlist_position: null, start_here: null, waiting: null, waiting_reference: null, next_up: null,
       })),
     })
@@ -27,8 +27,12 @@ function useBoot(body: unknown) {
 }
 
 describe('experience selection', () => {
-  it('opens Projects using only the local home read after boot configuration', async () => {
-    const fetchMock = useBoot({ ui_experience: 'portfolio', demo_mode_active: true })
+  it.each([
+    { ui_experience: 'portfolio', demo_mode_active: true },
+    { ui_experience: 'classic' },
+    { market_enabled: false, voice_mode: 'manual' },
+  ])('opens Home using only the local home read after boot with %j', async (body) => {
+    const fetchMock = useBoot(body)
     render(<ExperienceRoot />)
     expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Quiet project' })).toBeInTheDocument()
@@ -36,12 +40,11 @@ describe('experience selection', () => {
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, projectsHomeUrl])
   })
 
-  it('passes boot preferences to Classic and accepts an older config response', async () => {
-    const fetchMock = useBoot({ market_enabled: false, voice_mode: 'manual' })
+  it('offers first-project enrollment for an empty Classic profile', async () => {
+    const fetchMock = useBoot({ ui_experience: 'classic' }, { ...portfolioFixture(), mode: 'production', projects: [] })
     render(<ExperienceRoot />)
-    expect(await screen.findByTestId('classic')).toHaveTextContent('"marketEnabled":false')
-    expect(screen.getByTestId('classic')).toHaveTextContent('"voiceMode":"manual"')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: /enroll.*project/i })).toBeEnabled()
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, projectsHomeUrl])
   })
 
   it('offers an explicit Classic fallback after a failed boot read', async () => {
@@ -101,7 +104,9 @@ describe('experience selection', () => {
     await screen.findByRole('heading', { name: 'Example project' })
     fetchMock.mockResolvedValueOnce(new Response('{"ui_experience":"classic"}'))
     view.rerender(<ExperienceRoot key="new-backend" />)
-    expect(await screen.findByTestId('classic')).toBeInTheDocument()
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([input]) => String(input) === API_ENDPOINTS.config)).toHaveLength(2))
+    expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      API_ENDPOINTS.config, projectsHomeUrl, API_ENDPOINTS.config, projectsHomeUrl,
+    ])
   })
 })

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture, stubPortfolioFetch } from '../test/portfolioFixture'
 import { parsePortfolio, projectMarks } from './data'
+import UnifiedApp from './PortfolioApp'
+import { projectsHomeUrl } from './projectChoices'
 import { StandalonePortfolioActivity as PortfolioApp } from './PortfolioActivity'
 
 beforeEach(installDialogStub)
@@ -316,4 +318,22 @@ describe('Portfolio', () => {
     portfolio.projects[0].items[0].repository_id = 'unrelated'
     expect(parsePortfolio(portfolio)).toBeNull()
   })
+})
+
+it('offers first enrollment directly and management through All projects on an empty Home', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
+    if (url === projectsHomeUrl) return Response.json({ mode: 'demo', revision: 0, projects: [] })
+    if (url === portfolioUrl) return Response.json(emptyPortfolio)
+    throw new Error('Unexpected request')
+  }))
+  render(<UnifiedApp />)
+  expect(await screen.findByRole('button', { name: 'Enroll your first project' })).toBeEnabled()
+  const header = screen.getByRole('banner')
+  expect(within(header).getByRole('button', { name: 'Lynx' })).toBeDisabled()
+  expect(within(header).getByRole('button', { name: 'Settings' })).toBeEnabled()
+  expect(within(header).getByRole('img', { name: /Sync/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Manage projects' })).toBeNull()
+  fireEvent.click(within(header).getByRole('button', { name: 'All projects' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
+  expect(await screen.findByRole('region', { name: 'Enroll a project' })).toBeVisible()
 })

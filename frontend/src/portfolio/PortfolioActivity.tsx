@@ -16,11 +16,12 @@ import { usePortfolioResume } from './usePortfolioResume'
 import { useProjectPins } from './useProjectPins'
 import './portfolio.css'
 
-export type ActivityEntry = { kind: 'manage' | 'resume' | 'timeline' } | {
+export type ActivityEntry = { kind: 'manage' } | {
   kind: 'project'; projectId: string; name: string; pinRequest?: { id: string }
 }
 
 type ActivityViewProps = {
+  standalone?: typeof PortfolioViews
   entry?: ActivityEntry
   projectActivity?: ProjectActivityProps
   expectedMode?: Portfolio['mode']
@@ -31,7 +32,7 @@ export type ActivityProps = ActivityViewProps & { portfolio: ReturnType<typeof u
 
 export function StandalonePortfolioActivity() {
   const portfolio = usePortfolio()
-  return <PortfolioActivity portfolio={portfolio} />
+  return <PortfolioActivity portfolio={portfolio} standalone={PortfolioViews} />
 }
 
 type View = 'workspace' | 'timeline'
@@ -48,7 +49,7 @@ type ProjectActions = Pick<ReturnType<typeof usePortfolio>, 'getReloadAttempt' |
   projectionRevision: number
 }
 
-export default function PortfolioActivity({ portfolio, entry, projectActivity, expectedMode, onBack }: ActivityProps) {
+export default function PortfolioActivity({ portfolio, entry, standalone: Standalone, projectActivity, expectedMode, onBack }: ActivityProps) {
   const { state, pending, projectionRevision, refreshNotices, reloadProjects, applyPinMarker, repositoryLinks, observeOpenWorkLinks } = portfolio
   const [managementOpen, setManagementOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -109,8 +110,8 @@ export default function PortfolioActivity({ portfolio, entry, projectActivity, e
         <button type="button" aria-haspopup="dialog"
           onClick={(event) => openManagement(event.currentTarget, enrollmentInputId)}>Enroll a project</button>
       </div> : projectActivity ? <ActivityWorkspace {...projectActivity} portfolio={portfolio}
-        project={projects[0]} onManage={openManagement} /> : <PortfolioViews
-        key={state.portfolio.mode} portfolio={state.portfolio} projects={projects} entry={entry}
+        project={projects[0]} onManage={openManagement} /> : Standalone && <Standalone
+        key={state.portfolio.mode} portfolio={state.portfolio} projects={projects}
         refreshNotices={refreshNotices} onManage={openManagement} onMarker={applyPinMarker} onAcknowledged={portfolio.applyAcknowledgements}
         onReloadProjects={(focusManagement) => {
           if (focusManagement) manageButton.current?.focus()
@@ -125,20 +126,18 @@ export default function PortfolioActivity({ portfolio, entry, projectActivity, e
   </Container>
 }
 
-function PortfolioViews({ portfolio, projects, entry, ...actions }: ActivityViewProps & {
+function PortfolioViews({ portfolio, projects, ...actions }: {
   portfolio: Portfolio; projects: PortfolioProject[]
 } & ProjectActions) {
-  const initialView = entry?.kind === 'timeline' ? 'timeline' : 'workspace'
-  const [view, setView] = useState<View>(initialView)
+  const [view, setView] = useState<View>('workspace')
   function changeView(next: View) {
     setView(next)
   }
-  const [timelineOpened, setTimelineOpened] = useState(initialView === 'timeline')
+  const [timelineOpened, setTimelineOpened] = useState(false)
   const projectNavigation = useRef(new Map<string, ProjectPinNavigation>())
   const { window_start: start, window_end: end, mode } = portfolio
   const weeks = timelineOpened ? timelineWeeks(start, end) : []
-  const showResume = !entry || entry.kind === 'resume'
-  const resume = usePortfolioResume(mode, projects, actions.projectionRevision, showResume)
+  const resume = usePortfolioResume(mode, projects, actions.projectionRevision)
   const projectNames = new Map(projects.map(({ id, name }) => [id, name]))
   const nextSteps = new Map(resume.entries.map((entry) => [entry.project_id, entry]))
 
@@ -156,7 +155,7 @@ function PortfolioViews({ portfolio, projects, entry, ...actions }: ActivityView
         <LocalTime value={end} dateOnly={view === 'timeline'} /> · Local time
       </p>
     </div>
-    {showResume && view === 'workspace' && (resume.entries.length > 0 || resume.failure) && <section className="portfolio-resume" aria-label="Resume">
+    {view === 'workspace' && (resume.entries.length > 0 || resume.failure) && <section className="portfolio-resume" aria-label="Resume">
       <h2>Resume</h2>
       {resume.failure === 'mode-changed' && <>
         <p role="alert">The portfolio mode changed. Reload projects to see the current Resume queue.</p>

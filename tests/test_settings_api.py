@@ -187,21 +187,21 @@ class SettingsApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
         response = self.client.patch(url, json={"ui": {"project_layout": {"desk_width": 55}}})
         self.assertEqual(response.json()["settings"]["ui"]["project_layout"]["desk_width"], 55)
-        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "classic")
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "portfolio")
 
     def test_ui_experience_patch_updates_boot_config(self) -> None:
-        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "classic")
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "portfolio")
         response = self.client.patch(
-            "/api/v1/settings", json={"ui": {"experience": "portfolio"}},
+            "/api/v1/settings", json={"ui": {"experience": "classic"}},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["settings"]["ui"]["experience"], "portfolio")
-        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "portfolio")
+        self.assertEqual(response.json()["settings"]["ui"]["experience"], "classic")
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "classic")
         invalid = self.client.patch(
             "/api/v1/settings", json={"ui": {"experience": "invalid"}},
         )
         self.assertEqual(invalid.status_code, 422)
-        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "portfolio")
+        self.assertEqual(self.client.get("/api/v1/config").json()["ui_experience"], "classic")
 
     def test_settings_expose_no_retired_briefing_mode_preference(self) -> None:
         response = self.client.get("/api/v1/settings")

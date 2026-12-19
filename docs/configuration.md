@@ -4,16 +4,11 @@ Use Runtime Settings for everyday preferences and `.env` for credentials and env
 
 ## Frontend experience
 
-`ui.experience` selects `classic` (the default) or `portfolio` in both the browser and Windows desktop app. Classic opens on Launch with Overview, Briefing, Cortex, and Reports. Portfolio opens Projects with your saved shortlist, references, and project status. See [Try Portfolio](getting-started.md#try-portfolio) for setup and demo behavior.
+APEX opens Home in the browser and Windows desktop app. If your profile has no projects, you can enroll your first project there. Development sandbox data stays separate from production data, and Demo uses a separate in-memory store.
 
-With the backend running, select Portfolio through the settings API, then reload the frontend:
+The settings API retains `ui.experience` for compatibility. It accepts `portfolio` (the default) and `classic`. Both values open Home. Startup leaves the saved value and your project choices unchanged.
 
-```powershell
-Invoke-RestMethod -Method Patch -Uri 'http://127.0.0.1:8000/api/v1/settings' `
-  -ContentType 'application/json' -Body '{"ui":{"experience":"portfolio"}}'
-```
-
-Use `classic` in the same request to switch back. The API saves the preference in the selected profile's `config.local.json`. Portfolio projects, pins, and shipping acknowledgements stay in that profile when you switch. Development sandbox data stays separate from production data, and Demo uses a separate in-memory store. Direct file edits require a backend restart to reload settings. Existing profiles without the field use Classic. A failed boot read offers Retry and an explicit Open Classic action for that frontend session.
+If APEX cannot read startup settings or load the workspace, you can retry or select **Open Classic** for that session. Reloading APEX tries Home again.
 
 Windows desktop project attachments use the selected profile's native file bindings under `%LOCALAPPDATA%\com.edumarcano.apex\project-file-bindings`. Profile import transfers the saved filename with the reference. Use **Relink file** in the destination profile to choose the original or a replacement. [Attachment privacy](privacy.md#local-storage-and-credentials)
 

@@ -62,11 +62,11 @@ Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily 
 
 ### Try Portfolio
 
-The default Classic experience opens on Launch. Use the [frontend experience setting](configuration.md#frontend-experience) to select `portfolio`, then reload the page or desktop frontend. To return to Classic, select `classic` in the same profile and reload. Demo starts with synthetic projects and resets its Portfolio changes when the demo backend restarts.
+APEX opens on **Home**. If startup fails, retry or choose **Open Classic**. See [frontend experience settings](configuration.md#frontend-experience) for existing profiles. Demo starts with synthetic projects and resets project changes when the demo backend restarts.
 
-In production, open **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
+In production, open **All projects** and choose **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
-Portfolio opens on **Projects**. Orbit shows your first three active priorities as stars. Select a star or its name to open the project. Further priorities follow in order. Other active projects appear **On deck**. Search **All projects** to find a paused project.
+Home shows your first three active priorities as stars. Select a star or its name to open the project. Further priorities follow in order. Other active projects appear **On deck**. Search **All projects** to find a paused project.
 
 Drag one star onto another to swap their ranks. Drag an **On deck** project onto a star to take its place, or use **All projects** to insert it before another priority and keep both in focus. Drag a priority to **On deck** to remove it from focus. Press Escape or release outside a destination to cancel. **Undo** reverses the last move while its revision is current.
 
@@ -74,11 +74,11 @@ For keyboard or touch, open the project's options. Choose **Bring into focus** t
 
 Select a star to open its **Desk**. When you upgrade, existing projects bring in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. New projects start empty. The Desk remembers your arrangement, even if you clear every slot.
 
-Use the project header to switch between **Desk**, **Library** and **Activity**. Choose **Orbit** to return to your project list.
+Use the project header to switch between **Desk**, **Library** and **Activity**. Select the project name to switch projects or choose **Home** to return to your shortlist.
 
 Press **N** or choose **New pin** in any project view to write a private note on Desk. Press **Enter** to save or **Shift+Enter** for a new line. To attach a note to an issue or pull request, select its title in Browse and write the note in the inspector. APEX keeps separate drafts for the project and each item in memory during the session.
 
-Recent active notes appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes a pin from recent notes and Resume while preserving its position, Start here and Waiting. **Reopen** returns it to a note. Choose **All pins** to browse active pins. Find completed notes in **Library** with the **Done** filter.
+Recent active notes appear under **Private pins**. Choose **Add to focus** to place one on Desk. **Mark done** removes a pin from recent notes while preserving its position, Start here and Waiting. **Reopen** returns it to a note. Choose **All pins** to browse active pins. Find completed notes in **Library** with the **Done** filter.
 
 On a wide Desk, **Browse** opens with confirmed open issues. Switch to **PRs**, **Pins** or **Saved**, or press **/** to search. Check the coverage before treating an empty list as complete. Select a title to inspect cached information. Reading live issue details requires a separate action.
 
@@ -96,25 +96,25 @@ Drag objects to rearrange them or assign either role. You can also use the objec
 
 Assign **Start here** or **Waiting** to bring an item into focus in the same step. The previous holder stays on Desk. Choose **Undo** in Desk or Library, or press **Ctrl+Z** (**Cmd+Z** on Mac) outside an editor, to restore the previous order and assignments. References saved during placement stay in Library. If another window has changed the Desk, review the updated layout before trying again.
 
-**Waiting** takes priority on Orbit while the project is blocked. **Start here** remains available on the Desk. Without either choice, Orbit shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
+**Waiting** takes priority on Home while the project is blocked. **Start here** remains available on the Desk. Without either choice, Home shows the latest **Next up** pin when available. You can copy a coding app's thread locator or use **Repair source** if a saved target is unavailable.
 
 With [Notion project notes](configuration.md#notion-project-notes) connected, refresh the project's saved references to review notes from its selected page. **Keep** saves a link and **Dismiss** hides that version. Both leave the original note, project order and Start here selection unchanged.
 
-In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or in Orbit to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
+In the Windows desktop app, choose **Attach file** in **Saved references** and select a UTF-8 Markdown or text file up to 512 KiB. Select its filename in project detail or on Home to preview the current contents. Use **Relink file** if the file moves or the reference came from an import. Relinking keeps your Start here and Waiting selections. In the browser, the saved filename is visible and preview is available in the desktop app. Demo and the development sandbox offer **Attach sample file**.
 
 Open **Activity** in the project header. **Feed** shows releases and merges from the last eight weeks, newest first. Choose **All events**, **Releases**, **Merges** or **Unread**. Select an event title to open the inspector. For open issues and pull requests, use **Browse** on Desk or search **Library**.
 
 Expand a maintenance group to include its individual merges before choosing **Mark shown as read**. The action covers only releases and merges shown by the current filter when you choose it. It skips hidden events and anything that arrives while APEX saves the change. Opening an event or refreshing the project leaves its read status unchanged.
 
-Switch to **Timeline** to see when pull requests opened or closed alongside releases and merges. Scroll right from **This week** to older weeks in your local time zone. Return to **Orbit** for the separate **Timeline** across projects.
+Switch to **Timeline** to see when pull requests opened or closed alongside releases and merges. Scroll right from **This week** to older weeks in your local time zone.
 
 Select an issue in Browse or Library and choose **Read issue** in the inspector. APEX shows the description, status, labels, and assigned milestone. Use **Open in GitHub** for comments and actions. A saved issue can still open after it closes. If GitHub is unreachable, the saved title remains available. A pasted issue URL stays a regular browser link.
 
-Projects opens from local storage. Once the home is visible, Portfolio checks due repositories, subject to their saved coverage and cooldowns. Use **Manage projects** for collection details or to **Refresh** a repository directly. Coverage appears separately for history, open pull requests, and open issues. Saved activity remains visible when GitHub is unreachable.
+Home opens from local storage. Once Home is visible, Portfolio checks due repositories, subject to their saved coverage and cooldowns. Use **Manage projects** for collection details or to **Refresh** a repository directly. Coverage appears separately for history, open pull requests, and open issues. Saved activity remains visible when GitHub is unreachable.
 
 Untracking hides a project and stops collection. Use **Restore** under **Inactive projects** in **Manage projects**, or enroll the same display name and repository again. The restored project keeps its saved shortlist position, Waiting state, references, and pins. Demo and the development sandbox use synthetic activity. For private repositories, see [Portfolio GitHub access](configuration.md#portfolio-github-access).
 
-Add a private pin to a project, release, pull request, or issue. Set a pin to **Next up** to make it eligible for **Resume** while the project is active. Resume shows one pin per active project and opens the saved note directly. Mark it done to clear it from Resume and keep it in pin history. You can read and edit saved pins while GitHub is unreachable as long as the local APEX backend is running.
+Add a private pin to a project, release, pull request, or issue. You can read and edit saved pins while GitHub is unreachable as long as the local APEX backend is running.
 
 ## Run the full local system
 

@@ -32,7 +32,9 @@ The selected **model** determines how the Agent runs, including its provider or 
 
 ## Screens and workspaces
 
-APEX has two frontend experiences. **Classic** is the default and opens on **Launch**, the starting screen for entering one of four workspaces:
+APEX opens on **Home**, where the owner's shortlist shows **Start here** and **Waiting** choices. **All projects** opens the project list. Inside a project, **Desk** organizes current work and **Library** holds saved items. **Activity** shows releases and merges in **Feed** and groups repository events by local calendar week in **Timeline**.
+
+**Classic** remains available if startup fails. Its **Launch** screen opens four workspaces.
 
 | Name | Purpose |
 |---|---|
@@ -41,9 +43,9 @@ APEX has two frontend experiences. **Classic** is the default and opens on **Lau
 | **Cortex** | Talk with the Agent, choose models and tools, manage personal context, and review actions |
 | **Reports** | Read external activity reports and review findings that might belong in personal context |
 
-**Portfolio** is the project experience. **Projects** opens first and shows the owner's shortlist, **Start here** references, and **Waiting** choices. **Resume** opens private pins marked **Next up** on active projects. **Desk** and **Library** organize project work. **Activity** opens the **Feed** of releases and merges. Its **Timeline** shows repository activity by local calendar week. The global **Timeline** compares projects. Select Portfolio through the [frontend experience setting](configuration.md#frontend-experience).
+**Portfolio** names the project data model and API. See [frontend experience settings](configuration.md#frontend-experience) for compatibility with existing profiles.
 
-Classic opens on Launch. Overview, Briefing, Cortex, and Reports are peer workspaces. Telemetry means the status collected from connected services.
+Telemetry means the status collected from connected services.
 
 ## Briefing profiles
 

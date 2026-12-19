@@ -37,11 +37,11 @@ Each repository exposes a persistent `link_revision` starting at zero. It increa
 
 ### Projects home and references
 
-`GET /api/v1/portfolio/home` reads tracked projects in enrollment order and returns the current `mode`, project-choice `revision`, and `projects`. Each row includes its Active or Paused state, optional `shortlist_position`, `start_here`, and `waiting` with an optional `waiting_reference`. For pin roles, Orbit shows up to 512 characters of current pin text. Reference management retains the saved label. Deleted pins show as unavailable. When Start here is empty, `next_up` can contain the latest Next up pin's ID and up to 240 characters of its text. Clients display active shortlist rows by position and keep other groups in enrollment order. Pausing or untracking preserves the position and selections. Portfolio v8 profiles start with an empty shortlist.
+`GET /api/v1/portfolio/home` reads tracked projects in enrollment order and returns the current `mode`, project-choice `revision`, and `projects`. Each row includes its Active or Paused state, optional `shortlist_position`, `start_here`, and `waiting` with an optional `waiting_reference`. For pin roles, Home shows up to 512 characters of current pin text. Reference management retains the saved label. Deleted pins show as unavailable. When Start here is empty, `next_up` can contain the latest Next up pin's ID and up to 240 characters of its text. Clients display active shortlist rows by position and keep other groups in enrollment order. Pausing or untracking preserves the position and selections. Portfolio v8 profiles start with an empty shortlist.
 
 The following paths are relative to `/api/v1/portfolio/projects/{project_id}`. Reference operations are scoped to a tracked project. Reads and writes in this table require `X-APEX-Portfolio-Mode` from the displayed home. The home read can discover the active mode without a header, or check the supplied mode. These routes use local storage and return `Cache-Control: no-store`.
 
-Orbit supports these additional `PATCH /choices` actions for active, tracked projects. Each operation commits once against `expected_revision`. A stale revision returns `409`. Undo submits the inverse against the revision immediately following the move.
+Home supports these additional `PATCH /choices` actions for active, tracked projects. Each operation commits once against `expected_revision`. A stale revision returns `409`. Undo submits the inverse against the revision immediately following the move.
 
 | Action | Result |
 | --- | --- |

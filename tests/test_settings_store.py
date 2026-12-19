@@ -50,20 +50,20 @@ class SettingsStoreTests(unittest.TestCase):
 
     def test_ui_experience_defaults_and_persists_across_reload(self) -> None:
         store = self._store()
-        self.assertEqual(store.get_snapshot().ui.experience, "classic")
+        self.assertEqual(store.get_snapshot().ui.experience, "portfolio")
         updated = store.apply_patch(SettingsPatch.model_validate({
-            "ui": {"experience": "portfolio"},
+            "ui": {"experience": "classic"},
         }))
-        self.assertEqual(updated.ui.experience, "portfolio")
+        self.assertEqual(updated.ui.experience, "classic")
         self.assertEqual(
             json.loads(self.local_path.read_text(encoding="utf-8"))["ui"],
-            {"experience": "portfolio"},
+            {"experience": "classic"},
         )
-        self.assertEqual(self._store().get_snapshot().ui.experience, "portfolio")
-        store.apply_patch(SettingsPatch.model_validate({"features": {"market": True}}))
-        self.assertEqual(store.reload().ui.experience, "portfolio")
-        store.apply_patch(SettingsPatch.model_validate({"ui": {"experience": "classic"}}))
         self.assertEqual(self._store().get_snapshot().ui.experience, "classic")
+        store.apply_patch(SettingsPatch.model_validate({"features": {"market": True}}))
+        self.assertEqual(store.reload().ui.experience, "classic")
+        store.apply_patch(SettingsPatch.model_validate({"ui": {"experience": "portfolio"}}))
+        self.assertEqual(self._store().get_snapshot().ui.experience, "portfolio")
 
     def test_layout_patches_preserve_profile_and_inherited_preferences(self) -> None:
         _write_json(self.config_path, {"ui": {"project_layout": {"library_width": 44}}})
