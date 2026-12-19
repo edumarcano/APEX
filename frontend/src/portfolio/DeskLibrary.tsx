@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { isPin } from './data'
 import { guardReferenceLink, placedReference, projectChoiceUrls,
@@ -15,6 +15,8 @@ import './deskLibrary.css'
 type Scope = { projectId: string; mode: Portfolio['mode'] }
 type Props = Scope & {
   open: boolean
+  feedback?: ReactNode
+  onMinimize?: () => void
   onClose: () => void
   linkPolicy: ReferenceLinkPolicy
   items: ProjectReference[]
@@ -90,7 +92,7 @@ export function DeskLibrary(props: Props) {
   return <Visit key={props.mode + ':' + props.projectId} {...props} />
 }
 
-const sections = { saved: 'Saved', notion: 'Notion' }
+const sections = { saved: 'Saved References', notion: 'Notion Notes' }
 type Section = keyof typeof sections
 export type LibrarySearch = {
   section: Section
@@ -111,13 +113,15 @@ function Visit(props: Props) {
   }} /> : null
 }
 
-function Management({ projectId, mode, revision, invalidation, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
+function Management({ feedback, onMinimize, projectId, mode, revision, invalidation, linkPolicy, items, busy, repairId, onPlace, onStart, onRefresh, onClose, search, onSearch }:
   Props & { search: LibrarySearch; onSearch: (search: LibrarySearch) => void }) {
   const [preview, setPreview] = useState<string | null>(null)
   const [section, setSection] = useState<Section>(search.referenceDraft || (repairId && !search.notionAddress) || search.section !== 'notion' ? 'saved' : 'notion')
   const [editing, setEditing] = useState(false)
   const [keeping, setKeeping] = useState(false)
   const [kept, setKept] = useState(false)
+  const dialog = useModal()
+  const id = useId()
   const query = search.queries[section]
   const input = useRef<HTMLInputElement>(null)
 
@@ -129,7 +133,6 @@ function Management({ projectId, mode, revision, invalidation, linkPolicy, items
     if (next === 'saved') setKept(false)
     setSection(next)
     onSearch({ ...search, section: next })
-    input.current?.focus()
   }
 
   function placement(ref: ProjectReference, disabled: boolean) {
@@ -148,30 +151,63 @@ function Management({ projectId, mode, revision, invalidation, linkPolicy, items
     </>
   }
 
-  return <section className="desk-library" aria-label="Library" onKeyDown={event => {
-    if (!managementEscape(event) || event.target === input.current && query) return
-    event.stopPropagation()
-    event.preventDefault()
-    if (!keeping && !editing) onClose()
-  }}>
-    <nav className="projects-actions" aria-label="Manage Library">
-      <button type="button" disabled={keeping || editing} onClick={onClose}>Back to collection</button>
-      {(Object.keys(sections) as Section[]).map(key => <button key={key} type="button" disabled={keeping || editing}
-        aria-pressed={section === key} onClick={() => selectSection(key)}>{sections[key]}</button>)}
-    </nav>
-    <label>Search {section === 'saved' ? 'saved references' : 'Notion'}
-      <input ref={input} type="search" maxLength={200} value={query} onChange={event =>
-        onSearch({ ...search, queries: { ...search.queries, [section]: event.currentTarget.value } })} />
-    </label>
-    {section === 'saved' ? <ProjectReferences key={invalidation} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
-      repairId={repairId ?? undefined} onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
-      library={{ query, busy, revision, onRefresh, onStart, placement, onEditing: setEditing,
-        referenceDraft: search.referenceDraft, onDraft: referenceDraft => onSearch({ ...search, referenceDraft }) }} /> : <>
-      <ProjectNotion url={projectChoiceUrls(projectId).notion} mode={mode} search={query}
-        initialAddress={search.notionAddress} onAddress={notionAddress => onSearch({ ...search, notionAddress })}
-        blocked={busy} onEditing={setEditing} onBack={onClose} onKeeping={setKeeping} onKept={() => setKept(true)} onWriteSettled={onRefresh} />
-      {kept && <p role="status">Link added to Saved.</p>}
-    </>}
+  return <dialog ref={dialog} className="portfolio-management desk-library" aria-label="Sources"
+    onCancel={event => {
+      event.preventDefault()
+      if (event.target === event.currentTarget && !keeping && !editing) onClose()
+    }}
+    onKeyDown={event => {
+      if (event.key === '/' && !event.defaultPrevented && !event.repeat && !event.nativeEvent.isComposing &&
+          !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !window.getSelection()?.toString() &&
+          event.target instanceof HTMLElement && event.target.closest('dialog') === event.currentTarget &&
+          !event.target.isContentEditable && !event.target.closest('input,textarea,select,[role="textbox"]')) {
+        event.preventDefault()
+        input.current?.focus()
+        return
+      }
+      if (!managementEscape(event)) return
+      event.stopPropagation()
+      event.preventDefault()
+      if (event.target === input.current && query) {
+        onSearch({ ...search, queries: { ...search.queries, [section]: '' } })
+      } else if (!keeping && !editing) onClose()
+    }}>
+    <div className="portfolio-management-header projects-actions">
+      <h2>Sources</h2>
+      {feedback}
+      {editing && onMinimize && (search.referenceDraft || search.notionAddress) &&
+        <button type="button" disabled={keeping} onClick={onMinimize}>Minimize to Desk</button>}
+      <button type="button" disabled={keeping || editing} onClick={onClose}>Close Sources</button>
+    </div>
+    <div className="portfolio-management-body">
+      <div className="projects-actions" role="tablist" aria-label="Sources">
+        {(Object.keys(sections) as Section[]).map(key => <button key={key} type="button" role="tab"
+          id={id + key} aria-controls={id} disabled={keeping || editing} tabIndex={section === key ? 0 : -1}
+          aria-selected={section === key} onClick={() => selectSection(key)}
+          onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+            event.preventDefault()
+            const next = event.key === 'Home' ? 'saved' : event.key === 'End' ? 'notion' : key === 'saved' ? 'notion' : 'saved'
+            selectSection(next)
+            document.getElementById(id + next)?.focus()
+          }}>{sections[key]}</button>)}
+      </div>
+      <div role="tabpanel" id={id} aria-labelledby={id + section}>
+        <label>Search {section === 'saved' ? 'saved references' : 'Notion'}
+          <input ref={input} type="search" maxLength={200} value={query} onChange={event =>
+            onSearch({ ...search, queries: { ...search.queries, [section]: event.currentTarget.value } })} />
+        </label>
+        {section === 'saved' ? <ProjectReferences key={invalidation} projectId={projectId} mode={mode} linkPolicy={linkPolicy}
+          repairId={repairId ?? undefined} onPin={setPreview} onBack={() => { onClose(); onRefresh() }}
+          library={{ query, busy, revision, onRefresh, onStart, placement, onEditing: setEditing,
+            referenceDraft: search.referenceDraft, onDraft: referenceDraft => onSearch({ ...search, referenceDraft }) }} /> : <>
+          <ProjectNotion url={projectChoiceUrls(projectId).notion} mode={mode} search={query}
+            initialAddress={search.notionAddress} onAddress={notionAddress => onSearch({ ...search, notionAddress })}
+            blocked={busy} onEditing={setEditing} onBack={onClose} onKeeping={setKeeping} onKept={() => setKept(true)} onWriteSettled={onRefresh} />
+          {kept && <p role="status">Link added to Saved References.</p>}
+        </>}
+      </div>
+    </div>
     {preview && <PinPreview id={preview} projectId={projectId} mode={mode} onClose={() => setPreview(null)} />}
-  </section>
+  </dialog>
 }

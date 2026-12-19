@@ -84,6 +84,7 @@ it.each(['demo', 'sandbox'])('loads local %s Home counts without refreshing repo
 })
 
 async function openManagement(deskRevision?: number) {
+  installDialogStub()
   let revision = 0
   const writes: RequestInit[] = []
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
@@ -110,7 +111,7 @@ async function openManagement(deskRevision?: number) {
     throw new Error('Unexpected request')
   }))
   render(<PortfolioApp />)
-  for (const name of ['Example project', 'Library', 'Manage Library']) await clickButton(name)
+  for (const name of ['Example project', 'Library', '+ Sources']) await clickButton(name)
   await screen.findByText('Plan A')
   return { writes, replace: () => { revision++ } }
 }
@@ -147,7 +148,7 @@ it('restores minimized management edits without overwriting a replaced target', 
   const address = screen.getByLabelText('Address')
   fireEvent.change(address, { target: { value: 'https://example.org/draft' } })
   fireEvent.keyDown(address, { key: 'Escape' })
-  await clickButton('Desk')
+  await clickButton('Minimize to Desk')
   replace()
   for (const name of ['Home', 'Example project', 'Library', 'Resume editing']) await clickButton(name)
   expect(screen.getByLabelText(/Title/)).toHaveValue('Unfinished')
@@ -160,15 +161,16 @@ it('restores minimized management edits without overwriting a replaced target', 
 
 it('keeps an unfinished management Notion address across Escape, Desk and Home', async () => {
   await openManagement()
-  await clickButton('Notion')
+  fireEvent.click(screen.getByRole('tab', { name: 'Notion Notes' }))
   const address = await screen.findByLabelText('Parent page URL')
   fireEvent.change(address, { target: { value: 'https://www.notion.so/partial' } })
   fireEvent.keyDown(address, { key: 'Escape' })
-  for (const name of ['Desk', 'Home', 'Example project', 'Library']) await clickButton(name)
+  for (const name of ['Minimize to Desk', 'Home', 'Example project', 'Library']) await clickButton(name)
   expect(await screen.findByLabelText('Parent page URL')).toHaveValue('https://www.notion.so/partial')
 })
 
 it('resumes a management draft started directly from Home repair', async () => {
+  installDialogStub()
   const broken = { ...reference, available: false, url: null, repository: null }
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async url => {
     if (url === projectsHomeUrl) {
@@ -184,7 +186,7 @@ it('resumes a management draft started directly from Home repair', async () => {
   render(<PortfolioApp />)
   await clickButton('Repair source')
   fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'https://example.org/repair' } })
-  await clickButton('Desk')
+  await clickButton('Minimize to Desk')
   await clickButton('Library')
   expect(await screen.findByLabelText('Address')).toHaveValue('https://example.org/repair')
 })
@@ -356,10 +358,12 @@ it.each(['DELETE response', 'follow-up read'])('reconciles removal when leaving 
     throw new Error('Unexpected request')
   }))
   render(<PortfolioApp />)
-  for (const name of ['Example project', 'Library', 'Manage Library', 'Manage', 'Remove', 'Remove reference']) {
+  installDialogStub()
+  for (const name of ['Example project', 'Library', '+ Sources', 'Manage', 'Remove', 'Remove reference']) {
     fireEvent.click(await screen.findByRole('button', { name }))
   }
   await act(async () => interrupted.promise)
+  await clickButton('Close Sources')
   fireEvent.click(screen.getByRole('button', { name: 'Desk' }))
   expect(await screen.findByRole('button', { name: 'Browse work' })).toBeVisible()
   expect(screen.queryByText(item.title)).toBeNull()
@@ -580,7 +584,7 @@ it('inspects cached results in order and places one issue without reading it or 
   expect(await screen.findByText(/Private pin/)).toBeVisible()
   await clickButton('Previous')
   await screen.findByRole('heading', { name: issueRow.title })
-  await clickButton('Back')
+  await clickButton('Close inspector')
   expect(screen.queryByRole('heading', { name: issueRow.title })).toBeNull()
   await clickButton(/^Review the saved issue/)
   const inspector = (await screen.findByRole('heading', { name: issueRow.title })).closest('article')!
@@ -629,7 +633,7 @@ it('places mixed selections across search pages in one Library save and undoes t
   expect(searches.at(-1)).toMatchObject({ scope: 'all', query: 'review', cursor: 'second' })
   await screen.findByText(/2 selected/)
   await clickButton(/^Review the saved issue/)
-  await clickButton('Back')
+  await clickButton('Close inspector')
   await clickButton(/^Add to focus/)
   const undo = await screen.findByRole('button', { name: 'Undo' })
   expect(screen.getByRole('button', { name: 'Library' })).toHaveAttribute('aria-current', 'page')
@@ -980,7 +984,7 @@ it('keeps separate project and item drafts across project navigation and scopes 
   fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.getByRole('heading', { name: issueRow.title })).toBeVisible()
-  await click('Back')
+  await click('Close inspector')
   fireEvent.keyDown(window, { key: 'n' })
   expect(screen.getByRole('textbox')).toHaveFocus()
   expect(screen.getByRole('textbox')).toHaveValue('project draft')
@@ -1204,6 +1208,7 @@ it('reveals and refocuses the exact duplicate card on repeated compact Locate re
 })
 
 it.each([true, false])('rechecks pending notes on Back and opens management for review (denied %s)', async denied => {
+  installDialogStub()
   const id = 'a'.repeat(32)
   const page = { id, title: 'Private title', url: 'https://www.notion.so/' + id }
   const row = { key: { kind: 'notion', id }, source: 'notion', title: page.title, reference_id: null,
@@ -1243,7 +1248,7 @@ it.each([true, false])('rechecks pending notes on Back and opens management for 
     fireEvent.keyDown(window, { key: '/' })
     await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus())
     await click('Review in Library')
-    expect(await screen.findByRole('button', { name: 'Notion' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('tab', { name: 'Notion Notes', selected: true })).toBeVisible()
   }
 })
 
@@ -1293,8 +1298,9 @@ it('clears eligible selections after a rejected batch even when the same IDs ret
   await clickButton('Example project')
   await clickButton('Library')
   await screen.findByRole('checkbox', { name: /Review note/ })
+  fireEvent.click(screen.getByRole('checkbox', { name: /Review note/ }))
   await clickButton('Select page')
-  await clickButton('Back')
+  await clickButton('Close inspector')
   await clickButton('Add to focus')
   expect(await screen.findByRole('checkbox', { name: /Changed/ })).not.toBeChecked()
   expect(screen.getByRole('checkbox', { name: /Review note/ })).not.toBeChecked()

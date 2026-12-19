@@ -1,10 +1,10 @@
 .desk-library { min-width: 0; overflow-wrap: anywhere; }
-.desk-library > nav { margin-block-end: 1rem; }
+.desk-library .portfolio-management-header { justify-content: space-between; }
 .desk-library :is(button, input, select) { min-height: 2.75rem; max-width: 100%; }
 .desk-library input[type="search"] { display: block; margin-block: 0.5rem 1rem; }
 .desk-library .projects-reference-panel { background: none; border: 0; padding: 0; }
-.desk-library > label { display: block; margin-block-start: 1rem; }
-.desk-library :is(.desk-place, button[aria-pressed="true"]) {
+.desk-library [role="tabpanel"] > label { display: block; margin-block-start: 1rem; }
+.desk-library :is(.desk-place, button[aria-selected="true"]) {
   background: #1c395e;
   border-color: #88b8ec;
   color: var(--hud-text);

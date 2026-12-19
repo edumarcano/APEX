@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { installDialogStub } from '../test/portfolioFixture'
 import { DeskLibrary } from './DeskLibrary'
 import { ProjectFileAction } from './ProjectFileAction'
 import { ProjectReferences } from './ProjectReferences'
@@ -138,6 +139,7 @@ it('opens native repair on the saved binding and replaces it without changing th
       references: [{ ...saved, source: replacement, title: replacement.filename }] }))
   vi.stubGlobal('fetch', fetch)
   const refresh = vi.fn()
+  installDialogStub()
   render(<DeskLibrary {...scope} open repairId={saved.id} items={[saved]} busy={false}
     onRefresh={refresh} onClose={vi.fn()} onStart={vi.fn()} onPlace={vi.fn()}
     linkPolicy={{ repositoryLinksByMode: {}, recordRepositoryLinks: () => ({}) }} />)

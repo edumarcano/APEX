@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { createPinDrafts } from './pinDrafts'
-import { ProjectInspector, type ProjectInspectorProps } from './ProjectInspector'
+import { InspectorNavigation, ProjectInspector, type ProjectInspectorProps } from './ProjectInspector'
 import type { ProjectLibraryRow } from './projectLibrary'
 import { ProjectModeConflict } from './useProjectSnapshot'
 
@@ -27,6 +27,27 @@ function setup(): ProjectInspectorProps {
 
 beforeEach(() => { vi.stubGlobal('fetch', request.mockReset()) })
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps closing the inspector separate from stepping back through related items', () => {
+  const onClose = vi.fn()
+  const onBack = vi.fn()
+  const view = render(<InspectorNavigation focusRef={null} onClose={onClose} />)
+  expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+  view.rerender(<InspectorNavigation focusRef={null} onClose={onClose} onBack={onBack} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(onBack).toHaveBeenCalledOnce()
+  expect(onClose).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }))
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('keeps completed pins readable without offering Desk placement', () => {
+  render(<ProjectInspector {...setup()} row={{ ...row, key: { kind: 'pin', id: 'done' },
+    source: 'pins', state: 'done', title: 'Finished note' }} />)
+  expect(screen.getByText('Finished note')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /focus|Start here|Waiting/i })).toBeNull()
+})
 
 it.each(['9007199254740993', '9007199254740992'])('checks the exact issue number in a live response for %s', async number => {
   const url = link.url + '/issues/9007199254740993'
@@ -61,7 +82,9 @@ it('retires pending reads and masks only the blocked anchor of a private pin', (
 it('uses the selected reference for roles and keeps pull requests out of issue reads', () => {
   const props = setup()
   render(<ProjectInspector {...props} row={{ ...row, item_kind: 'pull_request', reference_id: 'selected', in_focus: true }} />)
-  expect(screen.getByRole('link')).toHaveAttribute('href', link.url + '/pull/7')
+  expect(screen.getByRole('link', { name: 'Open in GitHub' })).toHaveAttribute('href', link.url + '/pull/7')
+  expect(screen.getByRole('button', { name: 'Ask Lynx' })).toBeDisabled()
+  expect(request).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: /^Read issue/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /Set as Waiting/ }))
   expect(props.onPlace).toHaveBeenCalledWith({ kind: 'reference', id: 'selected' }, 'waiting')
@@ -97,6 +120,22 @@ it('invalidates the session on an anchored save mode conflict', async () => {
   fireEvent.change(compose(), { target: { value: 'Review' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save pin' }))
   await waitFor(() => expect(invalidate).toHaveBeenCalled())
+})
+
+it('preserves a minimized reference draft when handing a pending note to Sources', async () => {
+  const props = setup()
+  const id = 'a'.repeat(32)
+  const page = { id, title: 'Private note', url: 'https://www.notion.so/' + id }
+  request.mockResolvedValueOnce(Response.json({ source: { ...page, generation: id }, configured: true, status: 'ready',
+    last_success_at: null, notes: [{ ...page, preview: 'Private preview', version: 'v1' }], truncated: false }))
+  const referenceDraft = { id: 'draft', kind: 'link' as const, title: '', locator: 'https://example.org/draft', collapsed: false }
+  render(<ProjectInspector {...props} search={{ section: 'saved', queries: { saved: 'link', notion: 'old' },
+    referenceDraft, resumeManagement: true }} row={{ ...row, source: 'notion', key: { kind: 'notion', id },
+    title: page.title, review_version: 'v1', state: 'review' }} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Review in Library' }))
+  expect(props.onSearch).toHaveBeenCalledWith({ section: 'notion', queries: { saved: 'link', notion: '' },
+    referenceDraft, resumeManagement: true })
+  expect(props.onLibrary).toHaveBeenCalledOnce()
 })
 
 it('keeps a stale Notion title and preview hidden when the saved version changes', async () => {

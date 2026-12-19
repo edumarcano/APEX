@@ -46,12 +46,13 @@ it('selects only eligible rows per page and submits mixed identities in result o
   for (const name of ['Placed', 'Missing', 'Review']) {
     expect(await screen.findByRole('checkbox', { name: 'Select ' + name })).toBeDisabled()
   }
+  expect(screen.queryByText('Select page')).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Same' }))
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByRole('checkbox', { name: /Select Same · Link 2/ })
   fireEvent.click(screen.getByRole('button', { name: 'Select page' }))
   const first = screen.getByRole('checkbox', { name: 'Select Same · Pin 1' })
-  expect(first).not.toBeChecked()
-  fireEvent.click(first)
+  expect(first).toBeChecked()
   const add = screen.getByRole('button', { name: 'Add to focus' })
   fireEvent.click(add)
   expect(props.onBatch).toHaveBeenCalledExactlyOnceWith([{ kind: 'pin', id: 'one' }, link.key])
@@ -59,6 +60,7 @@ it('selects only eligible rows per page and submits mixed identities in result o
   props.onBatch.mockResolvedValueOnce(true)
   fireEvent.click(add)
   await waitFor(() => expect(first).not.toBeChecked())
+  expect(screen.queryByText('Select page')).toBeNull()
 })
 
 it('carries Browse scope, clears filters independently of search, and invalidates stale inspection and selection', async () => {
@@ -88,7 +90,7 @@ it('moves across a cursor with arrows, inspects without selecting and preserves 
   expect(await screen.findByRole('button', { name: 'Second' })).toHaveFocus()
   await user.keyboard('{Enter}')
   expect(props.onInspect).toHaveBeenCalledWith(b, [a, b])
-  expect(screen.getByRole('button', { name: 'Add to focus' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Add to focus' })).toBeNull()
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select First' }))
   const calls = props.onResults.mock.calls.length
   rerender(<LibraryCollection {...props} presentation="table" selectedKey="pin:Second" searchRequest={1} />)
@@ -110,6 +112,7 @@ it('blocks the 101st choice before submission', async () => {
   })
   for (let index = 0; index < 4; index++) {
     await screen.findByText(String(index * 25))
+    if (!index) fireEvent.click(screen.getByLabelText('Select 0'))
     fireEvent.click(screen.getByText('Select page'))
     fireEvent.click(screen.getByText('Load more'))
   }
@@ -178,4 +181,37 @@ it('discards selection before replaying a changed cursor with the same item ID',
   expect(await screen.findByLabelText('Select Revised')).not.toBeChecked()
   expect(props.onCursorConflict).toHaveBeenCalledOnce()
   expect(props.onBatch).not.toHaveBeenCalled()
+})
+
+it('switches quick filters without carrying incompatible constraints or losing the search', async () => {
+  const read = vi.fn(() => page([pin('Plan', { waiting: true, in_focus: true })]))
+  setup(read, { query: 'plan', scope: 'issues', sort: 'oldest' })
+  expect(await screen.findByText('Waiting')).toBeVisible()
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  fireEvent.focus(screen.getByRole('button', { name: 'No repository coverage' }))
+  expect(screen.getByRole('tooltip')).toBeVisible()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  for (const [name, source, state] of [['Notion', 'notion', null], ['PRs', null, 'pull_request']] as const) {
+    fireEvent.click(screen.getByRole('button', { name }))
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith(expect.objectContaining({
+      query: 'plan', sort: 'oldest', scope: 'all', source, state,
+    })))
+  }
+})
+
+it('rechecks eligibility when Sources closes without losing the search or unaffected selections', async () => {
+  let placed = false
+  const { props, rerender } = setup(() => page([pin('One', { in_focus: placed }), pin('Two')]), { query: 'work' })
+  fireEvent.click(await screen.findByLabelText('Select One'))
+  fireEvent.click(screen.getByLabelText('Select Two'))
+  fireEvent.click(screen.getByRole('button', { name: '+ Sources' }))
+  expect(props.onManage).toHaveBeenCalledOnce()
+  rerender(<LibraryCollection {...props} managing />)
+  placed = true
+  rerender(<LibraryCollection {...props} managing={false} />)
+  expect(await screen.findByLabelText('Select One')).toBeDisabled()
+  expect(screen.getByLabelText('Select One')).not.toBeChecked()
+  expect(screen.getByLabelText('Select Two')).toBeChecked()
+  expect(screen.getByRole('searchbox')).toHaveValue('work')
 })

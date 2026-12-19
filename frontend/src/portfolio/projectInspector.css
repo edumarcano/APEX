@@ -1,4 +1,19 @@
+.inspector-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.inspector-navigation button.hud-button { min-height: 2.5rem; padding-inline: 0.625rem; }
+.inspector-navigation button:last-child { margin-inline-start: auto; min-width: 2.5rem; font-size: 1.25rem; }
+
 .project-inspector {
+  padding: clamp(0.75rem, 2vw, 1.25rem);
+  background: var(--hud-elevated);
+  backdrop-filter: var(--hud-elevated-blur);
+  border: var(--hud-elevated-border);
+  border-radius: 1rem;
+  box-shadow: var(--hud-highlight);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
@@ -7,7 +22,21 @@
 }
 
 .project-inspector > button { justify-self: start; }
-.project-inspector > small { color: #cbd5e1; }
+.project-inspector > small { color: var(--hud-slate); }
+.project-inspector .inspector-github {
+  padding: 0.5rem 0.75rem;
+  border: var(--hud-overlay-border);
+  border-radius: 0.5rem;
+  color: var(--hud-text);
+  text-decoration: none;
+}
+.project-inspector .inspector-github:hover { border-color: var(--hud-active); color: var(--hud-active); }
+.project-inspector button.projects-lynx:disabled {
+  color: var(--hud-lynx-text);
+  border-color: color-mix(in srgb, var(--hud-lynx) 50%, transparent);
+  background: color-mix(in srgb, var(--hud-lynx) 10%, transparent);
+  opacity: 1;
+}
 .project-inspector h3 { font-size: 1.125rem; font-weight: 600; }
 .project-inspector .projects-issue { flex-basis: 100%; min-width: 0; }
 .project-inspector .projects-issue > * + * { margin-block-start: 0.5rem; }

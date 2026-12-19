@@ -24,6 +24,29 @@ export type ProjectInspectorProps = Omit<DeskProps, 'workspace' | 'onCollection'
   releaseUrl?: string | null
 }
 
+export function InspectorNavigation({ focusRef, onBack, onClose, onPrevious, onNext }: {
+  focusRef: React.Ref<HTMLButtonElement>
+  onBack?: () => void
+  onClose: () => void
+  onPrevious?: () => void
+  onNext?: () => void
+}) {
+  return <nav className="inspector-navigation" aria-label="Inspection">
+    {onBack
+      ? <button type="button" className="hud-button hud-ghost" ref={focusRef} onClick={onBack}><span aria-hidden="true">&larr;</span> Back</button>
+      : <>
+        <button type="button" className="hud-button hud-ghost" aria-label="Previous" disabled={!onPrevious} onClick={onPrevious}>&larr; Prev</button>
+        <button type="button" className="hud-button hud-ghost" disabled={!onNext} onClick={onNext}>Next <span aria-hidden="true">&rarr;</span></button>
+      </>}
+    <button type="button" className="hud-button hud-ghost" ref={onBack ? undefined : focusRef}
+      aria-label="Close inspector" onClick={onClose}>&times;</button>
+  </nav>
+}
+
+function AskLynx() {
+  return <button type="button" className="hud-button projects-lynx" disabled title="Lynx is not available yet">Ask Lynx</button>
+}
+
 const kinds = { issue: 'Issue', pull_request: 'Pull request', release: 'Release' }
 
 function currentRepository({ row, linkPolicy, mode }: ProjectInspectorProps) {
@@ -40,12 +63,13 @@ function FocusActions({ row, busy, onPlace, onStart }: ProjectInspectorProps) {
   if (row.state === 'done') return <p>Reopen this pin before adding it to focus.</p>
   const source = row.reference_id ? { kind: 'reference' as const, id: row.reference_id } : { kind, id }
   return <div className="projects-actions">
-    <button disabled={busy} onClick={() => onPlace(source)}>{row.in_focus ? 'Locate on Desk' : 'Add to focus'}</button>
+    <button className="hud-button hud-primary" disabled={busy} onClick={() => onPlace(source)}>{row.in_focus ? 'Locate on Desk' : 'Add to focus'}</button>
     {row.start_here
       ? <button disabled={busy} onClick={() => onStart(null)}>Clear Start here</button>
       : <button disabled={busy} onClick={() => onPlace(source, 'start_here')}>Set as Start here</button>}
     {row.waiting ? <span>Waiting</span>
       : <button disabled={busy} onClick={() => onPlace(source, 'waiting')}>Set as Waiting</button>}
+    <AskLynx />
   </div>
 }
 
@@ -94,9 +118,10 @@ function PendingNote({ projectId, mode, row, onSearch, search, onLibrary, busy, 
     <div className="projects-actions">
       <ExternalAnchor href={note.url} target="_blank" rel="noreferrer">Open in Notion</ExternalAnchor>
       <button disabled={busy} onClick={() => {
-        onSearch({ section: 'notion', queries: { saved: '', ...search?.queries, notion: '' } })
+        onSearch({ ...search, section: 'notion', queries: { saved: '', ...search?.queries, notion: '' } })
         onLibrary()
       }}>Review in Library</button>
+      <AskLynx />
     </div>
   </>
 }
@@ -132,8 +157,8 @@ function GithubSource(props: ProjectInspectorProps) {
     <h3>{row.title}</h3>
     {row.updated_at && <small>{row.time_kind} <LocalTime value={row.updated_at} /></small>}
     <div className="projects-actions">
-      <ExternalAnchor href={url} target="_blank" rel="noreferrer">
-        {kind === 'release' && !exactRelease ? 'Browse repository releases' : 'Open in GitHub'}
+      <ExternalAnchor className="inspector-github" href={url} target="_blank" rel="noreferrer">
+        {kind === 'release' && !exactRelease ? 'Browse repository releases' : 'Open in GitHub'} <span aria-hidden="true">&nearr;</span>
       </ExternalAnchor>
       {kind === 'issue' && <IssueAction inline blocked={busy} title={row.title}
         source={{ projectId, mode, itemId: row.key.id, repository, url }} />}
