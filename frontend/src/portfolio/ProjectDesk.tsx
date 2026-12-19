@@ -60,7 +60,8 @@ function clearLibrarySelection(session: LibrarySession) {
 export default function ProjectDesk(props: DeskProps & { inspection?: (actions: Omit<ProjectInspectorProps, 'row'>) => ReactNode }) {
   const { projectId, mode, linkPolicy, library, onLibrary, onDesk, undo, setUndo } = props
   const { desk: url, placements } = projectChoiceUrls(projectId)
-  const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy))
+  const request = useProjectSnapshot(url, mode, (value) => parseDesk(value, projectId, mode, linkPolicy), undefined,
+    (candidate, current) => candidate.revision < current.revision || candidate.desk_revision < current.desk_revision)
   const { snapshot, pending, problem } = request
   const links = linkPolicy.repositoryLinksByMode[mode] ?? {}
   useRefreshReferenceLinks(mode, snapshot?.items ?? [], links, request, props.projectionRevision)

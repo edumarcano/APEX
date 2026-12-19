@@ -5,6 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { API_ENDPOINTS } from '../lib/api'
 import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
 import type { ProjectLibraryRow } from './projectLibrary'
+import ProjectDesk, { type DeskProps } from './ProjectDesk'
+import { createPinDrafts } from './pinDrafts'
+import { ProjectModeConflict } from './useProjectSnapshot'
 import PortfolioApp from './PortfolioApp'
 import { pinUrl, portfolioResumeUrl, projectPinsUrl } from './requests'
 import { projectChoiceUrls, projectsHomeUrl } from './projectChoices'
@@ -1038,6 +1041,70 @@ it('saves from an empty Desk and updates recent notes without loading Activity o
   expect(fetch.mock.calls.filter(([url]) => url === API_ENDPOINTS.portfolio)).toHaveLength(1)
   expect(fetch.mock.calls.some(([url, init]) => url === portfolioResumeUrl || init?.method === 'PUT')).toBe(false)
 })
+
+it.each(['older read last', 'newer read first', 'newer read last', 'mode conflict'])(
+  'reconciles pin lifecycle with an overlapping Desk refresh (%s)', async order => {
+    const now = '2026-12-03T14:00:00Z'
+    const pin = { id: 'pin-a', project_id: reference.project_id, text: 'Current note', status: 'next_up',
+      item_id: null, anchor_title: null, source_url: null, created_at: now, updated_at: now, revision: 3 }
+    const saved = { ...reference, id: 'note', source: { kind: 'pin', pin_id: pin.id }, repository: null, url: null }
+    const initial = { ...emptyDesk, items: [saved, reference] }
+    const completed = { ...emptyDesk, desk_revision: 1, items: [reference] }
+    const restored = { ...initial, desk_revision: 2 }
+    const newer = { ...completed, revision: 1, items: [{ ...reference, title: 'Updated issue' }] }
+    const invalidate = vi.fn()
+    const props: DeskProps = {
+      projectId: pin.project_id, mode: 'production', drafts: createPinDrafts(), projectionRevision: 0,
+      workspace: { layout: {}, browse: {}, collection: { session: {} } }, searchRequest: 0, onCollection: vi.fn(),
+      captureRequest: { id: 0 }, onCapture: vi.fn(), onMarker: vi.fn(), onSearch: vi.fn(),
+      library: false, onLibrary: vi.fn(), onDesk: vi.fn(), undo: null, setUndo: vi.fn(),
+      linkPolicy: { repositoryLinksByMode: { production: issuePage.repository_links }, recordRepositoryLinks: () => issuePage.repository_links },
+    }
+    const reads = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(Response.json(initial))
+    const writes = vi.fn<() => Promise<Response>>()
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async url => {
+      if (url === urls.desk) return reads()
+      if (url === urls.libraryQuery) return Response.json({ ...pinPage, repository_links: issuePage.repository_links,
+        total: 1, rows: [{ ...noteRow, key: { kind: 'pin', id: pin.id }, title: pin.text, state: pin.status,
+          updated_at: now, time_kind: 'updated', reference_id: saved.id, in_focus: true }] })
+      if (url === pinUrl(pin.id)) return Response.json(pin)
+      if (url === `${projectPinsUrl(pin.project_id)}/${pin.id}/lifecycle`) return writes()
+      throw new Error('Unexpected request')
+    }))
+    const desk = (projectionRevision: number) => <ProjectModeConflict.Provider value={invalidate}>
+      <ProjectDesk {...props} projectionRevision={projectionRevision} />
+    </ProjectModeConflict.Provider>
+    const view = render(desk(0))
+    async function overlap(action: string, revision: number, read: Response, result: typeof restored) {
+      const write = deferred<Response>()
+      const refresh = deferred<Response>()
+      writes.mockReturnValueOnce(write.promise)
+      reads.mockReturnValueOnce(refresh.promise)
+      await clickButton(action)
+      await waitFor(() => expect(writes).toHaveBeenCalledTimes(revision))
+      view.rerender(desk(revision))
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(revision + 1))
+      if (order === 'newer read first') await act(async () => refresh.resolve(read))
+      pin.status = action === 'Undo' ? 'next_up' : 'done'
+      pin.revision++
+      await act(async () => write.resolve(Response.json({ pin, desk: result })))
+      if (order !== 'newer read first') await act(async () => refresh.resolve(read))
+    }
+    await overlap('Mark done', 1, order === 'mode conflict' ? new Response(null, { status: 412 })
+      : Response.json(order === 'older read last' ? initial : newer), completed)
+    if (order === 'mode conflict') {
+      expect(invalidate).toHaveBeenCalledOnce()
+    } else if (order === 'older read last') {
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+      expect(screen.queryByRole('button', { name: 'Current note' })).toBeNull()
+      await overlap('Undo', 2, Response.json(completed), restored)
+      expect(await screen.findByRole('button', { name: 'Current note' })).toBeVisible()
+    } else {
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+      expect(screen.getByText('Updated issue')).toBeVisible()
+    }
+  },
+)
 
 it('completes and restores both roles by receipt without revealing a stale reference on read failure', async () => {
   installDialogStub()
