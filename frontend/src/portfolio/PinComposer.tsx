@@ -6,11 +6,12 @@ import { empty, type Fields, type PinDrafts } from './pinDrafts'
 import type { useProjectPins } from './useProjectPins'
 import './pinComposer.css'
 
-export function PinComposer({ pins, drafts, itemId, onCancel, focusRequest, activity }: {
+export function PinComposer({ pins, drafts, itemId, onCancel, focusRequest, activity, compact }: {
   pins: ReturnType<typeof useProjectPins>
   drafts: PinDrafts
   itemId: string | null
   onCancel?: () => void
+  compact?: boolean
   focusRequest?: number
   activity?: { onSaved: () => void; statuses: Record<PinStatus, string> }
 }) {
@@ -68,12 +69,14 @@ export function PinComposer({ pins, drafts, itemId, onCancel, focusRequest, acti
     }
   }
 
-  return <form className="portfolio-pin-editor pin-composer" onSubmit={(event) => {
+  const collapsible = compact && !onCancel && !draft.fields.text && !draft.error && !retry
+  return <form className="portfolio-pin-editor pin-composer" data-collapsible={collapsible || undefined} onSubmit={(event) => {
     event.preventDefault()
     void save()
   }}>
-    <label>Pin text
-      <textarea ref={input} rows={activity ? 4 : 2} value={draft.fields.text} spellCheck={false} autoComplete="off"
+    <label><span>Pin text</span>
+      <textarea ref={input} rows={activity ? 4 : compact ? 1 : 2}
+        placeholder={compact ? 'Write a private pin...' : undefined} value={draft.fields.text} spellCheck={false} autoComplete="off"
         aria-describedby={help} readOnly={!!activity && draft.saving}
         onChange={(event) => edit({ text: event.target.value })} onKeyDown={handleKey} />
     </label>

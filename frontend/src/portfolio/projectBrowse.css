@@ -46,7 +46,20 @@
   min-height: 2.5rem;
   color: #e3edff;
 }
-.browse-summary { justify-content: space-between; }
+.browse-summary { justify-content: space-between; position: relative; }
+.browse-links { display: flex; align-items: center; }
+.browse-coverage button { display: grid; place-items: center; min-width: 2.5rem; }
+.browse-coverage [role="tooltip"] {
+  position: absolute;
+  z-index: 2;
+  inset: 100% 0 auto;
+  padding: 0.75rem;
+  background: #0b1a2e;
+  border: var(--hud-elevated-border);
+  border-radius: 0.65rem;
+  color: var(--hud-text);
+}
+.browse-coverage p { margin-top: 0.5rem; }
 .browse-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; }
 .browse-summary, .browse-scroll details, .library-results small { font-size: 0.8rem; color: #b5c9de; }
 .browse-scroll summary { cursor: pointer; padding: 0.5rem 0; }

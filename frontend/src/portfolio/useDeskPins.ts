@@ -38,7 +38,7 @@ async function readPins(
     if (seen.has(cursor)) throw new Error('Repeated Library cursor')
     seen.add(cursor)
   }
-  return { recent: active.rows.slice(0, 6), placed, links: active.repository_links }
+  return { recent: active.rows.filter(row => !row.in_focus && !placedIds.includes(row.key.id)).slice(0, 6), placed, links: active.repository_links }
 }
 
 export function useDeskPins(

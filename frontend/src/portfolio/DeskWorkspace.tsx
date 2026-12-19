@@ -5,7 +5,7 @@ import { LibraryWorkspace } from './LibraryWorkspace'
 import { ProjectBrowse } from './ProjectBrowse'
 import { ProjectInspector } from './ProjectInspector'
 import { ProjectSplit } from './ProjectSplit'
-import { useProjectLayout } from './useProjectLayout'
+import { deskBrowseWidth, useProjectLayout } from './useProjectLayout'
 import { DeskLibrary } from './DeskLibrary'
 import { DeskSurface } from './DeskSurface'
 import { PinComposer } from './PinComposer'
@@ -194,8 +194,8 @@ export function DeskWorkspace(props: Props) {
         onCancel={event => { event.preventDefault(); if (!pins.pending) setEditor(null) }}>
         <PinEditor drafts={props.drafts} target={editor} pins={pins} onFinish={message => { setEditor(null); setMessage(message ?? '') }} />
       </dialog>
-  const main = <div className="desk-surface-pane">
-      <button type="button" ref={toggle} aria-expanded={open} aria-keyshortcuts="b"
+  const main = <div className="desk-surface-pane" data-solo={!open || undefined}>
+      <button type="button" className="desk-browse-toggle" ref={toggle} aria-expanded={open} aria-keyshortcuts="b"
         onClick={togglePanel}>{open ? 'Collapse Browse' : 'Browse'} <kbd>B</kbd></button>
       <DeskSurface items={labeled} startHereId={props.startHereId} waiting={props.waiting}
         busy={busy} locateId={props.locate?.id ?? null} locateRequest={props.locate} inviteLabel="Browse work"
@@ -214,7 +214,7 @@ export function DeskWorkspace(props: Props) {
           {itemId ? current.title : 'Source unavailable'}
           <button onClick={() => onCapture()}>Switch to project note</button>
         </div>}
-        {(!current || itemId) && <PinComposer key={itemId} itemId={itemId} drafts={props.drafts}
+        {(!current || itemId) && <PinComposer compact key={itemId} itemId={itemId} drafts={props.drafts}
           focusRequest={captureRequest.id} pins={pins} onCancel={itemId ? () => onCapture() : undefined} />}
         {message && <p role="status">{message}</p>}
         {notes.failed && <p role="status">Could not load pins. <button onClick={notes.retry}>Retry pins</button></p>}
@@ -223,8 +223,7 @@ export function DeskWorkspace(props: Props) {
           <li key={row.key.id}>
             <div>
               <p className="portfolio-pin-text">{row.title}</p>
-              <small>{row.state === 'next_up' ? 'Next up' : 'Note'}{row.anchor_title && ' · ' + row.anchor_title}
-                {row.in_focus && ' · In focus'}</small>
+              <small>{row.state === 'next_up' ? 'Next up' : 'Note'}{row.anchor_title && ' · ' + row.anchor_title}</small>
             </div>
             {actions(row)}
             {!row.in_focus && row.state !== 'done' && <button disabled={busy} onClick={() => onPlace({ kind: 'pin', id: row.key.id })}>
@@ -259,7 +258,7 @@ export function DeskWorkspace(props: Props) {
     onLibrary={onCollection} searchRequest={focusSearch} visible={open} renderInspector={renderInspector} />
   return <div data-browse-workspace="" ref={workspaceRoot}>
     {toast}{pinDialog}
-    <ProjectSplit main={main} width={layout.width} onWidth={width => layout.save({ width })}
+    <ProjectSplit main={main} defaultWidth={deskBrowseWidth} width={layout.width} onWidth={width => layout.save({ width })}
       onCompact={setCompact} open={open} busy={busy} panel={<>
         {compact && <button type="button" onClick={togglePanel}>Back to Desk</button>}
         {results}

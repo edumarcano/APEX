@@ -1,8 +1,37 @@
+.desk-surface-pane[data-solo] { max-width: 51rem; margin-inline: auto; }
+.desk-surface-pane .desk-browse-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem auto;
+  background: transparent;
+  border-color: transparent;
+  color: #badcff;
+}
+.desk-browse-toggle kbd { padding: 0 0.35rem; border: 1px solid #93c5fd55; border-radius: 0.3rem; }
+.desk-surface-pane .desk-browse-toggle:hover { background: #92caff24; }
 .desk-surface {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--hud-border-color);
+  border-radius: 1rem;
+  padding-inline: clamp(0.65rem, 2vw, 1.25rem);
   container: desk / inline-size;
   min-width: 0;
   padding-block: 0.75rem 1.5rem;
   overflow-wrap: anywhere;
+}
+
+/* Keep fixed drag feedback in viewport coordinates. */
+.desk-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--hud-workspace);
+  backdrop-filter: var(--hud-workspace-blur);
 }
 
 .desk-focus-header, .desk-role, .desk-tools, .desk-object strong, .desk-object small span {
@@ -54,11 +83,23 @@
   border: var(--hud-elevated-border);
   border-radius: 1rem;
   padding: clamp(1rem, 3cqi, 1.75rem);
+  padding-bottom: 4rem;
   margin-bottom: 0.55rem;
   min-height: clamp(10rem, 24cqi, 16rem);
   background: radial-gradient(ellipse at top right, #3b82f624, transparent 68%), var(--hud-elevated);
   backdrop-filter: var(--hud-elevated-blur);
   box-shadow: var(--hud-highlight);
+}
+
+.desk-slot[data-start]::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: auto 0 0;
+  height: 3.5rem;
+  border-radius: 0 0 1rem 1rem;
+  background: radial-gradient(ellipse 78% 230% at 73% 265%,
+    #071124 79%, #14386b 90%, #4992d5 97%, #d5f6ff 99%, #60aeff88 100%, transparent 109%);
 }
 
 .desk-object {
@@ -104,7 +145,10 @@
 .desk-open > :is(button, a):not(:first-child) { position: relative; }
 .desk-slot:has(.desk-open :focus-visible) { outline: 2px solid #93c5fd; }
 .desk-tools { margin-left: auto; min-width: 0; }
-[data-start] .desk-tools { align-self: flex-start; background: #07112b99; border-radius: 0.65rem; }
+[data-start] .desk-tools { flex-basis: 100%; justify-content: flex-end; }
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .desk-slot:not(:hover, :focus-within) .desk-tools { opacity: 0; }
+}
 .desk-tools > button { padding: 0.55rem; border-color: transparent; color: #bed5f8; background: transparent; }
 .desk-tools > button:hover { background: #92caff24; color: white; }
 
@@ -143,5 +187,4 @@
   .desk-focus-header h2 { width: 100%; }
   .desk-role { padding-inline: 0.2rem; }
   .desk-role span { display: none; }
-  .desk-slot[data-start]::before { background-size: auto, 125% 85%, 83px 63px, 117px 89px; background-position: right bottom; background-repeat: no-repeat, no-repeat, repeat, repeat; }
 }

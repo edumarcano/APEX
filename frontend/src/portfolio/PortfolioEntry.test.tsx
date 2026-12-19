@@ -255,6 +255,9 @@ it('keeps Browse search scoped to the current mode across Home and respects typi
   render(<PortfolioApp />)
   const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
   await click('Example project')
+  await screen.findByRole('button', { name: 'Browse work' })
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  fireEvent.keyDown(window, { key: 'b' })
   const search = await screen.findByRole('searchbox')
   fireEvent.change(search, { target: { value: 'private phrase' } })
   for (const key of ['b', '2', 'n', '/']) expect(fireEvent.keyDown(search, { key })).toBe(true)
@@ -270,6 +273,7 @@ it('keeps Browse search scoped to the current mode across Home and respects typi
   mode = 'demo'
   await click('Home')
   await click('Example project')
+  await click('Browse B')
   expect(await screen.findByRole('searchbox')).toHaveValue('')
 })
 
@@ -526,7 +530,16 @@ it('shows incomplete Browse coverage and preserves scope and search in Full Libr
   }))
   render(<PortfolioApp />)
   await clickButton('Example project')
-  expect(await screen.findByText(/Incomplete coverage/)).toBeVisible()
+  await clickButton('Browse B')
+  const coverage = await screen.findByRole('button', { name: /Incomplete coverage/ })
+  fireEvent.mouseEnter(coverage)
+  expect(screen.getByRole('tooltip')).toHaveTextContent(repo.full_name)
+  fireEvent.mouseLeave(coverage)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  fireEvent.focus(coverage)
+  expect(screen.getByRole('tooltip')).toHaveTextContent(repo.full_name)
+  fireEvent.keyDown(coverage, { key: 'Escape' })
+  expect(screen.queryByRole('tooltip')).toBeNull()
   await clickButton('Pins')
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'review' } })
   await screen.findByRole('button', { name: /^Review note/ })
@@ -812,7 +825,7 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
   })
   let projections = 0
   let referenceReads = 0
-  const fetch = vi.fn<typeof globalThis.fetch>((url) => {
+  const fetch = vi.fn<typeof globalThis.fetch>((url, init) => {
     if (url === projectsHomeUrl) return Promise.resolve(home(reference))
     if (url === API_ENDPOINTS.portfolio) return ++projections === 1 ? initialProjection.promise :
       Promise.resolve(Response.json({ ...cached, projects: [{ ...cached.projects[0], repositories: [recovered] }, cached.projects[1]] }))
@@ -820,6 +833,8 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
       revision: 0, start_here_id: null, references: [pasted],
     }))
     if (url === urls.libraryQuery) {
+      const query = JSON.parse(String(init?.body))
+      if (query.scope === 'pins') return Promise.resolve(Response.json(pinPage))
       const link = { url: renamedUrl, revision: 2 }
       const common = { in_focus: true, start_here: false, waiting: false, available: true, updated_at: null, time_kind: null,
         number: null, number_label: null, draft: null, anchor_title: null, anchor_id: null, review_version: null }
@@ -832,7 +847,7 @@ it('withholds delayed GitHub links and re-reads them after a newer verified repo
       const coverage = { ...recovered, cached_count: 1, confirmed_count: 1 }
       return Promise.resolve(Response.json(referenceReads < 4 ? { ...pinPage, total: 1, rows: [row] } :
         { ...pinPage, total: 1, rows: [row], repository_links: { [repo.id]: link },
-          coverage: { [repo.id]: { issue: coverage, pull_request: coverage } } }))
+          coverage: { [repo.id]: query.scope === 'issues' ? { issue: coverage } : { issue: coverage, pull_request: coverage } } }))
     }
     if (url === urls.desk) {
       referenceReads += 1
@@ -1058,7 +1073,9 @@ it('completes and restores both roles by receipt without revealing a stale refer
   render(<PortfolioApp />)
   fireEvent.click(await screen.findByRole('button', { name: 'Example project' }))
   const focus = within(await screen.findByRole('region', { name: 'Desk objects' }))
-  fireEvent.click(await focus.findByRole('button', { name: 'Edit pin' }))
+  const editPin = await focus.findByRole('button', { name: 'Edit pin' })
+  expect(within(screen.getByRole('region', { name: 'Private pins' })).queryByText(pin.text)).toBeNull()
+  fireEvent.click(editPin)
   const editor = await screen.findByRole('dialog')
   fireEvent.change(within(editor).getByRole('textbox'), { target: { value: 'Unfinished edit' } })
   fireEvent(editor, new Event('cancel', { cancelable: true }))
@@ -1176,6 +1193,7 @@ it('consumes a search shortcut once and restores inspection after switching view
   render(<PortfolioApp />)
   const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }))
   await click('Example project')
+  await click('Browse B')
   await click('Pins')
   fireEvent.keyDown(window, { key: '/' })
   expect(screen.getByRole('searchbox')).toHaveFocus()
