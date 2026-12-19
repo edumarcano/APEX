@@ -70,7 +70,7 @@ function rejectedChange(change: Change, status: number): Feedback {
   if (status === 409 && change.kind === 'enroll') {
     return {
       kind: 'error',
-      message: 'This repository is already enrolled under another name. Find it under Tracked projects or Inactive projects.',
+      message: 'This repository is already enrolled under another name. Find it under Tracked projects or Restore untracked projects.',
     }
   }
   if (status === 404 && change.kind !== 'enroll') {
@@ -90,7 +90,7 @@ function rejectedChange(change: Change, status: number): Feedback {
 function savedMessage(change: Change, project: PortfolioProject | null) {
   if (change.kind === 'enroll') {
     return project?.tracked === false
-      ? 'This project is inactive. Open Inactive projects to restore it.'
+      ? 'This project is inactive. Open Restore untracked projects to restore it.'
       : 'Project enrollment saved.'
   }
   if (change.kind === 'rename') return 'Project name saved.'
@@ -113,14 +113,16 @@ function withPinMarker(portfolio: Portfolio, { mode, projectId, marker, kind }: 
   return { ...portfolio, projects }
 }
 
-export function usePortfolio({ enabled = true, expectedMode, onUntrack, onModeConflict }: {
+export function usePortfolio({ enabled = true, refreshOnOpen = true, expectedMode, onUntrack, onModeConflict }: {
   enabled?: boolean
+  refreshOnOpen?: boolean
   expectedMode?: Portfolio['mode']
   onModeConflict?: () => void
   onUntrack?: (projectId: string) => void
 } = {}) {
   const [state, setState] = useState<PortfolioState>({ phase: 'loading' })
   const [initialAttempt, setInitialAttempt] = useState(0)
+  const [managementRevision, setManagementRevision] = useState(0)
   const [projectionRevision, setProjectionRevision] = useState(0)
   const [lastSuccessfulReload, setLastSuccessfulReload] = useState(0)
   const [inactive, setInactive] = useState<InactiveState | null>(null)
@@ -166,7 +168,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack, onModeCo
           initialModeConflict()
           return
         }
-        if (!openingScheduled.current && portfolio.mode === 'production') {
+        if (refreshOnOpen && !openingScheduled.current && portfolio.mode === 'production') {
           openingScheduled.current = true
           refreshQueue.current = portfolio.projects.filter((project) => project.tracked).flatMap((project) =>
             project.repositories.map((repository) => ({ repositoryId: repository.id, source: 'opening' })))
@@ -190,7 +192,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack, onModeCo
       projectionMode.current = undefined
       refreshQueue.current = []
     }
-  }, [enabled, expectedMode, initialAttempt, recordProjectionLinks])
+  }, [enabled, expectedMode, initialAttempt, recordProjectionLinks, refreshOnOpen])
 
   function retryInitialRead() {
     setState({ phase: 'loading' })
@@ -354,6 +356,7 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack, onModeCo
       if (change.kind === 'tracking' && !change.tracked) onUntrack?.(change.id)
       const payload: unknown = await response.json().catch(() => null)
       if (signal.aborted) return
+      setManagementRevision(value => value + 1)
       onSaved?.()
       const project = isProject(payload) ? payload : null
       const message = savedMessage(change, project)
@@ -508,6 +511,6 @@ export function usePortfolio({ enabled = true, expectedMode, onUntrack, onModeCo
 
   const repositoryLinks = state.phase === 'ready' ? repositoryLinksByMode[state.portfolio.mode] ?? {} : {}
   return { state, projectionRevision, inactive, feedback, pending, refreshNotices, repositoryLinks, observeOpenWorkLinks,
-    repositoryLinksByMode, recordRepositoryLinks, retryInitialRead, syncProjection,
+    managementRevision, repositoryLinksByMode, recordRepositoryLinks, retryInitialRead, syncProjection,
     openInactive, closeInactive, reloadProjects, getReloadAttempt, lastSuccessfulReload, save, refresh, applyPinMarker, applyAcknowledgements }
 }

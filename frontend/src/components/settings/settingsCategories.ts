@@ -1,9 +1,8 @@
 import {
   Activity,
   Blocks,
-  Database,
+  Folders,
   Sparkles,
-  Volume2,
   MonitorCog,
   type LucideIcon,
 } from 'lucide-react'
@@ -12,10 +11,9 @@ import { diffSettingsPatch } from '../../lib/settings'
 import type { RuntimeSettings } from '../../types/settings'
 
 export type SettingsCategoryKey =
-  | 'data_sources'
+  | 'projects'
   | 'intelligence'
   | 'integrations'
-  | 'voice_audio'
   | 'desktop'
   | 'system_status'
 
@@ -28,40 +26,34 @@ export interface SettingsCategoryConfig {
 
 export const SETTINGS_CATEGORIES: readonly SettingsCategoryConfig[] = [
   {
-    key: 'data_sources',
-    label: 'Data Sources',
-    icon: Database,
-    description: 'Feeds, markets, sports, calendar',
+    key: 'projects',
+    label: 'Projects',
+    icon: Folders,
+    description: 'Tracking and sync',
   },
   {
     key: 'intelligence',
-    label: 'Intelligence',
+    label: 'Lynx & Models',
     icon: Sparkles,
-    description: 'Persona, queries, llama.cpp',
+    description: 'Identity and access',
   },
   {
     key: 'integrations',
-    label: 'Integrations',
+    label: 'Sources & MCP',
     icon: Blocks,
-    description: 'MCP tools, Microsoft To Do, reports',
-  },
-  {
-    key: 'voice_audio',
-    label: 'Voice & Audio',
-    icon: Volume2,
-    description: 'Speech synthesis, engine, audio',
+    description: 'Connections and tools',
   },
   {
     key: 'desktop',
-    label: 'Desktop',
+    label: 'App & Display',
     icon: MonitorCog,
-    description: 'Startup, tray, notifications',
+    description: 'Display and shortcuts',
   },
   {
     key: 'system_status',
-    label: 'System Status',
+    label: 'System & Diagnostics',
     icon: Activity,
-    description: 'Connectors, AI models, flags',
+    description: 'Health and sync logs',
   },
 ]
 
@@ -69,40 +61,13 @@ export function getCategoryDirtyMap(
   baseline: RuntimeSettings | null,
   draft: RuntimeSettings | null,
 ): Record<SettingsCategoryKey, boolean> {
-  if (!baseline || !draft) {
-    return {
-      data_sources: false,
-      intelligence: false,
-      integrations: false,
-      voice_audio: false,
-      desktop: false,
-      system_status: false,
-    }
-  }
-
-  const patch = diffSettingsPatch(baseline, draft)
-
+  const patch = baseline && draft ? diffSettingsPatch(baseline, draft) : {}
   return {
-    data_sources: Boolean(
-      patch.features ||
-      patch.modules ||
-      patch.football ||
-      patch.market ||
-      patch.calendar,
-    ),
-    intelligence: Boolean(
-      patch.user_designation !== undefined ||
-      patch.agent_display_name !== undefined ||
-      patch.ask_apex ||
-      patch.llama_cpp,
-    ),
-    integrations: Boolean(
-      patch.mcp ||
-      patch.microsoft_todo ||
-      patch.activity_report_folder,
-    ),
-    voice_audio: Boolean(patch.voice),
-    desktop: Boolean(patch.desktop),
+    projects: false,
+    intelligence: Boolean(patch.user_designation !== undefined || patch.agent_display_name !== undefined ||
+      patch.ask_apex || patch.llama_cpp),
+    integrations: Boolean(patch.features || patch.calendar || patch.mcp || patch.activity_report_folder),
+    desktop: Boolean(patch.desktop || patch.ui),
     system_status: false,
   }
 }

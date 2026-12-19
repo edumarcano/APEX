@@ -5,13 +5,12 @@ import type {
 } from '../types/settings'
 
 export const BASE_SETTINGS: RuntimeSettings = {
-  ui: { experience: 'classic' },
+  ui: { experience: 'classic', reduced_motion: false, show_backdrop: true },
   user_designation: '',
   agent_display_name: '',
   features: {
     weather: true,
     sports: true,
-    email: false,
     calendar: false,
     market: true,
   },
@@ -34,6 +33,8 @@ export const BASE_SETTINGS: RuntimeSettings = {
     scopes: [],
   },
   ask_apex: {
+    allow_project_cloud: false,
+    allow_project_search: false,
     enabled: true,
     selected_model: 'z-ai/glm-5.3-flash',
     sandbox_mode: false,

@@ -221,7 +221,6 @@ function parseFeatures(value: unknown): FeaturesSettings | null {
   if (
     typeof value.weather !== 'boolean' ||
     typeof value.sports !== 'boolean' ||
-    typeof value.email !== 'boolean' ||
     typeof value.calendar !== 'boolean' ||
     typeof value.market !== 'boolean'
   ) {
@@ -230,7 +229,6 @@ function parseFeatures(value: unknown): FeaturesSettings | null {
   return {
     weather: value.weather,
     sports: value.sports,
-    email: value.email,
     calendar: value.calendar,
     market: value.market,
   }
@@ -491,7 +489,8 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
   const ui: RuntimeSettings['ui'] | null = value.ui === undefined
     ? { experience: 'classic' as const }
     : isRecord(value.ui) && (value.ui.experience === 'classic' || value.ui.experience === 'portfolio')
-      ? { experience: value.ui.experience, project_layout: parseProjectLayout(value.ui.project_layout) }
+      ? { experience: value.ui.experience, project_layout: parseProjectLayout(value.ui.project_layout),
+          reduced_motion: value.ui.reduced_motion === true, show_backdrop: value.ui.show_backdrop !== false }
       : null
   const features = parseFeatures(value.features)
   const modules = parseModules(value.modules)
@@ -576,6 +575,8 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     calendar,
     context_vault,
     ask_apex: {
+      allow_project_cloud: value.ask_apex.allow_project_cloud === true,
+      allow_project_search: value.ask_apex.allow_project_search === true,
       enabled: value.ask_apex.enabled,
       selected_model: value.ask_apex.selected_model.trim(),
       sandbox_mode: value.ask_apex.sandbox_mode,
@@ -694,6 +695,8 @@ export function parseSettingsResponse(body: unknown): SettingsResponse | null {
 
   return {
     settings,
+    github_configured: typeof body.github_configured === 'boolean' ? body.github_configured : undefined,
+    notion_configured: typeof body.notion_configured === 'boolean' ? body.notion_configured : undefined,
     local_file_present: body.local_file_present,
     local_override_active: body.local_override_active,
     load_warning: body.load_warning,
@@ -785,6 +788,16 @@ export function diffSettingsPatch(
   const agentSettings = diffSection(baseline.ask_apex, draft.ask_apex)
   if (agentSettings) {
     patch.ask_apex = agentSettings
+    if (agentSettings.cloud) {
+      const before = baseline.ask_apex.cloud
+      const after = draft.ask_apex.cloud
+      const cloud = diffSection(before, after)
+      if (cloud?.hosted_tools) {
+        patch.ask_apex.cloud = { ...cloud, hosted_tools: diffSection(before.hosted_tools, after.hosted_tools) }
+      } else {
+        patch.ask_apex.cloud = cloud
+      }
+    }
   }
 
   if (JSON.stringify(baseline.tool_profiles) !== JSON.stringify(draft.tool_profiles)) {

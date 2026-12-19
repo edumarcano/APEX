@@ -99,6 +99,18 @@ describe('settings response parsing', () => {
     expect(isSettingsPatchEmpty(patch)).toBe(false)
   })
 
+  it('ignores legacy email and defaults missing project permissions to off even with tools enabled', () => {
+    const legacy = structuredClone(buildSettingsResponse())
+    Reflect.deleteProperty(legacy.settings.ask_apex, 'allow_project_search')
+    Reflect.deleteProperty(legacy.settings.ask_apex, 'allow_project_cloud')
+    Object.assign(legacy.settings.features, { email: true })
+    legacy.settings.mcp.enabled = true
+    legacy.settings.mcp.servers.brave.enabled = true
+    const parsed = parseSettingsResponse(legacy)
+    expect(parsed?.settings.ask_apex).toMatchObject({ allow_project_cloud: false, allow_project_search: false })
+    expect(parsed?.settings.features).not.toHaveProperty('email')
+  })
+
   it('ignores the retired News feature in older settings responses', () => {
     const response = buildSettingsResponse()
     const legacyResponse = {
@@ -290,6 +302,14 @@ describe('settings cloning and mutations', () => {
         enabled: true,
         servers: { github: { enabled: true } },
       },
+    })
+  })
+
+  it('does not resubmit model, reasoning or provider choices when changing one Gemini tool', () => {
+    const draft = cloneRuntimeSettings(BASE_SETTINGS)
+    draft.ask_apex.cloud.hosted_tools.google_maps = false
+    expect(diffSettingsPatch(BASE_SETTINGS, draft)).toEqual({
+      ask_apex: { cloud: { hosted_tools: { google_maps: false } } },
     })
   })
 

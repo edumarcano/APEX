@@ -119,11 +119,11 @@ describe('Portfolio', () => {
     expect(screen.queryByRole('region', { name: 'Enroll a project' })).not.toBeInTheDocument()
     fireEvent.click(coverage)
 
-    const dialog = screen.getByRole('dialog', { name: 'Manage projects' })
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
     expect(within(dialog).getByRole('heading', { name: 'example/project-a' })).toHaveFocus()
     const enrollment = within(screen.getByRole('region', { name: 'Enroll a project' }))
     fireEvent.change(enrollment.getByLabelText('Display name'), { target: { value: 'Draft project' } })
-    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(coverage).toHaveFocus()
 
@@ -145,10 +145,8 @@ describe('Portfolio', () => {
 
     render(<PortfolioApp />)
     await screen.findByRole('heading', { name: 'Your portfolio is empty' })
-    act(() => {
-      const form = enroll(' Example project ', ' Example/Project-A ')
-      fireEvent.submit(form)
-    })
+    const form = enroll(' Example project ', ' Example/Project-A ')
+    fireEvent.submit(form)
     expect(fetchMock.mock.calls).toHaveLength(2)
     expect(fetchMock.mock.calls[1]).toEqual([projectsUrl, expect.objectContaining({
       method: 'POST', body: JSON.stringify({ name: 'Example project', repository: 'Example/Project-A' }),
@@ -185,16 +183,18 @@ describe('Portfolio', () => {
     render(<PortfolioApp />)
     fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
     const projectControls = within(screen.getByRole('region', { name: project.name }))
+    fireEvent.click(projectControls.getByRole('button', { name: 'Rename' }))
     fireEvent.change(projectControls.getByLabelText('Display name'), { target: { value: ' Editor ' } })
     fireEvent.submit(projectControls.getByRole('button', { name: 'Save name' }).closest('form')!)
     const renamedControls = within(await screen.findByRole('region', { name: renamed.name }))
+    fireEvent.click(renamedControls.getByRole('button', { name: 'Rename' }))
     expect(renamedControls.getByLabelText('Display name')).toHaveValue('Editor')
     fireEvent.click(renamedControls.getByRole('button', { name: 'Untrack' }))
     await screen.findByText('Project untracked.')
     expect(screen.queryByRole('article', { name: renamed.name })).not.toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain(inactiveUrl)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Inactive projects' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore untracked projects' }))
     const restore = await screen.findByRole('button', { name: 'Restore Editor' })
     expect(screen.queryByRole('article', { name: renamed.name })).not.toBeInTheDocument()
     fireEvent.click(restore)
@@ -226,7 +226,7 @@ describe('Portfolio', () => {
   })
 
   it.each([
-    [409, /already enrolled.*Inactive projects/i],
+    [409, /already enrolled.*Restore untracked projects/i],
     [422, /display name.*owner\/repo/i],
   ])('explains an enrollment rejection (%i) and keeps the draft', async (status, message) => {
     const fetchMock = vi.fn()
@@ -336,4 +336,7 @@ it('offers first enrollment directly and management through All projects on an e
   fireEvent.click(within(header).getByRole('button', { name: 'All projects' }))
   fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))
   expect(await screen.findByRole('region', { name: 'Enroll a project' })).toBeVisible()
+  const settings = within(screen.getByRole('dialog', { name: 'Settings' }))
+  expect(settings.getByRole('tab', { name: /^Projects/, selected: true })).toBeVisible()
+  expect(settings.getAllByRole('tab')).toHaveLength(5)
 })

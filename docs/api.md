@@ -343,11 +343,11 @@ The saved `device_context.location_enabled` preference defaults to `false`. Nati
 
 ### GET `/api/v1/config`
 
-Returns boot-time interface values such as Agent query enablement, the effective model selection, voice defaults, market enablement, message limits, runtime modes, and `cortex_initial_selection` containing `canonical_name` ("APEX Agent"), default or resolved `display_name` ("Lynx"), and the saved model/runtime selection.
+The top-level `reduced_motion` and `show_backdrop` flags reflect saved display preferences. The response also includes boot-time interface values such as Agent query enablement, the effective model selection, voice defaults, market enablement, message limits, runtime modes, and `cortex_initial_selection` containing `canonical_name` ("APEX Agent"), default or resolved `display_name` ("Lynx"), and the saved model/runtime selection.
 
 ### GET `/api/v1/settings`
 
-Returns the resolved settings envelope.
+Returns the resolved settings envelope. Top-level `github_configured` and `notion_configured` indicate credential presence without revealing credentials or checking connectivity. Both are false in demo mode and the active development sandbox.
 
 Use the generated OpenAPI schema for the full envelope and [Configuration](configuration.md#runtime-settings) for field meanings and defaults. The envelope includes `settings`, local-overlay status, load warnings, and active development/demo modes.
 
@@ -357,9 +357,11 @@ Briefing profile selection is per session and does not add a Runtime Settings fi
 
 ### PATCH `/api/v1/settings`
 
+The boolean fields `ask_apex.allow_project_cloud` and `ask_apex.allow_project_search` default to false and can be updated independently. Display preferences use `ui.reduced_motion` and `ui.show_backdrop`.
+
 Use `ui.experience` to select Classic or Portfolio. A partial `ui.project_layout` patch updates only the supplied [desktop layout preferences](configuration.md#project-layout) in the selected profile.
 
-Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, tool profiles, voice, desktop launch and completion-notification preferences, device-location enablement, llama.cpp enablement, loopback host, optional managed-server paths, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `email`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing. Prefer the dedicated Cortex tool-profile routes for profile creation, editing, deletion, and default assignment.
+Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, tool profiles, voice, desktop launch and completion-notification preferences, device-location enablement, llama.cpp enablement, loopback host, optional managed-server paths, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing. Prefer the dedicated Cortex tool-profile routes for profile creation, editing, deletion, and default assignment.
 
 ```json
 {

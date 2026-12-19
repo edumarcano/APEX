@@ -33,7 +33,7 @@ function submitted(init: RequestInit | undefined): string[] {
 
 async function withRefreshPending() {
   fireEvent.click(await screen.findByRole('button', { name: 'Manage projects' }))
-  const management = within(screen.getByRole('dialog', { name: 'Manage projects' }))
+  const management = within(screen.getByRole('dialog', { name: 'Settings' }))
   fireEvent.click(management.getByRole('button', { name: /^Refresh example/ }))
   fireEvent.click(management.getByRole('button', { name: 'Close' }))
 }

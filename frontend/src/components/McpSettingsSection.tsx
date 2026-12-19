@@ -81,7 +81,7 @@ export default function McpSettingsSection({
           }
         />
         <div className="ml-3 space-y-2 border-l border-white/10 pl-3">
-          {MCP_PROVIDERS.map((provider) => {
+          {MCP_PROVIDERS.filter(provider => provider.id !== 'alphavantage').map((provider) => {
             const providerRuntime = resolveProviderStatus(
               provider.id,
               baseline,

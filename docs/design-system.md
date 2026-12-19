@@ -176,6 +176,8 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 
 Keep the sticky header on one row. Anchor Lynx, the sync indicator and Settings at the right edge in every view. Use violet for the disabled Lynx control. The sync dot uses slate when idle, blue during a read or update and amber when sync needs attention. Keep the right controls visible while the project navigation scrolls horizontally on narrow screens.
 
+Open Settings in one centered dialog across Home, project views, and Classic. **Manage projects** selects the Projects tab. Below 1024 px, wrap the five tabs above the content and keep the selected tab visible during keyboard navigation.
+
 Place **All projects** at the left of Home and leave the center open. In a project, show the small APEX mark, **Home** and the project switcher on the left. Center the **Desk**, **Library** and **Activity** tabs in an elevated glass capsule. Underline the current view in blue. Place **New pin** and its **N** shortcut beside the right controls.
 
 Use the Home sky across the full viewport. Float the header, project stars and the bottom dock over one continuous sky. Place the first four active projects in focus around the APEX mark. Give each star a white core, a dashed tether to its center, a visible rank and a name below the glow. Use amber for Waiting, cobalt for Start here and slate otherwise. On hover or keyboard focus, brighten the tether, light the sky behind the star and show the full cue and coverage in an elevated glass card. Keep positions stable across activity refreshes. Show one shortcut per project, giving **Waiting** precedence over **Start here**, then **Next up**.

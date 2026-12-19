@@ -8,6 +8,7 @@ import type { RuntimeSettings, SettingsEffectiveTiming } from '../../types/setti
 
 interface IntelligenceViewProps {
   titleId: string
+  cloudStatus: string
   draft: RuntimeSettings
   setDraft: (updater: (prev: RuntimeSettings) => RuntimeSettings) => void
   agentQueriesTiming: SettingsEffectiveTiming
@@ -17,6 +18,7 @@ interface IntelligenceViewProps {
 
 export default function IntelligenceView({
   titleId,
+  cloudStatus,
   draft,
   setDraft,
   agentQueriesTiming,
@@ -119,6 +121,37 @@ export default function IntelligenceView({
           <p className="text-[11px] leading-relaxed text-zinc-500">
             Enables natural-language operational queries and reasoning tasks powered by configured AI model runtimes.
           </p>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard id={titleId + '-permissions'} title="Project permissions" className="lg:col-span-2">
+        <div className="space-y-3">
+          <SettingsToggle id="allow-project-cloud" label="Allow cloud models to read project metadata and pins"
+            checked={draft.ask_apex.allow_project_cloud} timing={agentQueriesTiming}
+            onChange={allow_project_cloud => setDraft(prev => ({
+              ...prev, ask_apex: { ...prev.ask_apex, allow_project_cloud },
+            }))} />
+          <SettingsToggle id="allow-project-search" label="Allow external search using project data"
+            checked={draft.ask_apex.allow_project_search} timing={agentQueriesTiming}
+            onChange={allow_project_search => setDraft(prev => ({
+              ...prev, ask_apex: { ...prev.ask_apex, allow_project_search },
+            }))} />
+          <p className="text-xs text-zinc-400">External search can send project data to Brave Search, Gemini Search and Google Maps. Enabling a provider or tool grants neither permission.</p>
+        </div>
+      </SettingsCard>
+      <SettingsCard id={titleId + '-cloud'} title="Cloud providers" className="lg:col-span-2">
+        <div className="space-y-3">
+          <StatusRow label="Cloud models" value={cloudStatus} />
+          <p className="text-xs text-zinc-400">Manage API keys in .env. Configured models may still need verification.</p>
+          {(['google_search', 'google_maps'] as const).map(key =>
+            <SettingsToggle key={key} id={key} label={key === 'google_search' ? 'Gemini Google Search' : 'Gemini Google Maps'}
+              timing={agentQueriesTiming} checked={draft.ask_apex.cloud.hosted_tools[key]}
+              onChange={enabled => setDraft(prev => {
+                const cloud = prev.ask_apex.cloud
+                return { ...prev, ask_apex: { ...prev.ask_apex, cloud: {
+                  ...cloud, hosted_tools: { ...cloud.hosted_tools, [key]: enabled },
+                } } }
+              })} />)}
         </div>
       </SettingsCard>
 

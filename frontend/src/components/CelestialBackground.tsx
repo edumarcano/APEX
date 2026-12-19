@@ -84,14 +84,16 @@ export const CelestialBackground = memo(function CelestialBackground({
       reset()
     }
     function sync() {
-      if (motion?.matches) return detach()
+      if (motion?.matches || document.documentElement.matches('[data-reduce-motion], [data-hide-backdrop]')) return detach()
       window.addEventListener('mousemove', move)
       document.addEventListener('mouseleave', reset)
     }
     sync()
     motion?.addEventListener('change', sync)
+    window.addEventListener('apex-display-changed', sync)
     return () => {
       motion?.removeEventListener('change', sync)
+      window.removeEventListener('apex-display-changed', sync)
       detach()
     }
   }, [mode, visible])

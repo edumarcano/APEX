@@ -109,6 +109,22 @@ html[data-apex-presentation='dormant'] * {
   }
 }
 
+.settings-overlay {
+  background: var(--hud-overlay);
+  backdrop-filter: var(--hud-overlay-blur);
+  border: var(--hud-overlay-border);
+  box-shadow: var(--hud-shadow);
+}
+
+html[data-hide-backdrop] .celestial { display: none; }
+
+html[data-reduce-motion] *, html[data-reduce-motion] *::before, html[data-reduce-motion] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
 .celestial {
   position: absolute;
   inset: 0;

@@ -127,9 +127,10 @@ function PortfolioSession({ initialPosition, onModeChange }: {
               ? portfolio.state.portfolio.projects.filter(project => project.tracked)
               : homeSnapshot?.projects ?? []}
             onSwitch={project => open({ kind: 'project', projectId: project.id, name: project.name }, destination.mode, destination.position)}
-            portfolio={portfolio} onBack={back} navigate={navigate}
+            portfolio={portfolio} onBack={back} navigate={navigate} requestPortfolio={() => setActivityRequested(true)}
             session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
-            <ProjectsHome onHalo={setHalo} portfolio={portfolio.state.phase === 'ready' ? portfolio.state.portfolio : undefined}
+            <ProjectsHome onHalo={setHalo} projectSettings={portfolio} requestPortfolio={() => setActivityRequested(true)}
+              portfolio={portfolio.state.phase === 'ready' ? portfolio.state.portfolio : undefined}
               sync={sync} onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
         </ProjectModeConflict>
       </IssueLinkContext>
@@ -137,7 +138,8 @@ function PortfolioSession({ initialPosition, onModeChange }: {
   </main>
 }
 
-function ProjectView({ destination, portfolio, onBack, navigate, session, remember, sync, projects, onSwitch }: {
+function ProjectView({ destination, requestPortfolio, portfolio, onBack, navigate, session, remember, sync, projects, onSwitch }: {
+  requestPortfolio: () => void
   sync: SyncState; projects: ProjectOption[]; onSwitch: (project: ProjectOption) => void
   destination: Destination; portfolio: ActivityProps['portfolio']; onBack: () => void
   navigate: (view: View, repairId?: string) => void; session?: Session; remember: (update: Session) => void
@@ -240,7 +242,7 @@ function ProjectView({ destination, portfolio, onBack, navigate, session, rememb
           <button type="button" className="projects-capture" aria-keyshortcuts="n" onClick={() => capture()}>New pin <kbd>N</kbd></button>
         </>}
       </div>
-      <HeaderTools sync={sync} />
+      {view !== 'management' && <HeaderTools sync={sync} portfolio={portfolio} onRequest={requestPortfolio} />}
     </header>
     {view !== 'management' && <button type="button" className="sr-only focus:not-sr-only" aria-label="Project shortcuts"
       aria-keyshortcuts="?" onClick={() => help.current?.showModal()}>Project shortcuts</button>}
