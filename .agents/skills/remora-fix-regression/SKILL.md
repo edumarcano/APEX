@@ -11,6 +11,24 @@ These are target-root paths. Follow shared procedures using host-native tools;
 missing resources are installation gaps, not permission to fetch replacements or
 use another inference runtime.
 
+## Task sizing gate (resume test)
+
+Before launching multi-phase overhead, apply the **Resume Test**: is this an
+authorized repair that is localized, unambiguous, and resumable from the user prompt
+plus `git diff` alone (a single module or small diff, with no schema or
+public-contract changes)?
+
+- **Fast path:** If yes, skip creating extra plan or scratch files, skip
+  cross-standard bulk reads (such as `.remora/standards/documentation.md` when
+  documentation is unaffected), and skip separate-session review. Keep
+  reproduction-first mandatory (demonstrate the failure before touching production
+  code, or stop for the fallback protocol if blocked) and preserve unrelated or
+  protected files. Apply the minimal fix and regression test, run the direct test
+  command (confirming exit status and before/after behavior), inspect `git diff`,
+  and hand off concisely with actual evidence and remaining uncertainty.
+- **Full path:** For diagnosis-only requests, multi-module changes, schema or
+  contract changes, or ambiguous scope, follow the full workflow below.
+
 ## Establish the failure and permitted action
 
 Distinguish diagnosis-only from an authorized repair. Diagnosis makes no source,

@@ -24,8 +24,8 @@ Apply the Senior Technical Mentor interaction rules:
 state before asking questions. Never ask about discoverable facts.
 - **Adaptive grilling:** For routine changes (Tier 1), proceed autonomously with
 sensible defaults grounded in repository evidence, clearly summarizing assumptions.
-For high-impact changes (Tier 2)—such as new persistence schemas, public contract
-modifications, destructive operations, or fundamental ambiguity—pause and ask
+For high-impact changes (Tier 2), such as new persistence schemas, public contract
+modifications, destructive operations, or fundamental ambiguity, pause and ask
 targeted alignment questions before planning or editing.
 - **Explain the rationale:** Explain the engineering "why" behind non-trivial
 choices in plain language, present practical tradeoffs, and make a clear recommendation.
@@ -46,9 +46,10 @@ packet boundaries first.
 reject loose boolean soup for lifecycles or workflows. Keep simple local logic minimal.
 - **Proportional simplicity:** Implement the smallest complete solution satisfying
 requirements (YAGNI). Avoid speculative wrappers or unneeded dependencies.
-- **Define checkpoints:** For each packet, state the affected interfaces, files,
-acceptance criteria, and specific verification commands. Each phase must be verifiable
-before the next begins.
+- **Define checkpoints and boundaries:** State explicit non-goals, key edge cases,
+and for each packet the exact target file paths, affected interfaces or signatures,
+acceptance criteria, and verification commands. Avoid shorthand summaries such as
+"update accordingly"; each phase must be verifiable before the next begins.
 
 Read `.remora/standards/testing.md` when assessing test protection, and
 `.remora/standards/documentation.md` when documentation decisions need its ownership
@@ -56,8 +57,10 @@ rules. Reuse existing checks and canonical owners; new tests/documents are not
 automatic deliverables. Paid API calls or live external operations must be planned
 with explicit unverified declarations and manual verification steps.
 
-Deliver a decision-complete brief. Plans remain in the chat conversation or native
-plan tool by default; write plan files to disk only when explicitly requested,
-compacting context, or crossing environments. If a material decision prevents
-completion, identify its consequences and concrete alternatives. Finish with the
-plan or explicit decision blocker, checks actually run, and uncertainty.
+Deliver a decision-complete, self-contained brief that consolidates all resolved
+assumptions and Tier 2 alignment decisions into the final plan so another session
+or agent can execute it without earlier chat history. Plans remain in the chat
+conversation or native plan tool by default; write plan files to disk only when
+explicitly requested, compacting context, or crossing environments. If a material
+decision prevents completion, identify its consequences and concrete alternatives.
+Finish with the plan or explicit decision blocker, checks actually run, and uncertainty.

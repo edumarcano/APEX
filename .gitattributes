@@ -1,3 +1,7 @@
 packaging/windows/source-material/*.txt -text
 frontend/src-tauri/nsis/installer.nsi text eol=lf
 frontend/src-tauri/nsis/installer.nsi.upstream text eol=lf
+
+# Remora verifies managed files byte for byte.
+.remora/** text eol=lf
+.agents/skills/remora-*/SKILL.md text eol=lf

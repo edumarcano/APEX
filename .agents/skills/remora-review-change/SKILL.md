@@ -16,9 +16,12 @@ host agent without a separate API or runtime.
 Identify the named implementation or actual base/head range, relevant requirements,
 and whether staged, unstaged, and untracked changes are included. Do not guess a
 branch or release. If surface identity/base is materially ambiguous, ask before
-claiming a completed review. An explicitly named implementation can be reviewed
-without history; report that limitation. Account for renames, removed paths, and
-applicable scoped instructions beyond edited lines.
+claiming a completed review. Evaluate strictly from `BASE..HEAD` or the working diff
+plus verbatim acceptance criteria (excluding builder reasoning history), and record a
+surface fingerprint (`git write-tree` or diff digest) for freshness tracking. An
+explicitly named implementation can be reviewed without history; report that
+limitation. Account for renames, removed paths, and applicable scoped instructions
+beyond edited lines.
 
 ## Execute split-axis review
 
@@ -42,7 +45,9 @@ lines. Formally evaluate the diff across two strictly independent axes:
 - **Proportional simplicity (anti-slop):** Is the code free of unnecessary wrappers,
   speculative abstractions, dead code, or redundant comments that merely restate code?
 - **Test assurance:** Read `.remora/standards/testing.md`. Does testing include
-  meaningful assertions and real artifact proof rather than shallow mocks?
+  meaningful assertions and real artifact proof rather than shallow mocks? Compare
+  modified tests against base-revision tests and standards to detect weakened
+  assertions or deleted coverage.
 - **Paid & external boundaries:** Are external/paid calls properly protected or
   declared unverified?
 
@@ -68,6 +73,9 @@ does not expand review authorization.
 
 Structure the review report with findings clearly categorized by Axis 1 and Axis 2,
 labeling each finding as **Blocking** or **Non-blocking**:
+- Record the reviewed `git write-tree` or diff digest in the review summary; if
+  post-review edits change files, re-verify only the modified scope rather than
+  imposing fail-closed full re-review loops.
 - State the exact file location, trigger, concrete evidence, and consequence.
 - Conclude with a clear verdict:
   - **Blocked:** Contains one or more demonstrated blocking defects that must be resolved.
