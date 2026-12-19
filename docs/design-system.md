@@ -12,7 +12,20 @@ Prioritize clarity, accessibility, and information hierarchy over atmosphere. Vi
 
 ## Color Families
 
-APEX uses coordinated color families rather than a single flat accent palette. Representative colors define the visual language; lighter and darker shades may extend each family for gradients, contrast, and depth.
+Home and the project workspaces share four color roles in [the HUD stylesheet](../frontend/src/index.css). Pair color with text or a recognizable shape.
+
+| Role | Colors | Use |
+| --- | --- | --- |
+| Cobalt | `#3B82F6`, `#60A5FA` | Primary actions, active navigation and Start here |
+| Amber | `#F59E0B`, `#FBBF24` | Attention, Waiting, briefing readiness and the emblem core |
+| Violet | `#8B5CF6`, `#A78BFA` | Lynx |
+| Obsidian and slate | `#101725`, `#CBD5E1` | Controls, metadata and neutral states |
+
+Use muted emerald for open pull requests and rose for destructive hover feedback. Apply `hud-pill` with the active, waiting, Lynx or open modifier when a short label needs emphasis. Use `hud-button` for secondary actions and add `hud-primary`, `hud-ghost` or `hud-destructive` for the other action levels. Underline the active project view and use obsidian pills for choices within that view.
+
+### Classic color families
+
+Classic retains its domain-specific colors for telemetry, operational states and workspace identity.
 
 | Family | Representative colors | Primary meaning |
 | --- | --- | --- |
@@ -62,6 +75,15 @@ On Launch, Overview, Briefing, and in the compact Cortex header, the shared logo
 ## Material System
 
 ### Glass surfaces
+
+| Layer | Material | Placement |
+| --- | --- | --- |
+| L0 | Void gradient from `#04060B` to `#070B14` | Viewport |
+| L1 | 72% workspace glass, 16 px blur, 13% slate border | Desk, Library and Activity reading surfaces |
+| L2 | 86% elevated glass, 18 px blur, 20% slate border and top highlight | Project header and Start here |
+| L3 | 94% overlay glass, 20 px blur, crisp border, shadow and scrim | All projects and management dialogs |
+
+Use 6 px translucent scrollbars on both axes in Chromium and WebView2. Browsers without WebKit scrollbar selectors use their native thin width.
 
 - Use translucent near-black glass for primary telemetry panels and interactive shells.
 - Use white-alpha borders and catch-lights to communicate material depth; do not paint every panel rim blue.
@@ -117,35 +139,24 @@ Use staggered transitions when a workspace opens to guide attention. Telemetry, 
 
 ## Atmospheric Layering
 
-Build the HUD as a deliberate depth stack:
+The decorative sky stays behind the interface and ignores pointer input and assistive technology. Two deterministic SVG star planes scale with the viewport. Mouse movement shifts them by at most 3 and 8 pixels per axis on Home. There is no animation loop.
 
-```text
-Deep space void gradient
--> deterministic celestial starfield (near, mid, far tiers with twinkling and diffraction)
--> volumetric interstellar gas and workspace biomes
--> reactive volumetric illumination
--> density-adaptive center vignette
--> central metallic identity mark
--> bento HUD and console surfaces
--> solid overlays and popovers
-```
+| State | Treatment |
+| --- | --- |
+| Home | Center a cobalt nebula and a small amber glow behind the mark. Hovering or focusing a star adds a local glow for Waiting, Start here or neutral status, in that order. |
+| Workspace | Move the nebula to the top at 9% opacity and reduce star opacity to 45%. Put dense content on L1 glass. |
+| Lynx open | The `lynxOpen` input adds violet light at the right edge. |
+| Classic | Launch uses the Home sky. Workspaces use the quieter sky and retain the operational glow. |
 
-The background renders inside a single `CelestialBackground` HTML5 canvas rather than independent DOM elements:
-
-- **Orbital Traverse:** Moving between workspaces glides the virtual camera across a contiguous celestial sphere using linear interpolation (`lerp`), easing into target coordinates and zoom for Launch, Overview, Briefing, Cortex, and Reports.
-- **Atmospheric Biomes:** Each workspace carries its own cosmic color sector. Launch blends Deep Cerulean with warm stellar dust; Overview centers on Nadir Void Blue; Briefing warms to a Solar Corona amber horizon; Cortex enters a Zenith Violet ion cloud; and Reports glides into a cold Platinum Starlight void with neutral starlight and zero colored fog.
-- **Reactive Illumination:** Operational logo states pass RGB values into the canvas flare layer, radiating reactive light across the clouds during live collection, reasoning, or speech.
-- **Density-Adaptive Masking:** Center masking adjusts by workspace. Launch keeps the center clear to showcase the full vista; Overview and Briefing use moderate center fade behind telemetry cards; Cortex and Reports apply a dense obsidian mask to guarantee high contrast for conversation threads and audit tables.
-- **Display and Motion Adaptation:** The canvas buffer scales with `window.devicePixelRatio`, pauses rendering when `document.hidden` is true (zero CPU use when minimized or hidden), and respects `prefers-reduced-motion` by drawing a single static frame without animation loops.
-- Keep decorative atmospheric layers non-interactive and outside the accessibility tree with `aria-hidden="true"`.
+Only transform and opacity transition. Reduced motion disables transitions and parallax. Hidden presentations stop responding to pointer movement.
 
 ## Typography
 
 Use three typographic roles:
 
 - **Exo 2:** Default interface copy, readable body content, descriptions, and conversational output.
-- **Orbitron:** Panel titles, state labels, compact controls, identity text, and short operational headings.
-- **Monospace:** Telemetry, timestamps, symbols, diagnostic values, indexes, Agent metadata, and machine-oriented labels.
+- **Orbitron:** Structural landmarks such as navigation, project ranks, dialog titles and tracked uppercase eyebrows (10 to 12 px).
+- **Monospace:** Repository slugs, issue numbers, timestamps, citations, keyboard chips and telemetry values.
 
 Use uppercase text and wide tracking primarily for short operational labels. Avoid long uppercase body copy. Use tabular numerals for values that update or align vertically.
 
@@ -163,13 +174,13 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 
 ### Portfolio
 
-Open Projects on Orbit. Use the Classic APEX celestial background across the full viewport. Float the header, project stars and lower project rows over one continuous sky. Place the first three active projects in focus around the APEX mark. Give each star a white core, a soft halo, a visible rank and a name below the glow. Keep positions stable across activity refreshes. Show one shortcut per project, giving **Waiting** precedence over **Start here**, then **Next up**.
+Use the Home sky across the full Projects viewport. Float the header, project stars and lower project rows over one continuous sky. Place the first three active projects in focus around the APEX mark. Give each star a white core, a soft halo, a visible rank and a name below the glow. Keep positions stable across activity refreshes. Show one shortcut per project, giving **Waiting** precedence over **Start here**, then **Next up**.
 
 Keep further focused projects in rank order and other active projects **On deck**. Include paused projects in **All projects**. Reveal editing actions on request. At narrow widths, use an ordered layout that lets long names wrap. Restore focus and position on return. Keep motion off in reduced-motion mode.
 
 Show valid destinations when a project is picked up. Preview where both projects will land before an exchange. Dropping an **On deck** project on a rank sends the displaced project to **On deck**. Offer insertion in **All projects** to keep both in focus. Escape or releasing outside a destination cancels the move. Provide the same choices by keyboard and tap, and offer **Undo** while the saved revision is current.
 
-Open a star onto its **Desk** over the same sky. Keep the APEX mark, Orbit return, project star and name in a sticky header. Underline the current view in the **Desk**, **Library** and **Activity** navigation. Move the navigation to a second row on compact screens. Give each object a recognizable source shape and a title. Keep **Start here** and **Waiting** visible as destinations. Preserve object order when slots wrap. An empty Desk offers one invitation to browse work. On a wide Desk, start with **Issues** in the right pane. Give Browse about 48% of the available width. Preserve at least 340 px for focus and 304 px for Browse. Show one pane at a time at 700 px or below, or when the panes cannot fit. Keep the desktop layout when switching to compact navigation.
+Open a star onto its **Desk** over the same sky. Keep the APEX mark, return control, project star and name in a sticky header. Underline the current view in the **Desk**, **Library** and **Activity** navigation. Move the navigation to a second row on compact screens. Give each object a recognizable source shape and a title. Keep **Start here** and **Waiting** visible as destinations. Preserve object order when slots wrap. An empty Desk offers one invitation to browse work. On a wide Desk, start with **Issues** in the right pane. Give Browse about 48% of the available width. Preserve at least 340 px for focus and 304 px for Browse. Show one pane at a time at 700 px or below, or when the panes cannot fit. Keep the desktop layout when switching to compact navigation.
 
 Replace Browse results with inspection in the same pane. Return to the originating row and scroll position. Keep adding results possible without closing Browse. Show the insertion point during a drag and provide a button for placement. Show which roles would clear before returning an assigned object to the Library. Keep moving, assigning and removing objects available by keyboard and tap.
 
@@ -177,7 +188,7 @@ Give **Library** the main pane and start inspection at 37% on wide screens. Keep
 
 Open project **Activity** on **Feed**. Group releases and merges by local day, newest first. Give each row a time, source icon, event kind, title and unread indicator. Identify prereleases. Group routine merges behind an expandable count and keep pinned or unclassified events individual. Place **Mark shown as read** with the Feed filters. Keep open issues and pull requests in Desk Browse and Library.
 
-Lay out the project **Timeline** from **This week** on the left to older weeks on the right. Give each local Monday–Sunday week a thin top rule, a heading and an accessible date range. Show the observed range so partial weeks are clear. Stack events without boxes, with an icon beside an uppercase stamp and the title below. Use violet for merges, gold for releases and subdued cues for other pull request events. Leave quiet weeks open and show one empty state when the whole range is quiet.
+Lay out the project **Timeline** from **This week** on the left to older weeks on the right. Give each local Monday–Sunday week a thin top rule, a heading and an accessible date range. Show the observed range so partial weeks are clear. Stack events without boxes, with an icon beside an uppercase stamp and the title below. Distinguish merges and releases by their icons and labels in neutral slate. Leave quiet weeks open and show one empty state when the whole range is quiet.
 
 Aim for four readable weeks across on wide screens. Show fewer as space narrows and support horizontal scrolling and keyboard navigation within Timeline. Selecting a title in either view opens the project inspector. Highlight the selected event and keep its week in sight. Restore the reading position when inspection closes or the user returns from Feed. Keep the global Timeline layout independent.
 

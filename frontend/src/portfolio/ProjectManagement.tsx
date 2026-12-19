@@ -73,7 +73,7 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projec
     <header className="portfolio-management-header">
       <div className="portfolio-heading-actions">
         <h2 id="portfolio-manage-heading">Manage projects</h2>
-        <button type="button" onClick={onClose}>Close</button>
+        <button className="hud-button hud-ghost" type="button" onClick={onClose}>Close</button>
       </div>
       {open && <ProjectFeedback {...actions} />}
     </header>
@@ -84,7 +84,7 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projec
           <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
             <label>Display name<input id={enrollmentInputId} name="name" required /></label>
             <label>GitHub repository<input name="repository" required placeholder="owner/repo" spellCheck={false} autoCapitalize="none" /></label>
-            <button disabled={blocked}>Enroll project</button>
+            <button className="hud-button hud-primary" disabled={blocked}>Enroll project</button>
           </fieldset>
         </form>
       </section>
@@ -99,11 +99,11 @@ export function ProjectManagement({ dialogRef, open, onClose, mode, asOf, projec
           }}>
             <fieldset className="portfolio-fields" disabled={fieldsDisabled}>
               <label>Display name<input name="name" required defaultValue={project.name} /></label>
-              <button disabled={blocked}>Save name</button>
+              <button className="hud-button" disabled={blocked}>Save name</button>
               <button type="button" disabled={blocked} onClick={() => void save({
                 kind: 'focus', id: project.id, focus: project.focus === 'paused' ? 'active' : 'paused',
               })}>{project.focus === 'paused' ? 'Set active' : 'Pause'}</button>
-              <button type="button" disabled={blocked}
+              <button type="button" className="hud-button hud-destructive" disabled={blocked}
                 onClick={() => void save({ kind: 'tracking', id: project.id, tracked: false })}>Untrack</button>
             </fieldset>
           </form>

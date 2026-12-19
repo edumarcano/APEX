@@ -287,18 +287,20 @@ function OrbitProject({ project, mode, blocked, rank, shortlist, revision, handl
   const title = (
     <h3><button type="button" id={headingId} className={editing ? 'projects-title' : 'orbit-open'}
       aria-disabled={blocked} {...(!editing && handle)} onClick={() => open()}>
-      {surface === 'star' && <span className="orbit-light" aria-hidden="true" />}
+      {surface === 'star' && <span className="orbit-light" aria-hidden="true">
+        <span className="hoverHalo" data-status={waiting ? 'waiting' : start ? 'start' : 'neutral'} />
+      </span>}
       <span className="orbit-name">{name}</span>
       {rank > 0 && <span className="orbit-rank" aria-hidden="true">{rank}</span>}
     </button></h3>
   )
   const contents = <>
-    {waiting && <div className="projects-context orbit-context projects-waiting"><strong>Waiting</strong>
+    {waiting && <div className="projects-context orbit-context projects-waiting"><strong className="hud-pill hud-pill-waiting">Waiting</strong>
       {editing && waiting.reason && <span>{waiting.reason}</span>}
       {waitRef ? referenceAction(waitRef, 'waiting') : !editing && <button type="button" id={`reason-${id}`}
         aria-haspopup="dialog" onClick={(event) => onOptions(event.currentTarget.id)}>{waiting.reason}</button>}
     </div>}
-    {(!waiting || editing) && (start ? <div className="projects-context orbit-context"><strong>Start here</strong>
+    {(!waiting || editing) && (start ? <div className="projects-context orbit-context"><strong className="hud-pill hud-pill-active">Start here</strong>
       {referenceAction(start, 'start')}</div> : next && <div className="projects-context orbit-context"><strong>Next up</strong>
         <button className="projects-next" type="button" aria-disabled={blocked} onClick={() => open(next.id, undefined, `${prefix}-next-${id}`)}
           id={`${prefix}-next-${id}`}>{next.text}</button>

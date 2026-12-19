@@ -34,7 +34,7 @@
 .desk-reason { color: #d2deee; margin-bottom: 0.75rem; font-size: 0.9rem; }
 .desk-reason svg, .desk-object small > svg { display: inline; vertical-align: middle; }
 .desk-reason span { margin-right: 0.4rem; }
-.desk-role:last-child, .desk-reason :is(svg, span), .desk-object small span { color: #ffda86; }
+.desk-role:last-child, .desk-reason :is(svg, span), .desk-object small span { color: var(--hud-waiting); }
 
 .desk-slots { list-style: none; margin: 0; padding: 0; }
 .desk-slot {
@@ -51,25 +51,14 @@
 .desk-slot[data-start] {
   position: relative;
   isolation: isolate;
-  border: 1px solid #84ceff38;
+  border: var(--hud-elevated-border);
   border-radius: 1rem;
   padding: clamp(1rem, 3cqi, 1.75rem);
   margin-bottom: 0.55rem;
   min-height: clamp(10rem, 24cqi, 16rem);
-  background: linear-gradient(115deg, #102c49, #07112b);
-}
-
-.desk-slot[data-start]::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background:
-    linear-gradient(90deg, #0d2342 5%, #0d2342bb 45%, transparent 92%),
-    radial-gradient(circle at 96% 134%, #060d22 13%, #11254a 26%, #24639c 31%, #80d8ff 33%, #e1f9ff 33.3%, #449af699 34%, #2559b02b 39%, transparent 49%),
-    radial-gradient(1px 1px at 72% 24%, #fff, transparent) 0 0 / 83px 63px,
-    radial-gradient(1.3px 1.3px at 20% 45%, #bde3ff, transparent) 0 0 / 117px 89px;
+  background: radial-gradient(ellipse at top right, #3b82f624, transparent 68%), var(--hud-elevated);
+  backdrop-filter: var(--hud-elevated-blur);
+  box-shadow: var(--hud-highlight);
 }
 
 .desk-object {
@@ -85,12 +74,7 @@
 [data-start] .desk-object { gap: 0.8rem; text-shadow: 0 1px 5px #07112b; }
 .desk-object small { color: #b4c6df; font-size: 0.8rem; }
 .desk-object small span { display: inline-flex; margin-left: 0.6rem; }
-.desk-object small > svg { color: #94c6ff; }
-.desk-object[data-shape='issue'] small > svg { color: #77efbe; }
-.desk-object[data-shape='pull'] small > svg { color: #d3a9ff; }
-.desk-object[data-shape='note'] small > svg { color: #ffdc88; }
-.desk-object[data-shape='pin'] small > svg { color: #ffad94; }
-.desk-object[data-shape='link'] small > svg { color: #81e7ff; }
+.desk-object small > svg { color: var(--hud-slate); }
 
 .desk-open { min-width: 0; }
 .desk-slot .desk-open > :is(button, a) {

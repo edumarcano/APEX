@@ -62,8 +62,7 @@
   text-align: left;
 }
 
-.project-weeks button[data-kind='release'] { --event-color: #ffda86; }
-.project-weeks button[data-kind='merge'] { --event-color: #c2a8ff; }
+.project-weeks button:is([data-kind='release'], [data-kind='merge']) { --event-color: var(--hud-slate); }
 .project-weeks button svg { flex: none; color: var(--event-color); }
 .project-weeks small {
   display: block;

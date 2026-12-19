@@ -15,7 +15,7 @@
 }
 .feed-tools { justify-content: space-between; padding-block: 0.5rem; }
 .feed-tools p { flex: 1 0 100%; font-size: 0.85rem; }
-.feed-tools [role="alert"] { color: #ffda86; }
+.feed-tools [role="alert"] { color: var(--hud-waiting); }
 .feed-tools [role="group"] button, .project-feed .feed-days button {
   background: transparent;
   border-color: transparent;
@@ -52,8 +52,7 @@
 .feed-days button[aria-current] { box-shadow: inset 2px 0 #a8d5ff; }
 .feed-days time, .feed-days small { color: #afc1d9; font-size: 0.78rem; }
 .feed-days strong { color: #e3edff; font-size: 0.95rem; font-weight: 500; }
-.feed-days [data-kind="release"] > span { color: #ffda86; }
-.feed-days [data-kind="pull_request"] > span { color: #d3a9ff; }
+.feed-days [data-kind] > span { color: var(--hud-slate); }
 .feed-dot { width: 0.45rem; height: 0.45rem; background: #8bcbff; border-radius: 50%; }
 
 @container feed (max-width: 32rem) {

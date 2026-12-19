@@ -3,7 +3,6 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(ellipse at center, #0c2144, #020611 75%);
 }
 
 .orbit-field {
@@ -25,6 +24,7 @@
   width: clamp(8rem, 20cqi, 16rem);
   aspect-ratio: 1;
   pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--hud-attention) 12%, transparent), transparent);
   filter: drop-shadow(0 0 1.75rem #2478fa52);
 }
 
@@ -140,7 +140,7 @@
   top: 2rem;
   right: calc(50% + 3.5rem);
   color: #b2cdf4;
-  font: 0.8rem/1.4 monospace;
+  font: 0.8rem/1.4 var(--hud-display);
   letter-spacing: 0.08em;
 }
 
@@ -161,8 +161,26 @@
 
 }
 
-.orbit-open:is(:hover, :focus-visible) .orbit-light {
-  filter: brightness(1.35);
+/* Anchor the bloom to the star so it follows wrapping, scrolling and rank changes. */
+.hoverHalo {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  top: 50%;
+  left: 50%;
+  width: min(32cqi, 20rem);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, currentColor, transparent);
+  color: var(--hud-slate);
+  opacity: 0;
+}
+.hoverHalo[data-status="waiting"] { color: var(--hud-attention); }
+.hoverHalo[data-status="start"] { color: var(--hud-accent); }
+.orbit-open:is(:hover, :focus-visible) .hoverHalo { opacity: 0.24; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hoverHalo { transition: opacity 180ms ease; }
 }
 
 .orbit-field :is(.orbit-context, .orbit-options):is(:hover, :focus-visible) {
@@ -224,7 +242,7 @@
 .orbit-project .orbit-context > button { color: #c0ddff; }
 .orbit-project .orbit-context > button:hover { text-decoration: underline; }
 .orbit-project .orbit-context > button:has(+ span), .orbit-project .orbit-context > a + button { flex: none; }
-.orbit-more .orbit-rank { order: -1; color: #a4bfdf; font: 0.85rem monospace; }
+.orbit-more .orbit-rank { order: -1; color: #a4bfdf; font: 0.85rem var(--hud-display); }
 
 .portfolio .orbit-open[aria-disabled="false"] {
   cursor: grab;
