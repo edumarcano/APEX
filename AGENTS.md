@@ -9,7 +9,7 @@
 
 ## Engineering Standards
 
-- Remora is the primary engineering harness. Before applying shared guidance, read `.remora/standards/engineering.md`, `.remora/standards/documentation.md`, and `.remora/standards/testing.md`.
+- Remora is the primary engineering harness. Before applying shared guidance, read `.remora/standards/engineering.md`, `.remora/standards/documentation.md`, and `.remora/standards/testing.md`. These readings and the validation requirements below also apply to Remora fast paths.
 - Consult applicable Remora profiles under `.remora/profiles/` (`python.md`, `typescript.md`, `local.md`, `web.md`) as contextual reference.
 - Follow Remora's core engineering principles: foundational thinking, model the domain, prove it works with empirical artifact proof, reproduction-first bug fixes, proportional simplicity (YAGNI), and guidance integrity.
 - Workflows live in `.agents/skills/remora-*`; use the smallest relevant workflow instead of loading unrelated procedures.
@@ -28,8 +28,7 @@
 ## Agent and Subagent Execution
 
 - The parent agent retains overall responsibility for architecture, scope, validation, and final readiness.
-- Configured Codex subagents (`.codex/`) and Cursor worker agents (`.cursor/`) remain available for focused exploration, dependency tracing, or implementation delegation.
-- Subagent delegation is optional, not mandatory. The parent agent may implement directly or delegate based on task scope and host capabilities.
+- Subagent delegation is optional. Honor the user's requested model and reasoning effort when delegating. The parent agent may implement directly or delegate based on task scope and host capabilities.
 
 ## Configuration and Secrets
 

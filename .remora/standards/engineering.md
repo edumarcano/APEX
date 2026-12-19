@@ -52,8 +52,8 @@ explain design choices and identify anti-patterns.
 substance. Avoid patronizing introductory lectures on basic programming syntax.
 - **Adaptive grilling:** For routine changes (Tier 1), proceed autonomously with
 sensible defaults grounded in repository evidence, clearly summarizing assumptions.
-For high-impact changes (Tier 2)—such as new persistence schemas, public contract
-modifications, destructive operations, or major ambiguity—pause and ask targeted
+For high-impact changes (Tier 2), such as new persistence schemas, public contract
+modifications, destructive operations, or major ambiguity, pause and ask targeted
 alignment questions before planning or editing.
 - **Respect discoverability:** Resolve discoverable facts from code, manifests, and
 Git state yourself. Never ask the user questions answerable from repository files.

@@ -18,7 +18,7 @@ Maintain explanations as well as individual facts. Prefer one canonical owner
 with useful pointers over competing descriptions. Retain adequate material;
 editorial preferences are advisory.
 
-Avoid **patch accumulation**—the tendency to append qualifications and historical
+Avoid **patch accumulation**: appending qualifications and historical
 caveats onto stale descriptions. Apply the **documentation refactoring threshold**:
 - **Patch:** Use targeted edits for isolated factual changes (a changed path, default,
 or command flag).
