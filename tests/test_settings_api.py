@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,7 +36,7 @@ class SettingsApiTests(unittest.TestCase):
                 "weather": True,
                 "sports": True,
                 "news": True,
-                "email": False,
+                "email": True,
                 "calendar": True,
                 "market": True,
             },
@@ -86,6 +87,7 @@ class SettingsApiTests(unittest.TestCase):
         self.assertTrue(payload["settings"]["features"]["market"])
         self.assertTrue(payload["settings"]["features"]["weather"])
         self.assertNotIn("news", payload["settings"]["features"])
+        self.assertNotIn("email", payload["settings"]["features"])
         self.assertNotIn("briefing", payload["settings"])
         self.assertEqual(payload["settings"]["voice"]["mode"], "automatic")
         self.assertTrue(payload["settings"]["modules"]["f1"])
@@ -110,6 +112,90 @@ class SettingsApiTests(unittest.TestCase):
         self.assertIn("load_warning", payload)
         self.assertIn("dev_mode_active", payload)
         self.assertIn("demo_mode_active", payload)
+
+    def test_display_preferences_persist_as_independent_partial_updates(self) -> None:
+        url = "/api/v1/settings"
+        ui = self.client.get(url).json()["settings"]["ui"]
+        self.assertFalse(ui["reduced_motion"])
+        self.assertTrue(ui["show_backdrop"])
+        for field, value in (("reduced_motion", True), ("show_backdrop", False)):
+            response = self.client.patch(url, json={"ui": {field: value}})
+            self.assertEqual(response.status_code, 200)
+            self.assertIs(response.json()["settings"]["ui"][field], value)
+        saved = self.store.reload().ui
+        self.assertTrue(saved.reduced_motion)
+        self.assertFalse(saved.show_backdrop)
+
+    @mock.patch("core.api.routers.system.is_dev_mode", return_value=True)
+    def test_portfolio_credentials_report_presence_only_in_production(self, _dev_mode) -> None:
+        url = "/api/v1/settings"
+        for demo, sandbox, github, notion, expected in (
+            (False, False, "github-fixture", " ", (True, False)),
+            (False, False, "", "notion-fixture", (False, True)),
+            (True, False, "github-fixture", "notion-fixture", (False, False)),
+            (False, True, "github-fixture", "notion-fixture", (False, False)),
+        ):
+            _write_json(self.local_path, {"ask_apex": {"sandbox_mode": sandbox}})
+            self.store.reload()
+            with (
+                self.subTest(demo=demo, sandbox=sandbox, expected=expected),
+                mock.patch("core.api.routers.system.DEMO_MODE", demo),
+                mock.patch.dict(os.environ, {
+                    "APEX_PORTFOLIO_GITHUB_TOKEN": github, "APEX_NOTION_TOKEN": notion,
+                }),
+            ):
+                response = self.client.get(url)
+                payload = response.json()
+                self.assertEqual((payload["github_configured"], payload["notion_configured"]), expected)
+                self.assertNotIn("github-fixture", response.text)
+                self.assertNotIn("notion-fixture", response.text)
+
+    def test_calendar_toggle_preserves_selection_across_reload(self) -> None:
+        calendar = {"selected_calendar_ids": ["team"], "show_calendar_names": False}
+        _write_json(self.local_path, {"calendar": calendar})
+        self.store.reload()
+        for enabled in (False, True):
+            response = self.client.patch(
+                "/api/v1/settings", json={"features": {"calendar": enabled}},
+            )
+            self.assertEqual(response.status_code, 200)
+            snapshot = self.store.reload()
+            self.assertIs(snapshot.features.calendar, enabled)
+            self.assertEqual(snapshot.calendar.model_dump(mode="json"), calendar)
+
+    def test_project_permissions_are_independent_of_provider_and_mcp(self) -> None:
+        model = "openai/gpt-6-luna"
+        self.base["ask_apex"]["selected_model"] = model
+        self.base["ask_apex"]["cloud"]["hosted_tools"] = {"google_search": True}
+        self.base["mcp"] = {"enabled": True, "servers": {"brave": {"enabled": True}}}
+        _write_json(self.config_path, self.base)
+        self.store.reload()
+        agent = self.client.get("/api/v1/settings").json()["settings"]["ask_apex"]
+        self.assertFalse(agent["allow_project_cloud"])
+        self.assertFalse(agent["allow_project_search"])
+        for patch, cloud, search in (
+            ({"allow_project_cloud": True}, True, False),
+            ({"allow_project_search": True}, True, True),
+            ({"allow_project_cloud": False}, False, True),
+        ):
+            response = self.client.patch("/api/v1/settings", json={"ask_apex": patch})
+            self.assertEqual(response.status_code, 200)
+            settings = self.store.reload().ask_apex
+            self.assertIs(settings.allow_project_cloud, cloud)
+            self.assertIs(settings.allow_project_search, search)
+            self.assertEqual(settings.selected_model, model)
+
+    def test_rejects_legacy_email_and_coerced_opt_ins(self) -> None:
+        for patch in (
+            {"features": {"email": True}},
+            {"features": {"calendar": "true"}},
+            {"ask_apex": {"allow_project_cloud": 1}},
+            {"ask_apex": {"allow_project_search": "true"}},
+        ):
+            with self.subTest(patch=patch):
+                response = self.client.patch("/api/v1/settings", json=patch)
+                self.assertEqual(response.status_code, 422)
+        self.assertFalse(self.local_path.exists())
 
     def test_patch_football_and_market_symbol_lists(self) -> None:
         response = self.client.patch(

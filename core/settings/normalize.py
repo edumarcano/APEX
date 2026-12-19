@@ -60,7 +60,7 @@ from core.settings.models import (
 _LOGGER = logging.getLogger(__name__)
 
 _FEATURE_KEYS: frozenset[str] = frozenset(
-    {"weather", "sports", "email", "calendar", "market"}
+    {"weather", "sports", "calendar", "market"}
 )
 _MODULE_KEYS: frozenset[str] = frozenset({"football", "f1"})
 EDITABLE_ROOT_KEYS: frozenset[str] = frozenset(
@@ -322,6 +322,11 @@ def _normalize_ui(
                 normalized[key] = item
             else:
                 _record_error(issues, "ui.experience must be classic or portfolio")
+        elif key in ("reduced_motion", "show_backdrop"):
+            if isinstance(item, bool):
+                normalized[key] = item
+            else:
+                _record_error(issues, f"ui.{key} must be a boolean")
         elif key == "project_layout":
             try:
                 layout = ProjectLayout.model_validate(item)
@@ -847,17 +852,15 @@ def _normalize_agent_settings(
             )
         return {}
 
-    allowed = {"enabled", "selected_model", "sandbox_mode", "cloud", "local"}
+    toggles = ("enabled", "sandbox_mode", "allow_project_cloud", "allow_project_search")
+    allowed = {*toggles, "selected_model", "cloud", "local"}
     _record_unsupported_agent_fields(value, allowed=allowed, path="ask_apex", layer_name=layer_name, errors=errors)
-    result: dict[str, Any] = {"selected_model": DEFAULT_APEX_MODEL}
-    if isinstance(value.get("enabled"), bool):
-        result["enabled"] = value["enabled"]
-    elif value.get("enabled") is not None:
-        _record_error(errors, "ask_apex.enabled must be a boolean")
-    if isinstance(value.get("sandbox_mode"), bool):
-        result["sandbox_mode"] = value["sandbox_mode"]
-    elif value.get("sandbox_mode") is not None:
-        _record_error(errors, "ask_apex.sandbox_mode must be a boolean")
+    result: dict[str, Any] = {}
+    for key in toggles:
+        if isinstance(value.get(key), bool):
+            result[key] = value[key]
+        elif value.get(key) is not None:
+            _record_error(errors, f"ask_apex.{key} must be a boolean")
 
     cloud_raw = value.get("cloud")
     local_raw = value.get("local")
@@ -1148,7 +1151,6 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
     features = FeaturesSettings(
         weather=bool(features_raw.get("weather", False)),
         sports=bool(features_raw.get("sports", False)),
-        email=bool(features_raw.get("email", False)),
         calendar=bool(features_raw.get("calendar", False)),
         market=bool(features_raw.get("market", False)),
     )

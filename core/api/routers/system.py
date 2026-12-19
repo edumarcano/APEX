@@ -124,13 +124,18 @@ def get_global_config() -> dict[str, Any]:
 def _build_settings_response() -> SettingsResponse:
     """Assemble the public settings envelope from the runtime store."""
     store = get_settings_store()
+    snapshot = store.get_snapshot()
+    dev_mode = is_dev_mode()
+    production = not DEMO_MODE and not (dev_mode and snapshot.ask_apex.sandbox_mode)
     return SettingsResponse(
-        settings=store.get_snapshot(),
+        settings=snapshot,
         local_file_present=store.local_file_present,
         local_override_active=store.local_override_active,
         load_warning=store.load_warning,
-        dev_mode_active=is_dev_mode(),
+        dev_mode_active=dev_mode,
         demo_mode_active=DEMO_MODE,
+        github_configured=production and bool(os.getenv("APEX_PORTFOLIO_GITHUB_TOKEN", "").strip()),
+        notion_configured=production and bool(os.getenv("APEX_NOTION_TOKEN", "").strip()),
     )
 
 

@@ -1,6 +1,8 @@
 {
   "ui": {
     "experience": "portfolio",
+    "reduced_motion": false,
+    "show_backdrop": true,
     "project_layout": {
       "desk_width": 35,
       "library_width": 37,
@@ -12,8 +14,7 @@
   "features": {
     "weather": true,
     "sports": true,
-    "email": true,
-    "calendar": true,
+    "calendar": false,
     "market": false
   },
   "modules": {
@@ -46,6 +47,8 @@
     "enabled": true,
     "selected_model": "z-ai/glm-5.3-flash",
     "sandbox_mode": false,
+    "allow_project_cloud": false,
+    "allow_project_search": false,
     "cloud": {
       "last_model": "z-ai/glm-5.3-flash",
       "personal_context_enabled": false,

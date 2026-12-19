@@ -41,6 +41,16 @@ class SettingsStoreTests(unittest.TestCase):
             local_config_path=self.local_path,
         )
 
+    def test_shipped_settings_require_calendar_and_project_opt_in(self) -> None:
+        store = RuntimeSettingsStore(
+            config_path=Path(__file__).resolve().parents[1] / "config.json",
+            local_config_path=self.local_path,
+        )
+        snapshot = store.get_snapshot()
+        self.assertFalse(snapshot.features.calendar)
+        self.assertFalse(snapshot.ask_apex.allow_project_cloud)
+        self.assertFalse(snapshot.ask_apex.allow_project_search)
+
     def test_fresh_settings_use_apex_and_the_default_cloud_model(self) -> None:
         settings = self._store().get_snapshot().ask_apex
 
@@ -169,7 +179,7 @@ class SettingsStoreTests(unittest.TestCase):
         loaded = store.get_snapshot().features
         self.assertTrue(loaded.weather)
         self.assertTrue(loaded.sports)
-        self.assertTrue(loaded.email)
+        self.assertFalse(hasattr(loaded, "email"))
         self.assertTrue(loaded.market)
         self.assertFalse(loaded.calendar)
         self.assertFalse(hasattr(loaded, "news"))
@@ -179,7 +189,7 @@ class SettingsStoreTests(unittest.TestCase):
         ).features
         self.assertFalse(updated.weather)
         self.assertTrue(updated.sports)
-        self.assertTrue(updated.email)
+        self.assertFalse(hasattr(updated, "email"))
         self.assertTrue(updated.market)
         self.assertFalse(updated.calendar)
         self.assertFalse(hasattr(updated, "news"))
