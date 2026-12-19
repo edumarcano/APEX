@@ -1,7 +1,7 @@
 .portfolio {
   padding: clamp(1rem, 3vw, 3rem);
   overflow: auto;
-  background: radial-gradient(ellipse at 60% 0%, #101d38, transparent 70%), var(--hud-bg);
+  background: var(--hud-void);
   color: var(--hud-text);
   color-scheme: dark;
 }
@@ -24,15 +24,16 @@
   width: min(42rem, calc(100% - 2rem));
   max-height: min(48rem, calc(100dvh - 2rem));
   padding: 0;
-  border: 1px solid #475569;
+  border: var(--hud-overlay-border);
   border-radius: 0.75rem;
   overflow: hidden;
   color: var(--hud-text);
-  background: #111c30;
-  box-shadow: 0 1rem 2rem #0008;
+  background: var(--hud-overlay);
+  backdrop-filter: var(--hud-overlay-blur);
+  box-shadow: var(--hud-shadow);
 }
 .portfolio-management[open] { display: flex; flex-direction: column; }
-.portfolio-management::backdrop { background: #020617b8; }
+.portfolio-management::backdrop { background: var(--hud-scrim); }
 .portfolio-management-header { padding: 1rem; border-bottom: 1px solid var(--hud-border-color); }
 .portfolio-management-body { padding: 1rem; overflow: auto; overscroll-behavior: contain; }
 .portfolio-management h3 { color: #dbeafe; font-weight: 600; }
@@ -54,7 +55,7 @@
 .portfolio-range time { white-space: nowrap; }
 .portfolio-view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-bottom: 0.9rem; }
 .portfolio-view-bar .portfolio-range { font-size: 0.85rem; margin: 0; }
-.portfolio-view-switch { display: inline-flex; gap: 0.25rem; padding: 0.2rem; background: #0b1424; border: 1px solid #334155; border-radius: 0.65rem; }
+.portfolio-view-switch { display: inline-flex; gap: 0.25rem; padding: 0.2rem; background: var(--hud-obsidian); border: 1px solid #334155; border-radius: 0.65rem; }
 .portfolio-view-switch button { border-color: transparent; color: #cbd5e1; padding: 0.4rem 0.85rem; }
 .portfolio-view-switch button[aria-pressed='true'] { color: #eff6ff; border-color: #517bae; background: #193252; }
 .portfolio-resume { margin-block-end: 1rem; }
@@ -113,8 +114,22 @@
 .portfolio-feed-actions { display: flex; flex-wrap: wrap; gap: 0 0.75rem; }
 .portfolio .portfolio-more { border: 0; padding: 0.25rem 0; color: #bfdbfe; text-decoration: underline; font-size: 0.8rem; }
 .portfolio-more[aria-disabled='true'] { opacity: 0.65; cursor: default; }
-.projects-shell {
-  background: radial-gradient(ellipse at 48% 0%, #142849 0%, transparent 62%), var(--hud-bg);
+.projects-shell :is(time, code, .portfolio-item-context) { font-family: var(--hud-mono); }
+.projects-detail-header nav, .portfolio-management-header h2, .orbit-rank,
+.project-desk > .projects-actions h2 { font-family: var(--hud-display); }
+
+/* Paint glass separately so blur never traps fixed drag feedback inside the workspace. */
+.projects-frame:has(> .projects-detail-header) { position: relative; flex-shrink: 0; }
+.projects-frame:has(> .projects-detail-header)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--hud-workspace);
+  backdrop-filter: var(--hud-workspace-blur);
+  border: 1px solid var(--hud-border-color);
+  border-radius: 0.75rem;
 }
 .projects-frame { width: min(100%, 74rem); margin-inline: auto; }
 .projects-identity { display: flex; align-items: center; gap: 0.65rem; color: #b8cae4; letter-spacing: 0.18em; font-size: 0.78rem; }
@@ -131,9 +146,10 @@
   gap: 0.25rem 1rem;
   margin-block: 0 1.5rem;
   padding-inline: 0.5rem;
-  border-bottom: 1px solid #93c5fd38;
-  background: linear-gradient(#050f22eb, #071429b8);
-  backdrop-filter: blur(16px);
+  border-bottom: var(--hud-elevated-border);
+  background: var(--hud-elevated);
+  backdrop-filter: var(--hud-elevated-blur);
+  box-shadow: var(--hud-highlight);
 }
 .projects-shell:has(.projects-detail-header) { padding-block-start: 0; }
 .projects-detail-header button {
@@ -174,13 +190,12 @@
   gap: clamp(1rem, 3vw, 2.5rem);
 }
 .projects-detail-header nav button { position: relative; }
-.projects-detail-header kbd { padding: 0 0.35rem; border: 1px solid #93c5fd55; border-radius: 0.3rem; font-size: 0.8rem; }
 @media (max-width: 480px) {
   .projects-detail-header nav { gap: 0.25rem; flex-wrap: wrap; justify-content: space-between; }
   .projects-detail-header nav button { font-size: 0.85rem; }
   .projects-detail-header kbd { display: none; }
 }
-.projects-detail-header button:is(:hover, [aria-current]) { color: #a9d9ff; }
+.projects-detail-header button:is(:hover, [aria-current]) { color: var(--hud-active); }
 .projects-detail-header [aria-current]::after {
   content: '';
   position: absolute;
@@ -200,7 +215,7 @@
   .projects-detail-header nav svg { display: none; }
 }
 .projects-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; min-width: 0; }
-.projects-actions button { background: #13253d; overflow-wrap: anywhere; }
+.projects-actions button { background: var(--hud-obsidian); overflow-wrap: anywhere; }
 .orbit-undo {
   position: sticky;
   top: 0.5rem;
@@ -261,15 +276,14 @@
   max-height: 100dvh;
   margin: 0;
   padding: clamp(1rem, 3vw, 2rem);
-  background: linear-gradient(155deg, #101f37, #080f1f 65%);
   color: var(--hud-text);
   border: 0;
-  border-inline-start: 1px solid var(--hud-border-color);
+  border-inline-start: var(--hud-overlay-border);
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
-.orbit-drawer::backdrop { background: #020817b8; backdrop-filter: blur(5px); }
+.orbit-drawer::backdrop { background: var(--hud-scrim); backdrop-filter: blur(5px); }
 .orbit-drawer :is(button, input, select) { min-height: 2.75rem; max-width: 100%; }
 .orbit-drawer button { overflow-wrap: anywhere; }
 .orbit-drawer input[type="search"] { margin-block: 0.5rem 1rem; padding: 0.6rem 0.8rem; }
@@ -277,6 +291,7 @@
 .orbit-drawer li { border-block-end: 1px solid var(--hud-border-color); padding-block: 0.65rem; }
 .orbit-drawer h2 { font-size: 1.45rem; }
 .orbit-drawer section > h3, .projects-frame > section:has(.orbit-deck, .orbit-more) > h2, .portfolio #orbit-heading {
+  font-family: var(--hud-display);
   color: #abbfdc;
   text-transform: uppercase;
   font-size: 0.75rem;
@@ -341,9 +356,8 @@
 .orbit-entry .projects-actions { margin-block-start: 0.7rem; }
 .projects-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.3rem 0.6rem; margin-block-start: 0.5rem; min-width: 0; }
 .projects-context > * { max-width: 100%; }
-.projects-context strong { color: #bbd6f9; font-size: 0.85rem; }
+.projects-context strong { font-size: 0.85rem; }
 .projects-context small { color: #b2bed2; }
-.projects-waiting strong { color: #f5d79b; }
 .projects-shell .projects-next {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   background: #162943; text-align: start; overflow-wrap: anywhere;
@@ -396,7 +410,7 @@
 .portfolio-track { grid-column: 2 / -1; min-width: 0; }
 .portfolio-weeks { display: grid; grid-template-columns: repeat(var(--portfolio-week-count), minmax(0, 1fr)); height: 100%; }
 .portfolio-week { border-left: 1px solid var(--hud-border-color); padding: 0.9rem 0.4rem; }
-.portfolio summary { padding: 0.3rem; color: #c4b5fd; cursor: pointer; font-size: 0.85rem; overflow-wrap: anywhere; }
+.portfolio summary { padding: 0.3rem; color: var(--hud-slate); cursor: pointer; font-size: 0.85rem; overflow-wrap: anywhere; }
 .portfolio-release-title { display: block; font-weight: 600; color: #e2e8f0; }
 .portfolio-week details[open] { position: relative; z-index: 1; }
 .portfolio-week-detail { position: absolute; width: min(20rem, 60vw); max-height: min(28rem, 55dvh); overflow: auto; padding: 0.5rem; background: #111c30; border: 1px solid #475569; border-radius: 0.5rem; box-shadow: 0 1rem 2rem #0008; }
@@ -404,7 +418,7 @@
 .portfolio-week-label { color: #cbd5e1; font-size: 0.85rem; font-weight: 600; }
 .portfolio-marks { list-style: none; margin: 0; padding: 0; }
 .portfolio-marks li { display: flex; flex-direction: column; gap: 0.4rem; padding: 0.7rem 0.3rem; border-bottom: 1px solid var(--hud-border-color); font-size: 0.85rem; }
-.portfolio-event-kind { color: #c4b5fd; }
+.portfolio-event-kind { color: var(--hud-slate); }
 .portfolio-marks time { color: #94a3b8; font-size: 0.75rem; }
 .portfolio-quiet { padding: 1rem; color: #94a3b8; font-size: 0.85rem; }
 .portfolio-compact { display: none; }

@@ -108,7 +108,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
   }
 
   return <main className="portfolio projects-shell">
-    <div className="orbit-sky"><CelestialBackground isLaunch /></div>
+    <div className="orbit-sky"><CelestialBackground mode={destination ? 'workspace' : 'home'} /></div>
     <div className="projects-frame">
       <IssueLinkContext value={portfolio.recordRepositoryLinks}>
         <ProjectModeConflict value={() => onModeChange(destination?.position)}>

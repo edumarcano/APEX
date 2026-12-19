@@ -1674,8 +1674,7 @@ export default function App({ bootConfig }: { bootConfig?: ClassicBootSettings }
       } as CSSProperties}
     >
       <CelestialBackground
-        isLaunch={isLaunch}
-        workspace={workspace}
+        mode={isLaunch ? 'home' : 'workspace'}
         atmosphereGlowColor={atmosphereGlowColor}
       />
 

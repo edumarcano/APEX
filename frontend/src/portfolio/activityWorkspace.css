@@ -7,10 +7,15 @@
 }
 .activity-workspace > .projects-actions { flex-wrap: wrap; }
 .activity-workspace > .projects-actions button:last-child { margin-inline-start: auto; }
-.activity-workspace > .projects-actions [aria-pressed=true] {
-  background: rgb(147 197 253 / 15%);
-  border-color: #8ab4dc;
-  color: #e4f2ff;
+.activity-workspace > .projects-actions > button[aria-pressed] {
+  border-radius: 999px;
+  background: var(--hud-obsidian);
+  border: var(--hud-elevated-border);
+  color: var(--hud-slate);
+}
+.activity-workspace > .projects-actions > button[aria-pressed=true] {
+  border-color: var(--hud-active);
+  color: var(--hud-active);
 }
 .activity-coverage {
   display: flex;
