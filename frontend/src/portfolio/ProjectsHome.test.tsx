@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { installDialogStub } from '../test/portfolioFixture'
+import { installDialogStub, portfolioFixture } from '../test/portfolioFixture'
 import { ProjectsHome } from './ProjectsHome'
 import { projectChoiceUrls, projectsHomeUrl, type ProjectHomeEntry } from './projectChoices'
 
@@ -20,7 +20,7 @@ it('restores the seventh priority after a detail visit without counting paused r
   const open = vi.fn()
   const home = render(<ProjectsHome onOpen={open} />)
   const stars = within(await screen.findByRole('region', { name: 'In focus' }))
-  expect(stars.getAllByRole('article')).toHaveLength(3)
+  expect(stars.getAllByRole('article')).toHaveLength(4)
   expect(stars.getAllByRole('article')[2]).toHaveAccessibleName('Priority 3')
   const more = within(screen.getByRole('region', { name: 'More in focus' }))
   fireEvent.click(more.getByRole('button', { name: 'Priority 7' }))
@@ -107,7 +107,7 @@ it('offers only the highest priority shortcut for each star and opens Next up di
 it('finds a paused project by name without changing its saved rank or resuming it', async () => {
   installDialogStub()
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(response(2, [
-    project('Beacon', 1), { ...project('Atlas', 0), focus: 'paused' },
+    project('Beacon', 1), { ...project('Atlas', 0), focus: 'paused', next_up: { id: 'pin', text: 'Read project brief' } },
   ]))
   vi.stubGlobal('fetch', fetch)
   const open = vi.fn()
@@ -116,6 +116,8 @@ it('finds a paused project by name without changing its saved rank or resuming i
   const drawer = within(screen.getByRole('dialog'))
   fireEvent.change(drawer.getByRole('searchbox'), { target: { value: 'tLa' } })
   expect(drawer.queryByRole('button', { name: 'Beacon' })).toBeNull()
+  expect(drawer.getByText(/Read project brief/)).toBeVisible()
+  expect(drawer.getByRole('button', { name: 'Manage projects' })).toBeEnabled()
   fireEvent.click(drawer.getByRole('button', { name: 'Options for Atlas' }))
   expect(drawer.queryByRole('button', { name: 'Leave focus' })).toBeNull()
   expect(drawer.getByRole('button', { name: 'Resume project' })).toBeEnabled()
@@ -268,4 +270,55 @@ it.each([
   await waitFor(() => expect(screen.getByRole('button', { name: id })).toHaveFocus())
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
   expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ action, expected_revision: 7 })
+})
+
+it('follows the latest pointer or keyboard input across stars', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => response(1, [project('Alpha', 0), project('Beta', 1)])))
+  const user = userEvent.setup()
+  render(<ProjectsHome onOpen={vi.fn()} />)
+  const first = await screen.findByRole('button', { name: 'Alpha' })
+  const second = screen.getByRole('button', { name: 'Beta' })
+  first.focus()
+  await user.hover(second)
+  expect(within(second.closest('article')!).getByRole('button', { name: 'Open Desk' })).toBeVisible()
+  expect(first).toHaveFocus()
+  await user.tab()
+  expect(within(first.closest('article')!).getByRole('button', { name: 'Open Desk' })).toBeVisible()
+})
+
+it('shows same-mode confirmed totals independently of partial caches and dismisses the card by keyboard', async () => {
+  const portfolio = portfolioFixture()
+  const repo = portfolio.projects[0].repositories[0]
+  repo.open_work = {
+    issue: { items: [], coverage: { ...repo, cached_count: 15, confirmed_count: 2 } },
+    pull_request: { items: [], coverage: { ...repo, status: 'complete', cached_count: 4, confirmed_count: 4 } },
+  }
+  const entry = project('project-a', 0)
+  vi.stubGlobal('fetch', vi.fn(async () => response(1, [entry], 'demo')))
+  const onHalo = vi.fn()
+  const onOpen = vi.fn()
+  const user = userEvent.setup()
+  const view = render(<ProjectsHome portfolio={portfolio} onHalo={onHalo} onOpen={onOpen} />)
+  const star = await screen.findByRole('button', { name: entry.name })
+  await user.hover(star)
+  expect(screen.getByText(/Issues 2 .*incomplete/)).toBeVisible()
+  expect(screen.getByText('PRs 4')).toBeVisible()
+  expect(onHalo).toHaveBeenCalledWith(expect.any(HTMLElement))
+  await user.unhover(star)
+  expect(onHalo).toHaveBeenLastCalledWith(null)
+  await user.tab()
+  await user.tab()
+  await user.tab()
+  expect(star).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Ask Lynx' })).toBeDisabled()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('button', { name: 'Open Desk' })).toBeNull()
+  expect(star).toHaveFocus()
+  view.rerender(<ProjectsHome portfolio={{ ...portfolio, mode: 'production' }} onOpen={onOpen} />)
+  await user.tab()
+  expect(screen.getByText(/PRs unknown/)).toBeVisible()
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Open Desk' })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(onOpen.mock.calls[0][0]).toMatchObject({ kind: 'project', projectId: entry.id })
 })

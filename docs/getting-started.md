@@ -66,7 +66,9 @@ APEX opens on **Home**. If startup fails, retry or choose **Open Classic**. See 
 
 In production, open **All projects** and choose **Manage projects** and enroll a project with a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
-Home shows your first three active priorities as stars. Select a star or its name to open the project. Further priorities follow in order. Other active projects appear **On deck**. Search **All projects** to find a paused project.
+Home shows your first four active priorities as stars. Select a star or its name to open the project. Hover over a star or focus it with Tab to read the full cue and confirmed open pull request and issue counts. With incomplete coverage, more work may be open. Press Escape to dismiss the card or select **Open Desk** to enter the project.
+
+Further priorities appear in rank order beside **On deck** in the bottom dock. Search **All projects** to find a paused project. Use the row options to adjust priorities or **Manage projects** at the bottom to change enrollment.
 
 Drag one star onto another to swap their ranks. Drag an **On deck** project onto a star to take its place, or use **All projects** to insert it before another priority and keep both in focus. Drag a priority to **On deck** to remove it from focus. Press Escape or release outside a destination to cancel. **Undo** reverses the last move while its revision is current.
 

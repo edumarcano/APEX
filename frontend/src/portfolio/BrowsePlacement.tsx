@@ -80,6 +80,7 @@ export function BrowsePlacement({ title, items, disabled, onPlace }: {
   }
 
   return <button type="button" className="browse-add" aria-label={'Add to focus · ' + title}
+    aria-description="Activate to add at the end or drag onto Desk. Escape cancels a drag."
     title="Add to focus or drag onto Desk" disabled={disabled} onPointerDown={begin}
     onClick={event => { if (!event.detail || !suppress.current) onPlace() }}>
     <Plus aria-hidden size={18} />
