@@ -2,6 +2,29 @@
 
 ---
 
+## v2.2.0-alpha.2 - Project Desk, Library and Activity
+
+**Released:** December 18, 2026
+
+Browse work beside your Desk, organize several items at once in Library and review what changed in Activity. All three views share an inspector so you can check a source and decide what belongs on your Desk.
+
+### Added
+
+- Search open issues, pull requests, pins and saved references beside your Desk. Inspect a result, save a private note or add several items without losing your search.
+- Search the full local Library in list or table view. Select items across pages, add them to Desk together and undo the placement in one step.
+- Review a project's activity in a filtered Feed or scroll through weeks in Timeline. Mark reviewed items as read from Activity.
+- Resize panels with the pointer or keyboard. APEX remembers your preferred desktop layout.
+
+### Changed
+
+- Assign Start here or Waiting as you add an item to Desk. Undo restores the previous order and roles while keeping saved references in Library.
+- Open Next up from Orbit to inspect the exact pin on Desk. Manage saved references, files and Notion notes from Library.
+
+### Fixed
+
+- Orbit shows updated pin text, and switching projects keeps each project's drafts and selections separate.
+- After a conflicting Desk edit, APEX refreshes saved references and uses the current Desk revision when you retry a placement.
+
 ## v2.2.0-alpha.1 - Project Intelligence
 
 **Released:** December 14, 2026
