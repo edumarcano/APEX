@@ -80,7 +80,7 @@ Select a star to open its **Desk**. When you first upgrade from a version withou
 
 Select **Lynx** or press **Ctrl+K** to open a conversation over your workspace. Home starts in **All projects**. Desk, Library and Activity start in the current project. Select **Ask Lynx** in the inspector to include the selected item. Changing scope switches conversations. Expand the drawer to browse conversation history.
 
-Choose **Catch me up** for a saved comparison in the current scope. **Portfolio brief** is available in **All projects**. **What's blocked** and **Open PRs** stay in the conversation. Select an evidence chip to open its source in Library. If an item is gone, Library reports it as unavailable. Expand **Source coverage and limits** to check which cached records the briefing used.
+Choose **Catch me up** for a saved comparison in the current scope. **Portfolio brief** is available in **All projects**. **What's blocked** and **Open PRs** stay in the conversation. Select an evidence chip to open an item in Library or a project summary on Desk. If an item is gone, Library reports it as unavailable. Expand **Source coverage and limits** to check which cached records the briefing used.
 
 The composer remembers your model and reasoning preferences. Review [project data permissions](privacy.md#lynx-and-project-data) before using a cloud model or external search.
 

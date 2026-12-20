@@ -182,21 +182,21 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     <div className="orbit-sky"><CelestialBackground lynxOpen={!!drawer} hoverHalo={destination ? null : halo}
       mode={destination ? 'workspace' : 'home'} /></div>
     <LynxContext value={{ open: openLynx, citation, acknowledge }}>
-    <div className="projects-frame" inert={!!drawer}>
-      {notice && <div role="alert">{notice} <button onClick={() => setNotice('')}>Dismiss</button></div>}
-      <IssueLinkContext value={portfolio.recordRepositoryLinks}>
-        <ProjectModeConflict value={() => onModeChange(destination?.position)}>
-          {destination ? <ProjectView key={projectId} destination={destination} sync={sync}
-            projects={projects}
-            onSwitch={project => open({ kind: 'project', projectId: project.id, name: project.name }, destination.mode, destination.position)}
-            portfolio={portfolio} onBack={back} navigate={navigate} requestPortfolio={() => setActivityRequested(true)}
-            session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
-            <ProjectsHome positionRef={homePosition} onHalo={setHalo} projectSettings={portfolio} requestPortfolio={() => setActivityRequested(true)}
-              portfolio={portfolio.state.phase === 'ready' ? portfolio.state.portfolio : undefined}
-              sync={sync} onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
-        </ProjectModeConflict>
-      </IssueLinkContext>
-    </div>
+      <div className="projects-frame" inert={!!drawer}>
+        {notice && <div role="alert">{notice} <button onClick={() => setNotice('')}>Dismiss</button></div>}
+        <IssueLinkContext value={portfolio.recordRepositoryLinks}>
+          <ProjectModeConflict value={() => onModeChange(destination?.position)}>
+            {destination ? <ProjectView key={projectId} destination={destination} sync={sync}
+              projects={projects}
+              onSwitch={project => open({ kind: 'project', projectId: project.id, name: project.name }, destination.mode, destination.position)}
+              portfolio={portfolio} onBack={back} navigate={navigate} requestPortfolio={() => setActivityRequested(true)}
+              session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
+              <ProjectsHome positionRef={homePosition} onHalo={setHalo} projectSettings={portfolio} requestPortfolio={() => setActivityRequested(true)}
+                portfolio={portfolio.state.phase === 'ready' ? portfolio.state.portfolio : undefined}
+                sync={sync} onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
+          </ProjectModeConflict>
+        </IssueLinkContext>
+      </div>
     </LynxContext>
     {drawer && <DeferredPresentation load={loadLynx} componentProps={{
       ...drawer, onClose: closeLynx, onCitation: followCitation, onModeConflict: () => onModeChange(destination?.position),
