@@ -31,7 +31,8 @@ class PortfolioEvidenceTests(unittest.TestCase):
             add_version_nine_project_choices(self.conn)
         self.store = PortfolioStore(self.conn)
         self.addCleanup(self.store.close)
-        self.mode = self.enterContext(patch("core.project_scope.current_mode", return_value="production"))
+        self.enterContext(patch("core.project_scope.DEMO_MODE", False))
+        self.enterContext(patch("core.project_scope.is_dev_mode", return_value=False))
         self.access = ProjectAccess(ProjectScope(kind="project", project_id="beacon"), "production", self.store)
         self.all = ProjectAccess(ProjectScope(kind="all"), "production", self.store)
 
@@ -60,7 +61,7 @@ class PortfolioEvidenceTests(unittest.TestCase):
 
     def test_mode_change_and_demo_partition(self):
         self.store.seed_synthetic(NOW)
-        self.mode.return_value = "demo"
+        self.enterContext(patch("core.project_scope.DEMO_MODE", True))
         with self.assertRaises(PermissionError):
             list_portfolio_projects(self.all)
         projects = list_portfolio_projects(ProjectAccess(self.all.scope, "demo", self.store))["projects"]
