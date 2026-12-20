@@ -1,0 +1,105 @@
+"""Project authority for a single admitted Lynx operation."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Iterator, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from core.config import DEMO_MODE, is_dev_mode
+from core.portfolio.models import PortfolioMode
+from core.settings import get_settings_store
+
+if TYPE_CHECKING:
+    from core.portfolio.store import PortfolioStore
+
+
+class ProjectScope(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["all", "project"]
+    project_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_target(self) -> Self:
+        if (self.kind == "project") != (self.project_id is not None):
+            raise ValueError("Provide a project ID only for a single project.")
+        return self
+
+
+def current_mode() -> PortfolioMode:
+    if DEMO_MODE:
+        return "demo"
+    if is_dev_mode() and get_settings_store().get_snapshot().ask_apex.sandbox_mode:
+        return "sandbox"
+    return "production"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectAccess:
+    scope: ProjectScope
+    mode: PortfolioMode
+    store: PortfolioStore = field(repr=False)
+    allow_cloud: bool = False
+    allow_search: bool = False
+
+    @property
+    def partition(self) -> Literal["production", "sandbox"]:
+        return "production" if self.mode == "production" else "sandbox"
+
+    @property
+    def key(self) -> str:
+        return f"{self.mode}:project:{self.scope.project_id}" if self.scope.project_id else f"{self.mode}:all"
+
+    def validate(self) -> None:
+        if self.mode != current_mode():
+            raise PermissionError("Project mode changed.")
+        if self.scope.project_id:
+            from core.portfolio.store import PortfolioProjectNotFoundError
+
+            try:
+                with self.store.project_transaction(self.partition, self.scope.project_id):
+                    pass
+            except PortfolioProjectNotFoundError as exc:
+                raise PermissionError("Project unavailable.") from exc
+
+    def require_model(self, runtime: str) -> None:
+        self.validate()
+        if runtime != "local" and not (
+            self.allow_cloud and get_settings_store().get_snapshot().ask_apex.allow_project_cloud
+        ):
+            raise PermissionError("Cloud access to project data is disabled.")
+
+    def search_allowed(self) -> bool:
+        self.validate()
+        return self.allow_search and get_settings_store().get_snapshot().ask_apex.allow_project_search
+
+
+def admit_project(scope: ProjectScope | None, store: PortfolioStore | None) -> ProjectAccess | None:
+    if scope is None:
+        return None
+    if store is None:
+        raise PermissionError("Project storage unavailable.")
+    settings = get_settings_store().get_snapshot().ask_apex
+    access = ProjectAccess(scope, current_mode(), store, settings.allow_project_cloud, settings.allow_project_search)
+    access.validate()
+    return access
+
+
+_access: ContextVar[ProjectAccess | None] = ContextVar("project_access", default=None)
+
+
+def current_access() -> ProjectAccess | None:
+    return _access.get()
+
+
+@contextmanager
+def bind_project(access: ProjectAccess | None) -> Iterator[None]:
+    token = _access.set(access)
+    try:
+        yield
+    finally:
+        _access.reset(token)
