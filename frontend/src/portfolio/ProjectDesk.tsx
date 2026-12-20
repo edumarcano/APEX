@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 
 import { DeskOpen, type LibrarySearch } from './DeskLibrary'
 import { DeskWorkspace } from './DeskWorkspace'
+import { useLynx } from './lynxContext'
 import type { ProjectInspectorProps } from './ProjectInspector'
 import type { BrowseSession } from './ProjectBrowse'
 import type { ProjectLayoutSession } from './useProjectLayout'
@@ -154,7 +155,17 @@ export default function ProjectDesk(props: DeskProps & { inspection?: (actions: 
     const checked = guardReferenceLink(item, links)
     return checked.available ? checked : { ...checked, title: 'Unavailable reference', url: null }
   }) ?? []
-  const managing = !!(library && !props.inspection && snapshot && !problem &&
+  const { citation } = useLynx()
+  const following = library && !props.inspection && citation?.project_id === projectId && citation.item_kind !== 'project'
+  const { search, onSearch, onCollection } = props
+  const resumeSources = props.workspace.collection.managing
+  useLayoutEffect(() => {
+    if (!following) return
+    // Leave minimized source drafts intact, but don't reopen their dialog over the citation.
+    if (search?.resumeManagement) onSearch({ ...search, resumeManagement: false })
+    if (resumeSources) onCollection()
+  }, [following, search, onSearch, resumeSources, onCollection])
+  const managing = !!(library && !following && !props.inspection && snapshot && !problem &&
     (props.repairId || props.workspace.collection.managing || props.search?.resumeManagement))
   const feedback = <>
     {currentUndo && !problem && <button disabled={pending} aria-keyshortcuts="Control+z Meta+z"
