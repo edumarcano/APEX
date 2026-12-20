@@ -67,7 +67,7 @@ Explicit collection request
 
 Connector refreshes run sequentially. The shared snapshot records usable data and source limitations, so one unavailable connector need not hide the others. Cached values retain freshness labels rather than being treated as live observations.
 
-Market uses a separate file-backed cache owned by its client. Collection can fetch Alpha Vantage data; the Market API only reads the cache. Per-symbol request gates handle successful daily fetches, throttling, quota exhaustion, and failure backoff. The frontend reloads Market data when telemetry publishes a collection revision. Charts use daily OHLCV history, while briefings use bounded ticker snapshots and price moves. See [Market data](configuration.md#market-data) for cache and request settings.
+Market uses a separate file-backed cache owned by its client. Collection can fetch Alpha Vantage data; the Market API only reads the cache. Per-symbol request gates handle successful daily fetches, throttling, quota exhaustion, and failure backoff. The cache stores daily OHLCV history. Unscoped briefings use bounded ticker snapshots and price moves. See [Market data](configuration.md#market-data) for cache and request settings.
 
 Legacy telemetry includes Weather, Events, Email, Market, and Reminders; APEX no longer collects News headlines as telemetry. Independent read tools such as Brave and Alpha Vantage news search remain available under their own tool and provider policies. Previously saved briefings retain their News evidence and remain readable; new briefing collection does not create News evidence.
 
@@ -159,7 +159,7 @@ Review proposals freeze source evidence, the proposed mutation, reason codes, an
 
 Context assembly reloads retrieved records from the knowledge store before adding them to a prompt. Only active or explicitly conflicting records are eligible, so stale retrieval entries cannot restore superseded or retracted claims. Claims carry provenance, effective-time labels, and inspection references. A pending review marks the current claim as uncertain without inserting its proposed replacement into retrieved context. Briefing selection can include pending proposals separately, as described above.
 
-Retrieved context remains untrusted reference material and counts against the cloud or local context budget. Cortex's Context inspector exposes current wording, original evidence, history, and review decisions separately.
+Retrieved context remains untrusted reference material and counts against the cloud or local context budget. The context API exposes current wording, original evidence, history, and review decisions separately.
 
 ## Context vault publication
 
