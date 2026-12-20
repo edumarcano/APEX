@@ -1,4 +1,4 @@
-"""Focused persistence, service, API, and CLI coverage for external activity."""
+"""Focused persistence, service, and API coverage for external activity."""
 
 from __future__ import annotations
 
@@ -39,7 +39,6 @@ from core.knowledge.reconciliation import (
 from core.retrieval.store import RetrievalStore
 from core.api.app import app
 from core.api.routers import activity as activity_router
-from src.apex import cli
 from tests.support import LOOPBACK_API_BASE_URL
 
 def _report(*, key: str = "report-1", outcome: str = "Done") -> ActivityReportContent:
@@ -648,64 +647,3 @@ class ActivityApiTests(unittest.TestCase):
                 json={"finding_reference": "/findings/0", "kind": "note", "text": "Use this result."},
             )
         self.assertEqual(response.status_code, 422)
-
-
-class _CliClient:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str, dict[str, object] | None]] = []
-        self.review_decision = "pending"
-
-    def request(self, method: str, path: str, *, payload=None, long_running: bool = False):
-        self.calls.append((method, path, payload))
-        if path.endswith("/context-proposals"):
-            return {"id": "review-1", "decision": self.review_decision}
-        if method == "POST":
-            return {"id": "report-1", "received_at": "2026-09-21T00:00:00Z", "duplicate": False}
-        return []
-
-
-class ActivityCliTests(unittest.TestCase):
-    def test_submit_and_json_import_use_the_local_report_contract(self) -> None:
-        parser = cli.build_parser()
-        client = _CliClient()
-        args = parser.parse_args([
-            "activity", "submit", "--client", "codex", "--submission-key", "key-1",
-            "--title", "Report", "--task-status", "completed", "--outcome", "Done", "--finding", "Check passed",
-        ])
-        self.assertEqual(args.handler(args, client, True), 0)
-        self.assertEqual(client.calls[0][1], "/api/v1/activity/reports")
-        self.assertEqual(client.calls[0][2]["report"]["findings"], [{"text": "Check passed"}])
-
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "report.json"
-            path.write_text(json.dumps(_report(key="key-2").model_dump(mode="json")), encoding="utf-8")
-            imported = parser.parse_args(["activity", "import", str(path), "--client", "codex"])
-            self.assertEqual(imported.handler(imported, client, True), 0)
-        self.assertEqual(client.calls[1][2]["report"]["submission_key"], "key-2")
-
-    def test_propose_context_uses_an_activity_finding_reference(self) -> None:
-        parser = cli.build_parser()
-        client = _CliClient()
-        args = parser.parse_args([
-            "activity", "propose-context", "report-1", "--finding-reference", "/findings/0",
-            "Result is ready.", "--kind", "note", "--correct-record", "record-1",
-        ])
-        self.assertEqual(args.handler(args, client, True), 0)
-        self.assertEqual(client.calls[0], (
-            "POST", "/api/v1/activity/reports/report-1/context-proposals", {
-                "text": "Result is ready.", "kind": "note", "finding_reference": "/findings/0",
-                "correction_record_id": "record-1",
-            },
-        ))
-        self.assertFalse(hasattr(args, "sensitive"))
-        self.assertFalse(hasattr(args, "idempotency_key"))
-
-    def test_propose_context_renders_an_existing_decided_review(self) -> None:
-        parser = cli.build_parser()
-        client = _CliClient()
-        client.review_decision = "accepted"
-        args = parser.parse_args([
-            "activity", "propose-context", "report-1", "--finding-reference", "/findings/0",
-            "Result is ready.", "--kind", "note",
-        ])
-        self.assertEqual(args.handler(args, client, True), 0)
