@@ -123,7 +123,7 @@ The default model mapping is `apex` -> `z-ai/glm-5.3-flash`; `selected_model` ch
 
 Optional `user_designation` and `agent_display_name` are machine-local personalization fields stored only in `config.local.json`. An empty `agent_display_name` keeps the default visible name Lynx.
 
-Overview collects telemetry without running a model. Briefing follow-ups use the selected model and its saved reasoning and context controls. Per-turn overrides do not change saved preferences.
+Briefing follow-ups use the selected model and its saved reasoning and context controls. Per-turn overrides do not change saved preferences.
 
 The packaged Windows desktop shell also has two opt-in preferences, both off by default:
 
@@ -316,7 +316,7 @@ Place only completed, top-level `.json` files in the folder; the extension is ca
 
 The `report` object uses the same version-one fields described in [the API activity contract](api.md#external-activity-reports); a bare report object is invalid here. Write to a temporary filename and rename it to a `.json` filename only after the file is complete. APEX leaves source files in place; identical reports reuse the original receipt, while changed content with the same source ID and key follows the normal conflict behavior.
 
-The envelope's `client_id` is the source label claimed by the file producer; the `report` cannot choose a partition or principal. Report-folder intake enters the same untrusted Reports workspace as CLI, JSON/MCP gateway, and API submissions. The report folder uses no provider API and adds no remote endpoint.
+The envelope's `client_id` is the source label claimed by the file producer; the `report` cannot choose a partition or principal. Report-folder intake enters the same untrusted report store as CLI, JSON/MCP gateway, and API submissions. The report folder uses no provider API and adds no remote endpoint.
 
 ## External activity gateway
 

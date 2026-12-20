@@ -397,7 +397,7 @@ Returns current CPU, memory, disk, and network diagnostics for the interface. Th
 
 ### GET `/api/v1/telemetry/latest`
 
-Returns the current process-local `TelemetrySnapshot`. Each module reports typed status, freshness, reason, observation time, display text, and structured data. `failed_connectors` identifies unavailable modules by their canonical names, including independent `f1` and `football` entries. The Overview workspace combines those two modules for the Sports status row.
+Returns the current process-local `TelemetrySnapshot`. Each module reports typed status, freshness, reason, observation time, display text, and structured data. `failed_connectors` identifies unavailable modules by their canonical names, including independent `f1` and `football` entries.
 
 Returns `404` before the first successful snapshot or after a process restart.
 
@@ -618,7 +618,7 @@ Returns the main backend's local report-folder settings state, configured-folder
 
 ### POST `/api/v1/activity/report-folder/scan`
 
-Scans the folder from Runtime Settings and waits for the result. Each top-level JSON file must be an `ActivitySubmissionRequest` envelope with `client_id` and `report`; bare report objects are rejected. The request takes no body or path; callers cannot choose a directory. Concurrent manual and scheduled scans share one in-progress scan. The route is available only on the main loopback service, not the narrow activity gateway. A failed or partial scan returns status and an error while leaving existing Reports workspace entries available for the caller to reload. See [Optional local report folder](configuration.md#optional-local-report-folder) for file format, size, attribution, and retry behavior.
+Scans the folder from Runtime Settings and waits for the result. Each top-level JSON file must be an `ActivitySubmissionRequest` envelope with `client_id` and `report`; bare report objects are rejected. The request takes no body or path; callers cannot choose a directory. Concurrent manual and scheduled scans share one in-progress scan. The route is available only on the main loopback service, not the narrow activity gateway. A failed or partial scan returns status and an error while leaving existing reports available for the caller to reload. See [Optional local report folder](configuration.md#optional-local-report-folder) for file format, size, attribution, and retry behavior.
 
 ### GET `/api/v1/activity/reports/{report_id}`
 
