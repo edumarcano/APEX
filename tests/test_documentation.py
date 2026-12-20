@@ -188,23 +188,23 @@ class DocumentationCheckerTests(unittest.TestCase):
         missing_profiles = {issue.target for issue in issues}
         self.assertEqual(missing_profiles, {"Catch Up", "Deep"})
 
-    def test_frontend_owner_names_reports_missing_cortex_runs(self) -> None:
+    def test_frontend_owner_names_reports_missing_lynx_model(self) -> None:
         root = Path("virtual-frontend").resolve()
         source = root / "frontend" / "README.md"
-        contents = {source: "| `useCortex` | Browser conversation |\n"}
+        contents = {source: "| `useLynxThread` | Browser conversation |\n"}
         issues = check_frontend_owner_names(root, contents=contents)
 
         self.assertEqual(len(issues), 1)
-        self.assertEqual(issues[0].target, "useCortexRuns")
-        self.assertIn("current Cortex runs owner is missing", issues[0].reason)
+        self.assertEqual(issues[0].target, "useLynxModel")
+        self.assertIn("current Lynx owner is missing", issues[0].reason)
 
     def test_frontend_owner_names_accepts_valid_current_owners(self) -> None:
         root = Path("virtual-frontend").resolve()
         source = root / "frontend" / "README.md"
         contents = {
             source: (
-                "| `useCortex` | Browser conversation |\n"
-                "| `useCortexRuns` | Recent runs |\n"
+                "| `useLynxThread` | Browser conversation |\n"
+                "| `useLynxModel` | Model preferences |\n"
             )
         }
         issues = check_frontend_owner_names(root, contents=contents)

@@ -395,7 +395,7 @@ def check_frontend_owner_names(
     root: Path,
     contents: Mapping[Path, str] | None = None,
 ) -> list[DocumentationIssue]:
-    """Keep the frontend state-ownership table on current hook names."""
+    """Keep the frontend state ownership guidance on current hook names."""
     frontend_readme = root / "frontend" / "README.md"
     text = (
         contents.get(frontend_readme, "")
@@ -403,33 +403,16 @@ def check_frontend_owner_names(
         else frontend_readme.read_text(encoding="utf-8")
     )
     issues: list[DocumentationIssue] = []
-    if "useApexAssistant" in text:
-        issues.append(
-            DocumentationIssue(
-                frontend_readme,
-                1,
-                "useApexAssistant",
-                "removed frontend owner is still documented",
-            )
-        )
-    if "useCortex" not in text:
-        issues.append(
-            DocumentationIssue(
-                frontend_readme,
-                1,
-                "useCortex",
-                "current Cortex owner is missing",
-            )
-        )
-    if "useCortexRuns" not in text:
-        issues.append(
-            DocumentationIssue(
-                frontend_readme,
-                1,
-                "useCortexRuns",
-                "current Cortex runs owner is missing",
-            )
-        )
+    for owner in ("useApexAssistant", "useCortex", "useCortexRuns"):
+        if re.search(rf"\b{owner}\b", text):
+            issues.append(DocumentationIssue(
+                frontend_readme, 1, owner, "removed frontend owner is still documented",
+            ))
+    for owner in ("useLynxThread", "useLynxModel"):
+        if not re.search(rf"\b{owner}\b", text):
+            issues.append(DocumentationIssue(
+                frontend_readme, 1, owner, "current Lynx owner is missing",
+            ))
     return issues
 
 

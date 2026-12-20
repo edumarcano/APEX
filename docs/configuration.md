@@ -8,7 +8,7 @@ APEX opens Home in the browser and Windows desktop app. If your profile has no p
 
 The settings API retains `ui.experience` for compatibility. It accepts `portfolio` (the default) and `classic`. Both values open Home. Startup leaves the saved value and your project choices unchanged.
 
-If APEX cannot read startup settings or load the workspace, you can retry or select **Open Classic** for that session. Reloading APEX tries Home again.
+If startup fails, retry loading Home.
 
 Windows desktop project attachments use the selected profile's native file bindings under `%LOCALAPPDATA%\com.edumarcano.apex\project-file-bindings`. Profile import transfers the saved filename with the reference. Use **Relink file** in the destination profile to choose the original or a replacement. [Attachment privacy](privacy.md#local-storage-and-credentials)
 

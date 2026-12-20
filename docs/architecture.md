@@ -48,7 +48,7 @@ Weather telemetry and default-location forecast tools share the resolver: explic
 
 ## System components
 
-After boot configuration loads, APEX opens Home from local project data. The Windows shell first verifies the backend identity and completes profile setup. A shared controller checks saved coverage and queues one opening pass for due production repositories after Home renders. Activity, pin history, project management and Settings load on demand. If boot configuration or the project interface fails to load, the user can retry or open Classic. Both interfaces share the FastAPI lifecycle. See [Presentation loading](../frontend/README.md#presentation-loading).
+After boot configuration loads, APEX opens Home from local project data. The Windows shell first verifies the backend identity and completes profile setup. A shared controller checks saved coverage and queues one opening pass for due production repositories after Home renders. Activity, pin history, project management and Settings load on demand. Lynx opens over the mounted workspace. If startup fails, retry loading Home. See [Presentation loading](../frontend/README.md#presentation-loading).
 
 FastAPI owns connectors, telemetry snapshots, settings, conversations, runs, tools, actions, knowledge, retrieval, briefing sessions, and speech. Its lifespan initializes services, recovers interrupted work, starts background workers, and drains work before closing dependencies. Optional embedding, Kokoro, and managed llama.cpp runtimes are not started by application startup. Retrieval and speech load their optional local engines on demand; an idle sweep releases embedding and Kokoro sessions after five minutes. Configured local LLM idle controls continue to govern their own runtimes.
 

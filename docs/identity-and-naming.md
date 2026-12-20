@@ -34,14 +34,7 @@ The selected **model** determines how the Agent runs, including its provider or 
 
 APEX opens on **Home**, where the owner's shortlist shows **Start here** and **Waiting** choices. **All projects** opens the project list. Inside a project, **Desk** organizes current work and **Library** holds saved items. **Activity** shows releases and merges in **Feed** and groups repository events by local calendar week in **Timeline**.
 
-**Classic** remains available if startup fails. Its **Launch** screen opens four workspaces.
-
-| Name | Purpose |
-|---|---|
-| **Overview** | Collect telemetry, check connector health and freshness, and manage reminders |
-| **Briefing** | Choose a briefing profile, generate briefings, revisit saved sessions, and follow up in linked conversations |
-| **Cortex** | Talk with the Agent, choose models and tools, manage personal context, and review actions |
-| **Reports** | Read external activity reports and review findings that might belong in personal context |
+**Lynx** opens over the workspace. Use **Catch me up** for a scoped comparison and **Portfolio brief** for a saved summary across projects.
 
 **Portfolio** names the project data model and API. See [frontend experience settings](configuration.md#frontend-experience) for compatibility with existing profiles.
 

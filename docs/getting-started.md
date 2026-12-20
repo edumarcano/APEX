@@ -46,23 +46,11 @@ Then launch APEX:
 uv run python launcher.py
 ```
 
-Demo mode uses static telemetry, deterministic Agent responses, and fixed Daily and Catch Up briefing fixtures in an in-memory database. It skips live connectors and model provider calls, and its sessions reset when the demo process stops. Deep briefings are unavailable in demo mode. Optional speech uses `DEMO_TTS`, which defaults to the local pyttsx3 engine; selecting Google speech requires its credentials and sends spoken text to Google.
-
-<p align="center">
-  <img
-    src="assets/apex-launch.png"
-    alt="APEX Launch screen with workspace navigation and Settings"
-    width="900"
-  >
-</p>
-
-<p align="center">
-  <em>The Classic fallback shows Launch. APEX normally opens on Home.</em>
-</p>
+Demo uses synthetic project data and deterministic Lynx responses. It skips live connectors and model providers. Restart the demo backend to clear changes.
 
 ### Try Portfolio
 
-APEX opens on **Home**. If startup fails, retry or choose **Open Classic**. See [frontend experience settings](configuration.md#frontend-experience) for existing profiles. Demo starts with synthetic projects and resets project changes when the demo backend restarts.
+APEX opens on **Home**. If startup fails, retry loading Home. See [frontend experience settings](configuration.md#frontend-experience) for existing profiles. Demo starts with synthetic projects and resets project changes when the demo backend restarts.
 
 In production, choose **All projects → Manage projects** to open the **Projects** tab in Settings. Enter a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
@@ -223,14 +211,7 @@ The preview lists the managed files that will be copied. Some destinations remai
 
 ## Explore the workspaces
 
-APEX opens on Launch without collecting telemetry or running a briefing.
-
-1. Open **Overview** and select **Collect Telemetry** to check connected services and populate the grid. This does not run a model.
-2. Open **Briefing**, choose **Daily**, and generate a session. In demo mode this uses a fixture; outside demo mode it uses the model selected in APEX Agent settings. The saved result can be continued in its linked Cortex conversation.
-3. Open **Cortex** to talk directly with the Agent. You can do this without collecting telemetry first.
-4. Open **Reports** to inspect imported external activity reports.
-
-Personal-context retrieval is off by default for cloud and local models. You can still inspect and manage local records through Cortex's Context inspector. Exporting selected records as Markdown is also off by default; see [Context Vault](context-vault.md).
+Open a project from Home. Use Desk to pick your next action, Library to find a saved item and Activity to review recent releases and merges. Press **Ctrl+K** and choose **Catch me up** to compare the current project with earlier saved evidence.
 
 Normal sessions are stored in the local `apex_memory.db`; demo sessions are temporary. If you are opening an existing database, see [Persistence compatibility](architecture.md#persistence-compatibility) for the supported versions and startup checks.
 
