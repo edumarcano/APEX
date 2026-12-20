@@ -6,7 +6,7 @@ The meaning of the APEX mark and its relationship to the product and Agent names
 
 ## Visual Direction
 
-APEX uses a dark, cinematic operations look built around atmospheric lighting, metallic transitions, glass surfaces, and mission-control details. The background and identity effects should frame the interface without making telemetry or controls harder to read.
+APEX uses a dark, cinematic operations look built around atmospheric lighting, metallic transitions, glass surfaces, and mission-control details. The background and identity effects should frame the interface without making project details or controls harder to read.
 
 Prioritize clarity, accessibility, and information hierarchy over atmosphere. Visual effects should reinforce system state, depth, or interaction rather than compete with content.
 
@@ -42,7 +42,7 @@ Pair state color with text, icons, shape, motion, or an accessible label. Never 
 
 Use 6 px translucent scrollbars on both axes in Chromium and WebView2. Browsers without WebKit scrollbar selectors use their native thin width.
 
-- Use translucent near-black glass for primary telemetry panels and interactive shells.
+- Use translucent near-black glass for primary workspace panels and interactive shells.
 - Use white-alpha borders and catch-lights to communicate material depth; do not paint every panel rim blue.
 - Use the denser solid-glass treatment for overlays, Agent menus, diagnostics popovers, and surfaces that require stronger separation.
 - Use inset near-black command surfaces for inputs, triggers, and operational controls.
@@ -62,26 +62,16 @@ APEX uses a recurring mission-control vocabulary:
 - Corner reticle brackets identify bounded operational modules.
 - Icon badges anchor panel headings and controls.
 - Header divider rails organize content and carry subtle accent light.
-- Status LEDs communicate module freshness and availability.
-- Monospace indexes, timestamps, and metrics suggest structured telemetry streams.
+- Pair freshness indicators with readable coverage details.
+- Use monospace timestamps to align events in Activity.
 - Metric bars use inset tracks and state-aware fills.
-- Command surfaces distinguish operator input from passive telemetry.
+- Command surfaces distinguish operator input from read-only content.
 
 Reuse these established primitives instead of creating competing panel chrome.
 
 ## Attention and Disclosure
 
-Telemetry surfaces use four attention states:
-
-```text
-dormant -> pending -> active -> complete
-```
-
-- **Dormant:** Preserve settled glass and readable standby content.
-- **Pending:** Reduce saturation and brightness while keeping the shell visible; show a local loading or unavailable state when that resource has not arrived.
-- **Active:** Apply blue catch-light and reveal the body as the surface becomes relevant.
-- **Complete:** Return to settled glass while preserving completed content.
-
+Keep the workspace visible while a panel loads. Show loading, empty and unavailable states in the affected panel. Preserve readable content when a refresh fails and show when the data was last updated.
 
 ## Atmospheric Layering
 
@@ -102,7 +92,7 @@ Use three typographic roles:
 
 - **Exo 2:** Default interface copy, readable body content, descriptions, and conversational output.
 - **Orbitron:** Structural landmarks such as navigation, project ranks, dialog titles and tracked uppercase eyebrows (10 to 12 px).
-- **Monospace:** Repository slugs, issue numbers, timestamps, citations, keyboard chips and telemetry values.
+- **Monospace:** Repository slugs, issue numbers, timestamps, citations, keyboard chips and metrics.
 
 Use uppercase text and wide tracking primarily for short operational labels. Avoid long uppercase body copy. Use tabular numerals for values that update or align vertically.
 
@@ -112,7 +102,7 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 - Preserve fullscreen containment on wide desktop viewports where the bento HUD is designed to fit within the viewport.
 - Switch to natural-height, vertically scrollable composition below `1280px` width or `821px` height.
 - Apply additional compact spacing and scale adjustments below `768px` width.
-- Preserve intentional internal scrolling for panels, trays, and telemetry streams.
+- Preserve intentional internal scrolling for panels, trays, and Activity feeds.
 - Use fixed pixel values when appropriate for borders, icons, focus rings, minimum interaction targets, deliberate maximum widths, and other bounded primitives.
 - Avoid arbitrary fixed structural dimensions that prevent content from adapting.
 
@@ -158,7 +148,7 @@ Keep the model selector and supported reasoning options beside the composer. Sho
 
 - Keep animation purposeful and tied to atmosphere, state transition, data activity, or direct interaction.
 - Prefer slow breathing, staged flow, curtain reveal, and material response over arbitrary bouncing or continuous high-frequency motion.
-- Respect `prefers-reduced-motion` across every animation family, including atmosphere, weather, logo breathing and surges, status LEDs, border rotation, signal flow, speech waveform, and attention transitions.
+- Respect `prefers-reduced-motion` across every animation family, including sky movement, logo effects and attention transitions.
 - Preserve visible keyboard focus, semantic structure, meaningful labels, adequate contrast, and minimum interaction targets.
 - Ensure content remains available and understandable when motion and glow are disabled.
 

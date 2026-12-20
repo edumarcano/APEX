@@ -1,6 +1,6 @@
 # Architecture
 
-APEX is a local-first personal intelligence workspace. React provides the interface, FastAPI owns application services and execution, and SQLite stores durable application records. Optional connectors, model providers, and speech services can send data outside the local process; [Privacy](privacy.md) describes those boundaries.
+APEX is a local-first personal intelligence workspace. React provides the interface, FastAPI owns application services and execution, and SQLite stores durable application records. Optional connectors and model providers can send data outside the local process; [Privacy](privacy.md) describes those boundaries.
 
 This document explains how collection, conversations, briefings, and personal context fit together. Use [Configuration](configuration.md) for settings, [API](api.md) for HTTP behavior, and the [frontend guide](../frontend/README.md) for browser state and presentation loading.
 
@@ -20,11 +20,9 @@ Before application startup, the host reserves the loopback socket and acquires a
 
 Managed control uses version 1 UTF-8 newline-delimited JSON with request correlation, a 64 KiB frame limit, and bounded queues. Ordinary Python and native-library output goes to stderr; stdout is reserved for protocol frames. The parent supplies a launch UUID and compares the child’s private readiness identity with [runtime identity](api.md#get-apiv1runtime) over HTTP before opening the interface. No HTTP shutdown endpoint is exposed.
 
-Parent-channel loss and explicit shutdown use the same bounded lifecycle path. The host advertises the configured application drain interval plus thirty seconds for HTTP task shutdown, dependency cleanup, and forced exit. If work cannot drain, it leaves dependencies and the profile lease intact until process termination. Forced cleanup targets explicitly registered speech-export and managed llama.cpp children, preserving external services and browsers.
+Parent-channel loss and explicit shutdown use the same bounded lifecycle path. The host advertises the configured application drain interval plus thirty seconds for HTTP task shutdown, dependency cleanup, and forced exit. If work cannot drain, it leaves dependencies and the profile lease intact until process termination. Forced cleanup targets explicitly registered managed llama.cpp children, preserving external services and browsers.
 
 Successful Cortex and Briefing runs can emit a private completion event after durable finalization. The event contains only instance identity, run identity, and completion status. Delivery failure does not change the committed run, and the completion event contains no location data.
-
-Speech export is an allowlisted worker subcommand dispatched before backend startup or profile ownership. Source operation invokes Python; frozen operation invokes the bundled application executable. Packaging and desktop presentation are separate from backend API ownership.
 
 ## Desktop shell ownership
 
@@ -38,38 +36,23 @@ Startup and completion notifications are opt-in Runtime Settings stored in the p
 
 ### Desktop first-run import
 
-The native shell gates its first run on the selected data profile. It offers Fresh Start or a user-selected Import source, while the backend owns preview, validation, copy, and journal recovery. Import takes a consistent SQLite backup and stages managed files before committing; it refuses an active source and any existing destination database. Fresh Start never clears a folder. An incomplete import blocks every host entrypoint from loading profile configuration or persistence until recovery completes. Source data remains intact, and a profile marker records desktop Fresh Start for a database-less profile. External destinations and same-user encrypted Microsoft storage keep their existing ownership rules. See [Configuration](configuration.md#desktop-first-run-and-import) for import inventory and path behavior.
-
-### Device context and Weather
-
-A lifespan-owned backend device-context service stores opt-in, session permission, and a short-lived in-memory fix. Versioned private control messages carry preference revisions, correlated acquisition requests, native results, and coordinate-free state. Instance identity and preference revision fence late responses across disable, retry, and shutdown. The Windows WinRT adapter requests permission only through an explicit foreground Settings action and uses bounded one-time reads; it subscribes to capability changes without collecting continuous position updates.
-
-Weather telemetry and default-location forecast tools share the resolver: explicit location, permitted current device location, then configured `TARGET_LOCATION`. Preflight and catalog checks inspect eligibility without acquiring a fix. Device-backed snapshots are revalidated on an actual Weather refresh, including refreshes within ordinary telemetry cache windows. Configured and headless collection preserve their existing cache behavior. Raw fixes remain private to acquisition and provider parameters; public status and saved Weather evidence contain only source and freshness information. See [Device location](configuration.md#device-location-for-weather) and [Privacy](privacy.md#device-location).
+The native shell gates its first run on the selected data profile. It offers Fresh Start or a user-selected Import source, while the backend owns preview, validation, copy, and journal recovery. Import takes a consistent SQLite backup and stages managed files before committing; it refuses an active source and any existing destination database. Fresh Start never clears a folder. An incomplete import blocks every host entrypoint from loading profile configuration or persistence until recovery completes. Source data remains intact, and a profile marker records desktop Fresh Start for a database-less profile. See [Configuration](configuration.md#desktop-first-run-and-import) for import inventory and path behavior.
 
 ## System components
 
 After boot configuration loads, APEX opens Home from local project data. The Windows shell first verifies the backend identity and completes profile setup. A shared controller checks saved coverage and queues one opening pass for due production repositories after Home renders. Activity, pin history, project management and Settings load on demand. Lynx opens over the mounted workspace. If startup fails, retry loading Home. See [Presentation loading](../frontend/README.md#presentation-loading).
 
-FastAPI owns connectors, telemetry snapshots, settings, conversations, runs, tools, actions, knowledge, retrieval, briefing sessions, and speech. Its lifespan initializes services, recovers interrupted work, starts background workers, and drains work before closing dependencies. Optional embedding, Kokoro, and managed llama.cpp runtimes are not started by application startup. Retrieval and speech load their optional local engines on demand; an idle sweep releases embedding and Kokoro sessions after five minutes. Configured local LLM idle controls continue to govern their own runtimes.
+FastAPI owns project data, connectors, settings, conversations, runs, tools, actions, knowledge, retrieval and briefing sessions. Its lifespan initializes services, recovers interrupted work, starts background workers and drains work before closing dependencies. Retrieval loads its optional embedding engine on demand and releases idle sessions after five minutes. Managed llama.cpp starts on demand and uses its own idle controls.
 
 The **APEX Agent** is the single built-in assistant, identified internally as `apex`. The **Cortex Engine** runs its model turns and tool loops. A model choice determines the provider or local runtime, context limits, reasoning controls, pricing, availability, and supported hosted tools. It does not change the Agent's identity. Naming and workspace definitions belong in [Identity and naming](identity-and-naming.md).
 
-## Telemetry collection
+<a id="telemetry-collection"></a>
 
-The telemetry API gathers status from enabled connectors without model inference. Lynx project briefings use cached project evidence instead.
+## Project and Calendar evidence
 
-```text
-Explicit collection request
-    -> connector refresh lifecycle
-    -> shared snapshot with source health and freshness
-    -> Telemetry API or unscoped briefing evidence selection
-```
+Lynx reads cached records for the selected project or **All projects**. The backend checks scope against the active partition and keeps conversation and briefing history separate for each selection. Cloud model access and external search each require [separate permission](privacy.md#lynx-and-project-data). A request without a project selection cannot read project records.
 
-Connector refreshes run sequentially. The shared snapshot records usable data and source limitations, so one unavailable connector need not hide the others. Cached values retain freshness labels rather than being treated as live observations.
-
-Market uses a separate file-backed cache owned by its client. Collection can fetch Alpha Vantage data; the Market API only reads the cache. Per-symbol request gates handle successful daily fetches, throttling, quota exhaustion, and failure backoff. The cache stores daily OHLCV history. Unscoped briefings use bounded ticker snapshots and price moves. See [Market data](configuration.md#market-data) for cache and request settings.
-
-Legacy telemetry includes Weather, Events, Email, Market, and Reminders; APEX no longer collects News headlines as telemetry. Independent read tools such as Brave and Alpha Vantage news search remain available under their own tool and provider policies. Previously saved briefings retain their News evidence and remain readable; new briefing collection does not create News evidence.
+Headless requests can use [Google Calendar](configuration.md#google-calendar-selection) when explicitly enabled. Project briefings use the project cache. The main API has no Classic telemetry routes.
 
 ## Conversations and model execution
 
@@ -92,7 +75,7 @@ Provider profiles, tool defaults, hosted capabilities, and schema projections fo
 
 Tool exposure depends on user selection, Agent policy, runtime availability, sandbox restrictions, risk controls, and MCP allowlists. An empty selection exposes no APEX-managed tools. Provider-hosted grounding is controlled separately from APEX and MCP tool schemas.
 
-Write-capable tools create action proposals for operator approval before execution. New proposals use `agent_key="apex"`; historical action records retain their original provenance and checksums. Execution and verification belong to the action service, which records outcomes for later inspection.
+Lynx project tools are read-only. Historical action records retain their original provenance and checksums. Execution and verification belong to the action service, which records outcomes for later inspection.
 
 ### Local inference
 
@@ -114,7 +97,7 @@ Briefings create durable sessions through a shared collection, comparison, synth
 
 ```text
 Profile and explicit model choice
-    -> current telemetry and permitted personal evidence
+    -> scoped project records or permitted unscoped evidence
     -> comparison with presented source checkpoints
     -> bounded investigation for Deep
     -> synthesis and validation, or a no-change Catch Up result
@@ -123,9 +106,9 @@ Profile and explicit model choice
 
 Daily selects current evidence for an orientation. Catch Up compares current source state with compatible checkpoints from completed, presented sessions; different sources can use different prior sessions. Showing an artifact marks it as presented, which is separate from completing generation. When comparison finds no material changes and no synthesis candidates, Catch Up can save a no-change result without a model call.
 
-Accepted context, pending reviews, relevant external reports, and verified action outcomes enter evidence selection only when the selected runtime permits personal context and development mode is off. Pending proposals and reports keep their distinct trust labels. They do not become accepted knowledge by appearing in a briefing.
+For unscoped briefings, accepted context, pending reviews, relevant external reports, and verified action outcomes enter evidence selection only when the selected runtime permits personal context and development mode is off. Pending proposals and reports keep their distinct trust labels. They do not become accepted knowledge by appearing in a briefing.
 
-The session stores the canonical artifact, observed evidence, coverage, comparison, model configuration, and limitations. Its opening conversation message is a rendered copy linked to that artifact. Follow-ups use normal conversation history and context policy, with a small, relevance-ranked slice of cited saved evidence inside the untrusted reference boundary and context budget. Personal-context-derived snapshots remain subject to the selected runtime's retrieval setting. The evidence inspector reads full saved snapshots on demand. Existing saved sessions keep their captured News evidence and comparison records; current source collection and new comparisons do not include News.
+The session stores the canonical artifact, observed evidence, coverage, comparison, model configuration, and limitations. Its opening conversation message is a rendered copy linked to that artifact. Follow-ups use normal conversation history and context policy, with a small, relevance-ranked slice of cited saved evidence inside the untrusted reference boundary and context budget. Personal-context-derived snapshots remain subject to the selected runtime's retrieval setting. The evidence inspector reads full saved snapshots on demand. Older sessions retain evidence captured from retired connectors.
 
 Briefings do not silently switch models when the requested model is unavailable or cannot fit a useful prompt. Cancellation, global execution limits, invalid synthesis after repair, and persistence errors do not produce a completed artifact. Demo mode supplies deterministic Daily and Catch Up fixtures; Deep is unavailable.
 
@@ -142,12 +125,6 @@ Selected read results become labeled evidence. The artifact records investigatio
 The briefing API consists of `GET /api/v1/briefing-profiles` and the `/api/v1/briefing-sessions` routes. The CLI uses the same asynchronous API with origin `cli`; it does not call services or SQLite directly.
 
 The Agent's `get_briefing_history` tool reads at most five newest completed sessions with canonical artifacts from the active partition. It returns bounded content, profile and model identity, timestamps, presentation status, and limitations. Failed or incomplete sessions are excluded before applying the limit. The retired transcript-based briefing pipeline and routes are not supported.
-
-### Speech derived from briefings
-
-Speech preparation starts from a completed canonical artifact. A separate worker makes a bounded adaptation call using the session's model and artifact, validates the resulting highlights, and synthesizes audio through the selected voice engine. It does not collect fresh evidence or run an independent investigation.
-
-The session stores the speech script and references to local audio chunks, tied to the artifact's hash. Playback reuses prepared audio on the APEX host without another model or synthesis call. One speech worker serializes preparation and playback, with explicit stop and shutdown cancellation. Speech failure leaves the canonical briefing available. See the [Speech runtime guide](speech-runtime.md) for delivery behavior and [Privacy](privacy.md#speech) for data sent to voice services.
 
 ## Personal context and review
 
@@ -173,21 +150,15 @@ SQLite retains ownership hashes, interrupted work, revisions, counts, timestamps
 
 External reports are immutable input, separate from accepted knowledge. Their store records receipt identity, partition, caller-claimed source label, and idempotency key. The separate `new`, `reviewed`, or `dismissed` disposition can change without modifying the report. Valid source-label syntax does not authenticate the caller.
 
-Reports are not indexed for general personal-context retrieval or promoted automatically. When personal-context policy permits, briefing selection can include at most three relevant, non-dismissed reports from the newest 50 candidates as untrusted evidence.
+Reports are not indexed for general personal-context retrieval or promoted automatically. When personal-context policy permits, unscoped briefing selection can include at most three relevant, non-dismissed reports from the newest 50 candidates as untrusted evidence.
 
-Lynx does not expose activity report search or detail tools. Existing reports remain available through the report API.
+Project Activity reads repository events independently of this store. Lynx has no report search or detail tools. The main API exposes no external report routes and the backend does not scan folders.
 
-Cortex report reads require the effective model runtime's personal-context setting and a production run outside demo and development modes. Execution binds the admitted partition and model to the capability worker, and each read rechecks access. Report content remains untrusted, source labels remain caller-declared, and reading does not change disposition or accept knowledge. References are returned without fetching URLs or files. Deep retains its existing report-evidence selection and does not gain these tools.
-
-An operator can select a finding for a pending context review. The server freezes its text, evidence locator, external origin, and occurrence time. Locators identify `/findings/<index>`, or `/outcome` and `/markdown_body` when no structured finding exists. A declared `model_interpretation` remains an interpretation; otherwise derivation is `unknown`. Only acceptance creates a knowledge record eligible for retrieval.
-
-The activity API provides bounded report lists, exact details and disposition changes within the selected partition. Treat report text and external references as untrusted data.
-
-The opt-in loopback gateway exposes submission through JSON HTTP and Streamable HTTP MCP. It shares the activity store with CLI and file import, uses the local `operator` principal, and derives the partition server-side. It does not expose report reads, main application routes, Agent execution, actions, or proxy access. Its process-wide limit is 30 combined JSON and MCP attempts per minute. Because it does not authenticate remote callers, it must not be exposed through a tunnel or reverse proxy. Setup belongs in [Configuration](configuration.md#external-activity-gateway).
+The opt-in loopback gateway exposes submission through JSON HTTP and Streamable HTTP MCP. It writes to the activity store, uses the local `operator` principal, and derives the partition server-side. It does not expose report reads, main application routes, Agent execution, actions, or proxy access. Its process-wide limit is 30 combined JSON and MCP attempts per minute. Because it does not authenticate remote callers, it must not be exposed through a tunnel or reverse proxy. Setup belongs in [Configuration](configuration.md#external-activity-gateway).
 
 ## Persistence and lifecycle
 
-SQLite owns conversations, runs, briefing sessions, knowledge and review history, actions, external reports, Portfolio records, and derived retrieval records. The browser owns presentation state. Vault notes, retrieval indexes, and speech output are derived from application records.
+SQLite owns conversations, runs, briefing sessions, knowledge and review history, actions, external reports, Portfolio records, and derived retrieval records. The browser owns presentation state. Vault notes and retrieval indexes are derived from application records.
 
 Portfolio keeps stable project, repository, and item IDs in the selected profile. Production and development sandbox rows use separate keys, and demo uses its own in-memory database. The timeline reads SQLite directly. A separate refresh endpoint resolves the GitHub repository ID, reads both feeds by that ID, and commits validated items and coverage together. The lifecycle-owned GitHub session reads up to two pages of 50 results per feed. A verified rename updates cached links while preserving local IDs.
 
@@ -197,7 +168,7 @@ Project Activity derives Feed and Timeline from the same eight-week UTC window. 
 
 Portfolio v9 adds project choices, saved references, and a project-choice revision per partition. The ordered shortlist is independent of enrollment order and Active or Paused status. Start here and Waiting reference IDs are constrained to the same project. A reference holds its own title and a source locator or local source ID, so a missing target can be repaired without losing the selection. Profiles at v8 retain their project, item, pin, and acknowledgement rows when the new tables are created.
 
-On shutdown, FastAPI signals speech cancellation and closes run admission. It drains active runs and application-owned tasks, then the speech worker, before releasing stores, connectors, and other dependencies. A failed drain leaves dependencies open, avoiding cleanup underneath a running worker. The [backend host](#backend-hosting) enforces the overall shutdown deadline and retains profile ownership until it can release safely or the process exits.
+On shutdown, FastAPI closes run admission and drains active runs and application-owned tasks before releasing stores, connectors and other dependencies. A failed drain leaves dependencies open, avoiding cleanup underneath a running worker. The [backend host](#backend-hosting) enforces the overall shutdown deadline and retains profile ownership until it can release safely or the process exits.
 
 ### Notion project notes
 
@@ -223,7 +194,7 @@ Fresh `cortex_runs` tables no longer allow `max_total_tokens` as a stop reason. 
 
 Unsupported retrieval persistence disables retrieval for that run while canonical knowledge writes continue without derived synchronization. Conversation deletion and archived-conversation retention are also deferred because message deletion triggers can update retrieval rows. Manual deletion returns `409 Conflict`; retention logs the failed sweep and retries on its next scheduled pass.
 
-Initialization leaves any residual retired `briefings` table untouched. See [Configuration](configuration.md#briefing-profiles) for ignored legacy preferences and [Privacy](privacy.md#retention-and-deletion) for retained data and deletion boundaries.
+Existing databases can retain historical reminder records, speech scripts and audio chunks. The app exposes no speech preparation or playback routes. Initialization leaves any residual retired `briefings` table untouched. See [Configuration](configuration.md#briefing-profiles) for ignored legacy preferences and [Privacy](privacy.md#retention-and-deletion) for retained data and deletion boundaries.
 
 ## Distributed tracing
 
