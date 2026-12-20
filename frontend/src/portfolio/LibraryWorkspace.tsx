@@ -5,10 +5,11 @@ import { useLynx } from './lynxContext'
 import { RelatedItems } from './ProjectBrowse'
 import { InspectorNavigation } from './ProjectInspector'
 import { ProjectSplit } from './ProjectSplit'
-import type { DeskSource, ProjectReference } from './projectChoices'
+import { parseProjectReferences, projectChoiceUrls, type DeskSource, type ProjectReference, type WaitingChoice } from './projectChoices'
 import type { ProjectLibraryQuery, ProjectLibraryRow } from './projectLibrary'
 import { useLibraryResults, type LibraryScope } from './useLibraryResults'
 import type { useProjectLayout } from './useProjectLayout'
+import { useProjectSnapshot } from './useProjectSnapshot'
 
 type Key = ProjectLibraryRow['key']
 export type LibraryVisit = {
@@ -26,6 +27,8 @@ type Props = LibraryScope & {
   layout: ReturnType<typeof useProjectLayout>
   busy: boolean
   items: ProjectReference[]
+  startHereId?: string | null
+  waiting?: WaitingChoice | null
   searchRequest: number
   onBatch: (sources: DeskSource[]) => Promise<boolean>
   onLibrary: () => void
@@ -35,6 +38,35 @@ type Props = LibraryScope & {
 
 function identity(key: Key) {
   return key.kind + ':' + key.id
+}
+
+function backingKey(reference?: ProjectReference): Key | undefined {
+  const source = reference?.source
+  if (source?.kind === 'github') return { kind: 'github', id: source.item_id }
+  if (source?.kind === 'pin') return { kind: 'pin', id: source.pin_id }
+}
+
+function itemQuery(key: Key): ProjectLibraryQuery {
+  return { key, source: key.kind === 'pin' ? 'pins' : key.kind === 'github' ? 'github' : undefined }
+}
+
+// A saved briefing can outlive a Desk placement. An empty reference query
+// can still identify a saved alias through the project's references.
+function SavedAlias({ scope, id, inspect }: {
+  scope: LibraryScope; id: string; inspect: (row: ProjectLibraryRow) => ReactNode
+}) {
+  const { projectId, mode, linkPolicy } = scope
+  const read = useProjectSnapshot(projectChoiceUrls(projectId).references, mode,
+    value => parseProjectReferences(value, projectId, mode, linkPolicy))
+  const reference = read.snapshot?.references.find(item => item.id === id)
+  const key = reference?.available && backingKey(reference)
+  const result = useLibraryResults(scope, key ? itemQuery(key) : null, 1)
+  if (read.pending || result.pending) return <p role="status">Loading item…</p>
+  const row = result.page?.rows[0]
+  if (row) return inspect({ ...row, reference_id: id, in_focus: false, start_here: false, waiting: false })
+  return <p role="status">Item unavailable
+    {read.problem || result.failed ? <button onClick={() => read.reload()}>Retry item</button> : null}
+  </p>
 }
 
 export function LibraryWorkspace(props: Props) {
@@ -58,12 +90,19 @@ export function LibraryWorkspace(props: Props) {
   const first = rows?.[index] ?? rows?.[0]
   const open = !!cited || (compact === false ? !collapsed && !!first : mobile)
   const activePath = cited?.path ?? path
-  const highlighted = cited?.path[0] ?? first?.key
-  const selected = cited || (path.length > 1 && index >= 0) ? activePath.at(-1) : undefined
+  const rootKey = cited?.path[0]
+  const reference = rootKey?.kind === 'reference' ? props.items.find(item => item.id === rootKey.id) : undefined
+  const backing = backingKey(reference)
+  const highlighted = backing ?? rootKey ?? first?.key
+  const selected = cited && activePath.length === 1 ? highlighted :
+    cited || (path.length > 1 && index >= 0) ? activePath.at(-1) : undefined
   const external = useLibraryResults(cited ? { ...scope, version: scope.version + ':citation:' + cited.requestId } : scope,
-    !props.managing && open && selected ? { key: selected, source: selected.kind === 'pin' ? 'pins' :
-      selected.kind === 'github' ? 'github' : undefined } : null, 1)
-  const current = selected ? external.page?.rows.find(row => identity(row.key) === identity(selected)) : first
+    !props.managing && open && selected ? itemQuery(selected) : null, 1)
+  const found = selected ? external.page?.rows.find(row => identity(row.key) === identity(selected)) : first
+  const current = reference && backing && activePath.length === 1
+    ? reference.available && found && { ...found, reference_id: reference.id, in_focus: true,
+      start_here: props.startHereId === reference.id, waiting: props.waiting?.reference_id === reference.id }
+    : found
 
   if (handled !== searchRequest) {
     setHandled(searchRequest)
@@ -180,6 +219,13 @@ export function LibraryWorkspace(props: Props) {
     return () => window.removeEventListener('keydown', shortcut)
   })
 
+  function inspector(row: ProjectLibraryRow) {
+    return <div className="browse-scroll" key={identity(row.key)}>
+      {props.renderInspector(row, denied)}
+      <RelatedItems row={row} scope={scope} onInspect={key => drill([...activePath, key])} />
+    </div>
+  }
+
   return <section ref={root} className="library-workspace">
     <ProjectSplit width={layout.libraryWidth} defaultWidth={37} onWidth={libraryWidth => layout.save({ libraryWidth })}
       open={open} onCompact={setCompact} busy={busy}
@@ -197,10 +243,9 @@ export function LibraryWorkspace(props: Props) {
               visit.session.more?.()
             }
           } : undefined} />
-        {current ? <div className="browse-scroll" key={identity(current.key)}>
-          {props.renderInspector(current, denied)}
-          <RelatedItems row={current} scope={scope} onInspect={key => drill([...activePath, key])} />
-        </div> : external.failed ? <button onClick={external.retry}>Retry item</button> :
+        {current ? inspector(current) : external.failed ? <button onClick={external.retry}>Retry item</button> :
+          cited && selected?.kind === 'reference' && !reference && external.page ?
+            <SavedAlias key={scope.version + ':' + cited.requestId} scope={scope} id={selected.id} inspect={inspector} /> :
           <p role="status">{external.pending || (!selected && !rows) ? 'Loading item…' : 'Item unavailable'}</p>}
       </section>} />
   </section>

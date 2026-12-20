@@ -4,12 +4,33 @@ import { formatBriefingTime } from '../../lib/briefingFormat'
 import type { BriefingArtifact, BriefingArtifactItem, BriefingEvidence } from '../../types/briefings'
 
 export type BriefingEvidenceState = {
+  onOpenCitation?: (id: string) => void
   openSource?: (source: BriefingEvidence) => (() => void) | undefined
   sessionId: string
   evidenceById: Record<string, BriefingEvidence>
   loadingIds: string[]
   errors: Record<string, string>
   onLoadEvidence: (sessionId: string, evidenceId: string) => Promise<void>
+}
+
+export function BriefingCitations({ item, state }: { item: BriefingArtifactItem; state: BriefingEvidenceState }) {
+  const { onOpenCitation, evidenceById, loadingIds, errors } = state
+  if (!onOpenCitation || !item.evidence_ids.length) return null
+  return <div className="mt-2 flex flex-wrap gap-2">
+    {item.evidence_ids.map((id, index) => {
+      const source = evidenceById[id]
+      const open = source && state.openSource?.(source)
+      const pending = loadingIds.includes(id)
+      const label = `Source ${index + 1}`
+      return <div key={id} className="flex flex-wrap items-center gap-1 font-mono text-xs text-violet-200">
+        {source && !open ? <span role="status">{label} · Item unavailable</span> :
+          <button type="button" className="hud-button" disabled={pending}
+            aria-label={`Open source ${index + 1} for ${item.title}`}
+            onClick={open ?? (() => onOpenCitation(id))}>{label}{pending && '…'}</button>}
+        {errors[id] && <span role="alert">{errors[id]} Try again.</span>}
+      </div>
+    })}
+  </div>
 }
 
 export function BriefingEvidenceRecords({
