@@ -232,7 +232,7 @@
 }
 .projects-tools { justify-content: flex-end; gap: .75rem; }
 .projects-tools button:last-child { width: 2.25rem; padding: 0; }
-.projects-tools .projects-lynx:disabled {
+.projects-tools .projects-lynx {
   color: var(--hud-lynx-text);
   border-color: color-mix(in srgb, var(--hud-lynx) 50%, transparent);
   background: color-mix(in srgb, var(--hud-lynx) 14%, var(--hud-obsidian));

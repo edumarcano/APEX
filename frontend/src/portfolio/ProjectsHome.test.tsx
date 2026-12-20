@@ -310,7 +310,7 @@ it('shows same-mode confirmed totals independently of partial caches and dismiss
   await user.tab()
   await user.tab()
   expect(star).toHaveFocus()
-  expect(screen.getByRole('button', { name: 'Ask Lynx' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Ask Lynx' })).toBeEnabled()
   await user.keyboard('{Escape}')
   expect(screen.queryByRole('button', { name: 'Open Desk' })).toBeNull()
   expect(star).toHaveFocus()

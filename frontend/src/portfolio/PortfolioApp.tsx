@@ -6,11 +6,12 @@ import { DeferredPresentation } from '../components/DeferredPresentation'
 import type { LibrarySearch } from './DeskLibrary'
 import { HeaderTools, type SyncState } from './HeaderTools'
 import { IssueLinkContext } from './issueDetail'
+import { LynxContext, type LynxCitation, type LynxItem } from './lynxContext'
 import { createPinDrafts, type PinDrafts } from './pinDrafts'
 import type { ActivitySession } from './ActivityWorkspace'
 import type { ActivityEntry, ActivityProps } from './PortfolioActivity'
 import type { DeskProps, DeskSession, DeskUndo } from './ProjectDesk'
-import { ProjectsHome, type HomePosition, type OpenProjectView } from './ProjectsHome'
+import { ProjectsHome, type HomePosition } from './ProjectsHome'
 import type { ProjectsHome as HomeSnapshot, ProjectReference } from './projectChoices'
 import type { Portfolio } from './types'
 import { usePortfolio } from './usePortfolio'
@@ -21,6 +22,7 @@ import './orbit.css'
 // Import only the project route so the standalone workspace stays out of the app.
 const loadActivity = () => import('./PortfolioActivity').then(({ default: Activity }) => ({ default: Activity }))
 const loadDesk = () => import('./ProjectDesk')
+const loadLynx = () => import('../components/LynxDrawer')
 
 const views = {
   desk: { label: 'Desk', path: 'M3 4h18v16H3z M3 10h18 M10 10v10' },
@@ -53,6 +55,12 @@ function PortfolioSession({ initialPosition, onModeChange }: {
 }) {
   const [halo, setHalo] = useState<HTMLElement | null>(null)
   const [destination, setDestination] = useState<Destination | null>(null)
+  const [drawer, setDrawer] = useState<{ mode: Portfolio['mode']; project?: ProjectOption; item?: LynxItem }>()
+  const [citation, setCitation] = useState<LynxCitation>()
+  const [notice, setNotice] = useState('')
+  const citationId = useRef(0)
+  const homePosition = useRef<((trigger: string) => HomePosition | undefined) | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
   const [sessions, setSessions] = useState(new Map<string, Session>())
   const [returnPosition, setReturnPosition] = useState(initialPosition)
   const [homeSnapshot, setHomeSnapshot] = useState<HomeSnapshot>()
@@ -80,7 +88,8 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     setHomeSnapshot(home)
   }, [homeMode])
 
-  const open: OpenProjectView = (entry, mode, position, repairId) => {
+  const open = (entry: ActivityEntry, mode: Portfolio['mode'], position: HomePosition, repairId?: string, view?: View) => {
+    setCitation(undefined)
     const drafts = entry.kind === 'project' && mode === homeMode
       ? sessions.get(entry.projectId)?.drafts ?? createPinDrafts() : createPinDrafts()
     if (entry.kind === 'project') setSessions(previous =>
@@ -90,11 +99,12 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     const needsActivity = entry.kind !== 'project'
     if (needsActivity) setActivityRequested(true)
     setDestination(entry.kind === 'project'
-      ? { entry, mode, position, drafts, repairId, view: repairId ? 'library' : 'desk' }
+      ? { entry, mode, position, drafts, repairId, view: view ?? (repairId ? 'library' : 'desk') }
       : { entry, mode, position, view: 'management' })
     if (needsActivity && portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === mode) portfolio.syncProjection()
   }
   const back = () => {
+    setCitation(undefined)
     setReturnPosition(destination?.position)
     setDestination(null)
   }
@@ -109,6 +119,57 @@ function PortfolioSession({ initialPosition, onModeChange }: {
   }
 
   const projectId = destination?.entry.kind === 'project' ? destination.entry.projectId : undefined
+  const projects = portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === homeMode
+    ? portfolio.state.portfolio.projects.filter(project => project.tracked)
+    : homeSnapshot?.projects ?? []
+  function openLynx(item?: LynxItem) {
+    if (!homeMode || drawer || destination?.view === 'management') return
+    const id = projectId ?? item?.project_id
+    const project = projects.find(p => p.id === id)
+    if ((id && !project) || (item && item.project_id !== id)) {
+      setNotice('This project is no longer available.')
+      return
+    }
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setNotice('')
+    setDrawer({ mode: homeMode, project: project && { id: project.id, name: project.name }, item })
+  }
+  function closeLynx() {
+    setDrawer(undefined)
+    const target = opener.current
+    requestAnimationFrame(() => {
+      if (target?.isConnected) target.focus({ preventScroll: true })
+      else document.querySelector<HTMLElement>('.projects-tools .projects-lynx')?.focus()
+    })
+  }
+  function followCitation(item: LynxItem) {
+    const project = projects.find(p => p.id === item.project_id)
+    const position = destination?.position ?? homePosition.current?.('projects-heading')
+    if (!project || !position || !drawer || position.mode !== drawer.mode) {
+      closeLynx()
+      setNotice('The cited project is no longer available.')
+      return
+    }
+    setDrawer(undefined)
+    const view = item.item_kind === 'project' ? 'desk' : 'library'
+    if (projectId === project.id) navigate(view)
+    else open({ kind: 'project', projectId: project.id, name: project.name }, drawer.mode, position, undefined, view)
+    if (view === 'library') setCitation({ ...item, requestId: ++citationId.current })
+  }
+  const acknowledge = useCallback((requestId: number) => {
+    setCitation(current => current?.requestId === requestId ? undefined : current)
+  }, [])
+  useLayoutEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
+          event.isComposing || event.repeat || event.key.toLowerCase() !== 'k' ||
+          document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
+      event.preventDefault()
+      openLynx()
+    }
+    document.addEventListener('keydown', shortcut)
+    return () => document.removeEventListener('keydown', shortcut)
+  })
   function remember(update: Session) {
     if (projectId) setSessions(previous => new Map(previous).set(projectId, { ...previous.get(projectId), ...update }))
   }
@@ -119,22 +180,29 @@ function PortfolioSession({ initialPosition, onModeChange }: {
 
   return <main className="portfolio projects-shell">
     <div className="orbit-sky"><CelestialBackground hoverHalo={destination ? null : halo} mode={destination ? 'workspace' : 'home'} /></div>
-    <div className="projects-frame">
+    <LynxContext value={{ open: openLynx, citation, acknowledge }}>
+    <div className="projects-frame" inert={!!drawer}>
+      {notice && <div role="alert">{notice} <button onClick={() => setNotice('')}>Dismiss</button></div>}
       <IssueLinkContext value={portfolio.recordRepositoryLinks}>
         <ProjectModeConflict value={() => onModeChange(destination?.position)}>
           {destination ? <ProjectView key={projectId} destination={destination} sync={sync}
-            projects={portfolio.state.phase === 'ready' && portfolio.state.portfolio.mode === destination.mode
-              ? portfolio.state.portfolio.projects.filter(project => project.tracked)
-              : homeSnapshot?.projects ?? []}
+            projects={projects}
             onSwitch={project => open({ kind: 'project', projectId: project.id, name: project.name }, destination.mode, destination.position)}
             portfolio={portfolio} onBack={back} navigate={navigate} requestPortfolio={() => setActivityRequested(true)}
             session={projectId ? sessions.get(projectId) : undefined} remember={remember} /> :
-            <ProjectsHome onHalo={setHalo} projectSettings={portfolio} requestPortfolio={() => setActivityRequested(true)}
+            <ProjectsHome positionRef={homePosition} onHalo={setHalo} projectSettings={portfolio} requestPortfolio={() => setActivityRequested(true)}
               portfolio={portfolio.state.phase === 'ready' ? portfolio.state.portfolio : undefined}
               sync={sync} onOpen={open} returnPosition={returnPosition} linkPolicy={portfolio} onHomeReady={onHomeReady} />}
         </ProjectModeConflict>
       </IssueLinkContext>
     </div>
+    </LynxContext>
+    {drawer && <DeferredPresentation load={loadLynx} componentProps={{
+      ...drawer, onClose: closeLynx, onCitation: followCitation, onModeConflict: () => onModeChange(destination?.position),
+    }} fallback={<button className="projects-settings-error" onClick={closeLynx}>Cancel opening Lynx</button>}
+      renderError={retry => <div className="projects-settings-error" role="alert">Lynx unavailable.
+        <button onClick={retry}>Retry</button><button onClick={closeLynx}>Close</button>
+      </div>} />}
   </main>
 }
 

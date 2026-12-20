@@ -1,0 +1,159 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { installDialogStub } from '../test/portfolioFixture'
+import LynxDrawer from './LynxDrawer'
+
+const props = {
+  mode: 'production' as const,
+  project: { id: 'p1', name: 'Alpha' },
+  onClose: vi.fn(), onCitation: vi.fn(), onModeConflict: vi.fn(),
+}
+const identity = { project_id: 'p1', item_id: 'r1', item_kind: 'reference' as const }
+const saved = { selected_model: 'cloud', enabled: true, allow_project_cloud: true,
+  cloud: { effort: 'low' }, local: { reasoning_mode: 'none' } }
+const agent = { display_name: 'Lynx', model_catalog: [{ model_id: 'cloud', display_name: 'Cloud A',
+  runtime: 'cloud', provider: 'openrouter', reasoning_options: ['low', 'high'] }] }
+const history = [{ id: 'c1', title: 'Old thread' }]
+const message = { id: 'm1', role: 'agent', content: 'Saved answer', status: 'completed', parent_message_id: null }
+const detail = { id: 'c1', active_leaf_message_id: 'm1', messages: [message] }
+const settings = (values = saved) => Response.json({ settings: { ask_apex: values } })
+const completed = () => new Response('event: run.completed\ndata: {}\n\n')
+
+function serve(route: (path: string, init: RequestInit, url: URL) => Response | Promise<Response> | undefined) {
+  const fetch = vi.fn(async (input: string, init: RequestInit) => {
+    const url = new URL(input)
+    const path = url.pathname.replace(/^\/api\/v1\/(cortex\/)?/, '')
+    const result = route(path, init, url)
+    if (result) return result
+    if (path === 'settings') return settings()
+    if (path === 'agent') return Response.json(agent)
+    if (path === 'conversations') return Response.json(init.method === 'POST' ? history[0] : history)
+    if (path === 'conversations/c1') return Response.json(detail)
+    if (path === 'runs/run/events') return completed()
+    return new Response(null, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetch)
+  return fetch
+}
+
+beforeEach(installDialogStub)
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
+
+it('discards stale history and item context on scope changes and closes on a mode conflict', async () => {
+  const user = userEvent.setup()
+  let finish!: (response: Response) => void
+  const late = new Promise<Response>(resolve => { finish = resolve })
+  const fetch = serve((path, _init, url) => {
+    if (path === 'conversations' && url.searchParams.has('project_id')) return late
+    if (path === 'briefing-sessions') return new Response('private detail', { status: 412 })
+  })
+  render(<LynxDrawer {...props} item={identity} />)
+  expect(screen.getByRole('textbox')).toHaveFocus()
+  expect(screen.queryByText('Portfolio brief')).toBeNull()
+  await user.type(screen.getByRole('textbox'), 'secret draft')
+  await user.selectOptions(screen.getByRole('combobox'), 'all')
+  await user.click(screen.getByRole('button', { name: 'Conversations' }))
+  await screen.findByText('Old thread')
+  await act(async () => finish(Response.json([{ id: 'c2', title: 'Private thread' }])))
+  expect(screen.queryByText('Private thread')).toBeNull()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  expect(screen.queryByText(/attached/)).toBeNull()
+  await user.click(screen.getByText('Portfolio brief'))
+  await waitFor(() => expect(props.onModeConflict).toHaveBeenCalledOnce())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  const request = fetch.mock.calls.find(([url]) => url.endsWith('briefing-sessions'))!
+  expect(JSON.parse(String(request[1].body))).toMatchObject({ profile_id: 'daily', project_scope: { kind: 'all' } })
+  expect(request[1].body).not.toContain('p1')
+})
+
+it('saves reasoning before sending a scoped question with only the selected item identity', async () => {
+  const user = userEvent.setup()
+  const fetch = serve((path, init) => {
+    if (path === 'settings' && init.method === 'PATCH') return settings({ ...saved, cloud: { effort: 'high' } })
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run' })
+  })
+  const item = { ...identity, locator: 'file:///private' }
+  render(<LynxDrawer {...props} item={item} />)
+  await user.click(await screen.findByRole('button', { name: /Model: Cloud A/ }))
+  await user.click(screen.getByRole('button', { name: /Reasoning, currently/ }))
+  await user.click(screen.getByRole('button', { name: 'High' }))
+  await user.click(screen.getByText('Open PRs'))
+  await screen.findByText('Saved answer')
+  await waitFor(() => expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly'))
+  const { calls } = fetch.mock
+  expect(JSON.parse(String(calls.find(([, init]) => init.method === 'PATCH')![1].body))).toEqual({ ask_apex: { cloud: { effort: 'high' } } })
+  const turn = JSON.parse(String(calls.find(([url]) => url.endsWith('/runs'))![1].body))
+  expect(turn).toMatchObject({ model_id: 'cloud', effort: 'high', project_scope: { kind: 'project', project_id: 'p1' } })
+  expect(turn.prompt).toContain('r1')
+  expect(turn.prompt).not.toContain('private')
+  for (const [url, init] of calls) {
+    expect(new Headers(init.headers).get('X-APEX-Portfolio-Mode')).toBe('production')
+    if (url.includes('/cortex/') && !url.endsWith('/agent') && !init.body) {
+      expect(new URL(url).searchParams.get('project_id')).toBe('p1')
+    }
+  }
+})
+
+it('locks cloud submissions when permission is off and does not echo server errors', async () => {
+  const user = userEvent.setup()
+  serve(path => path === 'settings' ? settings({ ...saved, allow_project_cloud: false })
+    : path === 'conversations' ? new Response('hidden failure', { status: 403 }) : undefined)
+  render(<LynxDrawer {...props} />)
+  await screen.findByText(/Cloud access to project data/)
+  await user.click(screen.getByRole('button', { name: 'Conversations' }))
+  expect(screen.getByRole('alert')).not.toHaveTextContent('hidden failure')
+  expect(screen.getByText('Catch me up')).toBeDisabled()
+  await user.type(screen.getByRole('textbox'), 'question')
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+})
+
+it('replays the pending branch, cancels in scope and restores the durable result', async () => {
+  const user = userEvent.setup()
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  let pending = true
+  const fetch = serve(path => {
+    if (path === 'conversations/c1' && pending) return Response.json({ ...detail, messages: [{ ...message, status: 'pending' }] })
+    if (path === 'runs') return Response.json([{ id: 'run', conversation_id: 'c1', agent_message_id: 'm1' }])
+    if (path === 'runs/run/events') return new Response(stream.readable)
+    if (path === 'runs/run/cancel') {
+      pending = false
+      return Response.json({ status: 'cancelling' })
+    }
+  })
+  render(<LynxDrawer {...props} />)
+  await user.click(screen.getByRole('button', { name: 'Conversations' }))
+  await user.click(await screen.findByText('Old thread'))
+  await act(async () => writer.write(new TextEncoder().encode('event: run.snapshot\ndata: {"answer":"Partial"}\n\n')))
+  await screen.findByText('Partial')
+  await user.click(screen.getByRole('button', { name: 'Cancel run' }))
+  expect(fetch.mock.calls.some(([url]) => url.includes('/cancel?project_scope=project&project_id=p1'))).toBe(true)
+  await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
+  await screen.findByText('Saved answer')
+  expect(screen.queryByText('Partial')).toBeNull()
+})
+
+it('opens saved catch-up evidence and navigates with the server identity', async () => {
+  const user = userEvent.setup()
+  const fetch = serve(path => {
+    if (path === 'briefing-sessions') return Response.json({ id: 's', conversation_id: 'c1', run_id: 'run' })
+    if (path === 'conversations/c1') return Response.json({ ...detail, messages: [{ ...message, request_metadata: { briefing_session_id: 's' } }] })
+    if (path === 'briefing-sessions/s') return Response.json({ id: 's', opening_message_id: 'm1', evidence_ids: ['source'],
+      configuration: { profile: { id: 'catch_up', label: 'Catch Up' }, execution_kind: 'demo' },
+      artifact: { created_at: '2026-01-01', sections: [], coverage: [], limitations: ['Partial coverage'] } })
+    if (path === 'briefing-sessions/s/evidence/source') return Response.json({ ...identity, source: 'desk', content: 'Reference text' })
+  })
+  render(<LynxDrawer {...props} mode="demo" />)
+  await waitFor(() => expect(screen.getByText('Catch me up')).toBeEnabled())
+  await user.click(screen.getByText('Catch me up'))
+  await screen.findByText(/Source coverage and limits/)
+  fireEvent.click(screen.getByText(/Other captured evidence/))
+  fireEvent.click(screen.getByText(/Inspect source record/))
+  await user.click(await screen.findByRole('button', { name: 'Open reference' }))
+  expect(props.onCitation).toHaveBeenCalledWith(identity)
+  const request = fetch.mock.calls.find(([url]) => url.endsWith('briefing-sessions'))!
+  expect(JSON.parse(String(request[1].body))).toMatchObject({ profile_id: 'catch_up', model_id: 'demo/daily-fixture',
+    project_scope: { kind: 'project', project_id: 'p1' } })
+})

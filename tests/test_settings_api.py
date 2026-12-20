@@ -197,6 +197,16 @@ class SettingsApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
         self.assertFalse(self.local_path.exists())
 
+    def test_stale_drawer_cannot_save_model_preferences_in_another_mode(self) -> None:
+        with mock.patch("core.config.DEMO_MODE", False), mock.patch("core.config.is_dev_mode", return_value=False):
+            response = self.client.patch(
+                "/api/v1/settings", headers={"X-APEX-Portfolio-Mode": "sandbox"},
+                json={"ask_apex": {"allow_project_search": True}},
+            )
+        self.assertEqual(response.status_code, 412)
+        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_search)
+        self.assertFalse(self.local_path.exists())
+
     def test_patch_football_and_market_symbol_lists(self) -> None:
         response = self.client.patch(
             "/api/v1/settings",

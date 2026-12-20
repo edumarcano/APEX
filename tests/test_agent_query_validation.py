@@ -19,9 +19,27 @@ from core.agent.types import (
     ToolSelectionDiagnostics,
 )
 from core.api.cortex import query_agent
+from core.api.demo import run_demo_agent_query
+from core.project_scope import ProjectAccess, ProjectScope, bind_project
 
 
 class LocalEffortRejectionTests(unittest.TestCase):
+    def test_project_demo_uses_fixture_without_cloud_consent_or_provider_execution(self) -> None:
+        access = ProjectAccess(ProjectScope(kind="all"), "demo", mock.Mock())
+        with (
+            mock.patch("core.config.DEMO_MODE", True),
+            mock.patch("core.api.cortex.DEMO_MODE", True),
+            mock.patch("core.api.cortex._execute_agent_turn") as execute,
+            mock.patch("core.api.cortex.run_demo_agent_query", wraps=run_demo_agent_query) as fixture,
+            bind_project(access),
+        ):
+            response = query_agent(AgentQueryRequest(
+                prompt="Open PRs", model_id="z-ai/glm-5.3-flash", selected_tool_names=[],
+            ))
+        fixture.assert_called_once()
+        execute.assert_not_called()
+        self.assertTrue(response.answer)
+
     def test_local_model_rejects_effort_with_400(self) -> None:
         with mock.patch("core.api.cortex.DEMO_MODE", False), mock.patch(
             "core.api.cortex.is_dev_mode", return_value=True

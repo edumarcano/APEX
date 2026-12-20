@@ -4,6 +4,7 @@ import { formatBriefingTime } from '../../lib/briefingFormat'
 import type { BriefingArtifact, BriefingArtifactItem, BriefingEvidence } from '../../types/briefings'
 
 export type BriefingEvidenceState = {
+  openSource?: (source: BriefingEvidence) => (() => void) | undefined
   sessionId: string
   evidenceById: Record<string, BriefingEvidence>
   loadingIds: string[]
@@ -25,6 +26,7 @@ export function BriefingEvidenceRecords({
   return <div className="mt-2 space-y-2">
     {evidenceIds.map((id) => {
       const source = evidenceById[id]
+      const openSource = source && state.openSource?.(source)
       const isExternalReport = source?.source === 'external_report' || source?.record_reference?.kind === 'external_activity'
       return <details key={id} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2" onToggle={(event: SyntheticEvent<HTMLDetailsElement>) => {
         if (event.currentTarget.open && !source && !loadingIds.includes(id)) void onLoadEvidence(sessionId, id)
@@ -40,6 +42,7 @@ export function BriefingEvidenceRecords({
         {loadingIds.includes(id) ? <p className="mt-2 text-xs text-zinc-500" role="status">Loading saved evidence…</p> : null}
         {errors[id] ? <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-200" role="alert"><span>{errors[id]}</span><button type="button" onClick={() => void onLoadEvidence(sessionId, id)} className="text-[#A5C7FF] hover:text-white">Retry</button></div> : null}
         {source ? <>
+          {openSource && <button type="button" className="mt-2 text-xs text-violet-200 underline" onClick={openSource}>Open {source.item_kind === 'github' ? 'GitHub item' : source.item_kind}</button>}
           <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[10px] text-zinc-400">
             <dt>Source ID</dt><dd className="break-all text-zinc-300">{source.source_id}</dd>
             <dt>Identity</dt><dd>{source.identity_kind}</dd>

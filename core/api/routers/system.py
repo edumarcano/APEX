@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 
 from core import config, database, scanner
 from core.config import DEMO_MODE, is_dev_mode
+from core.project_scope import current_mode
 from core.agent.catalog import (
     AGENT_SPECS,
     resolve_agent_display_name,
@@ -176,6 +177,9 @@ async def patch_runtime_settings(
     snapshot unchanged.
     """
     store = get_settings_store()
+    displayed_mode = request.headers.get("X-APEX-Portfolio-Mode")
+    if displayed_mode is not None and displayed_mode != current_mode():
+        raise HTTPException(status_code=412, detail="Project mode changed.")
     previous_llama = store.get_snapshot().llama_cpp
     dirty = payload.model_dump(exclude_none=True)
     if not dirty:

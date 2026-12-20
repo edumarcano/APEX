@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 
 import type { usePortfolio } from './usePortfolio'
+import { useLynx } from './lynxContext'
 import { DeferredPresentation } from '../components/DeferredPresentation'
 
 const loadSettings = () => import('../UnifiedSettings')
@@ -14,6 +15,7 @@ export function HeaderTools({ sync, portfolio, onRequest }: {
   onRequest?: () => void
 }) {
   const [settings, setSettings] = useState(false)
+  const lynx = useLynx()
   const gear = useRef<HTMLButtonElement>(null)
   function close() {
     setSettings(false)
@@ -21,7 +23,8 @@ export function HeaderTools({ sync, portfolio, onRequest }: {
   }
   return <>
     <div className="projects-tools">
-      <button type="button" className="projects-lynx" disabled title="Lynx is not available yet">Lynx</button>
+      <button type="button" className="projects-lynx" aria-haspopup="dialog" aria-keyshortcuts="Control+k"
+        onClick={() => lynx.open()}>Lynx</button>
       <span className="projects-sync" role="img" aria-label={status[sync]} title={status[sync]} data-sync={sync} />
       <button ref={gear} type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog" onClick={() => { onRequest?.(); setSettings(true) }}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
