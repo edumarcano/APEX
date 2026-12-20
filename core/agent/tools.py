@@ -482,12 +482,12 @@ def get_briefing_history(limit: int = 5) -> dict[str, Any]:
 
 def register_native_capabilities() -> None:
     """Register the built-in read-only Agent capabilities when absent."""
-    from core.agent import capabilities as capabilities_module
+    from core.agent.capabilities import _ensure_native_capabilities_loaded
 
-    # Direct registry probe avoids re-entering ensure while registering.
-    if "get_weather_forecast" in capabilities_module._REGISTRY._entries:
-        return
+    _ensure_native_capabilities_loaded()
 
+
+def _register_native_capabilities() -> None:
     native_common = {
         "origin": "native",
         "risk": "read",
@@ -1058,6 +1058,3 @@ def register_native_capabilities() -> None:
             ),
             _reject_microsoft_todo_task_mutation,
         )
-
-
-register_native_capabilities()

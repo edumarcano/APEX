@@ -522,17 +522,19 @@ class CapabilityRegistry:
 
 _REGISTRY = CapabilityRegistry()
 _NATIVE_LOAD_LOCK = threading.RLock()
+_NATIVE_LOADED = False
 
 
 def _ensure_native_capabilities_loaded() -> None:
-    """Import and register native tools when the registry is empty."""
+    global _NATIVE_LOADED
     with _NATIVE_LOAD_LOCK:
-        if _REGISTRY.contains("get_weather_forecast"):
+        if _NATIVE_LOADED:
             return
         # Local import avoids an import cycle with core.agent.tools.
-        from core.agent.tools import register_native_capabilities
+        from core.agent.tools import _register_native_capabilities
 
-        register_native_capabilities()
+        _register_native_capabilities()
+        _NATIVE_LOADED = True
 
 
 def register_capability(
@@ -616,4 +618,7 @@ def validate_capability_arguments(
 
 def clear_capability_registry_for_tests() -> None:
     """Remove all registered capabilities. Test helper only."""
-    _REGISTRY.clear()
+    global _NATIVE_LOADED
+    with _NATIVE_LOAD_LOCK:
+        _REGISTRY.clear()
+        _NATIVE_LOADED = False
