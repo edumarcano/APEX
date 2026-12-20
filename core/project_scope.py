@@ -15,6 +15,7 @@ from core.settings import get_settings_store
 
 if TYPE_CHECKING:
     from core.portfolio.store import PortfolioStore
+    from core.settings.models import AgentSettings
 
 
 class ProjectScope(BaseModel):
@@ -31,9 +32,13 @@ class ProjectScope(BaseModel):
 
 
 def current_mode() -> PortfolioMode:
+    return _mode_for(get_settings_store().get_snapshot().ask_apex)
+
+
+def _mode_for(settings: AgentSettings) -> PortfolioMode:
     if DEMO_MODE:
         return "demo"
-    if is_dev_mode() and get_settings_store().get_snapshot().ask_apex.sandbox_mode:
+    if is_dev_mode() and settings.sandbox_mode:
         return "sandbox"
     return "production"
 
@@ -55,8 +60,16 @@ class ProjectAccess:
         return f"{self.mode}:project:{self.scope.project_id}" if self.scope.project_id else f"{self.mode}:all"
 
     def validate(self) -> None:
-        if self.mode != current_mode():
+        self._validated_settings()
+
+    def _validated_settings(self) -> AgentSettings:
+        settings = get_settings_store().get_snapshot().ask_apex
+        if self.mode != _mode_for(settings):
             raise PermissionError("Project mode changed.")
+        self._validate_target()
+        return settings
+
+    def _validate_target(self) -> None:
         if self.scope.project_id:
             from core.portfolio.store import PortfolioProjectNotFoundError
 
@@ -67,15 +80,13 @@ class ProjectAccess:
                 raise PermissionError("Project unavailable.") from exc
 
     def require_model(self, runtime: str) -> None:
-        self.validate()
-        if runtime != "local" and not (
-            self.allow_cloud and get_settings_store().get_snapshot().ask_apex.allow_project_cloud
-        ):
+        settings = self._validated_settings()
+        if runtime != "local" and not (self.allow_cloud and settings.allow_project_cloud):
             raise PermissionError("Cloud access to project data is disabled.")
 
     def search_allowed(self) -> bool:
-        self.validate()
-        return self.allow_search and get_settings_store().get_snapshot().ask_apex.allow_project_search
+        settings = self._validated_settings()
+        return self.allow_search and settings.allow_project_search
 
 
 def admit_project(scope: ProjectScope | None, store: PortfolioStore | None) -> ProjectAccess | None:
@@ -84,8 +95,8 @@ def admit_project(scope: ProjectScope | None, store: PortfolioStore | None) -> P
     if store is None:
         raise PermissionError("Project storage unavailable.")
     settings = get_settings_store().get_snapshot().ask_apex
-    access = ProjectAccess(scope, current_mode(), store, settings.allow_project_cloud, settings.allow_project_search)
-    access.validate()
+    access = ProjectAccess(scope, _mode_for(settings), store, settings.allow_project_cloud, settings.allow_project_search)
+    access._validate_target()
     return access
 
 

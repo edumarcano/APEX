@@ -17,6 +17,7 @@ class ProjectAdmissionTests(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.agent = SimpleNamespace(sandbox_mode=False, allow_project_cloud=False, allow_project_search=False)
         settings = self.enterContext(patch("core.project_scope.get_settings_store"))
+        self.snapshot = settings.return_value.get_snapshot
         settings.return_value.get_snapshot.return_value = SimpleNamespace(ask_apex=self.agent)
         self.enterContext(patch("core.project_scope.DEMO_MODE", False))
         self.enterContext(patch("core.project_scope.is_dev_mode", return_value=True))
@@ -52,6 +53,25 @@ class ProjectAdmissionTests(unittest.TestCase):
         with bind_project(admit_project(ProjectScope(kind="all"), self.store)):
             self.assertFalse(policy.permits_retrieval)
         self.assertTrue(policy.permits_retrieval)
+
+    def test_mode_and_consent_are_never_combined_across_settings_revisions(self):
+        scope = ProjectScope(kind="all")
+        self.agent.allow_project_cloud = self.agent.allow_project_search = True
+        access = admit_project(scope, self.store)
+        production = SimpleNamespace(ask_apex=SimpleNamespace(
+            sandbox_mode=False, allow_project_cloud=False, allow_project_search=False,
+        ))
+        sandbox = SimpleNamespace(ask_apex=SimpleNamespace(
+            sandbox_mode=True, allow_project_cloud=True, allow_project_search=True,
+        ))
+        self.snapshot.side_effect = [production, sandbox]
+        with self.assertRaises(PermissionError):
+            access.require_model("cloud")
+        self.snapshot.side_effect = [production, sandbox]
+        self.assertFalse(access.search_allowed())
+        self.snapshot.side_effect = [sandbox, production, production]
+        admitted = admit_project(scope, self.store)
+        self.assertEqual(admitted.mode, "sandbox")
 
     def test_new_consent_requires_a_new_run_and_revocation_takes_effect_immediately(self):
         scope = ProjectScope(kind="all")
