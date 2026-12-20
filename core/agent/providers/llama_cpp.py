@@ -25,6 +25,7 @@ from core.agent.providers.llama_cpp_lifecycle import get_auth_headers, get_http_
 from core.agent.providers.llama_cpp_models import LlamaCppModelProfile
 from core.agent.tool_schemas import descriptor_to_openai_schema, estimate_json_tokens
 from core.agent.types import AgentMessage, TokenUsage, ToolCall, ToolResult
+from core.agent.providers.project_access import model_tools, require_model_attempt
 from core.agent.providers.llama_cpp_runtime import get_llama_cpp_host
 
 _LOGGER = logging.getLogger(__name__)
@@ -232,6 +233,7 @@ def _extract_error_detail(response: requests.Response | None) -> str:
 def _post_chat_stream(
     payload: dict[str, Any], profile: LlamaCppModelProfile, *, execution_control: Any | None = None,
     stream_observer: ProviderStreamObserver | None = None,
+    tools: list[CapabilityDescriptor] | None = None,
 ) -> dict[str, Any]:
     """Consume llama.cpp SSE while retaining only normalized response fields."""
     host = get_llama_cpp_host()
@@ -240,6 +242,7 @@ def _post_chat_stream(
         timeout = min(timeout, max(0.1, execution_control.remaining_seconds()))
     response: requests.Response | None = None
     try:
+        require_model_attempt("local", tools or [])
         response = get_http_session().post(
             f"{host.rstrip('/')}/v1/chat/completions", params={"autoload": "false"},
             json=payload, headers=get_auth_headers(), timeout=timeout, stream=True,
@@ -572,6 +575,7 @@ class LlamaCppProvider:
         output_schema: dict[str, Any] | None = None,
         output_token_limit: int | None = None,
     ) -> ProviderTurnResult:
+        tools, _ = model_tools("local", tools)
         system_instruction = system_instruction_override or profile.system_instruction
         resolved_max_tokens = (
             profile.tool_select_max_tokens if tools else profile.final_answer_max_tokens
@@ -611,7 +615,7 @@ class LlamaCppProvider:
         started = time.perf_counter()
         try:
             data = _post_chat_stream(
-                payload, profile, execution_control=execution_control,
+                payload, profile, tools=tools, execution_control=execution_control,
                 stream_observer=stream_observer,
             )
         except LlamaCppRequestError as exc:
@@ -649,7 +653,7 @@ class LlamaCppProvider:
                     "json_schema": {"name": "apex_output", "schema": output_schema, "strict": True},
                 }
             data = _post_chat_stream(
-                payload, profile, execution_control=execution_control,
+                payload, profile, tools=tools, execution_control=execution_control,
                 stream_observer=stream_observer,
             )
 

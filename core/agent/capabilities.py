@@ -292,7 +292,7 @@ def _run_handler(
                 ) from exc
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(asyncio.run, _async_call())
+            future = pool.submit(contextvars.copy_context().run, asyncio.run, _async_call())
             try:
                 return future.result(timeout=timeout_seconds + 1.0)
             except concurrent.futures.TimeoutError as exc:
@@ -571,10 +571,19 @@ def list_agent_capabilities() -> list[CapabilityDescriptor]:
     _ensure_native_capabilities_loaded()
     from core.settings import get_settings_store
 
-    descriptors = _REGISTRY.list_agent_capabilities()
-    if not get_settings_store().get_snapshot().features.calendar:
-        return [item for item in descriptors if item.name != "get_upcoming_calendar_events"]
-    return descriptors
+    from core.agent.tools import PROJECT_TOOL_NAMES
+    from core.project_scope import current_access
+
+    access = current_access()
+    allow_mcp = access is None or access.search_allowed()
+    calendar = get_settings_store().get_snapshot().features.calendar
+    return [
+        item for item in _REGISTRY.list_agent_capabilities()
+        if item.risk == "read"
+        and (calendar or item.name != "get_upcoming_calendar_events")
+        and (access is not None or item.name not in PROJECT_TOOL_NAMES)
+        and (allow_mcp or item.origin != "mcp")
+    ]
 
 
 def is_client_display_enabled(name: str) -> bool:

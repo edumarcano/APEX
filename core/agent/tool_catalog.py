@@ -8,7 +8,6 @@ state for the selector UI.
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -16,7 +15,6 @@ from typing import Literal
 from core.runtime_paths import get_runtime_paths, initialize_environment
 
 from core.agent.capabilities import (
-    CapabilityDescriptor,
     get_capability_descriptor,
     list_agent_capabilities,
     namespaced_capability_name,
@@ -29,12 +27,13 @@ from core.agent.tool_schemas import (
     project_descriptor_for_model,
 )
 from core.agent.types import (
-    AgentKey,
     ToolCatalogGroup,
     ToolCatalogResponse,
     ToolCatalogTool,
     ToolProfileMetadata,
 )
+from core.agent.tools import PROJECT_TOOL_NAMES
+from core.project_scope import current_access
 from core.config import DEMO_MODE, is_dev_mode
 from core.mcp import get_mcp_manager, load_mcp_config
 from core.mcp.models import McpRuntimeConfig, McpServerConfig
@@ -62,20 +61,14 @@ APEX_TOOL_FAMILIES: tuple[ApexToolFamily, ...] = (
     ApexToolFamily(
         "schedule",
         "Schedule",
-        "Calendar events and pending reminders.",
-        ("get_upcoming_calendar_events", "get_active_reminders"),
+        "Upcoming events from selected calendars.",
+        ("get_upcoming_calendar_events",),
     ),
     ApexToolFamily(
-        "weather",
-        "Weather",
-        "Current conditions and multi-day forecasts up to 14 days.",
-        ("get_weather_forecast",),
-    ),
-    ApexToolFamily(
-        "formula_1",
-        "Formula 1",
-        "Driver standings and season race calendar.",
-        ("get_f1_driver_standings", "get_f1_season_calendar"),
+        "projects",
+        "Projects",
+        "Read the Desk, Library and activity for projects in scope.",
+        PROJECT_TOOL_NAMES,
     ),
     ApexToolFamily(
         "web_search",
@@ -84,42 +77,10 @@ APEX_TOOL_FAMILIES: tuple[ApexToolFamily, ...] = (
         (),
     ),
     ApexToolFamily(
-        "market",
-        "Market",
-        "Quotes, symbols, company details, time series, and market news.",
-        (),
-    ),
-    ApexToolFamily(
         "briefings",
         "Briefings",
         "Recent persisted APEX briefing history.",
         ("get_briefing_history",),
-    ),
-    ApexToolFamily(
-        "reports",
-        "Reports",
-        "Find and read received external activity reports.",
-        ("search_activity_reports", "get_activity_report"),
-    ),
-    ApexToolFamily(
-        "personal_context",
-        "Personal Context",
-        "Approval-gated capture of operator-provided personal context.",
-        ("remember_personal_context",),
-    ),
-    ApexToolFamily(
-        "microsoft_todo",
-        "Microsoft To Do",
-        "Microsoft To Do lists, tasks, and approval-gated task actions.",
-        (
-            "list_microsoft_todo_lists",
-            "list_microsoft_todo_tasks",
-            "create_microsoft_todo_task",
-            "update_microsoft_todo_task",
-            "complete_microsoft_todo_task",
-            "reopen_microsoft_todo_task",
-            "delete_microsoft_todo_task",
-        ),
     ),
 )
 
@@ -135,15 +96,10 @@ _FAMILY_BY_TOOL.update(
         # their server group.
         "brave_brave_web_search": "web_search",
         "brave_brave_news_search": "web_search",
-        "alphavantage_symbol_search": "market",
-        "alphavantage_global_quote": "market",
-        "alphavantage_time_series_daily": "market",
-        "alphavantage_company_overview": "market",
-        "alphavantage_news_sentiment": "market",
     }
 )
 
-_KNOWN_MCP_SERVER_IDS = frozenset(("github", "brave", "alphavantage"))
+_KNOWN_MCP_SERVER_IDS = frozenset(("github", "brave"))
 _NAME_SANITIZE = re.compile(r"[^a-z0-9_]+")
 
 
@@ -177,7 +133,6 @@ def _category_for_tool(name: str, source_id: str | None = None) -> str | None:
         return category
     return {
         "brave": "web_search",
-        "alphavantage": "market",
     }.get(source_id or "")
 
 
@@ -249,8 +204,6 @@ def _native_availability(name: str) -> tuple[bool, str | None]:
 
         if not get_settings_store().get_snapshot().features.calendar:
             return False, "Calendar is disabled."
-    if name in {"search_gmail", "get_gmail_message"}:
-        return False, "Gmail is disabled."
     if name == "search_apex_docs":
         if DEMO_MODE:
             return False, "APEX documentation search is unavailable in demo mode."
@@ -266,46 +219,21 @@ def _native_availability(name: str) -> tuple[bool, str | None]:
         except Exception:
             return False, "Local retrieval is unavailable."
 
-    connector_name = {
-        "get_weather_forecast": "weather",
-        "get_upcoming_calendar_events": "calendar",
-    }.get(name)
-    weather_device_eligible = False
-    if name == "get_weather_forecast":
-        from core.device_context import weather_location_eligible
-
-        weather_device_eligible = weather_location_eligible()
-    if connector_name is not None:
+    if name == "get_upcoming_calendar_events":
         try:
             from core.telemetry.service import get_telemetry_service
 
             snapshot = get_telemetry_service().latest()
             health = (
-                snapshot.modules.get(connector_name) if snapshot is not None else None
+                snapshot.modules.get("calendar") if snapshot is not None else None
             )
         except Exception:
             health = None
         if health is not None and health.status in {"unavailable", "disabled"}:
-            can_replace_missing_location = (
-                name == "get_weather_forecast"
-                and health.status == "unavailable"
-                and health.reason_code == "missing_credentials"
-                and weather_device_eligible
-            )
-            if can_replace_missing_location:
-                health = None
-        if health is not None and health.status in {"unavailable", "disabled"}:
             reason = health.reason_code.replace("_", " ").strip()
             if reason and reason != "ok":
-                return False, f"{connector_name.title()} is unavailable ({reason})."
+                return False, f"Calendar is unavailable ({reason})."
 
-    if name == "get_weather_forecast":
-        from core.device_context import default_weather_available
-
-        if not default_weather_available():
-            return False, "Weather is not configured (TARGET_LOCATION is missing)."
-
-    if name == "get_upcoming_calendar_events":
         paths = get_runtime_paths()
         credentials_path = paths.google_credentials_path
         token_path = paths.google_token_path
@@ -313,25 +241,6 @@ def _native_availability(name: str) -> tuple[bool, str | None]:
             return False, "Google Workspace credentials are not configured."
         if not token_path.exists():
             return False, "Google Workspace authentication is required."
-
-    if name in {"list_microsoft_todo_lists", "list_microsoft_todo_tasks"}:
-        if not os.getenv("MICROSOFT_TODO_CLIENT_ID", "").strip():
-            return False, "Microsoft To Do is not configured."
-        try:
-            from clients.microsoft_auth import get_microsoft_auth_service
-
-            auth_service = get_microsoft_auth_service()
-            if auth_service is not None:
-                auth_status = auth_service.status_snapshot()
-                if auth_status.state == "authentication-required":
-                    return False, "Microsoft To Do authentication is required."
-                if auth_status.state in {"disconnected", "degraded", "not-configured"}:
-                    return False, (
-                        auth_status.auth_error_message
-                        or "Microsoft To Do is disconnected."
-                    )
-        except Exception:
-            return False, "Microsoft To Do runtime is unavailable."
 
     return True, None
 
@@ -397,33 +306,23 @@ def build_tool_catalog(
         settings.ask_apex.cloud.hosted_tools.google_search,
         settings.ask_apex.cloud.hosted_tools.google_maps,
     )
+    access = current_access()
+    allow_search = access is None or access.search_allowed()
     hosted_tools = hosted_tools_for_model(
         model_profile,
-        google_search_enabled=google_search,
-        google_maps_enabled=google_maps,
+        google_search_enabled=allow_search and google_search,
+        google_maps_enabled=allow_search and google_maps,
     )
     config = load_mcp_config()
-    configured_mcp = _configured_mcp_tools(config)
+    configured_names = _configured_mcp_tools(config)
+    configured_mcp = configured_names if allow_search else {}
     descriptors = {
         descriptor.name: descriptor for descriptor in list_agent_capabilities()
     }
     for capability_name in configured_mcp:
         descriptor = get_capability_descriptor(capability_name)
-        if descriptor is not None:
+        if descriptor is not None and descriptor.origin == "mcp":
             descriptors[capability_name] = descriptor
-
-    from core.actions.runtime import get_action_service
-
-    action_service = get_action_service()
-
-    def action_allowed(descriptor: CapabilityDescriptor) -> bool:
-        return (
-            not DEMO_MODE
-            and descriptor.origin == "native"
-            and descriptor.risk in {"write", "destructive"}
-            and action_service is not None
-            and action_service.supports(descriptor.name)
-        )
 
     allowed = {
         descriptor.name
@@ -434,7 +333,7 @@ def build_tool_catalog(
             dev_mode=True,
         )
         if descriptor.expose_to_agent
-        and (descriptor.risk == "read" or action_allowed(descriptor))
+        and descriptor.risk == "read"
     }
 
     catalog_tools: dict[str, ToolCatalogTool] = {}
@@ -452,33 +351,14 @@ def build_tool_catalog(
             available, unavailable_reason = _mcp_availability(
                 name, config=config, configured=configured_mcp
             )
-        elif name in {"search_activity_reports", "get_activity_report"}:
-            from core.agent.report_access import report_read_availability
-
-            report_partition = execution_partition or (
-                "sandbox" if sandbox_active else "production"
-            )
-            available, unavailable_reason = report_read_availability(
-                model_id=resolved_model_id,
-                partition=report_partition,
-            )
         else:
             available, unavailable_reason = _native_availability(name)
 
         allowed_for_agent = name in allowed
         if not allowed_for_agent:
-            unavailable_reason = (
-                "This tool is outside the selected Agent policy."
-                if descriptor.name in descriptors
-                else unavailable_reason
-            )
-        if descriptor.risk != "read" and not action_allowed(descriptor):
-            allowed_for_agent = False
-            unavailable_reason = (
-                "This tool risk is not permitted for Agent turns."
-                if descriptor.origin == "mcp" or DEMO_MODE
-                else "This action capability has no registered executor and verifier."
-            )
+            unavailable_reason = "This tool is outside the selected Agent policy."
+        if descriptor.risk != "read":
+            unavailable_reason = "This tool risk is not permitted for Agent turns."
 
         projected = project_descriptor_for_model(resolved_model_id, descriptor)
         schema_tokens = estimate_json_tokens(
@@ -537,6 +417,8 @@ def build_tool_catalog(
     for profile in profiles:
         for name in profile.tool_names:
             if name in catalog_tools:
+                continue
+            if not allow_search and (name in configured_names or server_id_for_tool(name)):
                 continue
             server_id = server_id_for_tool(name)
             origin = "mcp" if server_id is not None else "native"

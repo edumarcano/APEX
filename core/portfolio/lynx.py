@@ -77,6 +77,8 @@ def _reference(row: sqlite3.Row) -> dict:
         if row["matched_pin"] is None:
             return {**item, "title": None, "available": False}
         item.update(title=row["pin_text"][:512], status=row["pin_status"], pin_id=row["matched_pin"])
+        if len(row["pin_text"]) > 512:
+            item["truncated"] = True
     elif source == "github":
         context = PortfolioStore._github_context(row)
         if not context["available"]:

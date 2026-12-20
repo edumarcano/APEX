@@ -16,11 +16,11 @@ class ProjectAdmissionTests(unittest.TestCase):
         self.store = PortfolioStore(sqlite3.connect(":memory:"))
         self.addCleanup(self.store.close)
         self.agent = SimpleNamespace(sandbox_mode=False, allow_project_cloud=False, allow_project_search=False)
-        settings = self.enterContext(patch("core.project_scope.get_settings_store"))
+        settings = self.enterContext(patch("core.settings.get_settings_store"))
         self.snapshot = settings.return_value.get_snapshot
         settings.return_value.get_snapshot.return_value = SimpleNamespace(ask_apex=self.agent)
-        self.enterContext(patch("core.project_scope.DEMO_MODE", False))
-        self.enterContext(patch("core.project_scope.is_dev_mode", return_value=True))
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=True))
 
     def test_absence_never_implies_all_or_inherits_an_outer_run(self):
         access = admit_project(ProjectScope(kind="all"), self.store)

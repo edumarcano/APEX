@@ -14,9 +14,16 @@ from uuid import UUID, uuid4
 
 from unittest.mock import MagicMock, patch
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from core.portfolio.models import PortfolioEnrollment
+from core.portfolio.store import PortfolioStore
+from core.project_scope import current_access, current_mode
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.types import AgentMessage, AgentQueryResponse, TokenUsage
 from core.api.routers.cortex import (
+    router,
     _resolved_turn_metadata,
     _submit_run,
     _validate_replayed_turn,
@@ -72,6 +79,85 @@ class RunCoordinatorTests(unittest.TestCase):
             max_model_turns=6,
             max_tool_calls=10,
         )
+
+    @patch("core.api.routers.cortex.get_retrieval_service")
+    @patch("core.api.routers.cortex.query_agent")
+    def test_project_turn_http_isolation_and_replay(self, query, retrieval) -> None:
+        portfolio = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(portfolio.close)
+        partition = "production" if current_mode() == "production" else "sandbox"
+        project = portfolio.enroll(partition, PortfolioEnrollment(name="First", repository="owner/first"))
+        other = portfolio.enroll(partition, PortfolioEnrollment(name="Second", repository="owner/second"))
+        app = FastAPI()
+        app.include_router(router)
+        app.state.portfolio_store = portfolio
+        coordinator = CortexRunCoordinator(self.service, max_workers=1)
+        set_conversation_service(ConversationService(self.conversations, history_limit=20))
+        self.addCleanup(set_conversation_service, None)
+        set_run_service(self.service)
+        self.addCleanup(set_run_service, None)
+        set_run_coordinator(coordinator)
+        self.addCleanup(set_run_coordinator, None)
+        self.addCleanup(coordinator.close)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        def answer(payload, **kwargs):
+            self.assertEqual(current_access().scope.project_id, project.id)
+            self.assertFalse(kwargs["context_bundle"].enabled)
+            return AgentQueryResponse(answer="Private answer", agent_used={})
+
+        query.side_effect = answer
+        scope = {"kind": "project", "project_id": project.id}
+        params = {"project_scope": "project", "project_id": project.id}
+        conversations = "/api/v1/cortex/conversations"
+        runs = "/api/v1/cortex/runs"
+        created = client.post(conversations, json={"project_scope": scope})
+        url = f"{conversations}/{created.json()['id']}"
+        turn = {
+            "project_scope": scope, "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
+            "prompt": "Private question", "model_id": "gemma-4-E2B-Q4_K_M.gguf",
+        }
+        denied = client.post(url + "/runs", json={**turn, "model_id": "z-ai/glm-5.3-flash"})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(client.get(url, params=params).json()["messages"], [])
+        completed = client.post(url + "/turns", json=turn)
+        self.assertEqual(completed.json()["answer"], "Private answer")
+        preflight = "/api/v1/cortex/tool-preflight"
+        estimate = {"conversation_id": created.json()["id"], "model_id": turn["model_id"]}
+        self.assertEqual(client.post(preflight, json=estimate).status_code, 404)
+        scoped = client.post(preflight, json={**estimate, "project_scope": scope})
+        self.assertGreater(scoped.json()["breakdown"]["conversation_history"], 0)
+        self.assertEqual(scoped.json()["breakdown"]["retrieved_context"], 0)
+        replay = client.post(url + "/runs", json=turn)
+        run_url = f"{runs}/{replay.json()['id']}"
+        self.assertEqual(client.get(run_url, params=params).json()["status"], "completed")
+        self.assertEqual(client.get(runs, params=params).json(), [replay.json()])
+        self.assertEqual(client.get(run_url + "/events", params=params).status_code, 200)
+        for unauthorized in ({}, {"project_scope": "all"}, {**params, "project_id": other.id}):
+            with self.subTest(unauthorized=unauthorized):
+                self.assertEqual(client.get(conversations, params=unauthorized).json(), [])
+                self.assertEqual(client.get(runs, params=unauthorized).json(), [])
+                for path in (url, run_url, run_url + "/events"):
+                    self.assertEqual(client.get(path, params=unauthorized).status_code, 404)
+                self.assertEqual(client.post(run_url + "/cancel", params=unauthorized).status_code, 404)
+        wrong = {**turn, "project_scope": {"kind": "all"}}
+        self.assertEqual(client.post(url + "/runs", json=wrong).status_code, 404)
+        self.assertEqual(client.patch(url, json={"title": "Other"}).status_code, 404)
+        self.assertEqual(client.delete(url).status_code, 404)
+        self.assertEqual(client.get(conversations, params={"project_id": project.id}).status_code, 422)
+        for ambiguous in (
+            [("project_scope", "project"), ("project_id", other.id), ("project_id", project.id)],
+            [("project_scope", "project"), ("project_scope", "all")],
+        ):
+            with self.subTest(ambiguous=ambiguous):
+                self.assertEqual(client.get(conversations, params=ambiguous).status_code, 422)
+        query.assert_called_once()
+        retry = {**turn, "agent_message_id": str(uuid4())}
+        self.assertEqual(client.post(url + "/turns", json=retry).json()["answer"], "Private answer")
+        self.assertEqual(self.conversations.completed_messages_with_partitions(), [])
+        self.assertEqual(self.conversations.completed_messages(partition), [])
+        retrieval.assert_not_called()
 
     def _create_run(
         self,

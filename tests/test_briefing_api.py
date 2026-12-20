@@ -44,6 +44,9 @@ from core.briefings.service import (
 )
 from core.briefings.store import BriefingSessionNotFoundError, BriefingSessionStore
 from core.conversations.store import ConversationStore
+from core.portfolio.models import PortfolioEnrollment
+from core.portfolio.store import PortfolioStore
+from core.project_scope import ProjectScope, admit_project, bind_project
 from core.runs.coordinator import CortexRunCoordinator
 from core.runs.service import RunService
 from core.runs.store import RunStore
@@ -216,6 +219,96 @@ class BriefingSessionApiTests(unittest.TestCase):
                 patch("core.briefings.daily.execute_single_call", side_effect=model_call)
             )
             yield evidence
+
+    def test_project_sessions_isolate_history_replay_evidence_and_workers(self) -> None:
+        store = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(store.close)
+        self.client.app.state.portfolio_store = store
+        a, b = [
+            store.enroll("production", PortfolioEnrollment(name=name, repository=f"org/{name}"))
+            for name in ("Atlas", "Borealis")
+        ]
+        root = "/api/v1/briefing-sessions"
+        scope = ProjectScope(kind="project", project_id=a.id)
+        query = {"project_scope": "project", "project_id": a.id}
+        body = self._request().model_copy(update={"project_scope": scope})
+        legacy = self._completed_session()
+        self.queries.mark_presented(legacy.id)
+        settings = SimpleNamespace(allow_project_cloud=False, allow_project_search=False)
+        service = self._service(generate_briefing_generation)
+        result = ProviderTurnResult(message=AgentMessage(
+            role="agent", content='{"sections":[],"limitations":["No actionable changes were found."]}',
+        ))
+        with (
+            patch("core.config.DEMO_MODE", False),
+            patch("core.config.is_dev_mode", return_value=False),
+            patch("core.settings.get_settings_store") as preferences,
+            patch("core.api.routers.briefings.get_briefing_service", return_value=service),
+            patch("core.briefings.daily.execute_single_call", return_value=result) as model,
+            patch("core.briefings.daily._collect_snapshot") as telemetry,
+            patch("core.briefings.daily._personal_inputs") as personal,
+        ):
+            preferences.return_value.get_snapshot.return_value.ask_apex = settings
+            self.assertEqual(self.client.post(root, json=body.model_dump(mode="json")).status_code, 403)
+            self.assertEqual(self.client.get(root, params=query).json(), [])
+            settings.allow_project_cloud = True
+            access = admit_project(scope, store)
+            started = service.start(body, project_access=access)
+            self.assertEqual(started.future.result(timeout=5).status, "completed")
+            telemetry.assert_not_called()
+            personal.assert_not_called()
+            prompt = model.call_args.kwargs["prompt"]
+            self.assertIn(a.name, prompt)
+            self.assertNotIn(b.name, prompt)
+            session = started.session
+            url = f"{root}/{session.id}"
+            replay = self.client.post(root, json=body.model_dump(mode="json"))
+            self.assertEqual(replay.status_code, 200)
+            self.assertEqual(replay.json()["id"], str(session.id))
+            wrong = body.model_dump(mode="json")
+            wrong["project_scope"] = {"kind": "all"}
+            self.assertEqual(self.client.post(root, json=wrong).status_code, 409)
+            self.assertEqual(session.history.selection.session_ids, [])
+            self.assertEqual(self.client.post(url + "/presented", params=query).status_code, 200)
+            evidence_id = self.client.get(url, params=query).json()["evidence_ids"][0]
+            evidence_url = f"{url}/evidence/{evidence_id}"
+            self.assertIn(a.name, self.client.get(evidence_url, params=query).json()["content"])
+            for other in ({}, {"project_scope": "all"}, {**query, "project_id": b.id}):
+                with self.subTest(other=other):
+                    self.assertNotIn(str(session.id), self.client.get(root, params=other).text)
+                    for path in (url, evidence_url, url + "/speech"):
+                        self.assertEqual(self.client.get(path, params=other).status_code, 404)
+                    self.assertEqual(self.client.post(url + "/presented", params=other).status_code, 404)
+            with bind_project(access):
+                self.assertEqual([item.id for item in self.queries.completed_history()], [session.id])
+                self.assertIsNone(self.session_store.find_by_conversation(legacy.conversation_id, "production"))
+                record = self.session_store.find_by_conversation(session.conversation_id, "production")
+                self.assertEqual(record.id, session.id)
+            self.assertIsNone(self.session_store.find_by_conversation(session.conversation_id, "production"))
+            second = service.start(body.model_copy(update={
+                "idempotency_key": uuid4(), "profile_id": "catch_up",
+            }), project_access=access)
+            self.assertEqual(second.future.result(timeout=5).status, "completed")
+            self.assertEqual(second.session.history.selection.session_ids, [session.id])
+            with bind_project(access):
+                comparison = self.queries.get(second.session.id).artifact.comparison
+                self.assertEqual(comparison.sources[0].baseline_session_id, session.id)
+            settings.allow_project_cloud = False
+            self.assertEqual(self.client.post(url + "/speech/prepare", params=query).status_code, 403)
+            for invalid in ({"project_id": a.id}, {"project_scope": "project"}, {**query, "project_scope": "all"}):
+                self.assertEqual(self.client.get(root, params=invalid).status_code, 422)
+
+    def test_v2_migration_preserves_legacy_artifact_and_idempotency(self) -> None:
+        record = self._completed_session()
+        with self.connection:
+            self.connection.execute("DROP INDEX idx_briefing_sessions_scope_created")
+            self.connection.execute("ALTER TABLE briefing_sessions DROP COLUMN project_scope_key")
+            self.connection.execute("UPDATE schema_versions SET version=2 WHERE domain='briefing_sessions'")
+        self.session_store.initialize()
+        replay = self.session_store.lookup_idempotency("production", record.request)
+        self.assertIsNone(replay.project_scope_key)
+        self.assertEqual(replay.artifact, record.artifact)
+        self.assertEqual(replay.evidence, record.evidence)
 
     def test_incompatible_context_is_rejected_before_session_admission(self) -> None:
         from types import SimpleNamespace

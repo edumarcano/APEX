@@ -60,6 +60,7 @@ from core.agent.providers.cloud_verification import (
     verify_cloud_model,
 )
 from core.agent.providers.factory import create_provider
+from core.agent.providers.project_access import model_tools
 from core.agent.local_runtime.contract import LocalModelProfile, LocalModelRef, SystemVitals
 from core.agent.local_runtime.coordinator import (
     check_resource_gate,
@@ -101,6 +102,7 @@ from core.api.models import (
     ToolPreflightRequest,
 )
 from core.config import DEMO_MODE, is_dev_mode
+from core.project_scope import current_access
 from core.settings import get_settings_store
 from core.context import ContextBundle, ContextPolicy
 from core.sanitization import sanitize_fact
@@ -228,6 +230,9 @@ def _is_sandbox_agent_query(
 
 
 def _cloud_hosted_tool_settings() -> tuple[bool, bool]:
+    access = current_access()
+    if access is not None and not access.search_allowed():
+        return False, False
     hosted = get_settings_store().get_snapshot().ask_apex.cloud.hosted_tools
     return hosted.google_search, hosted.google_maps
 
@@ -748,6 +753,11 @@ def _execute_agent_turn(
     report_read_context: ReportReadExecutionContext | None = None,
 ) -> AgentQueryResponse:
     """Build telemetry context, select the provider, and run the bounded agent loop."""
+    selected_tools, hosted = model_tools(
+        "local" if is_local_profile(profile) else "cloud",
+        selected_tools or [],
+        getattr(profile, "hosted_tools", frozenset()),
+    )
     try:
         telemetry_context = (
             ""
@@ -775,9 +785,7 @@ def _execute_agent_turn(
             )
             + build_tool_access_instruction(
                 [descriptor.name for descriptor in selected_tools or []],
-                hosted_tool_names=tuple(
-                    sorted(getattr(profile, "hosted_tools", ()))
-                ),
+                hosted_tool_names=tuple(sorted(hosted)),
             )
         )
 
@@ -813,7 +821,7 @@ def _execute_agent_turn(
                 stream_observer=stream_observer,
                 activity_observer=activity_observer,
             )
-        if not is_local_profile(profile):
+        if not is_local_profile(profile) and (current_access() is None or not response.error):
             record_cloud_request_success(
                 provider=profile.provider,
                 model=profile.api_model,
@@ -826,7 +834,7 @@ def _execute_agent_turn(
             requested_effort=payload.effort,
             resolved_effort=resolved_effort,
             runtime="local" if is_local_profile(profile) else "cloud",
-            hosted_tools=getattr(profile, "hosted_tools", None),
+            hosted_tools=hosted if hasattr(profile, "hosted_tools") else None,
         )
         if context_bundle is not None:
             response.context_usage = {
@@ -861,7 +869,7 @@ def _execute_agent_turn(
                 requested_effort=payload.effort,
                 resolved_effort=resolved_effort,
                 runtime="local" if is_local_profile(profile) else "cloud",
-                hosted_tools=getattr(profile, "hosted_tools", None),
+                hosted_tools=hosted if hasattr(profile, "hosted_tools") else None,
             ),
             error=error_detail,
         )
@@ -898,14 +906,14 @@ def _estimate_agent_request(
     agent_key: str,
 ) -> ToolPreflightResponse:
     """Estimate the model-facing request from the canonical execution inputs."""
-    telemetry_context = _build_telemetry_context(payload, agent_key=agent_key)
+    telemetry_context = "" if current_access() else _build_telemetry_context(payload, agent_key=agent_key)
     policy = ContextPolicy.from_settings(
         agent=agent_key,
         partition=payload.history_partition,
         settings=get_settings_store().get_snapshot(),
         model_id=payload.model_id,
     )
-    retrieved_tokens = policy.max_retrieved_tokens if policy.permits_retrieval else 0
+    retrieved_tokens = policy.max_retrieved_tokens if current_access() is None and policy.permits_retrieval else 0
     if is_local_profile(profile):
         base_prompt = config.LOCAL_AGENT_SYSTEM_PROMPT
     else:
@@ -1004,6 +1012,9 @@ def _resolve_and_validate_model_profile(
             )
     else:
         model_profile = resolve_selected_model_profile()
+    access = current_access()
+    if access is not None:
+        access.require_model(model_profile.runtime)
     return model_profile
 
 
@@ -1011,6 +1022,9 @@ def build_tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse
     """Build an Agent-specific estimate without making a provider call."""
     agent_key = payload.agent
     model_profile = _resolve_and_validate_model_profile(agent_key, payload.model_id)
+    access = current_access()
+    if payload.project_scope and (not access or access.scope != payload.project_scope):
+        raise HTTPException(status_code=403, detail="Project scope was not admitted.")
 
     google_search, google_maps = (
         _cloud_hosted_tool_settings()
@@ -1042,7 +1056,7 @@ def build_tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse
         agent_display_name=get_settings_store().get_snapshot().agent_display_name,
     )
     history: list[AgentMessage] = []
-    history_partition = "production"
+    history_partition = access.partition if access else "production"
     if payload.conversation_id:
         from uuid import UUID
         from core.conversations import get_conversation_service
@@ -1052,8 +1066,12 @@ def build_tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="conversation_id must be a UUID.") from exc
         service = get_conversation_service()
-        history = service.active_history(conversation_id)
-        history_partition = service.partition()
+        if access is None:
+            history = service.active_history(conversation_id)
+            history_partition = service.partition()
+        else:
+            history = service.active_history(conversation_id, project_access=access)
+            history_partition = access.partition
     query_payload_kwargs: dict[str, Any] = {
         "prompt": payload.prompt,
         "agent": agent_key,
@@ -1075,12 +1093,14 @@ def build_tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse
         AgentQueryRequest(**query_payload_kwargs),
         agent_key=agent_key,
         model_id=model_profile.model_id,
+        execution_partition=access.partition if access else None,
     )
     selection = resolve_selected_tools(
         agent_key,
         _explicit_selection_names(query_payload),
         tool_profile_id=payload.tool_profile_id,
         model_id=query_payload.model_id,
+        execution_partition=access.partition if access else None,
     )
     return _estimate_agent_request(
         query_payload,
@@ -1120,6 +1140,12 @@ def query_agent(
     agent_key = payload.agent
     model_profile = _resolve_and_validate_model_profile(agent_key, payload.model_id)
     payload = payload.model_copy(update={"model_id": model_profile.model_id})
+
+    access = current_access()
+    if access is not None:
+        if execution_partition is not None and execution_partition != access.partition:
+            raise PermissionError("Project partition changed.")
+        execution_partition = access.partition
 
     report_partition = execution_partition
     if report_partition is None:
@@ -1212,6 +1238,8 @@ def query_agent(
             **selection_as_response_fields(selection),
         )
 
+    if access is not None:
+        access.require_model(model_profile.runtime)
     payload = _prepare_agent_payload(
         payload,
         agent_key=agent_key,
@@ -1276,7 +1304,7 @@ def query_agent(
                 resolved_effort=resolved_effort,
                 selected_tools=list(selection.descriptors),
                 tool_selection=selection.diagnostics,
-                disable_telemetry_context=False,
+                disable_telemetry_context=access is not None,
                 user_designation=settings.user_designation,
                 agent_display_name=settings.agent_display_name,
                 action_provenance=action_provenance,
@@ -1304,7 +1332,7 @@ def query_agent(
         resolved_effort=resolved_effort,
         selected_tools=list(selection.descriptors),
         tool_selection=selection.diagnostics,
-        disable_telemetry_context=False,
+        disable_telemetry_context=access is not None,
         user_designation=settings.user_designation,
         agent_display_name=settings.agent_display_name,
         action_provenance=action_provenance,

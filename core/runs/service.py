@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from core.project_scope import ProjectAccess
 from core.config import is_dev_mode
 from core.runs.models import (
     RunCompletionEvidence,
@@ -45,10 +46,11 @@ class RunHandle:
     conversation_id: UUID
     partition: RunPartition
     store: RunStore
+    project_scope_key: str | None = None
 
     def get_record(self) -> RunRecord:
         """Fetch current run record in the bound partition."""
-        return self.store.get_run(self.run_id, self.partition)
+        return self.store.get_run(self.run_id, self.partition, project_scope_key=self.project_scope_key)
 
     def start(
         self,
@@ -62,6 +64,7 @@ class RunHandle:
         return self.store.start_run(
             self.run_id,
             partition=self.partition,
+            project_scope_key=self.project_scope_key,
             resolved_model=resolved_model,
             provider=provider,
             runtime=runtime,
@@ -83,6 +86,7 @@ class RunHandle:
         return self.store.update_progress(
             self.run_id,
             partition=self.partition,
+            project_scope_key=self.project_scope_key,
             turns_count=turns_count,
             tool_calls_count=tool_calls_count,
             retries_count=retries_count,
@@ -94,7 +98,7 @@ class RunHandle:
 
     def set_cancelling(self) -> RunRecord:
         """Mark run as cancelling in the bound partition."""
-        return self.store.set_cancelling(self.run_id, partition=self.partition)
+        return self.store.set_cancelling(self.run_id, partition=self.partition, project_scope_key=self.project_scope_key)
 
     def finalize(
         self,
@@ -109,6 +113,7 @@ class RunHandle:
         return self.store.finalize_run(
             self.run_id,
             partition=self.partition,
+            project_scope_key=self.project_scope_key,
             status=status,
             stop_reason=stop_reason,
             evidence=evidence,
@@ -132,6 +137,13 @@ class RunService:
         )
         return "sandbox" if sandbox else "production"
 
+    def _partition(self, access: ProjectAccess | None, partition: RunPartition | None = None) -> RunPartition:
+        if access is None:
+            return partition or self.partition()
+        if partition is not None and partition != access.partition:
+            raise PermissionError("Project partition mismatch.")
+        return access.partition
+
     def create_run(
         self,
         *,
@@ -143,6 +155,7 @@ class RunService:
         limit_snapshot: RunLimitSnapshot,
         trace_id: str | None = None,
         partition: RunPartition | None = None,
+        project_access: ProjectAccess | None = None,
         connection: Any | None = None,
     ) -> tuple[RunRecord, RunHandle, bool]:
         """
@@ -152,11 +165,12 @@ class RunService:
         Returns:
             A tuple of (RunRecord, RunHandle, replayed: bool).
         """
-        partition = partition or self.partition()
+        partition = self._partition(project_access, partition)
         record, replayed = self.store.create_run(
             run_id=run_id,
             conversation_id=conversation_id,
             partition=partition,
+            project_scope_key=project_access.key if project_access else None,
             user_message_id=user_message_id,
             agent_message_id=agent_message_id,
             requested_model=requested_model,
@@ -169,37 +183,40 @@ class RunService:
             conversation_id=record.conversation_id,
             partition=record.partition,
             store=self.store,
+            project_scope_key=project_access.key if project_access else None,
         )
         return record, handle, replayed
 
     def get_handle(
-        self, run_id: UUID, partition: RunPartition | None = None
+        self, run_id: UUID, partition: RunPartition | None = None, *, project_access: ProjectAccess | None = None
     ) -> RunHandle:
         """Return an immutable partition-bound RunHandle for an existing run."""
-        part = partition or self.partition()
-        record = self.store.get_run(run_id, part)
+        part = self._partition(project_access, partition)
+        record = self.store.get_run(run_id, part, project_scope_key=project_access.key if project_access else None)
         return RunHandle(
             run_id=record.id,
             conversation_id=record.conversation_id,
             partition=record.partition,
             store=self.store,
+            project_scope_key=project_access.key if project_access else None,
         )
 
-    def get_run(self, run_id: UUID) -> RunRecord:
+    def get_run(self, run_id: UUID, *, project_access: ProjectAccess | None = None) -> RunRecord:
         """Fetch run record in the active partition."""
-        return self.store.get_run(run_id, self.partition())
+        return self.store.get_run(run_id, self._partition(project_access), project_scope_key=project_access.key if project_access else None)
 
     def get_run_by_agent_message_id(
-        self, agent_message_id: UUID
+        self, agent_message_id: UUID, *, project_access: ProjectAccess | None = None
     ) -> RunRecord | None:
         """Fetch run by agent_message_id in the active partition."""
         return self.store.get_run_by_agent_message_id(
-            agent_message_id, self.partition()
+            agent_message_id, self._partition(project_access), project_scope_key=project_access.key if project_access else None
         )
 
     def list_runs(
         self,
         *,
+        project_access: ProjectAccess | None = None,
         status: RunStatus | None = None,
         conversation_id: UUID | None = None,
         limit: int = 25,
@@ -207,7 +224,7 @@ class RunService:
     ) -> list[RunRecord]:
         """List runs in the active partition."""
         return self.store.list_runs(
-            self.partition(),
+            self._partition(project_access), project_scope_key=project_access.key if project_access else None,
             status=status,
             conversation_id=conversation_id,
             limit=limit,
@@ -218,6 +235,9 @@ class RunService:
         """Recover all unfinished runs across partitions on startup."""
         return self.store.recover_interrupted()
 
-    def has_active_runs(self, conversation_id: UUID) -> bool:
+    def has_active_runs(self, conversation_id: UUID, *, project_access: ProjectAccess | None = None) -> bool:
         """Check whether a conversation has active runs."""
-        return self.store.has_active_runs(conversation_id)
+        return self.store.has_active_runs(
+            conversation_id, partition=self._partition(project_access),
+            project_scope_key=project_access.key if project_access else None,
+        )

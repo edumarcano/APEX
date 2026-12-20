@@ -9,9 +9,7 @@ from typing import TYPE_CHECKING, Iterator, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from core.config import DEMO_MODE, is_dev_mode
 from core.portfolio.models import PortfolioMode
-from core.settings import get_settings_store
 
 if TYPE_CHECKING:
     from core.portfolio.store import PortfolioStore
@@ -31,11 +29,20 @@ class ProjectScope(BaseModel):
         return self
 
 
+def _agent_settings() -> AgentSettings:
+    # Setup preview imports the request models before a profile is selected.
+    from core.settings import get_settings_store
+
+    return get_settings_store().get_snapshot().ask_apex
+
+
 def current_mode() -> PortfolioMode:
-    return _mode_for(get_settings_store().get_snapshot().ask_apex)
+    return _mode_for(_agent_settings())
 
 
 def _mode_for(settings: AgentSettings) -> PortfolioMode:
+    from core.config import DEMO_MODE, is_dev_mode
+
     if DEMO_MODE:
         return "demo"
     if is_dev_mode() and settings.sandbox_mode:
@@ -63,7 +70,7 @@ class ProjectAccess:
         self._validated_settings()
 
     def _validated_settings(self) -> AgentSettings:
-        settings = get_settings_store().get_snapshot().ask_apex
+        settings = _agent_settings()
         if self.mode != _mode_for(settings):
             raise PermissionError("Project mode changed.")
         self._validate_target()
@@ -94,7 +101,7 @@ def admit_project(scope: ProjectScope | None, store: PortfolioStore | None) -> P
         return None
     if store is None:
         raise PermissionError("Project storage unavailable.")
-    settings = get_settings_store().get_snapshot().ask_apex
+    settings = _agent_settings()
     access = ProjectAccess(scope, _mode_for(settings), store, settings.allow_project_cloud, settings.allow_project_search)
     access._validate_target()
     return access

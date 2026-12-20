@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from core.project_scope import current_access
 from core.briefings.models import (
     NORMALIZATION_VERSION,
     BriefingComparison,
@@ -33,9 +34,11 @@ def compare_history(
     history: BriefingHistoryContext,
 ) -> HistoryAnalysis:
     """Compare current normalized source state with each source's newest usable checkpoint."""
+    access = current_access()
     eligible_sessions = [
         session for session in history.sessions
-        if session.partition in {"production", "sandbox"}
+        if session.project_scope_key == (access.key if access else None)
+        and (access is None or session.partition == access.partition)
         and session.presented_at is not None
         and session.run_status == "completed"
         and session.artifact is not None

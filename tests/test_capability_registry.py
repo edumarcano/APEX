@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 import threading
 from unittest import mock
@@ -19,6 +20,7 @@ from core.agent.capabilities import (
     namespaced_capability_name,
     register_capability,
 )
+from core.project_scope import ProjectAccess, ProjectScope, bind_project, current_access
 from core.agent.loop import run_agent_loop
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.providers.gemini import _descriptors_to_gemini_tools
@@ -38,52 +40,60 @@ class CapabilityRegistryTests(unittest.TestCase):
         register_native_capabilities()
 
     def test_native_capabilities_are_registered_with_expected_risks(self) -> None:
-        with mock.patch("core.settings.get_settings_store") as store:
+        access = ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock())
+        with mock.patch("core.settings.get_settings_store") as store, mock.patch(
+            "core.project_scope._mode_for", return_value="production"
+        ):
             store.return_value.get_snapshot.return_value.features.calendar = True
-            capabilities = list_agent_capabilities()
-        names = {capability.name for capability in capabilities}
-        self.assertEqual(
-            names,
-            {
-                "get_weather_forecast",
-                "search_apex_docs",
-                "get_f1_driver_standings",
-                "get_f1_season_calendar",
-                "get_upcoming_calendar_events",
-                "get_active_reminders",
-                "get_briefing_history",
-                "search_activity_reports",
-                "get_activity_report",
-                "list_microsoft_todo_lists",
-                "list_microsoft_todo_tasks",
-                "create_microsoft_todo_task",
-                "update_microsoft_todo_task",
-                "complete_microsoft_todo_task",
-                "reopen_microsoft_todo_task",
-                "delete_microsoft_todo_task",
-                "remember_personal_context",
-            },
-        )
+            self.assertEqual({item.name for item in list_agent_capabilities()}, {
+                "search_apex_docs", "get_upcoming_calendar_events", "get_briefing_history",
+            })
+            with bind_project(access):
+                capabilities = list_agent_capabilities()
+        self.assertEqual({item.name for item in capabilities}, {
+            "search_apex_docs", "get_upcoming_calendar_events", "get_briefing_history",
+            "list_portfolio_projects", "get_project_desk", "search_project_library",
+            "get_project_item", "get_project_activity",
+        })
         for capability in capabilities:
             self.assertEqual(capability.origin, "native")
-            expected_risk = (
-                "destructive" if capability.name == "delete_microsoft_todo_task"
-                else "write" if capability.name in {
-                    "create_microsoft_todo_task", "update_microsoft_todo_task",
-                    "complete_microsoft_todo_task", "reopen_microsoft_todo_task",
-                    "remember_personal_context",
-                } else "read"
-            )
-            self.assertEqual(capability.risk, expected_risk)
+            self.assertEqual(capability.risk, "read")
             self.assertTrue(capability.expose_to_agent)
-            self.assertEqual(
-                capability.expose_to_client_display,
-                capability.name not in {
-                    "search_activity_reports",
-                    "get_activity_report",
-                },
-            )
+            self.assertTrue(capability.expose_to_client_display)
             self.assertFalse(capability.expose_to_mcp_server)
+
+    def test_project_invocation_rejects_missing_changed_or_mismatched_scope(self) -> None:
+        access = ProjectAccess(ProjectScope(kind="project", project_id="a"), "production", mock.MagicMock())
+        for bound, mode, target in ((None, "production", "a"), (access, "sandbox", "a"), (access, "production", "b")):
+            with self.subTest(mode=mode, target=target), bind_project(bound), mock.patch(
+                "core.project_scope._mode_for", return_value=mode
+            ), self.assertRaises(CapabilityError) as error:
+                invoke_capability("get_project_desk", {"project_id": target})
+            self.assertEqual(error.exception.category, CapabilityErrorCategory.UNAVAILABLE)
+
+    def test_async_handler_in_running_loop_inherits_scope(self) -> None:
+        access = ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock())
+
+        async def read_scope():
+            return current_access().key if current_access() else None
+
+        async def invoke():
+            return invoke_capability("read_scope")
+
+        descriptor = get_capability_descriptor("list_portfolio_projects")
+        register_capability(descriptor.model_copy(update={"name": "read_scope"}), read_scope)
+        with bind_project(access):
+            self.assertEqual(asyncio.run(invoke()), access.key)
+        self.assertIsNone(asyncio.run(invoke()))
+
+    def test_briefing_history_fails_closed_on_foreign_or_missing_key(self) -> None:
+        access = ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock())
+        with bind_project(access), mock.patch("core.project_scope._mode_for", return_value="production"), mock.patch(
+            "core.briefings.service.get_briefing_session_queries"
+        ) as queries:
+            for key in (None, "production:project:other", "sandbox:all"):
+                queries.return_value.completed_history.return_value = [mock.Mock(project_scope_key=key, artifact=None)]
+                self.assertIn("error", invoke_capability("get_briefing_history"))
 
     def test_calendar_capability_defaults_to_fourteen_days(self) -> None:
         calendar = get_capability_descriptor("get_upcoming_calendar_events")
@@ -103,30 +113,20 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertEqual(capability.input_schema["properties"]["query"]["maxLength"], 500)
         self.assertFalse(capability.expose_to_mcp_server)
 
-    def test_gmail_capabilities_are_bounded_and_read_only(self) -> None:
-        search = get_capability_descriptor("search_gmail")
-        message = get_capability_descriptor("get_gmail_message")
-        for descriptor in (search, message):
-            self.assertIsNotNone(descriptor)
-            self.assertFalse(descriptor.expose_to_agent)
-            self.assertFalse(descriptor.expose_to_client_display)
-
-        self.assertEqual(search.risk, "read")
-        self.assertEqual(message.risk, "read")
-        self.assertFalse(search.expose_to_mcp_server)
-        self.assertFalse(message.expose_to_mcp_server)
-        self.assertEqual(
-            search.input_schema["properties"]["max_results"]["maximum"],
-            20,
-        )
-        self.assertEqual(
-            search.input_schema["properties"]["max_results"]["default"],
-            10,
-        )
+    def test_retired_tools_have_no_invocation_descriptor(self) -> None:
+        for name in (
+            "search_gmail", "get_gmail_message", "get_active_reminders", "remember_personal_context",
+            "search_activity_reports", "get_activity_report", "get_weather_forecast",
+            "get_f1_driver_standings", "get_f1_season_calendar", "list_microsoft_todo_lists",
+            "list_microsoft_todo_tasks", "create_microsoft_todo_task", "update_microsoft_todo_task",
+            "complete_microsoft_todo_task", "reopen_microsoft_todo_task", "delete_microsoft_todo_task",
+        ):
+            with self.subTest(name=name):
+                self.assertIsNone(get_capability_descriptor(name))
 
     def test_duplicate_registration_is_rejected(self) -> None:
         descriptor = CapabilityDescriptor(
-            name="get_weather_forecast",
+            name="get_briefing_history",
             title="Duplicate",
             description="Duplicate registration should fail.",
             input_schema={"type": "object", "properties": {}},
@@ -200,15 +200,15 @@ class CapabilityRegistryTests(unittest.TestCase):
 
     def test_gemini_and_ollama_schemas_are_equivalent(self) -> None:
         capabilities = list_agent_capabilities()
-        weather = next(
+        history = next(
             capability
             for capability in capabilities
-            if capability.name == "get_weather_forecast"
+            if capability.name == "get_briefing_history"
         )
 
-        gemini_tools = _descriptors_to_gemini_tools([weather])
+        gemini_tools = _descriptors_to_gemini_tools([history])
         gemini_declaration = gemini_tools[0].function_declarations[0]
-        ollama_schema = descriptor_to_openai_schema(weather)
+        ollama_schema = descriptor_to_openai_schema(history)
 
         self.assertEqual(gemini_declaration.name, ollama_schema["function"]["name"])
         self.assertEqual(
@@ -220,31 +220,23 @@ class CapabilityRegistryTests(unittest.TestCase):
             ollama_schema["function"]["parameters"],
         )
         self.assertEqual(
-            ollama_schema["function"]["parameters"]["properties"]["days"]["maximum"],
-            14,
+            ollama_schema["function"]["parameters"]["properties"]["limit"]["maximum"],
+            5,
         )
 
     def test_invoke_clamps_integer_bounds_and_applies_defaults(self) -> None:
-        with mock.patch(
-            "core.agent.tools.fetch_weather_forecast",
-            return_value={"location": "test", "forecast": []},
-        ) as fetch_mock:
-            result = invoke_capability("get_weather_forecast", {"days": 99})
-
-        self.assertEqual(result, {"location": "test", "forecast": []})
-        fetch_mock.assert_called_once_with(location=None, days=14)
-
-        with mock.patch(
-            "core.agent.tools.fetch_weather_forecast",
-            return_value={"location": "test", "forecast": []},
-        ) as fetch_mock:
-            invoke_capability("get_weather_forecast", {})
-
-        fetch_mock.assert_called_once_with(location=None, days=5)
+        with mock.patch("core.briefings.service.get_briefing_session_queries") as queries:
+            queries.return_value.completed_history.return_value = []
+            invoke_capability("get_briefing_history", {"limit": 99})
+            invoke_capability("get_briefing_history", {"limit": 0})
+            invoke_capability("get_briefing_history", {})
+            self.assertEqual(queries.return_value.completed_history.call_args_list, [
+                mock.call(limit=5), mock.call(limit=1), mock.call(limit=5),
+            ])
 
     def test_invoke_invalid_input_and_unavailable_categories(self) -> None:
         with self.assertRaises(CapabilityError) as missing:
-            invoke_capability("get_weather_forecast", {"unexpected": True})
+            invoke_capability("get_briefing_history", {"unexpected": True})
         self.assertEqual(
             missing.exception.category,
             CapabilityErrorCategory.INVALID_INPUT,

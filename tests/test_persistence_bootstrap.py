@@ -59,10 +59,10 @@ class PersistenceBootstrapTests(unittest.TestCase):
             self.assertEqual(
                 versions,
                 {
-                    "conversations": 2,
-                    "cortex_runs": 2,
+                    "conversations": 3,
+                    "cortex_runs": 3,
                     "retrieval": 2,
-                    "briefing_sessions": 2,
+                    "briefing_sessions": 3,
                     "briefing_speech": 1,
                     "activity": 2,
                     "portfolio": 13,

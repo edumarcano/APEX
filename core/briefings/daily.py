@@ -43,7 +43,8 @@ from core.briefings.models import (
     BriefingSectionDraft,
     ExistingRecordReference,
 )
-from core.briefings.runtime import get_visible_model_profile
+from core.briefings.runtime import get_visible_model_profile, require_briefing_model
+from core.project_scope import ProjectAccess, current_access
 from core.briefings.service import BriefingGenerationOutput, BriefingHistoryContext
 from core.config import is_dev_mode
 from core.context import ContextPolicy
@@ -164,36 +165,44 @@ def _generate_model_briefing(
     control.check_cancelled()
     current_stage = "preparing"
     try:
-        settings = get_settings_store().get_snapshot()
+        access = current_access()
+        if request.project_scope != (access.scope if access else None):
+            raise PermissionError("Briefing project scope changed.")
+        require_briefing_model(configuration)
         partition = control.handle.get_record().partition
-        dev_mode = is_dev_mode()
         current_stage = "collecting"
         _stage(control, "collecting", "started")
-        snapshot, refresh_problem = _collect_snapshot(control)
-        control.check_cancelled()
-        coverage, observed = _telemetry_inputs(
-            snapshot, refresh_problem, dev_mode, now=now
-        )
+        if access:
+            coverage, observed = _project_inputs(access, now)
+        else:
+            dev_mode = is_dev_mode()
+            snapshot, refresh_problem = _collect_snapshot(control)
+            control.check_cancelled()
+            coverage, observed = _telemetry_inputs(
+                snapshot, refresh_problem, dev_mode, now=now
+            )
         _stage(control, "collecting", "completed")
 
         current_stage = "selecting"
         _stage(control, "selecting", "started")
-        policy = ContextPolicy.from_settings(
-            agent="apex",
-            partition=partition,
-            settings=settings,
-            model_id=configuration.model.model_id,
-        )
-        allow_personal = policy.permits_retrieval and not dev_mode
-        contextual, extra_coverage = _personal_inputs(
-            prompt=_context_query(observed),
-            policy=policy,
-            partition=partition,
-            allow=allow_personal,
-            now=datetime.now(timezone.utc),
-        )
-        observed.extend(contextual)
-        coverage.extend(extra_coverage)
+        if not access:
+            settings = get_settings_store().get_snapshot()
+            policy = ContextPolicy.from_settings(
+                agent="apex",
+                partition=partition,
+                settings=settings,
+                model_id=configuration.model.model_id,
+            )
+            allow_personal = policy.permits_retrieval and not dev_mode
+            contextual, extra_coverage = _personal_inputs(
+                prompt=_context_query(observed),
+                policy=policy,
+                partition=partition,
+                allow=allow_personal,
+                now=datetime.now(timezone.utc),
+            )
+            observed.extend(contextual)
+            coverage.extend(extra_coverage)
         observed = _bound_observed(observed, coverage)
         control.check_cancelled()
         _stage(control, "selecting", "completed")
@@ -314,6 +323,34 @@ def _generate_model_briefing(
     except Exception:
         _stage(control, current_stage, "failed")
         raise
+
+
+def _project_inputs(
+    access: ProjectAccess, now: datetime,
+) -> tuple[list[BriefingCoverage], list[BriefingEvidence]]:
+    """Use the same bounded, locator-free summary as the portfolio read tool."""
+    from core.portfolio.lynx import list_portfolio_projects
+
+    snapshot = list_portfolio_projects(access)
+    if snapshot.get("available") is False:
+        return [BriefingCoverage(
+            source="projects", scope="Tracked project summaries", status="unavailable",
+            reason="Project summary exceeded the read limit.", observed_at=now,
+        )], []
+    observed = []
+    truncated = snapshot["truncated"]
+    for project in snapshot["projects"]:
+        content = json.dumps(project, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        truncated |= len(content) > 2000
+        observed.append(_evidence(
+            source="projects", source_id=project["project_id"], identity_kind="provider",
+            content=content, observed_at=now, semantic_fingerprint=_content_hash(content),
+        ))
+    return [BriefingCoverage(
+        source="projects", scope="Tracked project summaries", scope_key=access.key,
+        normalization_version=NORMALIZATION_VERSION, observed_at=now,
+        status="partial" if truncated else "complete", truncated=truncated,
+    )], observed
 
 
 def _collect_snapshot(
@@ -502,6 +539,7 @@ def _synthesize(
     now: datetime,
     synthesis_limits: set[str] | None = None,
 ) -> tuple[BriefingDraft, list[BriefingEvidence], BriefingComparison]:
+    require_briefing_model(configuration)
     output_schema = _synthesis_output_schema()
     usable_evidence = list(synthesis_evidence)
     synthesis_limits = set(synthesis_limits or ())
@@ -524,6 +562,7 @@ def _synthesize(
     for attempt in range(2):
         control.check_cancelled()
         if attempt:
+            require_briefing_model(configuration)
             preview_parser.reset()
             control.publish_activity("briefing.preview", {"reset": True, "sections": []})
         prompt = base_prompt

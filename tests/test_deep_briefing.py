@@ -10,7 +10,6 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from clients import weather_client
-from core.agent import tools as agent_tools
 from core.agent.capabilities import CapabilityDescriptor, CapabilityError, CapabilityErrorCategory
 from core.agent.loop import ExecutionStopped
 from core.agent.providers.contract import ProviderTurnResult
@@ -32,6 +31,7 @@ from core.briefings.models import (
     BriefingGenerationConfiguration,
     BriefingModelConfiguration,
 )
+from core.project_scope import ProjectAccess, ProjectScope, bind_project
 from tests.support.agent_fixtures import GEMINI_FLASH_MODEL, build_cloud_profile
 
 
@@ -178,7 +178,7 @@ class DeepBriefingTests(unittest.TestCase):
             "core.briefings.investigation._recheck_read_permission"
         ), patch(
             "core.briefings.investigation.invoke_read_only_capability",
-            side_effect=lambda _name, _arguments, timeout_seconds: agent_tools.get_weather_forecast(),
+            side_effect=lambda _name, _arguments, timeout_seconds: weather_client.fetch_weather_forecast(),
         ), patch(
             "core.briefings.investigation.run_agent_loop", side_effect=fake_loop
         ):
@@ -227,6 +227,33 @@ class DeepBriefingTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(DeepInvestigationCapabilityError, "context window"):
                 validate_deep_preflight(configuration, partition="production")
+
+    def test_project_deep_excludes_classic_and_rechecks_search_for_local_models(self) -> None:
+        search = "brave_brave_web_search"
+        tools = [
+            SimpleNamespace(name=name, available=True, allowed_for_agent=True, risk="read", apex_family=family)
+            for name, family in (
+                ("get_project_desk", "projects"), ("get_upcoming_calendar_events", "schedule"),
+                (search, "web_search"),
+            )
+        ]
+        catalog = SimpleNamespace(groups=[SimpleNamespace(tools=tools)])
+        access = ProjectAccess(ProjectScope(kind="all"), "production", Mock(), allow_search=True)
+        settings = SimpleNamespace(allow_project_cloud=False, allow_project_search=True)
+        with (
+            patch("core.config.DEMO_MODE", False),
+            patch("core.config.is_dev_mode", return_value=False),
+            patch("core.settings.get_settings_store") as preferences,
+            patch("core.briefings.investigation.build_tool_catalog", return_value=catalog),
+            patch("core.briefings.investigation.get_capability_descriptor", return_value=_capability(search)),
+            bind_project(access),
+        ):
+            preferences.return_value.get_snapshot.return_value.ask_apex = settings
+            self.assertEqual(set(_eligible_read_catalog_tools("local", "production")), {"get_project_desk", search})
+            settings.allow_project_search = False
+            self.assertEqual(set(_eligible_read_catalog_tools("local", "production")), {"get_project_desk"})
+            with self.assertRaises(CapabilityError):
+                _recheck_read_permission(search, model_id="local", partition="production")
 
     def test_curated_tools_follow_relevant_evidence_and_exclude_unavailable_candidates(self) -> None:
         catalog = SimpleNamespace(groups=[SimpleNamespace(tools=[

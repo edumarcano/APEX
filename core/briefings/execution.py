@@ -25,6 +25,7 @@ from core.briefings.models import (
     BriefingGenerationConfiguration,
 )
 from core.briefings.runtime import get_visible_model_profile
+from core.project_scope import current_access
 from core.runs.coordinator import RunExecutionControl
 
 ProviderFactory = Callable[[Any, str | None], Any]
@@ -107,6 +108,8 @@ def execute_single_call(
     provider = provider_factory(concrete_profile, api_key)
 
     def _generate() -> ProviderTurnResult:
+        if access := current_access():
+            access.require_model(catalog_profile.runtime)
         control.before_model_turn()
         try:
             result = provider.generate_turn(

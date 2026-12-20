@@ -18,7 +18,7 @@ from core.conversations.models import (
     ConversationMessage,
     ConversationSummary,
 )
-from core.persistence_schema import validate_versioned_schema
+from core.persistence_schema import validate_table_columns, validate_versioned_schema
 
 MAX_CONVERSATION_PURGE_BATCH_SIZE = 100
 
@@ -99,8 +99,10 @@ class ConversationStore:
 
     def initialize(self) -> None:
         with self._connection() as conn, conn:
-            self.validate_schema(conn)
-            conn.execute("BEGIN")
+            conn.execute("BEGIN IMMEDIATE")
+            version = self.validate_schema(conn)
+            if version == 2:
+                conn.execute("ALTER TABLE conversations ADD COLUMN project_scope_key TEXT")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_versions ("
                 "domain TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL CHECK(version >= 1))"
@@ -118,7 +120,8 @@ class ConversationStore:
                     active_leaf_message_id TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    archived_at TEXT
+                    archived_at TEXT,
+                    project_scope_key TEXT
                 )
                 """
             )
@@ -142,22 +145,23 @@ class ConversationStore:
                 )
                 """
             )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_conversations_partition_updated ON conversations(partition, archived_at, updated_at DESC)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_conversations_scope_updated ON conversations(partition, project_scope_key, archived_at, updated_at DESC)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_conversation_messages_tree ON conversation_messages(conversation_id, parent_message_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_conversation_messages_status ON conversation_messages(conversation_id, status)")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_one_pending_agent_turn ON conversation_messages(conversation_id) WHERE role = 'agent' AND status = 'pending'")
             conn.execute(
-                "INSERT INTO schema_versions(domain, version) VALUES ('conversations', 2) "
+                "INSERT INTO schema_versions(domain, version) VALUES ('conversations', 3) "
                 "ON CONFLICT(domain) DO UPDATE SET version = excluded.version"
             )
             conn.commit()
 
     @staticmethod
-    def validate_schema(conn: sqlite3.Connection) -> None:
-        validate_versioned_schema(
+    def validate_schema(conn: sqlite3.Connection) -> int | None:
+        version = validate_versioned_schema(
             conn,
+            legacy_versions=frozenset({2}),
             domain="conversations",
-            version=2,
+            version=3,
             tables={
                 "conversations": (
                     "id", "title", "partition", "origin", "agent",
@@ -171,6 +175,9 @@ class ConversationStore:
             },
             error_type=ConversationStoreError,
         )
+        if version == 3:
+            validate_table_columns(conn, table="conversations", columns=("project_scope_key",), error_type=ConversationStoreError)
+        return version
 
     @staticmethod
     def _summary(row: sqlite3.Row | tuple[Any, ...]) -> ConversationSummary:
@@ -191,18 +198,19 @@ class ConversationStore:
             created_at=row[9], updated_at=row[10],
         )
 
-    def create(self, *, conversation_id: UUID, title: str, partition: str, origin: str, agent: str, selected_tool_names: list[str] | None, tool_profile_id: str | None) -> ConversationSummary:
+    def create(self, *, conversation_id: UUID, title: str, partition: str, origin: str, agent: str, selected_tool_names: list[str] | None, tool_profile_id: str | None, project_scope_key: str | None = None) -> ConversationSummary:
         now = utc_now_iso()
         with self._connection() as conn, conn:
             conn.execute(
-                "INSERT INTO conversations VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL)",
-                (str(conversation_id), title, partition, origin, agent, _json(selected_tool_names) if selected_tool_names is not None else None, tool_profile_id, now, now),
+                "INSERT INTO conversations VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?)",
+                (str(conversation_id), title, partition, origin, agent, _json(selected_tool_names) if selected_tool_names is not None else None, tool_profile_id, now, now, project_scope_key),
             )
-        return self.get_summary(conversation_id, partition)
+        return self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
 
     def create_briefing_opening(
         self,
         *,
+        project_scope_key: str | None = None,
         connection: sqlite3.Connection,
         conversation_id: UUID,
         partition: str,
@@ -218,9 +226,9 @@ class ConversationStore:
         connection.execute(
             """INSERT INTO conversations (
                 id, title, partition, origin, agent, selected_tool_names_json,
-                tool_profile_id, active_leaf_message_id, created_at, updated_at, archived_at
-            ) VALUES (?, ?, ?, ?, 'apex', NULL, NULL, ?, ?, ?, NULL)""",
-            (str(conversation_id), title, partition, origin, str(agent_id), now, now),
+                tool_profile_id, active_leaf_message_id, created_at, updated_at, archived_at, project_scope_key
+            ) VALUES (?, ?, ?, ?, 'apex', NULL, NULL, ?, ?, ?, NULL, ?)""",
+            (str(conversation_id), title, partition, origin, str(agent_id), now, now, project_scope_key),
         )
         connection.execute(
             """INSERT INTO conversation_messages (
@@ -246,26 +254,26 @@ class ConversationStore:
         ).fetchone()
         return self._message(user_row), self._message(agent_row)
 
-    def list(self, partition: str, archived: bool) -> list[ConversationSummary]:
+    def list(self, partition: str, archived: bool, *, project_scope_key: str | None = None) -> list[ConversationSummary]:
         with self._connection() as conn:
             rows = conn.execute(
-                "SELECT id,title,partition,origin,agent,selected_tool_names_json,tool_profile_id,active_leaf_message_id,created_at,updated_at,archived_at FROM conversations WHERE partition = ? AND archived_at IS %s ORDER BY updated_at DESC" % ("NOT NULL" if archived else "NULL"),
-                (partition,),
+                "SELECT id,title,partition,origin,agent,selected_tool_names_json,tool_profile_id,active_leaf_message_id,created_at,updated_at,archived_at FROM conversations WHERE partition = ? AND project_scope_key IS ? AND archived_at IS %s ORDER BY updated_at DESC" % ("NOT NULL" if archived else "NULL"),
+                (partition, project_scope_key),
             ).fetchall()
         return [self._summary(row) for row in rows]
 
-    def get_summary(self, conversation_id: UUID, partition: str) -> ConversationSummary:
+    def get_summary(self, conversation_id: UUID, partition: str, *, project_scope_key: str | None = None) -> ConversationSummary:
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT id,title,partition,origin,agent,selected_tool_names_json,tool_profile_id,active_leaf_message_id,created_at,updated_at,archived_at FROM conversations WHERE id = ? AND partition = ?",
-                (str(conversation_id), partition),
+                "SELECT id,title,partition,origin,agent,selected_tool_names_json,tool_profile_id,active_leaf_message_id,created_at,updated_at,archived_at FROM conversations WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                (str(conversation_id), partition, project_scope_key),
             ).fetchone()
         if row is None:
             raise ConversationNotFoundError("Conversation was not found.")
         return self._summary(row)
 
-    def detail(self, conversation_id: UUID, partition: str) -> ConversationDetail:
-        summary = self.get_summary(conversation_id, partition)
+    def detail(self, conversation_id: UUID, partition: str, *, project_scope_key: str | None = None) -> ConversationDetail:
+        summary = self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
         with self._connection() as conn:
             rows = conn.execute(
                 "SELECT id,conversation_id,parent_message_id,role,content,status,agent,request_metadata_json,response_metadata_json,created_at,updated_at FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
@@ -284,7 +292,7 @@ class ConversationStore:
                            m.created_at,m.updated_at
                     FROM conversation_messages m
                     JOIN conversations c ON c.id = m.conversation_id
-                    WHERE m.status = 'completed'
+                    WHERE m.status = 'completed' AND c.project_scope_key IS NULL
                     ORDER BY m.created_at ASC, m.rowid ASC
                     """
                 ).fetchall()
@@ -296,7 +304,7 @@ class ConversationStore:
                            m.created_at,m.updated_at
                     FROM conversation_messages m
                     JOIN conversations c ON c.id = m.conversation_id
-                    WHERE m.status = 'completed' AND c.partition = ?
+                    WHERE m.status = 'completed' AND c.project_scope_key IS NULL AND c.partition = ?
                     ORDER BY m.created_at ASC, m.rowid ASC
                     """,
                     (partition,),
@@ -313,7 +321,7 @@ class ConversationStore:
                        m.created_at,m.updated_at,c.partition
                 FROM conversation_messages m
                 JOIN conversations c ON c.id = m.conversation_id
-                WHERE m.status = 'completed'
+                WHERE m.status = 'completed' AND c.project_scope_key IS NULL
                 ORDER BY m.created_at ASC, m.rowid ASC
                 """
             ).fetchall()
@@ -323,18 +331,18 @@ class ConversationStore:
         """Return a conversation's partition, or None when it cannot be resolved."""
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT partition FROM conversations WHERE id = ?",
+                "SELECT partition FROM conversations WHERE id = ? AND project_scope_key IS NULL",
                 (str(conversation_id),),
             ).fetchone()
         return str(row[0]) if row else None
 
-    def active_history(self, conversation_id: UUID, partition: str, limit: int) -> list[AgentMessage]:
-        summary = self.get_summary(conversation_id, partition)
+    def active_history(self, conversation_id: UUID, partition: str, limit: int, *, project_scope_key: str | None = None) -> list[AgentMessage]:
+        summary = self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
         with self._connection() as conn:
             return self._history(conn, conversation_id, summary.active_leaf_message_id, limit)
 
-    def patch(self, conversation_id: UUID, partition: str, updates: dict[str, Any]) -> ConversationSummary:
-        self.get_summary(conversation_id, partition)
+    def patch(self, conversation_id: UUID, partition: str, updates: dict[str, Any], *, project_scope_key: str | None = None) -> ConversationSummary:
+        self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
         if "active_leaf_message_id" in updates and updates["active_leaf_message_id"] is not None:
             leaf = str(updates["active_leaf_message_id"])
             with self._connection() as conn:
@@ -352,7 +360,7 @@ class ConversationStore:
             values["active_leaf_message_id"] = str(updates["active_leaf_message_id"]) if updates["active_leaf_message_id"] else None
         if not values:
             if "archived" not in updates:
-                return self.get_summary(conversation_id, partition)
+                return self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
         values["updated_at"] = utc_now_iso()
         with self._connection() as conn, conn:
             assignments = [f"{key} = ?" for key in values]
@@ -366,10 +374,10 @@ class ConversationStore:
                 else:
                     assignments.append("archived_at = NULL")
             conn.execute(
-                f"UPDATE conversations SET {', '.join(assignments)} WHERE id = ? AND partition = ?",
-                (*parameters, str(conversation_id), partition),
+                f"UPDATE conversations SET {', '.join(assignments)} WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                (*parameters, str(conversation_id), partition, project_scope_key),
             )
-        return self.get_summary(conversation_id, partition)
+        return self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
 
     @staticmethod
     def _conversation_has_pending_turn(
@@ -529,13 +537,13 @@ class ConversationStore:
             (conversation_id, partition),
         )
 
-    def delete(self, conversation_id: UUID, partition: str) -> None:
+    def delete(self, conversation_id: UUID, partition: str, *, project_scope_key: str | None = None) -> None:
         """Permanently remove one archived conversation and its message tree."""
         with self._connection() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT archived_at FROM conversations WHERE id = ? AND partition = ?",
-                (str(conversation_id), partition),
+                "SELECT archived_at FROM conversations WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                (str(conversation_id), partition, project_scope_key),
             ).fetchone()
             if row is None:
                 raise ConversationNotFoundError("Conversation was not found.")
@@ -554,11 +562,11 @@ class ConversationStore:
             self._delete_archived_conversation(conn, str(conversation_id), partition)
             conn.commit()
 
-    def begin_turn(self, *, conversation_id: UUID, partition: str, user_id: UUID, agent_id: UUID, parent_id: UUID | None, prompt: str, agent: str, request_metadata: dict[str, Any], selected_tool_names: list[str] | None, tool_profile_id: str | None, history_limit: int) -> tuple[ConversationMessage, ConversationMessage, list[AgentMessage], bool]:
+    def begin_turn(self, *, conversation_id: UUID, partition: str, user_id: UUID, agent_id: UUID, parent_id: UUID | None, prompt: str, agent: str, request_metadata: dict[str, Any], selected_tool_names: list[str] | None, tool_profile_id: str | None, history_limit: int, project_scope_key: str | None = None) -> tuple[ConversationMessage, ConversationMessage, list[AgentMessage], bool]:
         now = utc_now_iso()
         canonical = _json(request_metadata)
         with self._connection() as conn, conn:
-            conversation = conn.execute("SELECT archived_at FROM conversations WHERE id = ? AND partition = ?", (str(conversation_id), partition)).fetchone()
+            conversation = conn.execute("SELECT archived_at FROM conversations WHERE id = ? AND partition = ? AND project_scope_key IS ?", (str(conversation_id), partition, project_scope_key)).fetchone()
             if conversation is None:
                 raise ConversationNotFoundError("Conversation was not found.")
             if conversation[0] is not None:
@@ -629,6 +637,8 @@ class ConversationStore:
         answer: str,
         status: str,
         response_metadata: dict[str, Any],
+        project_scope_key: str | None = None,
+        partition: str | None = None,
         connection: sqlite3.Connection | None = None,
     ) -> ConversationMessage:
         """Finalize a pending answer, optionally in a caller-owned transaction."""
@@ -641,11 +651,18 @@ class ConversationStore:
                     status=status,
                     response_metadata=response_metadata,
                     connection=conn,
+                    project_scope_key=project_scope_key,
+                    partition=partition,
                 )
         now = utc_now_iso()
         result = connection.execute(
-            "UPDATE conversation_messages SET content=?, status=?, response_metadata_json=?, updated_at=? WHERE id=? AND conversation_id=? AND status='pending'",
-            (answer, status, _json(response_metadata), now, str(agent_id), str(conversation_id)),
+            """UPDATE conversation_messages SET content=?, status=?, response_metadata_json=?, updated_at=?
+               WHERE id=? AND conversation_id=? AND status='pending' AND EXISTS (
+                   SELECT 1 FROM conversations WHERE id=conversation_messages.conversation_id
+                   AND project_scope_key IS ? AND (? IS NULL OR partition=?)
+               )""",
+            (answer, status, _json(response_metadata), now, str(agent_id), str(conversation_id),
+             project_scope_key, partition, partition),
         )
         if result.rowcount != 1:
             raise ConversationConflictError("Pending conversation turn was no longer available.")

@@ -38,17 +38,8 @@ from clients.microsoft_todo_models import (
     TodoDateTime,
     TodoTaskCreateRequest,
     TodoTaskPatchRequest,
-    TodoTaskListsResult,
-    TodoTasksResult,
 )
 
-from core.agent.capabilities import (
-    CapabilityError,
-    CapabilityErrorCategory,
-    get_capability_descriptor,
-)
-from core.agent.tool_catalog import build_tool_catalog
-from core.agent.tools import list_microsoft_todo_lists, list_microsoft_todo_tasks
 from core.api.routers.microsoft_todo import (
     disconnect_microsoft_todo,
     microsoft_todo_status,
@@ -531,49 +522,3 @@ class MicrosoftTodoApiTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Exception) as raised:
             await start_microsoft_todo_authorization()
         self.assertNotIn("secret", str(raised.exception))
-
-
-class MicrosoftTodoCapabilityTests(unittest.TestCase):
-    def test_capabilities_are_read_only_and_not_server_exported(self) -> None:
-        for name in ("list_microsoft_todo_lists", "list_microsoft_todo_tasks"):
-            descriptor = get_capability_descriptor(name)
-            self.assertIsNotNone(descriptor)
-            self.assertEqual(descriptor.risk, "read")
-            self.assertTrue(descriptor.expose_to_agent)
-            self.assertFalse(descriptor.expose_to_mcp_server)
-
-    def test_tools_delegate_with_clamped_reads(self) -> None:
-        client = mock.Mock()
-        client.list_task_lists.return_value = TodoTaskListsResult(lists=())
-        client.list_tasks.return_value = TodoTasksResult(list_id="list-1", include_completed=False, tasks=())
-        with mock.patch(
-            "clients.microsoft_todo_client.get_microsoft_todo_client",
-            return_value=client,
-        ):
-            self.assertEqual(list_microsoft_todo_lists()["list_count"], 0)
-            list_microsoft_todo_tasks("list-1", max_results=999)
-        client.list_tasks.assert_called_once_with(
-            "list-1", include_completed=False, max_results=50
-        )
-
-    def test_authentication_error_is_normalized(self) -> None:
-        client = mock.Mock()
-        client.list_task_lists.side_effect = MicrosoftTodoAuthenticationRequiredError(
-            "Connect Microsoft To Do in Settings."
-        )
-        with mock.patch(
-            "clients.microsoft_todo_client.get_microsoft_todo_client",
-            return_value=client,
-        ), self.assertRaises(CapabilityError) as raised:
-            list_microsoft_todo_lists()
-        self.assertEqual(raised.exception.category, CapabilityErrorCategory.AUTHENTICATION)
-
-    def test_todo_catalog_is_unavailable_without_configuration(self) -> None:
-        with mock.patch.dict(os.environ, {"MICROSOFT_TODO_CLIENT_ID": ""}):
-            tool = next(
-                item
-                for item in build_tool_catalog("apex").tools
-                if item.name == "list_microsoft_todo_lists"
-            )
-        self.assertFalse(tool.available)
-        self.assertEqual(tool.unavailable_reason, "Microsoft To Do is not configured.")

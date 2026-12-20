@@ -19,6 +19,7 @@ from core.agent.providers.contract import (
     merge_token_usage,
 )
 from core.agent.providers.gemini_models import GeminiModelProfile
+from core.agent.providers.project_access import model_tools, require_model_attempt
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
@@ -368,6 +369,7 @@ class GeminiProvider:
         output_schema: dict[str, Any] | None = None,
         output_token_limit: int | None = None,
     ) -> ProviderTurnResult:
+        tools, hosted = model_tools("cloud", tools, profile.hosted_tools)
         contents = _messages_to_contents(messages)
 
         config_kwargs: dict[str, Any] = {
@@ -394,9 +396,9 @@ class GeminiProvider:
             config_kwargs["max_output_tokens"] = output_token_limit
 
         configured_tools = list(config_kwargs.get("tools", []))
-        if "google_search" in profile.hosted_tools:
+        if "google_search" in hosted:
             configured_tools.append(types.Tool(google_search=types.GoogleSearch()))
-        if "google_maps" in profile.hosted_tools:
+        if "google_maps" in hosted:
             configured_tools.append(types.Tool(google_maps=types.GoogleMaps()))
         if configured_tools:
             config_kwargs["tools"] = configured_tools
@@ -420,6 +422,7 @@ class GeminiProvider:
                         )
                     )
                 })
+            require_model_attempt("cloud", tools, hosted)
             return request_config
 
         def _generate() -> Any:

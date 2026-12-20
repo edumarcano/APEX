@@ -6,6 +6,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from core.agent.capabilities import CapabilityError, invoke_capability
 from core.portfolio.lynx import (
     get_project_activity,
     get_project_desk,
@@ -16,7 +17,7 @@ from core.portfolio.lynx import (
 from core.portfolio.notion import NotionService
 from core.portfolio.notion_client import NotionClient, NotionNote, NotionPage
 from core.portfolio.store import PortfolioStore
-from core.project_scope import ProjectAccess, ProjectScope
+from core.project_scope import ProjectAccess, ProjectScope, bind_project
 from tests.support.portfolio import add_version_nine_project_choices, seed_version_eight_projects
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -25,19 +26,36 @@ KEYS = ("production", "beacon")
 
 class PortfolioEvidenceTests(unittest.TestCase):
     def setUp(self):
-        self.conn = sqlite3.connect(":memory:")
+        self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         with self.conn:
             seed_version_eight_projects(self.conn, NOW)
             add_version_nine_project_choices(self.conn)
         self.store = PortfolioStore(self.conn)
         self.addCleanup(self.store.close)
-        self.enterContext(patch("core.project_scope.DEMO_MODE", False))
-        self.enterContext(patch("core.project_scope.is_dev_mode", return_value=False))
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=False))
         self.access = ProjectAccess(ProjectScope(kind="project", project_id="beacon"), "production", self.store)
         self.all = ProjectAccess(ProjectScope(kind="all"), "production", self.store)
 
     def search(self, query):
         return search_project_library(self.access, project_id="beacon", query=query)["items"]
+
+    def test_registry_worker_preserves_scope_and_uses_read_only_storage(self):
+        self.conn.execute("PRAGMA query_only=ON")
+        with bind_project(self.access):
+            for name, args, field in (
+                ("list_portfolio_projects", {}, "projects"),
+                ("get_project_desk", {"project_id": "beacon"}, "queue"),
+                ("get_project_item", {"project_id": "beacon", "kind": "pin", "item_id": "beacon-pin"}, "text"),
+                ("search_project_library", {"project_id": "beacon", "query": "plan"}, "items"),
+                ("get_project_activity", {"project_id": "beacon"}, "items"),
+            ):
+                with self.subTest(name=name):
+                    result = invoke_capability(name, args)
+                    self.assertIn(field, result)
+                    self.assertNotIn("cedar", json.dumps(result))
+            with self.assertRaises(CapabilityError):
+                invoke_capability("get_project_desk", {"project_id": "cedar"})
 
     def test_scope_and_tracking_checked_on_each_read(self):
         project, = list_portfolio_projects(self.access)["projects"]
@@ -61,7 +79,7 @@ class PortfolioEvidenceTests(unittest.TestCase):
 
     def test_mode_change_and_demo_partition(self):
         self.store.seed_synthetic(NOW)
-        self.enterContext(patch("core.project_scope.DEMO_MODE", True))
+        self.enterContext(patch("core.config.DEMO_MODE", True))
         with self.assertRaises(PermissionError):
             list_portfolio_projects(self.all)
         projects = list_portfolio_projects(ProjectAccess(self.all.scope, "demo", self.store))["projects"]
@@ -154,6 +172,16 @@ class PortfolioEvidenceTests(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertLess(len(result["items"]), 50)
         self.assertEqual(self.search("Link 49")[0]["item_id"], "link-49")
+
+    def test_placed_pin_preview_discloses_omitted_text_and_supports_full_lookup(self):
+        text = "a" * 512 + " Do not deploy"
+        with self.conn:
+            self.conn.execute("UPDATE portfolio_pins SET text=? WHERE id='beacon-pin'", (text,))
+        desk = get_project_desk(self.access, project_id="beacon")
+        preview = next(item for item in desk["queue"] if item.get("pin_id") == "beacon-pin")
+        self.assertTrue(preview["truncated"])
+        full = get_project_item(self.access, project_id="beacon", kind="pin", item_id=preview["pin_id"])
+        self.assertEqual(full["text"], text)
 
     def test_escaped_pin_text_fits_the_native_tool_budget_without_losing_identity(self):
         with self.conn:

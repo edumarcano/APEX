@@ -133,9 +133,9 @@ class ActionControlApiTests(unittest.TestCase):
             validate_capability_arguments("test_write", {"count": "bad"})
         self.assertEqual(self.handler_calls, 0)
 
-    def test_supported_native_write_is_selectable_and_loop_creates_proposal(self) -> None:
+    def test_registered_executor_cannot_enable_agent_proposals(self) -> None:
         selection = resolve_selected_tools("apex", ["test_write"])
-        self.assertEqual([tool.name for tool in selection.descriptors], ["test_write"])
+        self.assertEqual(selection.descriptors, ())
         provider = _ProposalProvider()
         response = run_agent_loop(
             AgentQueryRequest(prompt="Write", agent="apex", selected_tool_names=["test_write"]),
@@ -143,19 +143,10 @@ class ActionControlApiTests(unittest.TestCase):
             selected_tools=list(selection.descriptors), tool_selection=selection.diagnostics,
             agent_key="apex",
         )
-        self.assertEqual(response.tool_outputs[0]["status"], "ok")
-        output = response.tool_outputs[0]["output"]
-        self.assertEqual(output["status"], "proposed")
-        self.assertEqual(output["message"], "Action proposed. It has not been executed and requires operator approval.")
+        self.assertEqual(response.tool_trace[0]["status"], "error")
         self.assertEqual(self.handler_calls, 0)
-        action = self.service.get(output["action_id"])
-        self.assertEqual(dict(action.proposal.arguments), {"count": 4})
-        approved = self.client.post(
-            f"/api/v1/actions/{action.action_id}/approve",
-            json={"expected_version": output["version"]},
-        )
-        self.assertEqual(approved.json()["status"], "verified")
-        self.assertEqual(self.executor.arguments, {"count": 4})
+        self.assertEqual(self.service.list(), [])
+        self.assertEqual(self.executor.calls, 0)
 
     def test_unsupported_native_and_mcp_actions_are_not_selectable(self) -> None:
         for name, origin in (("unsupported_write", "native"), ("remote_write", "mcp")):
@@ -169,7 +160,7 @@ class ActionControlApiTests(unittest.TestCase):
                 lambda: None,
             )
         native = resolve_selected_tools("apex", ["unsupported_write"])
-        self.assertEqual(native.diagnostics.rejected_tools[0].code, "unavailable")
+        self.assertEqual(native.diagnostics.rejected_tools[0].code, "risk-rejected")
         remote = resolve_selected_tools("apex", ["remote_write"])
         self.assertEqual(remote.diagnostics.rejected_tools[0].code, "risk-rejected")
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID, uuid4
 
+from core.project_scope import ProjectAccess
 from core.config import is_dev_mode
 from core.conversations.models import ConversationCreateRequest, ConversationPatchRequest
 from core.conversations.store import ConversationStore
@@ -38,28 +39,40 @@ class ConversationService:
     def default_agent() -> str:
         return "apex"
 
-    def create(self, request: ConversationCreateRequest):
+    def _partition(self, access: ProjectAccess | None, partition: str | None = None) -> str:
+        if access is None:
+            return partition or self.partition()
+        if partition is not None and partition != access.partition:
+            raise PermissionError("Project partition mismatch.")
+        return access.partition
+
+    def create(self, request: ConversationCreateRequest, *, project_access: ProjectAccess | None = None):
+        if request.project_scope and (not project_access or project_access.scope != request.project_scope):
+            raise PermissionError("Project scope was not admitted.")
         return self.store.create(
-            conversation_id=uuid4(), title=request.title or "New conversation", partition=self.partition(),
+            project_scope_key=project_access.key if project_access else None,
+            conversation_id=uuid4(), title=request.title or "New conversation", partition=self._partition(project_access),
             origin=request.origin, agent=request.agent or self.default_agent(),
             selected_tool_names=request.selected_tool_names, tool_profile_id=request.tool_profile_id,
         )
 
-    def list(self, archived: bool):
-        return self.store.list(self.partition(), archived)
+    def list(self, archived: bool, *, project_access: ProjectAccess | None = None):
+        return self.store.list(self._partition(project_access), archived, project_scope_key=project_access.key if project_access else None)
 
-    def detail(self, conversation_id: UUID):
-        return self.store.detail(conversation_id, self.partition())
+    def detail(self, conversation_id: UUID, *, project_access: ProjectAccess | None = None):
+        return self.store.detail(conversation_id, self._partition(project_access), project_scope_key=project_access.key if project_access else None)
 
-    def active_history(self, conversation_id: UUID):
-        return self.store.active_history(conversation_id, self.partition(), self.history_limit)
+    def active_history(self, conversation_id: UUID, *, project_access: ProjectAccess | None = None):
+        return self.store.active_history(conversation_id, self._partition(project_access), self.history_limit, project_scope_key=project_access.key if project_access else None)
 
-    def patch(self, conversation_id: UUID, request: ConversationPatchRequest):
-        updates = request.model_dump(exclude_unset=True)
-        return self.store.patch(conversation_id, self.partition(), updates)
+    def patch(self, conversation_id: UUID, request: ConversationPatchRequest, *, project_access: ProjectAccess | None = None):
+        if request.project_scope and (not project_access or project_access.scope != request.project_scope):
+            raise PermissionError("Project scope was not admitted.")
+        updates = request.model_dump(exclude_unset=True, exclude={"project_scope"})
+        return self.store.patch(conversation_id, self._partition(project_access), updates, project_scope_key=project_access.key if project_access else None)
 
-    def delete(self, conversation_id: UUID) -> None:
-        self.store.delete(conversation_id, self.partition())
+    def delete(self, conversation_id: UUID, *, project_access: ProjectAccess | None = None) -> None:
+        self.store.delete(conversation_id, self._partition(project_access), project_scope_key=project_access.key if project_access else None)
 
     def begin_turn(
         self,
@@ -74,10 +87,12 @@ class ConversationService:
         selected_tool_names: list[str] | None,
         tool_profile_id: str | None,
         partition: str | None = None,
+        project_access: ProjectAccess | None = None,
     ):
         return self.store.begin_turn(
+            project_scope_key=project_access.key if project_access else None,
             conversation_id=conversation_id,
-            partition=partition or self.partition(),
+            partition=self._partition(project_access, partition),
             user_id=user_id,
             agent_id=agent_id,
             parent_id=parent_id,
@@ -89,8 +104,16 @@ class ConversationService:
             history_limit=self.history_limit,
         )
 
-    def finalize(self, conversation_id: UUID, agent_id: UUID, *, answer: str, status: str, response_metadata: dict[str, Any]):
-        return self.store.finalize(conversation_id=conversation_id, agent_id=agent_id, answer=answer, status=status, response_metadata=response_metadata)
+    def finalize(
+        self, conversation_id: UUID, agent_id: UUID, *, answer: str, status: str,
+        response_metadata: dict[str, Any], project_access: ProjectAccess | None = None,
+    ):
+        return self.store.finalize(
+            conversation_id=conversation_id, agent_id=agent_id, answer=answer, status=status,
+            response_metadata=response_metadata,
+            project_scope_key=project_access.key if project_access else None,
+            partition=project_access.partition if project_access else None,
+        )
 
     def recover_interrupted(self) -> int:
         return self.store.recover_interrupted()

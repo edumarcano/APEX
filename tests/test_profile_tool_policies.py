@@ -321,7 +321,7 @@ class SandboxContextTests(unittest.TestCase):
                         message=AgentMessage(
                             role="agent",
                             tool_calls=[
-                                ToolCall(id="call-1", name="get_weather_forecast", arguments={})
+                                ToolCall(id="call-1", name="get_briefing_history", arguments={})
                             ],
                         )
                     )
@@ -330,7 +330,7 @@ class SandboxContextTests(unittest.TestCase):
                         message=AgentMessage(
                             role="agent",
                             tool_calls=[
-                                ToolCall(id="call-2", name="get_f1_driver_standings", arguments={})
+                                ToolCall(id="call-2", name="search_apex_docs", arguments={"query": "setup"})
                             ],
                         )
                     )
@@ -338,13 +338,13 @@ class SandboxContextTests(unittest.TestCase):
                     message=AgentMessage(role="agent", content="Final answer.")
                 )
 
-        tool_a_desc = get_capability_descriptor("get_weather_forecast")
-        tool_b_desc = get_capability_descriptor("get_f1_driver_standings")
+        tool_a_desc = get_capability_descriptor("get_briefing_history")
+        tool_b_desc = get_capability_descriptor("search_apex_docs")
 
         large_payload = {"data": "x" * 1000}
 
         def dispatcher(name: str, _args: dict[str, object]) -> object:
-            if name == "get_weather_forecast":
+            if name == "get_briefing_history":
                 return large_payload
             return {"result": "step_2_done"}
 

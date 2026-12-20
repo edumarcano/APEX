@@ -183,6 +183,22 @@ class RunsLedgerTests(unittest.TestCase):
         self.assertEqual(_parse_config_int(0, key="k", default=30, min_value=1, max_value=300), 1)
         self.assertEqual(_parse_config_int(500, key="k", default=30, min_value=1, max_value=300), 300)
 
+    def test_v2_migration_preserves_legacy_conversation_and_run_as_unscoped(self) -> None:
+        record, _ = self._create_run()
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("DROP INDEX idx_cortex_runs_scope_created")
+            conn.execute("DROP INDEX idx_conversations_scope_updated")
+            for table in ("cortex_runs", "conversations"):
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN project_scope_key")
+                conn.execute("UPDATE schema_versions SET version = 2 WHERE domain = ?", (table,))
+        self.conversations.initialize()
+        self.store.initialize()
+        self.assertEqual(self.store.get_run(record.id, "production"), record)
+        detail = self.conversations.detail(record.conversation_id, "production")
+        self.assertEqual(detail.messages[0].id, record.user_message_id)
+        self.assertEqual(self.store.list_runs("production", project_scope_key="production:all"), [])
+        self.assertEqual(self.conversations.list("production", False, project_scope_key="production:all"), [])
+
     def test_schema_initialization_and_versioning(self) -> None:
         """Verify schema versions table and domain migration rejection."""
         with closing(sqlite3.connect(self.db_path)) as conn:
@@ -190,7 +206,7 @@ class RunsLedgerTests(unittest.TestCase):
                 "SELECT version FROM schema_versions WHERE domain = 'cortex_runs'"
             ).fetchone()
             self.assertIsNotNone(row)
-            self.assertEqual(int(row[0]), 2)
+            self.assertEqual(int(row[0]), 3)
 
         self.store.initialize()
 

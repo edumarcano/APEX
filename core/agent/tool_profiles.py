@@ -22,6 +22,8 @@ def _profile(
         built_in=True,
         dynamic=dynamic,
     )
+
+
 BUILT_IN_TOOL_PROFILES: tuple[ToolProfile, ...] = (
     _profile(
         "no_tools",
@@ -33,42 +35,6 @@ BUILT_IN_TOOL_PROFILES: tuple[ToolProfile, ...] = (
         "All APEX Tools",
         "Expose every APEX-managed or MCP tool currently allowed and available to this Agent.",
         dynamic=True,
-    ),
-    _profile(
-        "personal_ops",
-        "Personal Ops",
-        "Schedule, reminders, Microsoft To Do, briefing history, and received reports.",
-        (
-            "get_upcoming_calendar_events",
-            "get_active_reminders",
-            "list_microsoft_todo_lists",
-            "list_microsoft_todo_tasks",
-            "create_microsoft_todo_task",
-            "update_microsoft_todo_task",
-            "complete_microsoft_todo_task",
-            "reopen_microsoft_todo_task",
-            "delete_microsoft_todo_task",
-            "get_briefing_history",
-            "search_activity_reports",
-            "get_activity_report",
-        ),
-    ),
-    _profile(
-        "daily_planning",
-        "Daily Planning",
-        "Schedule, Microsoft To Do, and weather planning context.",
-        (
-            "get_upcoming_calendar_events",
-            "get_active_reminders",
-            "list_microsoft_todo_lists",
-            "list_microsoft_todo_tasks",
-            "create_microsoft_todo_task",
-            "update_microsoft_todo_task",
-            "complete_microsoft_todo_task",
-            "reopen_microsoft_todo_task",
-            "delete_microsoft_todo_task",
-            "get_weather_forecast",
-        ),
     ),
     _profile(
         "research",
@@ -85,19 +51,6 @@ BUILT_IN_TOOL_PROFILES: tuple[ToolProfile, ...] = (
             "github_list_pull_requests",
             "github_pull_request_read",
             "search_apex_docs",
-        ),
-    ),
-    _profile(
-        "markets",
-        "Markets",
-        "Alpha Vantage market tools and optional public web search.",
-        (
-            "alphavantage_symbol_search",
-            "alphavantage_global_quote",
-            "alphavantage_time_series_daily",
-            "alphavantage_company_overview",
-            "alphavantage_news_sentiment",
-            "brave_brave_web_search",
         ),
     ),
 )
@@ -124,12 +77,27 @@ def list_tool_profiles() -> list[ToolProfile]:
         if profile.id not in _BUILT_IN_BY_ID
     )
     # Omit retired or disabled tools from discovery without rewriting saved selections.
-    hidden = {"search_gmail", "get_gmail_message"}
+    from core.agent.tools import PROJECT_TOOL_NAMES
+    from core.project_scope import current_access
+
+    hidden = {
+        "search_gmail", "get_gmail_message", "get_active_reminders",
+        "get_weather_forecast", "get_f1_driver_standings", "get_f1_season_calendar",
+        "search_activity_reports", "get_activity_report", "remember_personal_context",
+        "list_microsoft_todo_lists", "list_microsoft_todo_tasks", "create_microsoft_todo_task",
+        "update_microsoft_todo_task", "complete_microsoft_todo_task",
+        "reopen_microsoft_todo_task", "delete_microsoft_todo_task",
+    }
+    if current_access() is None:
+        hidden.update(PROJECT_TOOL_NAMES)
     if not get_settings_store().get_snapshot().features.calendar:
         hidden.add("get_upcoming_calendar_events")
     return [
         profile.model_copy(update={
-            "tool_names": tuple(name for name in profile.tool_names if name not in hidden)
+            "tool_names": tuple(
+                name for name in profile.tool_names
+                if name.strip() not in hidden and not name.strip().startswith("alphavantage_")
+            )
         })
         for profile in profiles
     ]
@@ -161,8 +129,10 @@ def default_profile_for_runtime(runtime: str) -> ToolProfile:
         configured = get_tool_profile(configured_id)
         if configured is not None:
             return configured
+        if configured_id:
+            return _BUILT_IN_BY_ID["no_tools"]
     except Exception:
-        pass
+        return _BUILT_IN_BY_ID["no_tools"]
     if runtime == "local":
         return _BUILT_IN_BY_ID["no_tools"]
     return _BUILT_IN_BY_ID["all_allowed"]

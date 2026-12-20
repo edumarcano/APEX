@@ -40,34 +40,14 @@ class RunIdPropagationTests(unittest.TestCase):
             self.assertEqual(getattr(record, "run_id"), "log-run")
 
 class StableAgentErrorTests(unittest.TestCase):
-    def test_provider_error_payloads_are_replaced_with_stable_messages(self) -> None:
-        cases = (
-            (
-                "fetch_weather_forecast",
-                agent_tools.get_weather_forecast,
-                "Weather forecast unavailable.",
-            ),
-            (
-                "fetch_f1_driver_standings",
-                agent_tools.get_f1_driver_standings,
-                "F1 standings unavailable.",
-            ),
-            (
-                "fetch_f1_season_calendar",
-                agent_tools.get_f1_season_calendar,
-                "F1 calendar unavailable.",
-            ),
-        )
-
-        for dependency, tool, stable_message in cases:
-            with self.subTest(tool=tool.__name__), mock.patch.object(
-                agent_tools,
-                dependency,
-                return_value={"error": "private-provider-detail"},
-            ):
-                result = tool()
-                self.assertEqual(result, {"error": stable_message})
-                self.assertNotIn("private-provider-detail", str(result))
+    def test_briefing_query_errors_hide_private_details(self) -> None:
+        with mock.patch(
+            "core.briefings.service.get_briefing_session_queries",
+            side_effect=RuntimeError("private-provider-detail"),
+        ):
+            result = agent_tools.get_briefing_history()
+        self.assertIn("error", result)
+        self.assertNotIn("private-provider-detail", str(result))
 
     def test_calendar_tool_does_not_return_provider_exception_text(self) -> None:
         from core.settings import CalendarSettings
@@ -118,8 +98,8 @@ class StableAgentErrorTests(unittest.TestCase):
                             tool_calls=[
                                 ToolCall(
                                     id="call-1",
-                                    name="get_weather_forecast",
-                                    arguments={"days": 1},
+                                    name="get_briefing_history",
+                                    arguments={"limit": 1},
                                 )
                             ],
                         )
@@ -145,7 +125,7 @@ class StableAgentErrorTests(unittest.TestCase):
             provider,
             cloud_profile,
             tools_dispatcher=failing_dispatcher,
-            selected_tools=[get_capability_descriptor("get_weather_forecast")],  # type: ignore[list-item]
+            selected_tools=[get_capability_descriptor("get_briefing_history")],  # type: ignore[list-item]
         )
 
         expected_error = {

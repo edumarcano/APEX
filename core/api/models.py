@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from core.project_scope import ProjectScope
 from core.agent.types import AgentKey, ApexEffort, LocalReasoningMode, ToolProfileMetadata
 from core.activity.models import ActivityReportContent
 from core.connectors.models import ConnectorFreshness, ConnectorHealthEntry, ConnectorStatus
@@ -801,6 +802,7 @@ class ToolPreflightRequest(BaseModel):
     """Inputs for the next-request tool/context token estimate."""
 
     model_config = ConfigDict(extra="forbid")
+    project_scope: ProjectScope | None = None
 
     agent: AgentKey = "apex"
     effort: ApexEffort | None = None

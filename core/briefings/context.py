@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import replace
 
+from core.project_scope import current_access
 from core.briefings.models import BriefingSessionRecord
 from core.context.assembly import ContextAssembler, ContextBundle, ContextPolicy, ContextReference
 
@@ -21,8 +22,10 @@ def saved_briefing_followup_context(
     record: BriefingSessionRecord | None, *, prompt: str, policy: ContextPolicy
 ) -> ContextBundle:
     """Select only evidence cited by a completed briefing artifact in this partition."""
+    access = current_access()
     if (
         record is None
+        or record.project_scope_key != (access.key if access else None)
         or record.partition != policy.partition
         or record.request.profile_id not in {"daily", "catch_up", "deep"}
         or record.run_status != "completed"

@@ -24,13 +24,6 @@ from core.actions.microsoft_todo import (
     CreateMicrosoftTodoTaskExecutor,
     CreateMicrosoftTodoTaskVerifier,
 )
-from core.agent.capabilities import (
-    CapabilityError,
-    get_capability_descriptor,
-    invoke_capability,
-    validate_capability_arguments,
-)
-from core.agent.tool_profiles import get_tool_profile
 
 
 def _task(**changes: object) -> TodoTask:
@@ -93,40 +86,6 @@ class MicrosoftTodoCreateActionTests(unittest.TestCase):
             executor=CreateMicrosoftTodoTaskExecutor(client),
             verifier=CreateMicrosoftTodoTaskVerifier(client),
         )
-
-    def test_capability_schema_defaults_and_profiles(self) -> None:
-        descriptor = get_capability_descriptor("create_microsoft_todo_task")
-        self.assertIsNotNone(descriptor)
-        self.assertEqual(descriptor.risk, "write")
-        self.assertFalse(descriptor.expose_to_mcp_server)
-        self.assertEqual(
-            validate_capability_arguments(
-                "create_microsoft_todo_task", {"list_id": "AQMkADAwATMwMAIt", "title": "Study"}
-            )["importance"],
-            "normal",
-        )
-        self.assertEqual(
-            validate_capability_arguments(
-                "create_microsoft_todo_task",
-                {"list_id": "AQMk.AD-Aw_ATMwMAIt", "title": "Study"},
-            )["list_id"],
-            "AQMk.AD-Aw_ATMwMAIt",
-        )
-        for arguments in (
-            {"list_id": "AQMkADAwATMwMAIt", "title": "Study", "due": {"date_time": "2026-08-14"}},
-            {"list_id": "AQMkADAwATMwMAIt", "title": "   "},
-            {"list_id": "AQMkADAwATMwMAIt", "title": "Study", "due": {"date_time": " ", "time_zone": "UTC"}},
-            {"list_id": "AQMkADAwATMwMAIt", "title": "Study", "due": {"date_time": "2026-08-14", "time_zone": "  "}},
-        ):
-            with self.assertRaises(CapabilityError) as raised:
-                validate_capability_arguments("create_microsoft_todo_task", arguments)
-            self.assertEqual(raised.exception.category.value, "invalid-input")
-        with self.assertRaises(CapabilityError):
-            invoke_capability(
-                "create_microsoft_todo_task", {"list_id": "AQMkADAwATMwMAIt", "title": "Study"}
-            )
-        for profile_name in ("personal_ops", "daily_planning"):
-            self.assertIn("create_microsoft_todo_task", get_tool_profile(profile_name).tool_names)
 
     def test_approval_creates_once_persists_identifiers_and_verifies_exact_fields(self) -> None:
         client = _Client(read=_task(due=TodoDateTime("2026-08-14T09:00:00", "UTC")))
