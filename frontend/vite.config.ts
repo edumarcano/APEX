@@ -72,9 +72,8 @@ export default defineConfig({
           includeDependenciesRecursively: false,
           groups: [
             { name: 'vendor-react', test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/ },
-            { name: 'vendor-assistant', test: /[/\\]node_modules[/\\]@assistant-ui[/\\]/ },
             { name: 'vendor-icons', test: /[/\\]node_modules[/\\](@lobehub[/\\]|lucide-react[/\\])/ },
-            { name: 'vendor-markdown', test: /[/\\]node_modules[/\\](react-markdown|remark-gfm|micromark[^/\\]*|unist-[^/\\]*|vfile[^/\\]*)[/\\]/ },
+            { name: 'vendor-markdown', test: /[/\\]node_modules[/\\](react-markdown|micromark[^/\\]*|unist-[^/\\]*|vfile[^/\\]*)[/\\]/ },
           ],
         },
       },
