@@ -25,7 +25,8 @@ function Drawer(props: LynxDrawerProps) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [rail, setRail] = useState(false)
-  const [all, setAll] = useState(!props.project)
+  // Home stars offer their project as a scope without selecting it on entry.
+  const [all, setAll] = useState(!props.project || props.item?.item_kind === 'project')
   const [conflict, setConflict] = useState(false)
   const projectId = all ? undefined : props.project?.id
   const client = useMemo(() => lynxClient(props.mode, projectId, () => setConflict(true)), [props.mode, projectId])

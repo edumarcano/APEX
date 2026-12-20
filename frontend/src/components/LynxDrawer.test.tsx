@@ -41,6 +41,19 @@ function serve(route: (path: string, init: RequestInit, url: URL) => Response | 
 beforeEach(installDialogStub)
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 
+it('starts a Home star in All projects and attaches its project only after selection', async () => {
+  const user = userEvent.setup()
+  const fetch = serve(() => undefined)
+  render(<LynxDrawer {...props} item={{ project_id: 'p1', item_kind: 'project', item_id: 'p1' }} />)
+  expect(await screen.findByText('Portfolio brief')).toBeVisible()
+  expect(screen.queryByText(/attached/)).toBeNull()
+  expect(fetch.mock.calls.some(([url]) => url.includes('project_scope=all'))).toBe(true)
+  expect(fetch.mock.calls.some(([url]) => url.includes('project_id='))).toBe(false)
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Project scope' }), 'project')
+  expect(await screen.findByText(/project attached/)).toBeVisible()
+  expect(screen.queryByText('Portfolio brief')).toBeNull()
+})
+
 it('discards stale history and item context on scope changes and closes on a mode conflict', async () => {
   const user = userEvent.setup()
   let finish!: (response: Response) => void
