@@ -17,6 +17,7 @@ from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
 from tests.support import LOOPBACK_API_BASE_URL
+from tests.support.portfolio import add_version_nine_project_choices, seed_version_eight_projects
 from core.api.routers import briefings as briefing_routes
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.types import AgentMessage
@@ -36,6 +37,7 @@ from core.briefings.models import (
     BriefingSessionGenerateRequest,
     build_canonical_artifact,
 )
+from core.briefings.runtime import resolve_briefing_configuration
 from core.briefings.speech import BriefingSpeechService
 from core.briefings.service import (
     BriefingGenerationOutput,
@@ -44,7 +46,8 @@ from core.briefings.service import (
 )
 from core.briefings.store import BriefingSessionNotFoundError, BriefingSessionStore
 from core.conversations.store import ConversationStore
-from core.portfolio.models import PortfolioEnrollment
+from core.portfolio.lynx import get_project_desk
+from core.portfolio.models import PortfolioEnrollment, PortfolioPinCreate
 from core.portfolio.store import PortfolioStore
 from core.project_scope import ProjectScope, admit_project, bind_project
 from core.runs.coordinator import CortexRunCoordinator
@@ -297,6 +300,143 @@ class BriefingSessionApiTests(unittest.TestCase):
             self.assertEqual(self.client.post(url + "/speech/prepare", params=query).status_code, 403)
             for invalid in ({"project_id": a.id}, {"project_scope": "project"}, {**query, "project_scope": "all"}):
                 self.assertEqual(self.client.get(root, params=invalid).status_code, 422)
+
+    def test_scoped_briefing_mode_precondition_precedes_project_lookup_and_admission(self):
+        root = "/api/v1/briefing-sessions"
+        headers = {"X-APEX-Portfolio-Mode": "sandbox"}
+        query = {"project_scope": "project", "project_id": "gone"}
+        body = self._request().model_dump(mode="json")
+        body["project_scope"] = {"kind": "project", "project_id": "gone"}
+        with patch("core.api.routers.briefings.current_mode", return_value="production"):
+            self.assertEqual(self.client.post(root, headers=headers, json=body).status_code, 412)
+            self.assertEqual(self.client.get(root, headers=headers, params=query).status_code, 412)
+            presented = f"{root}/{uuid4()}/presented"
+            self.assertEqual(self.client.post(presented, headers=headers, params=query).status_code, 412)
+            self.assertEqual(self.client.get(root, headers=headers).status_code, 200)
+
+    def test_scoped_project_cache_survives_change_and_deletion_in_saved_snapshots(self):
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        now = datetime.now(timezone.utc)
+        with conn:
+            seed_version_eight_projects(conn, now)
+            add_version_nine_project_choices(conn)
+        store = PortfolioStore(conn)
+        self.addCleanup(store.close)
+        self.client.app.state.portfolio_store = store
+        scope = ProjectScope(kind="project", project_id="beacon")
+        pin = store.create_pin("production", "beacon", PortfolioPinCreate(id=uuid4(), text="Confirm launch"), now=now)
+        query = {"project_scope": "project", "project_id": "beacon"}
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        service = self._service(generate_briefing_generation)
+        result = ProviderTurnResult(message=AgentMessage(
+            role="agent", content='{"sections":[],"limitations":["No actionable changes were found."]}',
+        ))
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=False))
+        settings = self.enterContext(patch("core.settings.get_settings_store"))
+        settings.return_value.get_snapshot.return_value.ask_apex.allow_project_cloud = True
+        model = self.enterContext(patch("core.briefings.daily.execute_single_call", return_value=result))
+        access = admit_project(scope, store)
+
+        def catch_up():
+            body = self._request().model_copy(update={"project_scope": scope, "profile_id": "catch_up"})
+            started = service.start(body, project_access=access)
+            self.assertEqual(started.future.result(timeout=5).status, "completed")
+            return f"/api/v1/briefing-sessions/{started.session.id}"
+
+        def read(url):
+            detail = self.client.get(url, params=query, headers=headers).json()
+            return [self.client.get(f"{url}/evidence/{key}", params=query, headers=headers).json()
+                    for key in detail["evidence_ids"]]
+
+        first = catch_up()
+        prompt = model.call_args.kwargs["prompt"]
+        self.assertIn("Review pending", prompt)
+        self.assertNotIn("example.test", prompt)
+        self.assertNotIn("Atlas", prompt)
+        baseline = self.client.post(first + "/presented", params=query, headers=headers).json()
+        self.assertEqual(baseline["artifact"]["comparison"]["outcome"], "initial")
+        self.assertEqual({row["source"] for row in read(first)}, {"projects", "desk", "library", "activity"})
+        with conn:
+            conn.execute("UPDATE portfolio_references SET title='New plan' WHERE id='saved-plan'")
+        second = catch_up()
+        rows = read(second)
+        self.assertEqual({row["project_id"] for row in rows}, {"beacon"})
+        self.assertIn(("pin", pin.id), {(row["item_kind"], row["item_id"]) for row in rows})
+        self.assertIn(("github", "beacon-release"), {(row["item_kind"], row["item_id"]) for row in rows})
+        pairs = {row["comparison_role"]: row for row in rows
+                 if row["source"] == "desk" and row["item_id"] == "saved-plan"}
+        self.assertEqual(pairs["current"]["item_kind"], "reference")
+        self.assertEqual(pairs["current"]["change_kind"], "changed")
+        self.assertEqual(pairs["current"]["comparison_pair_id"], pairs["historical"]["comparison_pair_id"])
+        self.assertIn("New plan", pairs["current"]["content"])
+        self.assertIn("Original plan", pairs["historical"]["content"])
+        revision = store.read_references("production", "beacon").revision
+        store.delete_reference("production", "beacon", "saved-plan", revision)
+        self.assertEqual(read(second), rows)
+        third = catch_up()
+        self.assertNotIn("saved-plan", {row["item_id"] for row in read(third)})
+        comparison = self.client.get(third, params=query).json()["artifact"]["comparison"]
+        self.assertEqual(next(row["status"] for row in comparison["sources"] if row["source"] == "library"), "limited")
+
+    def test_demo_portfolio_brief_cites_cached_projects_without_model_or_telemetry(self):
+        store = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(store.close)
+        store.seed_synthetic(datetime.now(timezone.utc))
+        scope = ProjectScope(kind="all")
+        body = self._request().model_copy(update={"project_scope": scope})
+        service = self._service(generate_briefing_generation, resolve_briefing_configuration)
+        with (
+            patch("core.config.DEMO_MODE", True),
+            patch("core.briefings.runtime.DEMO_MODE", True),
+            patch("core.briefings.daily.execute_single_call") as model,
+            patch("core.briefings.daily._collect_snapshot") as telemetry,
+            patch("core.portfolio.lynx.get_project_activity", side_effect=sqlite3.OperationalError("private")),
+        ):
+            access = admit_project(scope, store)
+            started = service.start(body, project_access=access)
+            self.assertEqual(started.future.result(timeout=5).status, "completed")
+            with bind_project(access):
+                record = self.session_store.get(started.session.id, "sandbox")
+            model.assert_not_called()
+            telemetry.assert_not_called()
+            self.assertGreater(len({row.project_id for row in record.evidence}), 1)
+            self.assertTrue(record.artifact.sections[0].items[0].evidence_ids)
+            coverage = {row.source: row.status for row in record.artifact.coverage}
+            self.assertEqual(coverage["activity"], "unavailable")
+            self.assertNotIn("private", record.artifact.model_dump_json())
+
+    def test_portfolio_brief_bounds_project_reads_and_reports_missing_details(self):
+        store = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(store.close)
+        for index in range(12):
+            store.enroll("production", PortfolioEnrollment(name=f"Project {index}", repository=f"org/p{index}"))
+        scope = ProjectScope(kind="all")
+        body = self._request().model_copy(update={"project_scope": scope})
+        service = self._service(generate_briefing_generation)
+        result = ProviderTurnResult(message=AgentMessage(
+            role="agent", content='{"sections":[],"limitations":["No actionable changes were found."]}',
+        ))
+        with (
+            patch("core.config.DEMO_MODE", False),
+            patch("core.config.is_dev_mode", return_value=False),
+            patch("core.settings.get_settings_store") as settings,
+            patch("core.portfolio.lynx.get_project_desk", wraps=get_project_desk) as desk,
+            patch("core.briefings.daily.execute_single_call", return_value=result),
+        ):
+            settings.return_value.get_snapshot.return_value.ask_apex.allow_project_cloud = True
+            access = admit_project(scope, store)
+            started = service.start(body, project_access=access)
+            self.assertEqual(started.future.result(timeout=5).status, "completed")
+            with bind_project(access):
+                record = self.session_store.get(started.session.id, "production")
+            coverage = {row.source: row for row in record.artifact.coverage}
+            self.assertGreater(desk.call_count, 0)
+            self.assertLess(desk.call_count, len(record.evidence))
+            self.assertEqual(coverage["projects"].status, "complete")
+            for source in ("desk", "library", "activity"):
+                self.assertTrue(coverage[source].truncated)
+                self.assertEqual(coverage[source].status, "partial")
 
     def test_v2_migration_preserves_legacy_artifact_and_idempotency(self) -> None:
         record = self._completed_session()

@@ -45,6 +45,7 @@ def compare_history(
     ]
     missing_sessions = max(0, len(history.selection.session_ids) - len(eligible_sessions))
     annotated = list(evidence)
+    current_keys = {(item.source, item.source_id) for item in evidence}
     previous_by_current_id: dict[UUID, BriefingEvidence] = {}
     comparisons: list[BriefingComparisonSource] = []
     material_changes = 0
@@ -152,8 +153,14 @@ def compare_history(
             or baseline_coverage.status != "complete"
             or baseline_coverage.truncated
         )
-        source_limited = source_limit
-        if source_limit:
+        # A missing citation may have been deleted, untracked or aged out of Activity.
+        # It cannot support a completion claim or a clean "no change" comparison.
+        missing_citation = access is not None and any(
+            prior.project_id is not None and key not in current_keys
+            for key, prior in baseline_evidence.items()
+        )
+        source_limited = source_limit or missing_citation
+        if source_limited:
             has_limits = True
 
         for index, current in enumerate(annotated):
@@ -239,6 +246,7 @@ def compare_history(
             reason=(
                 current_coverage.reason
                 or baseline_coverage.reason
+                or ("project_item_no_longer_visible" if missing_citation else None)
                 or ("source_coverage_is_partial" if source_limit else ("evidence_not_comparable" if source_limited else None))
             ),
         ))
