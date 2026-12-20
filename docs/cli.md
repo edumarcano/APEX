@@ -21,10 +21,10 @@ uv run apex models
 
 ```powershell
 uv run apex ask "What needs my attention?"
-uv run apex ask "Review my plan" --model z-ai/glm-5.3-flash --effort high --profile daily_planning
+uv run apex ask "Review my plan" --model z-ai/glm-5.3-flash --effort high --profile no_tools
 ```
 
-Each `ask` invocation creates one persisted CLI conversation and submits one turn; it does not attach the current telemetry snapshot. `--model` is optional; omitting it uses the persisted selected model. When `--profile` is omitted, the backend chooses the saved default profile for the selected model runtime.
+Each `ask` invocation creates a saved conversation outside any project and submits one turn. `--model` is optional; omitting it uses the persisted selected model. When `--profile` is omitted, the backend chooses the saved default profile for the selected model runtime.
 
 ## Briefings
 
@@ -34,7 +34,7 @@ uv run apex briefing --profile catch-up
 uv run apex briefing --profile deep --model gemini-3.7-flash
 ```
 
-`briefing` creates a `cli`-origin session through `POST /api/v1/briefing-sessions`, then polls that session detail until it completes, fails, is cancelled, or is interrupted. It does not refresh connectors separately, mark the artifact as presented, or prepare or play speech. The default profile is `daily`; `--profile` accepts `daily`, `catch-up`, or `deep`. If `--model` is omitted, the CLI reads `ask_apex.selected_model` from saved Runtime Settings. Use `--json` for the complete terminal session detail; human output shows profile, model, status, canonical sections, and limitations.
+`briefing` creates a `cli`-origin session outside any project through `POST /api/v1/briefing-sessions`, then polls that session detail until it completes, fails, is cancelled, or is interrupted. Reading the result in the terminal leaves the briefing unpresented. The default profile is `daily`; `--profile` accepts `daily`, `catch-up`, or `deep`. If `--model` is omitted, the CLI reads `ask_apex.selected_model` from saved Runtime Settings. Use `--json` for the complete terminal session detail; human output shows profile, model, status, canonical sections, and limitations.
 
 Polling stops after ten minutes. Interrupting the command or reaching that timeout leaves backend work running. Use `runs list` to find the run and `runs cancel <run-id>` to request cancellation.
 
@@ -95,29 +95,6 @@ uv run apex context vault remove
 `context vault preview <scope-id>` lists eligible and excluded records together with generated notes that would be added, updated, or removed under that scope, and changes to the shared root index, compared with the last successful local export. A new scope or a destination without a successful export is shown as additions. While export is disabled, preview still shows the projection that would be published if enabled. The comparison uses APEX's local ownership hashes; it does not confirm external sync or indexing. Use `--json` to print the complete response.
 
 For setup and sharing, see the [Context vault guide](context-vault.md).
-
-## External activity
-
-```powershell
-uv run apex activity submit --client codex --submission-key report-001 --title "Review branch" --task-status completed --outcome "Ready for review" --finding "Tests passed"
-uv run apex activity import .\report.json --client codex
-uv run apex activity import .\report.md --client codex --submission-key report-002 --title "Investigation" --task-status completed --outcome "No reproduction"
-uv run apex activity list --client codex --disposition new
-uv run apex activity show <report-id>
-uv run apex activity propose-context <report-id> --finding-reference /findings/0 "Tests passed" --kind fact
-```
-
-`activity` submits and reads untrusted reports through the local backend. Supply `--client` on each submit or import command, or use it to filter `list`. It is a caller-declared source label, not software authentication, and must match `^[a-z][a-z0-9_-]{0,63}$`. The server assigns the local `operator` principal and its current production or sandbox partition.
-
-`activity submit` builds a version-one report from `--submission-key`, `--title`, `--task-status`, and `--outcome`. Add repeatable findings, evidence links, artifact references, unresolved questions, subjects, or projects when they help inspection. `--markdown-file` stores a Markdown body as report content. Artifact references remain references; APEX does not fetch them.
-
-`activity import` accepts a JSON report object with the same version-one fields, or a `.md`/`.markdown` body with required metadata options. Import requires the running local backend but no external service. `list` filters the current partition by client and report disposition, and `show` prints the immutable receipt and report content.
-
-`activity propose-context` selects `/findings/<index>`, or `/outcome` or `/markdown_body` when the report has no structured findings. A new proposal creates a pending context review; repeating the same proposal returns its linked review with its current decision. Its text and structured fields describe the proposed claim; the stored finding remains the immutable source evidence. Pass `--correct-record <record-id>` to propose a correction through the same review lifecycle. Use `context review` commands to inspect, accept, or reject it. Refresh a stale review through the API before another decision.
-
-Reports remain untrusted and are not indexed or automatically accepted as personal context. Outside DEV mode, a briefing may include relevant non-dismissed reports when personal context is enabled for its selected model runtime. Their inclusion preserves attribution and does not approve a context change. Reading or changing a report's disposition is separate from accepting a linked context review.
-
-See [configuration](configuration.md#external-activity-intake) for source IDs and [the optional local report folder](configuration.md#optional-local-report-folder) for automatic intake setup.
 
 ## Actions
 
