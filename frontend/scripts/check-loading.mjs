@@ -150,58 +150,38 @@ function assertLoadingBoundaries(build) {
   if (!build.report) fail('production graph report is required for loading-boundary verification')
   const allModules = [...build.chunks.values()].flatMap((chunk) => chunk.modules)
   const initialModules = [...build.initialFiles].flatMap((file) => build.chunks.get(file)?.modules ?? [])
-  const sourceBoundaries = [
-    'src/App.tsx',
-    'src/portfolio/PortfolioApp.tsx',
+  if (!initialModules.includes('src/ExperienceRoot.tsx')) fail('APEX startup is absent from the browser entrypoint')
+  const home = 'src/portfolio/PortfolioApp.tsx'
+  const workspaceImports = [...build.initialFiles].flatMap(file => build.chunks.get(file).dynamicImports)
+  if (!workspaceImports.some(file => build.chunks.get(file)?.modules.includes(home))) {
+    fail('APEX startup does not load the Projects workspace on demand')
+  }
+  const deferred = [
     'src/portfolio/PortfolioActivity.tsx',
     'src/portfolio/ProjectDesk.tsx',
+    'src/portfolio/ProjectFileContent.tsx',
     'src/components/SettingsPanel.tsx',
-    'src/components/CortexWorkspace.tsx',
-    'src/components/ActivityReportsWorkspace.tsx',
-    'src/components/briefing/BriefingView.tsx',
-    'src/components/briefing/BriefingSpeechControl.tsx',
+    'src/components/LynxDrawer.tsx',
+    'src/platform/DesktopAdmission.tsx',
+    'src/platform/tauri.ts',
   ]
-
-  for (const target of sourceBoundaries) {
+  const homeModules = staticModules(build.chunks, home)
+  if (!homeModules.has('src/portfolio/ProjectsHome.tsx')) fail('Projects Home is absent from the workspace entrypoint')
+  for (const target of [home, ...deferred]) {
     if (!allModules.includes(target)) fail(`expected source module is absent from production build: ${target}`)
     if (initialModules.includes(target)) fail(`deferred source module is in the initial HTML/static import closure: ${target}`)
+    if (target !== home && homeModules.has(target)) fail(`deferred module is in the Projects Home static import closure: ${target}`)
   }
 
-  for (const target of ['react-markdown', 'remark-gfm']) {
-    const predicate = (moduleId) => moduleId.startsWith(`node_modules/${target}/`)
-    if (!allModules.some(predicate)) fail(`expected Markdown dependency is absent from production build: ${target}`)
-    if (initialModules.some(predicate)) fail(`${target} is in the initial HTML/static import closure`)
-  }
-
-  for (const target of ['src/platform/DesktopAdmission.tsx', 'src/platform/tauri.ts']) {
-    if (!allModules.includes(target)) fail(`expected desktop module is absent from production build: ${target}`)
-    if (initialModules.includes(target)) fail(`desktop module is in the browser HTML/static import closure: ${target}`)
-  }
-  const portfolioModules = staticModules(build.chunks, 'src/portfolio/PortfolioApp.tsx')
-  if (portfolioModules.has('src/portfolio/PortfolioActivity.tsx')) {
-    fail('Portfolio activity is in the Projects home static import closure')
-  }
-  if (portfolioModules.has('src/portfolio/ProjectDesk.tsx')) {
-    fail('Desk is in the Projects home static import closure')
-  }
-  const forbiddenPortfolio = (moduleId) =>
-    moduleId === 'src/App.tsx' ||
-    moduleId === 'src/hooks/useApexData.ts' ||
-    moduleId === 'src/hooks/useCortex.ts' ||
-    moduleId === 'src/components/ApexAssistantRuntime.tsx' ||
-    moduleId.startsWith('node_modules/@assistant-ui/') ||
-    moduleId.startsWith('node_modules/react-markdown/') ||
-    moduleId.startsWith('node_modules/remark-gfm/')
-  for (const moduleId of portfolioModules) {
-    if (forbiddenPortfolio(moduleId)) fail(`Classic module is in the Portfolio static import closure: ${moduleId}`)
-  }
-  if (staticModules(build.chunks, 'src/App.tsx').has('src/portfolio/PortfolioApp.tsx')) {
-    fail('Portfolio is in the Classic static import closure')
+  const markdown = (id) => id.startsWith('node_modules/react-markdown/')
+  if (!allModules.some(markdown)) fail('expected Markdown dependency is absent from production build')
+  for (const id of [...initialModules, ...homeModules]) {
+    if (markdown(id) || id === 'src/hooks/useCortex.ts') fail(`unexpected startup dependency: ${id}`)
   }
 
   const tauriApiModule = (moduleId) => moduleId.startsWith('node_modules/@tauri-apps/api/')
   if (!allModules.some(tauriApiModule)) fail('expected Tauri API dependency is absent from production build')
-  if (initialModules.some(tauriApiModule)) fail('Tauri API dependency is in the browser HTML/static import closure')
+  if (initialModules.some(tauriApiModule) || [...homeModules].some(tauriApiModule)) fail('Tauri API dependency is in the browser HTML/static import closure')
 }
 
 function staticModules(chunks, sourceModule) {

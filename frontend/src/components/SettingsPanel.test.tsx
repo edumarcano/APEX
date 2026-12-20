@@ -84,13 +84,6 @@ function mockSettingsPanelFetches(
     if (url === API_ENDPOINTS.llamaCppStatus) {
       return jsonResponse(buildLlamaCppStatusResponse())
     }
-    if (url === API_ENDPOINTS.microsoftTodoStatus) {
-      return jsonResponse({
-        configured: false,
-        state: 'not-configured',
-        permission: 'Tasks.ReadWrite',
-      })
-    }
     if (url === API_ENDPOINTS.activityReportFolderStatus) {
       return jsonResponse({
         enabled: false,
@@ -115,7 +108,7 @@ describe('SettingsPanel', () => {
     vi.unstubAllGlobals()
   })
 
-  it('clears Classic project details while reopening into a delayed sandbox read', async () => {
+  it('clears project details while reopening into a delayed sandbox read', async () => {
     const production = { ...portfolioFixture(), mode: 'production' }
     const sandbox = { ...portfolioFixture(), mode: 'sandbox', projects: [] }
     let finish!: (response: Response) => void
@@ -139,7 +132,7 @@ describe('SettingsPanel', () => {
     expect(screen.queryByText('example/project-a')).toBeNull()
   })
 
-  it('drops an open Classic session on partition change and refuses a mismatched portfolio read', async () => {
+  it('refuses production project details when Settings opens in sandbox mode', async () => {
     const settings = structuredClone(buildSettingsResponse())
     settings.dev_mode_active = true
     const production = { ...portfolioFixture(), mode: 'production' }
@@ -147,18 +140,14 @@ describe('SettingsPanel', () => {
       portfolio: async () => Response.json(production),
       settings: () => jsonResponse(settings),
     })
-    const { rerender } = renderPanel({ classicMode: 'production' })
-    fireEvent.click(screen.getByRole('tab', { name: 'Projects' }))
-    await screen.findByRole('region', { name: 'Example project' })
     settings.settings.ask_apex.sandbox_mode = true
-    rerender(<SettingsPanel {...DEFAULT_PROPS} classicMode="sandbox" />)
-    expect(screen.queryByText('example/project-a')).toBeNull()
+    renderPanel()
     fireEvent.click(screen.getByRole('tab', { name: 'Projects' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/mode changed/i)
     expect(screen.queryByText('example/project-a')).toBeNull()
   })
 
-  it('retires Classic project data and sync details immediately after a mode conflict', async () => {
+  it('retires project data and sync details immediately after a mode conflict', async () => {
     const production = { ...portfolioFixture(), mode: 'production' }
     mockSettingsPanelFetches({ portfolio: async (_, init) => init?.method === 'PATCH'
       ? new Response(null, { status: 412 }) : Response.json(production) })

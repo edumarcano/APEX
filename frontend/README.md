@@ -83,7 +83,7 @@ Home and project workspaces live in `src/portfolio/`. The shared drawer lives in
 
 ## State ownership
 
-The portfolio session owns navigation, project selection and drawer visibility. Opening Lynx preserves the mounted workspace. `useLynxThread` manages the active conversation and run. `useLynxModel` saves model preferences. Changing scope replaces the conversation state. The server checks scope and mode before returning saved records.
+The portfolio session owns navigation, project selection and drawer visibility. Opening Lynx preserves the mounted workspace. `useLynxThread` manages the active conversation and run. `useLynxModel` saves model preferences. Settings uses `useCortex` to refresh the model catalog when the runtime controls open. Changing scope replaces the conversation state. The server checks scope and mode before returning saved records.
 
 ## Presentation loading
 

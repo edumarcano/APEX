@@ -403,7 +403,7 @@ def check_frontend_owner_names(
         else frontend_readme.read_text(encoding="utf-8")
     )
     issues: list[DocumentationIssue] = []
-    for owner in ("useApexAssistant", "useCortex", "useCortexRuns"):
+    for owner in ("useApexAssistant", "useCortexRuns"):
         if re.search(rf"\b{owner}\b", text):
             issues.append(DocumentationIssue(
                 frontend_readme, 1, owner, "removed frontend owner is still documented",

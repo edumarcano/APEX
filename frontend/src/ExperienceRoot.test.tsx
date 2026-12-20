@@ -6,9 +6,6 @@ import { API_ENDPOINTS } from './lib/api'
 import { projectsHomeUrl } from './portfolio/projectChoices'
 import { portfolioFixture } from './test/portfolioFixture'
 
-vi.mock('./App', () => ({ default: ({ bootConfig }: { bootConfig: unknown }) =>
-  <p data-testid="classic">Classic {JSON.stringify(bootConfig)}</p> }))
-
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function useBoot(body: unknown, home = portfolioFixture()) {
@@ -26,7 +23,7 @@ function useBoot(body: unknown, home = portfolioFixture()) {
   return fetchMock
 }
 
-describe('experience selection', () => {
+describe('APEX startup', () => {
   it.each([
     { ui_experience: 'portfolio', demo_mode_active: true },
     { ui_experience: 'classic' },
@@ -36,7 +33,6 @@ describe('experience selection', () => {
     render(<ExperienceRoot />)
     expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Quiet project' })).toBeInTheDocument()
-    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, projectsHomeUrl])
   })
 
@@ -47,58 +43,63 @@ describe('experience selection', () => {
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([API_ENDPOINTS.config, projectsHomeUrl])
   })
 
-  it('offers an explicit Classic fallback after a failed boot read', async () => {
-    const fetchMock = useBoot({})
+  it('retries a failed boot read before opening Home', async () => {
+    const fetchMock = useBoot({ demo_mode_active: false })
     fetchMock.mockRejectedValueOnce(new TypeError('offline'))
     render(<ExperienceRoot />)
-    const openClassic = await screen.findByRole('button', { name: 'Open Classic' })
-    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
-    fireEvent.click(openClassic)
-    expect(await screen.findByTestId('classic')).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      API_ENDPOINTS.config, API_ENDPOINTS.config, projectsHomeUrl,
+    ])
   })
 
   it.each([
     ['empty object', {}],
     ['service error envelope', { detail: 'Service warming up' }],
     ['malformed legacy settings', { market_enabled: 'false', voice_mode: 'unknown' }],
-  ])('requires explicit Classic fallback for HTTP 200 with %s', async (_label, body) => {
+  ])('keeps the workspace closed for HTTP 200 with %s', async (_label, body) => {
     const fetchMock = useBoot(body)
     render(<ExperienceRoot />)
-    const openClassic = await screen.findByRole('button', { name: 'Open Classic' })
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
-    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
-    fireEvent.click(openClassic)
-    expect(await screen.findByTestId('classic')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Open Classic' })).toBeNull()
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('retries an invalid experience without silently mounting Classic', async () => {
+  it('retries an invalid experience', async () => {
     const fetchMock = useBoot({ ui_experience: 'portfolio' })
     fetchMock.mockResolvedValueOnce(new Response('{"ui_experience":"unknown"}'))
     render(<ExperienceRoot />)
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('heading', { name: 'Example project' })).toBeInTheDocument()
-    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
   })
 
-  it('aborts a slow boot and ignores a response after unmount', async () => {
+  it('aborts a slow boot and offers retry', async () => {
     vi.useFakeTimers()
-    let resolve!: (response: Response) => void
-    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((accept, reject) => {
-      resolve = accept
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_, reject) => {
       init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
     }))
     vi.stubGlobal('fetch', fetchMock)
-    const view = render(<ExperienceRoot />)
+    render(<ExperienceRoot />)
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
-    view.unmount()
-    await act(async () => { resolve(new Response('{"ui_experience":"classic"}')) })
-    expect(screen.queryByTestId('classic')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true)
   })
 
-  it('reloads boot configuration when a replacement backend remounts the selector', async () => {
+  it('ignores display preferences returned by a replaced backend', async () => {
+    const fetchMock = useBoot({ reduced_motion: false, show_backdrop: true })
+    let resolve!: (response: Response) => void
+    fetchMock.mockReturnValueOnce(new Promise<Response>(accept => { resolve = accept }))
+    const view = render(<ExperienceRoot key="old-backend" />)
+    view.rerender(<ExperienceRoot key="new-backend" />)
+    await screen.findByRole('heading', { name: 'Example project' })
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    await act(async () => resolve(Response.json({ reduced_motion: true, show_backdrop: false })))
+    expect(document.documentElement).not.toHaveAttribute('data-reduce-motion')
+    expect(document.documentElement).not.toHaveAttribute('data-hide-backdrop')
+  })
+
+  it('reloads boot configuration when a replacement backend remounts the workspace', async () => {
     const fetchMock = useBoot({ ui_experience: 'portfolio' })
     const view = render(<ExperienceRoot key="old-backend" />)
     await screen.findByRole('heading', { name: 'Example project' })
