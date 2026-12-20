@@ -749,14 +749,14 @@ def tool_catalog(model_id: str | None = None) -> ToolCatalogResponse:
 
 
 def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess | None:
-    displayed_mode = request.headers.get("X-APEX-Portfolio-Mode")
-    if scope and displayed_mode is not None and displayed_mode != current_mode():
+    displayed = request.headers.getlist("X-APEX-Portfolio-Mode")
+    if scope and displayed and displayed != [current_mode()]:
         raise HTTPException(status_code=412, detail="Project mode changed.")
     try:
         access = admit_project(scope, getattr(request.app.state, "portfolio_store", None))
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="Project access denied.") from exc
-    if access and displayed_mode is not None and displayed_mode != access.mode:
+    if access and displayed and displayed != [access.mode]:
         raise HTTPException(status_code=412, detail="Project mode changed.")
     return access
 

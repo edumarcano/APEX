@@ -177,9 +177,13 @@ async def patch_runtime_settings(
     snapshot unchanged.
     """
     store = get_settings_store()
-    displayed_mode = request.headers.get("X-APEX-Portfolio-Mode")
-    if displayed_mode is not None and displayed_mode != current_mode():
-        raise HTTPException(status_code=412, detail="Project mode changed.")
+    displayed = request.headers.getlist("X-APEX-Portfolio-Mode")
+
+    def check_mode() -> None:
+        if displayed and displayed != [current_mode()]:
+            raise HTTPException(status_code=412, detail="Project mode changed.")
+
+    check_mode()
     previous_llama = store.get_snapshot().llama_cpp
     dirty = payload.model_dump(exclude_none=True)
     if not dirty:
@@ -240,7 +244,9 @@ async def patch_runtime_settings(
 
         previous_snapshot = store.get_snapshot()
         try:
-            committed_snapshot = await asyncio.to_thread(store.apply_patch, payload)
+            committed_snapshot = await asyncio.to_thread(
+                store.apply_patch, payload, check_precondition=check_mode
+            )
         except SettingsPersistenceError as exc:
             _LOGGER.exception("Settings persistence failed")
             detail = str(exc)

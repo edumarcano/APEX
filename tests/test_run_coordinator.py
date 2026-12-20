@@ -115,6 +115,8 @@ class RunCoordinatorTests(unittest.TestCase):
         stale = {"X-APEX-Portfolio-Mode": "production" if current_mode() != "production" else "sandbox"}
         self.assertEqual(client.get(conversations, params={"project_scope": "all"}, headers=stale).status_code, 412)
         self.assertEqual(client.post(conversations, json={"project_scope": scope}, headers=stale).status_code, 412)
+        duplicate = [("X-APEX-Portfolio-Mode", current_mode())] * 2
+        self.assertEqual(client.post(conversations, json={"project_scope": scope}, headers=duplicate).status_code, 412)
         created = client.post(conversations, json={"project_scope": scope})
         url = f"{conversations}/{created.json()['id']}"
         turn = {
