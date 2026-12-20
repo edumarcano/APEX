@@ -224,7 +224,7 @@ Enable only the services you intend to use. Disabled telemetry connectors do not
 
 The tracked MCP presets cover GitHub, Brave Search, and Alpha Vantage. GitHub uses `GITHUB_PERSONAL_ACCESS_TOKEN`, Brave uses `BRAVE_API_KEY`, and Alpha Vantage MCP uses browser OAuth. Alpha Vantage market telemetry uses the separate API key described below.
 
-APEX no longer collects headlines through a News telemetry connector, so `GNEWS_API_KEY` is not required. Existing copies of that variable have no effect. News search tools available through Brave Search or Alpha Vantage are separate from Overview telemetry.
+APEX no longer collects headlines through a News telemetry connector, so `GNEWS_API_KEY` is not required. Existing copies of that variable have no effect. News search tools available through Brave Search or Alpha Vantage are separate from telemetry collection.
 
 ## Google Calendar selection
 
@@ -252,7 +252,7 @@ APEX keeps unavailable saved IDs so they can be removed deliberately. It reads s
 Enable `features.market`, add one to eight `market.symbols`, and place `ALPHA_VANTAGE_API_KEY` in `.env`. Market reads daily closing data, and each symbol can contact Alpha Vantage at most once per UTC calendar day after a successful response. A successful response remains fresh cached data for that UTC day even when the latest close came from an earlier trading day. Temporary provider throttling retries after a short same-day cooldown, and daily quota exhaustion waits for the next UTC day. Other failed symbols retry on a later date with exponential backoff. An enabled connector without symbols or an API key reports unavailable in Sync Health but does not prevent APEX activation.
 ## Context vault selection
 
-Context vault export is disabled by default, with no selected records. Set `APEX_CONTEXT_VAULT_PATH` in `.env` to an absolute destination directory, then use Cortex → Context → Vault to choose records and enable export.
+Context vault export is disabled by default, with no selected records. Set `APEX_CONTEXT_VAULT_PATH` in `.env` to an absolute destination directory, then use the settings API to choose records and enable export.
 
 `context_vault.enabled` controls publication. Each scope has a name, enable flag, selected entity and record IDs, excluded record IDs, and an `include_sensitive` opt-in. Only active production records without pending challenges are eligible; sensitive records require that scope's explicit opt-in.
 

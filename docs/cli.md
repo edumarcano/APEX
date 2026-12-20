@@ -68,7 +68,7 @@ uv run apex context review accept <review-id>
 uv run apex context review reject <review-id>
 ```
 
-`context review list` accepts repeated `--decision` filters (`pending`, `accepted`, `rejected`, or `stale`) and a `--limit`. `context review show` displays the frozen proposal, evidence, reasons, and expected record revisions. Before `accept` or `reject`, the CLI reads the review detail and submits those expected revisions. A stale `409` is reported as an error; repeating the same CLI decision does not refresh the review. Refresh it in Cortex Review or through the API, then decide the newly returned review. Rejecting a review successfully exits with code `0`.
+`context review list` accepts repeated `--decision` filters (`pending`, `accepted`, `rejected`, or `stale`) and a `--limit`. `context review show` displays the frozen proposal, evidence, reasons, and expected record revisions. Before `accept` or `reject`, the CLI reads the review detail and submits those expected revisions. A stale `409` is reported as an error; repeating the same CLI decision does not refresh the review. Refresh it through the API, then decide the newly returned review. Rejecting a review successfully exits with code `0`.
 
 ### Retrieval readiness
 
@@ -113,7 +113,7 @@ uv run apex activity propose-context <report-id> --finding-reference /findings/0
 
 `activity import` accepts a JSON report object with the same version-one fields, or a `.md`/`.markdown` body with required metadata options. Import requires the running local backend but no external service. `list` filters the current partition by client and report disposition, and `show` prints the immutable receipt and report content.
 
-`activity propose-context` selects `/findings/<index>`, or `/outcome` or `/markdown_body` when the report has no structured findings. A new proposal creates a pending context review; repeating the same proposal returns its linked review with its current decision. Its text and structured fields describe the proposed claim; the stored finding remains the immutable source evidence. Pass `--correct-record <record-id>` to propose a correction through the same review lifecycle. Use `context review` commands to inspect, accept, or reject it. Refresh a stale review in Cortex Review or through the API before another decision.
+`activity propose-context` selects `/findings/<index>`, or `/outcome` or `/markdown_body` when the report has no structured findings. A new proposal creates a pending context review; repeating the same proposal returns its linked review with its current decision. Its text and structured fields describe the proposed claim; the stored finding remains the immutable source evidence. Pass `--correct-record <record-id>` to propose a correction through the same review lifecycle. Use `context review` commands to inspect, accept, or reject it. Refresh a stale review through the API before another decision.
 
 Reports remain untrusted and are not indexed or automatically accepted as personal context. Outside DEV mode, a briefing may include relevant non-dismissed reports when personal context is enabled for its selected model runtime. Their inclusion preserves attribution and does not approve a context change. Reading or changing a report's disposition is separate from accepting a linked context review.
 
