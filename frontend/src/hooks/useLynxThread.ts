@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { streamRunEvents } from '../lib/cortexStream'
-import type { Conversation, LynxClient, LynxItem, Thread } from '../lib/lynx'
+import { activeMessages, type Conversation, type LynxClient, type LynxItem, type Thread } from '../lib/lynx'
 import type { BriefingSessionDetail } from '../types/briefings'
 
 type Phase = 'ready' | 'loading' | 'sending' | 'running' | 'cancelling' | 'unavailable'
@@ -95,7 +95,7 @@ export function useLynxThread(client: LynxClient, item?: LynxItem) {
     if (!id) return
     try {
       const detail = await read(id, signal)
-      const last = detail.messages.at(-1)
+      const last = activeMessages(detail).at(-1)
       if (last?.status === 'pending') {
         const runs = await client.runs(signal)
         const active = runs.find(run => run.conversation_id === id && run.agent_message_id === last.id)
@@ -130,8 +130,11 @@ export function useLynxThread(client: LynxClient, item?: LynxItem) {
         const prompt = context
           ? request.prompt + '\n\nProject item ' + JSON.stringify({ project_id: context.project_id, item_kind: context.item_kind, item_id: context.item_id })
           : request.prompt
+        const parent = thread && activeMessages(thread).findLast(
+          message => message.role === 'agent' && message.status === 'completed',
+        )
         const result = await client.submit(id, {
-          ...model, prompt, parent_message_id: thread?.active_leaf_message_id,
+          ...model, prompt, parent_message_id: parent?.id,
           user_message_id: crypto.randomUUID(), agent_message_id: crypto.randomUUID(),
         }, signal)
         run = result.id

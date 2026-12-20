@@ -179,7 +179,8 @@ function PortfolioSession({ initialPosition, onModeChange }: {
     portfolio.pending || ((openingCollection || activityRequested) && portfolio.state.phase === 'loading') ? 'busy' : 'idle'
 
   return <main className="portfolio projects-shell">
-    <div className="orbit-sky"><CelestialBackground hoverHalo={destination ? null : halo} mode={destination ? 'workspace' : 'home'} /></div>
+    <div className="orbit-sky"><CelestialBackground lynxOpen={!!drawer} hoverHalo={destination ? null : halo}
+      mode={destination ? 'workspace' : 'home'} /></div>
     <LynxContext value={{ open: openLynx, citation, acknowledge }}>
     <div className="projects-frame" inert={!!drawer}>
       {notice && <div role="alert">{notice} <button onClick={() => setNotice('')}>Dismiss</button></div>}

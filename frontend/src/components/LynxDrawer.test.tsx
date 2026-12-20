@@ -109,6 +109,29 @@ it('locks cloud submissions when permission is off and does not echo server erro
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
 })
 
+it.each(['interrupted', 'failed'])('resumes the last completed exchange after a %s run', async status => {
+  const user = userEvent.setup()
+  const fetch = serve(path => {
+    if (path === 'conversations/c1') return Response.json({
+      ...detail, active_leaf_message_id: 'stopped', messages: [
+        message,
+        { ...message, id: 'question', parent_message_id: 'm1', role: 'user', content: 'Previous question' },
+        { ...message, id: 'stopped', parent_message_id: 'question', status, content: '' },
+        { ...message, id: 'other', content: 'Unrelated branch' },
+      ],
+    })
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run' })
+  })
+  render(<LynxDrawer {...props} />)
+  await user.click(screen.getByRole('button', { name: 'Conversations' }))
+  await user.click(await screen.findByText('Old thread'))
+  await screen.findByText('Previous question')
+  await user.type(screen.getByRole('textbox'), 'Continue')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  const submit = fetch.mock.calls.find(([url]) => url.endsWith('/runs'))
+  expect(JSON.parse(String(submit?.[1].body)).parent_message_id).toBe('m1')
+})
+
 it('replays the pending branch, cancels in scope and restores the durable result', async () => {
   const user = userEvent.setup()
   const stream = new TransformStream()
