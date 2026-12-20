@@ -173,6 +173,12 @@ function assertLoadingBoundaries(build) {
     if (target !== home && homeModules.has(target)) fail(`deferred module is in the Projects Home static import closure: ${target}`)
   }
 
+  for (const view of ['src/portfolio/ProjectDesk.tsx', 'src/portfolio/PortfolioActivity.tsx', 'src/components/SettingsPanel.tsx']) {
+    if (staticModules(build.chunks, view).has('src/components/LynxDrawer.tsx')) {
+      fail(`Lynx must load independently of ${view}`)
+    }
+  }
+
   const markdown = (id) => id.startsWith('node_modules/react-markdown/')
   if (!allModules.some(markdown)) fail('expected Markdown dependency is absent from production build')
   for (const id of [...initialModules, ...homeModules]) {

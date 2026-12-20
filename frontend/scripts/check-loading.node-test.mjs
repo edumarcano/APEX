@@ -93,6 +93,20 @@ test('rejects Lynx pulled into the Projects Home closure', async () => {
   }
 })
 
+test('rejects a Desk dependency on Lynx through shared icons', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
+  try {
+    const report = reportFixture()
+    report.chunks.find(chunk => chunk.modules.includes('src/portfolio/ProjectDesk.tsx')).imports.push('assets/lynx.js')
+    await createDist(root, { report })
+    const result = run(['--dist', root])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Lynx must load independently of .*ProjectDesk/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('rejects activity pulled into the Projects home static import closure', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
   try {
