@@ -41,6 +41,23 @@ Device location is off by default and requires a saved opt-in plus an explicit f
 
 Raw coordinates travel over private process pipes and are sent to Open-Meteo as forecast request parameters. They stay out of the frontend, HTTP status responses, logs, model context, Cortex tool records, and saved Briefing evidence. APEX retains fixes only in memory for at most 15 minutes and clears them when location is disabled, permission is revoked, or the session shuts down. Weather results expose a safe **Current area** label and device source attribution; configured and explicit locations keep their ordinary labels.
 
+## Lynx and project data
+
+Lynx can read a tracked project only when the request selects that project or **All projects**. APEX checks the selection against the current production, sandbox or demo data. Each selection has its own conversation and briefing history. A request without a selection, including a legacy thread or CLI request, has no project access. A saved tool profile cannot grant it.
+
+In **Settings → Lynx & Models**, two independent permissions control where project data can go. Both start off, including after an upgrade.
+
+| Cloud access | External search | What a project request can use |
+| --- | --- | --- |
+| Off | Off | A local model and scoped local evidence |
+| Off | On | A local model and enabled external search tools |
+| On | Off | Local or cloud models with scoped evidence, including private pins |
+| On | On | Local or cloud models and enabled external search tools |
+
+Cloud access applies to earlier messages and saved evidence too. Switching a conversation from a local model to a cloud model requires cloud access even if the next question contains no project details. Search can send project-derived queries to an external service such as Brave Search, Gemini Search or Gemini Maps. Each service also needs its own configuration. Enabling search alone does not authorize a cloud model.
+
+Project tools read cached data. They exclude local file contents, private file locations and pending Notion previews. Kept Notion references expose only their titles and URLs. Text you type or paste into a message is part of that message.
+
 ## Models and connected services
 
 A cloud model request can include your message, selected conversation history, tool definitions, and the evidence allowed for that request. Local models receive those inputs at the configured llama.cpp endpoint. Choosing a local model does not make connected services local: a connector or MCP tool can still contact its external service.
@@ -49,7 +66,7 @@ Provider-hosted grounding is separate from APEX tool calls. It is available only
 
 Calendar defaults to off. When enabled, APEX requests read-only Google Calendar access and reads events only from selected calendars. Event titles, times, locations, and calendar labels can enter briefing or Agent prompts. Turning off **Show calendar names with events** hides the labels. Other event metadata remains available to the model. APEX ignores legacy Gmail settings and rejects Gmail tool requests before authorization.
 
-Tools send the arguments needed for their operation to the relevant service, and their results can be returned to the selected model as untrusted data. Native write operations require local approval and create action evidence. Ambiguous outcomes are not replayed automatically.
+Tools send the arguments needed for their operation to the relevant service, and their results can be returned to the selected model as untrusted data. Lynx cannot propose workspace changes or save personal memories.
 
 ## Personal context
 
