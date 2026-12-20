@@ -97,8 +97,11 @@ test('rejects a Desk dependency on Lynx through shared icons', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
   try {
     const report = reportFixture()
-    report.chunks.find(chunk => chunk.modules.includes('src/portfolio/ProjectDesk.tsx')).imports.push('assets/lynx.js')
+    report.chunks.find(chunk => chunk.modules.includes('src/portfolio/ProjectDesk.tsx')).imports.push('assets/icons.js')
+    report.chunks.find(chunk => chunk.fileName === 'assets/lynx.js').imports.push('assets/icons.js')
+    report.chunks.push({ fileName: 'assets/icons.js', imports: ['assets/lynx.js'], dynamicImports: [], modules: ['node_modules/lucide-react/index.js'] })
     await createDist(root, { report })
+    await writeFile(path.join(root, 'assets/icons.js'), 'icons')
     const result = run(['--dist', root])
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /Lynx must load independently of .*ProjectDesk/)
