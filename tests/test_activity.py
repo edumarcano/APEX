@@ -1,8 +1,7 @@
-"""Focused persistence, service, and API coverage for external activity."""
+"""Persistence and service coverage for external activity."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import sqlite3
 import tempfile
@@ -10,13 +9,9 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
-from unittest import mock
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from starlette.requests import Request
 
 from core.activity import (
     ActivityConflictError,
@@ -27,7 +22,6 @@ from core.activity import (
     ActivityStoreError,
 )
 from core.activity.review import ActivityContextReviewError, ActivityContextReviewService
-from core.activity.report_folder import ReportFolderStatus
 from core.actions import ActionService, ActionStore
 from core.knowledge import KnowledgeService, KnowledgeStore
 from core.knowledge.capture import CAPABILITY_NAME, ContextCaptureExecutor, ContextCaptureVerifier
@@ -37,37 +31,11 @@ from core.knowledge.reconciliation import (
     ContextReconciliationVerifier,
 )
 from core.retrieval.store import RetrievalStore
-from core.api.app import app
-from core.api.routers import activity as activity_router
-from tests.support import LOOPBACK_API_BASE_URL
 
 def _report(*, key: str = "report-1", outcome: str = "Done") -> ActivityReportContent:
     return ActivityReportContent(
         submission_key=key, title="Review branch", task_status="completed", outcome=outcome,
         findings=[{"text": "All focused checks passed."}],
-    )
-
-
-def _activity_request(payload: dict[str, object]) -> Request:
-    body = json.dumps(payload).encode("utf-8")
-    sent = False
-
-    async def receive() -> dict[str, object]:
-        nonlocal sent
-        if sent:
-            return {"type": "http.request", "body": b"", "more_body": False}
-        sent = True
-        return {"type": "http.request", "body": body, "more_body": False}
-
-    return Request(
-        {
-            "type": "http", "http_version": "1.1", "method": "POST",
-            "scheme": "http", "path": "/api/v1/activity/reports",
-            "raw_path": b"/api/v1/activity/reports", "query_string": b"",
-            "headers": [(b"host", b"127.0.0.1:8000"), (b"content-type", b"application/json")],
-            "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
-        },
-        receive,
     )
 
 
@@ -233,7 +201,6 @@ class ActivityContextReviewTests(unittest.TestCase):
         self.activity_store.initialize()
         self.activity = ActivityService(self.activity_store)
         self.actions = ActionService(ActionStore(self.path))
-        conversations = SimpleNamespace()
         self.actions.register_handler(
             CAPABILITY_NAME,
             executor=ContextCaptureExecutor(self.knowledge_store),
@@ -429,221 +396,3 @@ class ActivityContextReviewTests(unittest.TestCase):
             (review.evidence["derivation"], review.evidence["occurred_at"]),
             ("model_interpretation", "2026-09-21T12:00:00+00:00"),
         )
-
-
-class ActivityAsyncSubmissionTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self) -> None:
-        self.store = ActivityStore(None)
-        self.store.initialize()
-        self.service = ActivityService(self.store)
-
-    def tearDown(self) -> None:
-        self.store.close()
-
-    async def test_json_submission_keeps_event_loop_responsive_during_storage(self) -> None:
-        entered = threading.Event()
-        release = threading.Event()
-        finished = threading.Event()
-
-        class BlockingService:
-            def submit(_self, **kwargs):
-                entered.set()
-                release.wait(3)
-                try:
-                    return self.service.submit(**kwargs)
-                finally:
-                    finished.set()
-
-        conversation = SimpleNamespace(partition=lambda: "production")
-        request = _activity_request({
-            "client_id": "codex", "report": _report(key="async-api").model_dump(mode="json"),
-        })
-        with mock.patch.object(activity_router, "DEMO_MODE", False), mock.patch.object(
-            activity_router, "get_activity_service", return_value=BlockingService(),
-        ), mock.patch.object(activity_router, "get_conversation_service", return_value=conversation):
-            submission = asyncio.create_task(activity_router.submit_activity_report(request))
-            self.assertTrue(await asyncio.wait_for(asyncio.to_thread(entered.wait, 3), timeout=4))
-            loop_progress = asyncio.Event()
-            asyncio.get_running_loop().call_soon(loop_progress.set)
-            try:
-                await asyncio.wait_for(loop_progress.wait(), timeout=1)
-                self.assertFalse(finished.is_set(), "storage completed before the event loop could progress")
-            finally:
-                release.set()
-            response = await submission
-
-        self.assertFalse(response.duplicate)
-        self.assertEqual(response.report.outcome, "Done")
-        self.assertEqual(len(self.service.list(partition="production")), 1)
-
-
-class ActivityApiTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.client = TestClient(app, base_url=LOOPBACK_API_BASE_URL, raise_server_exceptions=True)
-        self.store = ActivityStore(None)
-        self.store.initialize()
-        self.service = ActivityService(self.store)
-
-    def tearDown(self) -> None:
-        self.store.close()
-
-    def test_report_folder_status_and_scan_use_only_the_configured_folder(self) -> None:
-        status = ReportFolderStatus(
-            enabled=True, state="ready", folder_available=True,
-            last_scan_at="2026-09-21T00:00:00+00:00",
-            last_imported_count=1, last_error=None,
-        )
-        report_folder = SimpleNamespace(
-            status=mock.Mock(return_value=status),
-            scan_now=mock.AsyncMock(return_value=status),
-        )
-        with mock.patch.object(activity_router, "get_activity_report_folder", return_value=report_folder):
-            current = self.client.get("/api/v1/activity/report-folder/status")
-            scanned = self.client.post(
-                "/api/v1/activity/report-folder/scan",
-                json={"folder_path": "C:\\caller-selected-folder"},
-            )
-
-        self.assertEqual(current.status_code, 200)
-        self.assertEqual(current.json()["state"], "ready")
-        self.assertEqual(scanned.status_code, 200)
-        self.assertEqual(scanned.json()["last_imported_count"], 1)
-        report_folder.scan_now.assert_awaited_once_with()
-
-    def test_local_submission_list_and_detail_stay_in_current_partition(self) -> None:
-        conversation = SimpleNamespace(partition=lambda: "production")
-        payload = {"client_id": "codex", "report": _report().model_dump(mode="json")}
-        with mock.patch.object(activity_router, "DEMO_MODE", False), mock.patch.object(activity_router, "get_activity_service", return_value=self.service), mock.patch.object(activity_router, "get_conversation_service", return_value=conversation):
-            created = self.client.post(
-                "/api/v1/activity/reports",
-                headers={"Host": "127.0.0.1:8000"},
-                json=payload,
-            )
-            listed = self.client.get("/api/v1/activity/reports?disposition=new")
-            detail = self.client.get(f"/api/v1/activity/reports/{created.json()['id']}")
-
-        self.assertEqual(created.status_code, 201)
-        self.assertFalse(created.json()["duplicate"])
-        self.assertEqual(listed.status_code, 200)
-        self.assertEqual(len(listed.json()), 1)
-        self.assertEqual(detail.json()["report"]["findings"][0]["text"], "All focused checks passed.")
-
-    def test_demo_submission_is_rejected_without_reaching_store(self) -> None:
-        with mock.patch.object(activity_router, "DEMO_MODE", True):
-            response = self.client.post(
-                "/api/v1/activity/reports",
-                headers={"Host": "127.0.0.1:8000"},
-                json={"client_id": "codex", "report": _report().model_dump(mode="json")},
-            )
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(self.service.list(partition="production"), [])
-
-    def test_submission_rejects_invalid_claimed_source_id_at_the_http_boundary(self) -> None:
-        with mock.patch.object(activity_router, "DEMO_MODE", False):
-            response = self.client.post(
-                "/api/v1/activity/reports",
-                headers={"Host": "127.0.0.1:8000"},
-                json={"client_id": "Grok Bot", "report": _report().model_dump(mode="json")},
-            )
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(self.service.list(partition="production"), [])
-
-    def test_local_submission_rejects_untrusted_origin_and_oversized_body(self) -> None:
-        payload = {"client_id": "codex", "report": _report().model_dump(mode="json")}
-        with mock.patch.object(activity_router, "DEMO_MODE", False):
-            origin = self.client.post(
-                "/api/v1/activity/reports",
-                headers={"Host": "127.0.0.1:8000", "Origin": "http://outside.example"},
-                json=payload,
-            )
-            oversized = self.client.post(
-                "/api/v1/activity/reports",
-                headers={"Host": "127.0.0.1:8000", "Content-Type": "application/json"},
-                content=b"x" * (256 * 1024 + 1),
-            )
-        self.assertEqual(origin.status_code, 403)
-        self.assertEqual(oversized.status_code, 413)
-
-    def test_operator_can_create_a_pending_review_from_server_resolved_finding(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "activity-api-review.db"
-            RetrievalStore(path).initialize()
-            knowledge_store = KnowledgeStore(path)
-            knowledge_store.initialize()
-            activity_store = ActivityStore(path)
-            activity_store.initialize()
-            activity_service = ActivityService(activity_store)
-            report = activity_service.submit(
-                client_id="codex", principal="operator", partition="production", content=_report(),
-            ).report
-            actions = ActionService(ActionStore(path))
-            conversations = SimpleNamespace()
-            actions.register_handler(
-                CAPABILITY_NAME, executor=ContextCaptureExecutor(knowledge_store),
-                verifier=ContextCaptureVerifier(knowledge_store),
-            )
-            actions.register_handler(
-                RECONCILIATION_CAPABILITY_NAME, executor=ContextReconciliationExecutor(knowledge_store),
-                verifier=ContextReconciliationVerifier(knowledge_store),
-            )
-            conversation = SimpleNamespace(partition=lambda: "production")
-            with mock.patch.object(activity_router, "DEMO_MODE", False), mock.patch.object(
-                activity_router, "get_activity_service", return_value=activity_service,
-            ), mock.patch.object(activity_router, "get_conversation_service", return_value=conversation), mock.patch.object(
-                activity_router, "get_knowledge_service", return_value=KnowledgeService(knowledge_store),
-            ), mock.patch.object(activity_router, "get_action_service", return_value=actions):
-                response = self.client.post(
-                    f"/api/v1/activity/reports/{report.id}/context-proposals",
-                    json={"finding_reference": "/findings/0", "kind": "note", "text": "Keep this result."},
-                )
-                links = self.client.get(
-                    f"/api/v1/activity/reports/{report.id}/context-reviews",
-                )
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["decision"], "pending")
-            self.assertEqual(response.json()["evidence"]["original_text"], "All focused checks passed.")
-            self.assertEqual(links.status_code, 200)
-            self.assertEqual(links.json()[0]["finding_reference"], "/findings/0")
-            self.assertEqual(links.json()[0]["review"]["id"], response.json()["id"])
-            activity_store.close()
-            knowledge_store.close()
-
-    def test_operator_can_change_a_report_disposition_without_changing_knowledge(self) -> None:
-        report = self.service.submit(
-            client_id="codex", principal="operator", partition="production", content=_report(),
-        ).report
-        conversation = SimpleNamespace(partition=lambda: "production")
-        with mock.patch.object(activity_router, "get_activity_service", return_value=self.service), mock.patch.object(
-            activity_router, "get_conversation_service", return_value=conversation,
-        ):
-            response = self.client.patch(
-                f"/api/v1/activity/reports/{report.id}", json={"disposition": "dismissed"},
-            )
-            reopened = self.client.patch(
-                f"/api/v1/activity/reports/{report.id}", json={"disposition": "new"},
-            )
-        self.assertEqual((response.status_code, reopened.status_code), (200, 200))
-        self.assertEqual((response.json()["disposition"], reopened.json()["disposition"]), ("dismissed", "new"))
-        self.assertEqual(reopened.json()["report"], report.content.model_dump(mode="json"))
-
-    def test_secret_activity_evidence_returns_invalid_proposal_without_linking(self) -> None:
-        report = self.service.submit(
-            client_id="codex", principal="operator", partition="production",
-            content=ActivityReportContent(
-                submission_key="api-secret", title="Unsafe", task_status="completed", outcome="Done",
-                findings=[{"text": "api_key=not-for-context"}],
-            ),
-        ).report
-        conversation = SimpleNamespace(partition=lambda: "production")
-        with mock.patch.object(activity_router, "DEMO_MODE", False), mock.patch.object(
-            activity_router, "get_activity_service", return_value=self.service,
-        ), mock.patch.object(activity_router, "get_conversation_service", return_value=conversation), mock.patch.object(
-            activity_router, "get_action_service", return_value=SimpleNamespace(),
-        ), mock.patch.object(
-            activity_router, "get_knowledge_service", return_value=SimpleNamespace(),
-        ):
-            response = self.client.post(
-                f"/api/v1/activity/reports/{report.id}/context-proposals",
-                json={"finding_reference": "/findings/0", "kind": "note", "text": "Use this result."},
-            )
-        self.assertEqual(response.status_code, 422)

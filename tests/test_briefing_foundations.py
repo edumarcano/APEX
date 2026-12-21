@@ -53,7 +53,7 @@ from core.runs.models import RunCompletionEvidence, RunLimitSnapshot
 from core.runs.service import RunService
 from core.runs.store import RunStore
 from core.settings.store import RuntimeSettingsStore
-from core.telemetry.models import TelemetryModuleEntry, TelemetrySnapshot
+from core.connectors.models import ConnectorResult
 
 
 class BriefingSessionSchemaCompatibilityTests(unittest.TestCase):
@@ -386,28 +386,22 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
             execute_generation=generate_briefing_generation,
         )
         captured_at = datetime.now(timezone.utc).replace(microsecond=0)
-        snapshot = TelemetrySnapshot(modules={
-            "reminders": TelemetryModuleEntry(
-                name="reminders",
-                status="healthy",
-                freshness="live",
-                observed_at=captured_at.isoformat(),
-                data={
-                    "list_id": "personal-tasks",
-                    "count": 1,
-                    "records": [{
-                        "id": "task-1",
-                        "note": "Prepare the beta roadmap review",
-                        "due": (captured_at + timedelta(days=1)).isoformat(),
-                        "status": "incomplete",
-                    }],
-                },
-            ),
-        })
+        calendar = ConnectorResult(
+            name="calendar", status="healthy", freshness="live",
+            observed_at=captured_at.isoformat(),
+            data={
+                "selected_calendar_ids": ["primary"],
+                "events": [{
+                    "calendar_id": "primary", "event_id": "review",
+                    "summary": "Prepare the beta roadmap review",
+                    "start": (captured_at + timedelta(days=1)).isoformat(),
+                }],
+            },
+        )
         descriptor = CapabilityDescriptor(
-            name="get_active_reminders",
-            title="Get active reminders",
-            description="Read active reminders.",
+            name="get_upcoming_calendar_events",
+            title="Get upcoming events",
+            description="Read upcoming events.",
             input_schema={"type": "object", "properties": {}},
             origin="native",
             risk="read",
@@ -416,7 +410,7 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
             expose_to_client_display=True,
         )
         catalog = SimpleNamespace(groups=[SimpleNamespace(tools=[SimpleNamespace(
-            name="get_active_reminders",
+            name="get_upcoming_calendar_events",
             available=True,
             allowed_for_agent=True,
             risk="read",
@@ -438,11 +432,11 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
                         raise AssertionError("Deep did not offer the selected read capability.")
                     message = AgentMessage(role="agent", tool_calls=[ToolCall(
                         id="deep-read-1",
-                        name="get_active_reminders",
+                        name="get_upcoming_calendar_events",
                         arguments={},
                     )])
                 else:
-                    message = AgentMessage(role="agent", content="The captured reminder result is relevant.")
+                    message = AgentMessage(role="agent", content="The captured calendar result is relevant.")
                 return ProviderTurnResult(message=message)
 
         provider = InvestigatorProvider()
@@ -452,7 +446,7 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
             evidence_rows = json.loads(evidence_json)
             read_row = next(
                 row for row in evidence_rows
-                if row["source"] == "get_active_reminders"
+                if row["source"] == "get_upcoming_calendar_events"
             )
             return ProviderTurnResult(message=AgentMessage(
                 role="agent",
@@ -461,8 +455,8 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
                         "title": "Investigation",
                         "items": [{
                             "category": "analysis",
-                            "title": "Reminder check",
-                            "body": "The bounded read result contains a due reminder.",
+                            "title": "Calendar check",
+                            "body": "The bounded read result contains an upcoming event.",
                             "evidence_ids": [read_row["id"]],
                         }],
                     }],
@@ -476,7 +470,7 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
             patch("core.briefings.daily.ContextPolicy.from_settings", return_value=SimpleNamespace(permits_retrieval=False)),
             patch("core.briefings.daily.is_dev_mode", return_value=False),
             patch("core.briefings.daily_inputs.is_dev_mode", return_value=False),
-            patch("core.briefings.daily._collect_snapshot", return_value=(snapshot, None)),
+            patch("core.briefings.daily.collect_calendar", return_value=calendar),
             patch("core.briefings.daily._personal_inputs", return_value=([], [])),
             patch("core.briefings.daily.get_visible_model_profile", return_value=SimpleNamespace(maximum_context_window=16_384)),
             patch("core.briefings.daily.execute_single_call", side_effect=synthesize_from_captured_evidence),
@@ -484,8 +478,8 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
             patch("core.briefings.investigation.resolve_selected_tools", return_value=selection),
             patch("core.briefings.investigation._recheck_read_permission"),
             patch("core.briefings.investigation.invoke_read_only_capability", return_value={
-                "task": "Prepare the beta roadmap review",
-                "due": "tomorrow",
+                "summary": "Prepare the beta roadmap review",
+                "start": "tomorrow",
                 "details": "bounded read payload " * 200,
             }) as invoke_read,
             patch("core.briefings.investigation.get_visible_model_profile", return_value=SimpleNamespace(credential_env=None)),
@@ -504,10 +498,10 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
         self.assertIsNotNone(investigation)
         assert investigation is not None
         self.assertEqual(investigation.status, "limited")
-        self.assertEqual(investigation.used_tool_names, ["get_active_reminders"])
+        self.assertEqual(investigation.used_tool_names, ["get_upcoming_calendar_events"])
         self.assertEqual(investigation.result_count, 1)
         self.assertTrue(any("truncated" in item for item in investigation.limitations))
-        read_evidence = next(item for item in saved.evidence if item.source == "get_active_reminders")
+        read_evidence = next(item for item in saved.evidence if item.source == "get_upcoming_calendar_events")
         analysis_item = next(
             item
             for section in saved.artifact.sections
@@ -515,8 +509,8 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
             if item.category == "analysis"
         )
         self.assertIn(read_evidence.id, analysis_item.evidence_ids)
-        self.assertIn("due reminder", analysis_item.body)
-        self.assertIn("get_active_reminders", saved.artifact.investigation.offered_tool_names)
+        self.assertIn("upcoming event", analysis_item.body)
+        self.assertIn("get_upcoming_calendar_events", saved.artifact.investigation.offered_tool_names)
         self.assertTrue(any("truncated" in item for item in saved.artifact.limitations))
         self.assertEqual(invoke_read.call_count, 1)
         self.assertEqual(provider.turns, 2)
@@ -595,7 +589,7 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
         )
         section = saved.artifact.sections[0]
         cited_item = BriefingItem(
-            id=uuid4(), category="analysis", title="Reminder check",
+            id=uuid4(), category="analysis", title="Calendar check",
             body="The task is due tomorrow.", evidence_ids=[deep_evidence.id],
         )
         artifact = saved.artifact.model_copy(update={

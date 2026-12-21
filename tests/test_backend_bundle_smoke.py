@@ -37,6 +37,21 @@ _espeak_hook_spec.loader.exec_module(espeak_hook)
 
 
 class BackendBundleSmokeHarnessTests(unittest.TestCase):
+    def test_projects_home_rejects_wrong_mode_or_invalid_payload_after_readiness(self):
+        home = {"mode": "production", "revision": 0, "projects": []}
+        with patch.object(smoke, "_http_json", return_value=home) as request:
+            smoke._check_projects_home("production")
+            request.assert_called_once_with("http://127.0.0.1:8000/api/v1/portfolio/home")
+            with self.assertRaises(RuntimeError):
+                smoke._check_projects_home("demo")
+            request.return_value = {**home, "mode": "sandbox"}
+            with self.assertRaises(RuntimeError):
+                smoke._check_projects_home("sandbox")
+            for change in ({"revision": False}, {"projects": {}}, {"projects": [{}]}):
+                with self.subTest(change=change), self.assertRaises(RuntimeError):
+                    request.return_value = {**home, **change}
+                    smoke._check_projects_home("production")
+
     def test_sapi_export_diagnostic_observes_real_worker_without_claiming_empty_wav_success(self) -> None:
         callbacks = []
         private_sentinel = "private voice and exception sentinel"

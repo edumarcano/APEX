@@ -39,7 +39,6 @@ def _worker_dispatch(argv: list[str]) -> int | None:
 
 def _imports() -> dict[str, object]:
     import clients.google_auth  # noqa: F401
-    import clients.microsoft_auth  # noqa: F401
     import fastembed  # noqa: F401
     import onnxruntime  # noqa: F401
     import opentelemetry.trace  # noqa: F401
@@ -48,7 +47,7 @@ def _imports() -> dict[str, object]:
     from google.cloud import texttospeech  # noqa: F401
     from googleapiclient.discovery import build
     service = build("drive", "v3", credentials=AnonymousCredentials(), cache_discovery=False)
-    return {"google_auth": "loaded", "microsoft_auth": "loaded", "google_discovery": service._rootDesc.get("name", "drive"), "google_tts": "loaded", "tracing": "loaded", "fastembed": "loaded", "onnxruntime": "loaded"}
+    return {"google_auth": "loaded", "google_discovery": service._rootDesc.get("name", "drive"), "google_tts": "loaded", "tracing": "loaded", "fastembed": "loaded", "onnxruntime": "loaded"}
 
 
 def _retrieval() -> dict[str, object]:
@@ -342,7 +341,6 @@ def _startup_no_optional_model_construction() -> dict[str, object]:
     calls = {"fastembed": 0, "kokoro": 0}
     from core.runtime_paths import get_runtime_paths
     import core.speaker as speaker
-    from core.settings.store import get_settings_store
     paths = get_runtime_paths()
     model_path, voices_path = speaker._kokoro_paths()
     fastembed_assets_present = paths.fastembed_cache_dir.is_dir() and any(
@@ -387,7 +385,6 @@ def _startup_no_optional_model_construction() -> dict[str, object]:
         raise RuntimeError("application startup or runtime status constructed an optional model")
     evidence["fastembed_assets_present"] = bool(fastembed_assets_present)
     evidence["kokoro_assets_present"] = bool(kokoro_assets_present)
-    evidence["configured_voice_engine"] = get_settings_store().get_snapshot().voice.engine
     return evidence
 
 

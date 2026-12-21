@@ -10,7 +10,6 @@ _RESOURCE_FILES = (
     Path("build-info.json"),
     Path("README.md"),
     Path("core/mock/assistant.json"),
-    Path("core/mock/telemetry.json"),
 )
 
 _HIDDEN_IMPORTS = (
@@ -26,7 +25,6 @@ _HIDDEN_IMPORTS = (
     "core.actions.service",
     "core.actions.store",
     "core.activity.models",
-    "core.activity.service",
     "core.activity.store",
     "core.briefings.service",
     "core.briefings.store",

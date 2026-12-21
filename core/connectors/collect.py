@@ -1,24 +1,17 @@
-"""Typed collectors for email, calendar, and reminders briefing connectors."""
+"""Bounded reads from the selected Google calendars."""
 
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from clients import calendar_client, google_auth
-from core import database
 from core.connectors.models import ConnectorResult, utc_now_iso
 from core.settings import CalendarSettings, get_settings_store
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def collect_email() -> ConnectorResult:
-    """Keep the Classic connector result shape without accessing Gmail."""
-    return ConnectorResult(name="email", status="disabled", reason_code="disabled")
 
 
 _CALENDAR_WINDOW_DAYS = 14
@@ -148,7 +141,6 @@ def collect_calendar(*, now: datetime | None = None, settings: CalendarSettings 
     if not calendar_settings.selected_calendar_ids:
         return ConnectorResult(
             name="calendar", status="unavailable", freshness="none", reason_code="no_calendars_selected", observed_at=observed_at,
-            display_text="Calendar Telemetry: No calendars selected.",
             data={"window_days": _CALENDAR_WINDOW_DAYS, "selected_calendar_ids": [], "events": [], "total_count": 0, "truncated": False, "selected_calendar_count": 0, "successful_calendar_count": 0, "failed_calendar_count": 0},
         )
     try:
@@ -168,17 +160,6 @@ def collect_calendar(*, now: datetime | None = None, settings: CalendarSettings 
             source_truncated=bool(getattr(fetched, "truncated", False)),
             selected_calendar_ids=calendar_settings.selected_calendar_ids,
         )
-        events = data["events"]
-
-        if events:
-            calendar_entries = [
-                f"'{event['summary']}' at {event['start']}"
-                for event in events
-            ]
-            display = "Calendar Telemetry (14d): " + " | ".join(calendar_entries)
-        else:
-            display = "Calendar Telemetry (14d): No upcoming events"
-
         if fetched.successful_calendar_count == 0:
             connector_status, freshness, reason_code = "unavailable", "none", "connection_error"
         elif fetched.failed_calendar_count:
@@ -191,7 +172,6 @@ def collect_calendar(*, now: datetime | None = None, settings: CalendarSettings 
             freshness=freshness,
             reason_code=reason_code,
             observed_at=observed_at,
-            display_text=display,
             data=data,
         )
     except Exception:
@@ -202,7 +182,6 @@ def collect_calendar(*, now: datetime | None = None, settings: CalendarSettings 
             freshness="none",
             reason_code="connection_error",
             observed_at=observed_at,
-            display_text="ERROR: Check connection",
             data={
                 "window_days": _CALENDAR_WINDOW_DAYS,
                 "selected_calendar_ids": list(calendar_settings.selected_calendar_ids),
@@ -213,50 +192,4 @@ def collect_calendar(*, now: datetime | None = None, settings: CalendarSettings 
                 "successful_calendar_count": 0,
                 "failed_calendar_count": len(calendar_settings.selected_calendar_ids),
             },
-        )
-
-
-def collect_reminders() -> ConnectorResult:
-    """Collect the selected-list reminder view through its sole service owner."""
-    observed_at = utc_now_iso()
-    try:
-        from core.reminders import get_reminder_service
-
-        service = get_reminder_service()
-        if service is None:
-            raise RuntimeError("Reminder service is unavailable.")
-        view = service.list()
-        notes = [str(item["note"]) for item in view.items]
-        if notes:
-            display = f"Pending Reminders: {', '.join(notes)}"
-        else:
-            display = "No pending reminders."
-        connector_status = "healthy" if view.source_state == "live" else "unavailable"
-        freshness = "live" if view.source_state == "live" else ("stale" if view.source_state == "stale" else "none")
-        return ConnectorResult(
-            name="reminders",
-            status=connector_status,
-            freshness=freshness,
-            reason_code="ok" if view.source_state == "live" else view.source_state,
-            observed_at=observed_at,
-            display_text=display,
-            data={
-                "count": len(notes),
-                "notes": notes,
-                "records": view.items,
-                "list_id": view.list_id,
-                "source_state": view.source_state,
-                "pending_sync_count": view.pending_sync_count,
-            },
-        )
-    except Exception:
-        _LOGGER.warning("Reminders fetch failed: reminder_service_unavailable")
-        return ConnectorResult(
-            name="reminders",
-            status="unavailable",
-            freshness="none",
-            reason_code="database_error",
-            observed_at=observed_at,
-            display_text="ERROR: Reminders unavailable",
-            data={"count": 0, "notes": [], "records": [], "list_id": ""},
         )

@@ -10,16 +10,15 @@ from uuid import UUID, uuid4
 
 from core.agent.providers.contract import ProviderStreamEvent
 from core.briefings.daily_inputs import (
-    CORE_BRIEFING_SOURCES,
-    SOURCE_SCOPES,
+    CALENDAR_SCOPE,
     _MAX_OBSERVED_EVIDENCE,
     _MAX_SYNTHESIS_EVIDENCE,
+    _calendar_inputs,
     _content_hash,
     _context_query,
     _evidence,
     _personal_inputs,
     _priority,
-    _telemetry_inputs,
 )
 from core.briefings.execution import InvalidBriefingModelOutputError, execute_single_call
 from core.briefings.preview import BriefingPreviewParser
@@ -48,14 +47,10 @@ from core.briefings.project_inputs import project_inputs
 from core.project_scope import current_access
 from core.briefings.service import BriefingGenerationOutput, BriefingHistoryContext
 from core.config import is_dev_mode
+from core.connectors.collect import collect_calendar
 from core.context import ContextPolicy
 from core.runs.coordinator import RunExecutionControl, RunExecutionError
 from core.settings import get_settings_store
-from core.telemetry.models import TelemetrySnapshot
-from core.telemetry.service import (
-    RefreshInProgressError,
-    get_telemetry_service,
-)
 
 
 class BriefingExecutionError(RuntimeError):
@@ -80,8 +75,7 @@ def validate_briefing_context_budget(
         return
 
     coverage = [
-        BriefingCoverage(source=source, scope=scope, status="complete")
-        for source, scope in SOURCE_SCOPES.items()
+        BriefingCoverage(source="calendar", scope=CALENDAR_SCOPE, status="complete")
     ]
     coverage.extend(
         [
@@ -109,7 +103,7 @@ def validate_briefing_context_budget(
     )
     minimum_evidence = [
         BriefingEvidence(
-            source="weather",
+            source="calendar",
             source_id="daily-context-budget-check",
             trust="observed",
             content=(
@@ -178,11 +172,10 @@ def _generate_snapshot_briefing(
             coverage, observed = project_inputs(access, now)
         else:
             dev_mode = is_dev_mode()
-            snapshot, refresh_problem = _collect_snapshot(control)
             control.check_cancelled()
-            coverage, observed = _telemetry_inputs(
-                snapshot, refresh_problem, dev_mode, now=now
-            )
+            calendar = collect_calendar(now=now)
+            control.check_cancelled()
+            coverage, observed = _calendar_inputs(calendar, dev_mode, now=now)
         _stage(control, "collecting", "completed")
 
         current_stage = "selecting"
@@ -228,8 +221,8 @@ def _generate_snapshot_briefing(
                 if not (item.change_kind == "unchanged" and item.previously_included)
             ]
 
-        no_project_data = access is not None and profile_id != "deep" and not current_evidence
-        if no_project_data or (
+        no_source_data = profile_id != "deep" and not current_evidence
+        if no_source_data or (
             profile_id == "catch_up"
             and comparison.outcome != "initial"
             and comparison.material_change_count == 0
@@ -340,28 +333,6 @@ def _generate_snapshot_briefing(
     except Exception:
         _stage(control, current_stage, "failed")
         raise
-
-
-def _collect_snapshot(
-    control: RunExecutionControl,
-) -> tuple[TelemetrySnapshot | None, str | None]:
-    service = get_telemetry_service()
-    try:
-        snapshot = service.refresh(
-            connectors=list(CORE_BRIEFING_SOURCES),
-            force=False,
-            before_collect=lambda _name: control.check_cancelled(),
-        )
-        return snapshot.model_copy(deep=True), None
-    except RefreshInProgressError:
-        control.check_cancelled()
-        snapshot = service.latest()
-        return (snapshot.model_copy(deep=True) if snapshot is not None else None), "refresh_in_progress"
-    except Exception:
-        control.check_cancelled()
-        snapshot = service.latest()
-        return (snapshot.model_copy(deep=True) if snapshot is not None else None), "refresh_failed"
-
 
 
 def _select_evidence(
@@ -798,9 +769,7 @@ def _build_prompt(
             "items. Do not repeat unchanged information. If the comparison identifies first-snapshot information "
             "for a source, label it as current information with no compatible baseline; do not claim it changed "
             "since the prior briefing. If this is an initial snapshot, describe current evidence and say that no "
-            "compatible baseline existed. In bounded email inventories, only treat an unmatched message as new "
-            "when its stable ID and received timestamp place it after the source checkpoint; refreshed inbox "
-            "items alone do not prove a message is new."
+            "compatible baseline existed."
         )
     elif profile_id == "deep":
         objective = (

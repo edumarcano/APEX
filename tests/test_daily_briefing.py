@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from clients import weather_client
 from core.activity.models import ActivityReport, ActivityReportContent
 from core.agent.providers.openrouter import OpenRouterModelProfile
 from core.briefings.daily import (
@@ -26,7 +25,7 @@ from core.briefings.daily_inputs import (
     _external_inputs,
     _evidence,
     _personal_inputs,
-    _telemetry_inputs,
+    _calendar_inputs,
 )
 from core.briefings.models import (
     BUILTIN_BRIEFING_PROFILES,
@@ -47,7 +46,8 @@ from core.briefings.models import (
     render_artifact_text,
 )
 from core.briefings.service import BriefingHistoryContext
-from core.telemetry.models import TelemetryModuleEntry, TelemetrySnapshot
+from core.connectors.models import ConnectorResult
+from core.settings.models import RuntimeSettingsSnapshot
 
 
 class _Control:
@@ -104,28 +104,25 @@ class DailyInputTests(unittest.TestCase):
         baseline_at = current_at - timedelta(hours=1)
         due_at = (current_at + timedelta(days=7)).isoformat()
 
-        def snapshot_at(observed_at: datetime) -> TelemetrySnapshot:
-            return TelemetrySnapshot(modules={
-                "reminders": TelemetryModuleEntry(
-                    name="reminders", status="healthy", freshness="live",
-                    observed_at=observed_at.isoformat(),
-                    data={
-                        "list_id": "personal-tasks",
-                        "count": 1,
-                        "records": [{
-                            "id": "task-1", "note": "Prepare the beta roadmap review",
-                            "due": due_at, "status": "incomplete",
-                        }],
-                    },
-                ),
-            })
+        def snapshot_at(observed_at: datetime) -> ConnectorResult:
+            return ConnectorResult(
+                name="calendar", status="healthy", freshness="live",
+                observed_at=observed_at.isoformat(),
+                data={
+                    "selected_calendar_ids": ["primary"],
+                    "events": [{
+                        "calendar_id": "primary", "event_id": "review",
+                        "summary": "Prepare the beta roadmap review", "start": due_at,
+                    }],
+                },
+            )
 
         baseline_snapshot = snapshot_at(baseline_at)
-        baseline_coverage, baseline_evidence = _telemetry_inputs(
-            baseline_snapshot, None, False, now=baseline_at
+        baseline_coverage, baseline_evidence = _calendar_inputs(
+            baseline_snapshot, False, now=baseline_at
         )
-        reminder_coverage = next(
-            item for item in baseline_coverage if item.source == "reminders"
+        calendar_coverage = next(
+            item for item in baseline_coverage if item.source == "calendar"
         )
         baseline_id = uuid4()
         baseline_request = BriefingGenerationRequest(
@@ -139,7 +136,7 @@ class DailyInputTests(unittest.TestCase):
             session_id=baseline_id,
             draft=BriefingDraft(sections=[]),
             evidence=baseline_evidence,
-            coverage=[reminder_coverage],
+            coverage=[calendar_coverage],
             created_at=baseline_at,
         )
         baseline_session = BriefingSessionRecord(
@@ -167,9 +164,6 @@ class DailyInputTests(unittest.TestCase):
             "profile": BUILTIN_BRIEFING_PROFILES["catch_up"],
         })
         current_snapshot = snapshot_at(current_at)
-        telemetry = Mock()
-        telemetry.refresh.return_value = current_snapshot
-        telemetry.latest.return_value = current_snapshot
         settings = SimpleNamespace(get_snapshot=lambda: object())
         history = BriefingHistoryContext(
             selection=BriefingHistorySelection(
@@ -179,7 +173,7 @@ class DailyInputTests(unittest.TestCase):
         )
 
         with (
-            patch("core.briefings.daily.get_telemetry_service", return_value=telemetry),
+            patch("core.briefings.daily.collect_calendar", return_value=current_snapshot),
             patch("core.briefings.daily.get_settings_store", return_value=settings),
             patch(
                 "core.briefings.daily.ContextPolicy.from_settings",
@@ -201,7 +195,7 @@ class DailyInputTests(unittest.TestCase):
         self.assertTrue(output.comparison.no_material_changes)
         self.assertIn("No material changes were found in comparable data", output.comparison.summary)
         self.assertEqual(
-            [item.change_kind for item in output.evidence if item.source == "reminders"],
+            [item.change_kind for item in output.evidence if item.source == "calendar"],
             ["unchanged"],
         )
         self.assertNotIn(output.comparison.summary, output.draft.limitations)
@@ -236,46 +230,37 @@ class DailyInputTests(unittest.TestCase):
         self.assertIn("first-snapshot information is included for: weather", updated.summary.casefold())
         self.assertNotEqual(selected[0].change_kind, "new")
 
-    def test_reminder_and_calendar_instants_normalize_equivalent_offsets(self) -> None:
-        def collect(due: str, start: str, end: str, original_start: str):
-            snapshot = TelemetrySnapshot(modules={
-                "reminders": TelemetryModuleEntry(
-                    name="reminders", status="healthy", freshness="live",
-                    observed_at="2026-09-24T10:00:00Z",
-                    data={"list_id": "list-1", "records": [{
-                        "id": "task-1", "note": "Prepare the review", "due": due,
-                    }]},
-                ),
-                "calendar": TelemetryModuleEntry(
-                    name="calendar", status="healthy", freshness="live",
-                    observed_at="2026-09-24T10:00:00Z",
-                    data={
-                        "selected_calendar_ids": ["primary"],
-                        "events": [
-                            {
-                                "calendar_id": "primary", "recurring_event_id": "series-1",
-                                "event_id": "instance-1", "original_start": original_start,
-                                "summary": "Planning review", "start": start, "end": end,
-                                "time_zone": "America/New_York",
-                            },
-                            {
-                                "calendar_id": "primary", "event_id": "all-day-1",
-                                "summary": "Planning day", "start": "2026-09-26",
-                                "end": "2026-09-27", "all_day": True,
-                                "time_zone": "America/New_York",
-                            },
-                        ],
-                    },
-                ),
-            })
-            return _telemetry_inputs(snapshot, None, False)[1]
+    def test_calendar_instants_normalize_equivalent_offsets(self) -> None:
+        def collect(start: str, end: str, original_start: str):
+            snapshot = ConnectorResult(
+                name="calendar", status="healthy", freshness="live",
+                observed_at="2026-09-24T10:00:00Z",
+                data={
+                    "selected_calendar_ids": ["primary"],
+                    "events": [
+                        {
+                            "calendar_id": "primary", "recurring_event_id": "series-1",
+                            "event_id": "instance-1", "original_start": original_start,
+                            "summary": "Planning review", "start": start, "end": end,
+                            "time_zone": "America/New_York",
+                        },
+                        {
+                            "calendar_id": "primary", "event_id": "all-day-1",
+                            "summary": "Planning day", "start": "2026-09-26",
+                            "end": "2026-09-27", "all_day": True,
+                            "time_zone": "America/New_York",
+                        },
+                    ],
+                },
+            )
+            return _calendar_inputs(snapshot, False, now=datetime.now(timezone.utc))[1]
 
         first = collect(
-            "2026-09-25T15:00:00Z", "2026-09-26T09:00:00-04:00",
+            "2026-09-26T09:00:00-04:00",
             "2026-09-26T10:00:00-04:00", "2026-09-26T09:00:00-04:00",
         )
         second = collect(
-            "2026-09-25T11:00:00-04:00", "2026-09-26T13:00:00Z",
+            "2026-09-26T13:00:00Z",
             "2026-09-26T14:00:00Z", "2026-09-26T13:00:00Z",
         )
 
@@ -288,53 +273,6 @@ class DailyInputTests(unittest.TestCase):
                 second_by_identity[identity].semantic_fingerprint,
             )
         self.assertTrue(any(item.all_day for item in first))
-
-    def test_weather_forecast_normalization_limit_marks_coverage_partial(self) -> None:
-        snapshot = TelemetrySnapshot(modules={
-            "weather": TelemetryModuleEntry(
-                name="weather", status="healthy", freshness="live",
-                observed_at="2026-09-24T10:00:00Z",
-                data={
-                    "location": "Example",
-                    "timezone": "America/New_York",
-                    "current": {"condition": "Clear", "temp_f": 72},
-                    "daily": [
-                        {"date": f"2026-09-2{day}", "condition": "Clear"}
-                        for day in range(5, 9)
-                    ],
-                },
-            ),
-        })
-
-        coverage, _evidence = _telemetry_inputs(snapshot, None, False)
-
-        weather = next(item for item in coverage if item.source == "weather")
-        self.assertEqual(weather.status, "partial")
-        self.assertTrue(weather.truncated)
-        self.assertEqual(weather.reason, "source_limit_reached")
-
-    def test_news_is_not_included_in_current_briefing_inputs(self) -> None:
-        snapshot = TelemetrySnapshot(modules={
-            "news": TelemetryModuleEntry(
-                name="news", status="healthy", freshness="live",
-                observed_at="2026-09-25T13:00:00Z",
-                data={
-                    "topics": ["roadmap"],
-                    "headlines": [{
-                        "article_id": "a" * 64,
-                        "headline": "Roadmap milestone published",
-                        "topic": "roadmap", "source": "Example News",
-                        "published_at": "2026-09-25T12:00:00Z",
-                        "synopsis": "A new milestone was reported.",
-                    }],
-                },
-            ),
-        })
-
-        coverage, evidence = _telemetry_inputs(snapshot, None, False)
-
-        self.assertNotIn("news", [item.source for item in coverage])
-        self.assertNotIn("news", [item.source for item in evidence])
 
     def test_external_report_disposition_does_not_change_its_content_fingerprint(self) -> None:
         content = ActivityReportContent(
@@ -360,31 +298,16 @@ class DailyInputTests(unittest.TestCase):
 
         self.assertEqual(fingerprint("new"), fingerprint("reviewed"))
 
-    def test_malformed_cached_source_count_does_not_abort_daily_inputs(self) -> None:
-        snapshot = TelemetrySnapshot(modules={
-            "email": TelemetryModuleEntry(
-                name="email", status="healthy", freshness="live",
-                data={"count": "not-a-number", "emails": [{"id": "mail-1", "subject": "Update"}]},
-            ),
-        })
-
-        coverage, evidence = _telemetry_inputs(snapshot, None, False)
-
-        self.assertEqual(next(item for item in coverage if item.source == "email").status, "complete")
-        self.assertEqual(len([item for item in evidence if item.source == "email"]), 1)
-
     def test_recurring_calendar_instances_without_original_start_keep_distinct_ids(self) -> None:
-        snapshot = TelemetrySnapshot(modules={
-            "calendar": TelemetryModuleEntry(
-                name="calendar", status="healthy", freshness="live",
-                data={"events": [
-                    {"calendar_id": "primary", "recurring_event_id": "series-1", "event_id": "instance-1", "summary": "First", "start": "2026-09-25T09:00:00Z"},
-                    {"calendar_id": "primary", "recurring_event_id": "series-1", "event_id": "instance-2", "summary": "Second", "start": "2026-09-26T09:00:00Z"},
-                ]},
-            ),
-        })
+        snapshot = ConnectorResult(
+            name="calendar", status="healthy", freshness="live",
+            data={"events": [
+                {"calendar_id": "primary", "recurring_event_id": "series-1", "event_id": "instance-1", "summary": "First", "start": "2026-09-25T09:00:00Z"},
+                {"calendar_id": "primary", "recurring_event_id": "series-1", "event_id": "instance-2", "summary": "Second", "start": "2026-09-26T09:00:00Z"},
+            ]},
+        )
 
-        _, evidence = _telemetry_inputs(snapshot, None, False)
+        _, evidence = _calendar_inputs(snapshot, False, now=datetime.now(timezone.utc))
         calendar_ids = [item.source_id for item in evidence if item.source == "calendar"]
         self.assertEqual(len(calendar_ids), 2)
         self.assertEqual(len(set(calendar_ids)), 2)
@@ -412,48 +335,27 @@ class DailyInputTests(unittest.TestCase):
         self.assertEqual(first_evidence.identity_kind, "provider")
         self.assertEqual(second_evidence.identity_kind, "provider")
 
-    def test_telemetry_normalization_marks_capped_reminders_and_calendar_partial(self) -> None:
+    def test_capped_calendar_is_partial(self) -> None:
         now = datetime.now(timezone.utc).isoformat()
-        snapshot = TelemetrySnapshot(
-            modules={
-                "reminders": TelemetryModuleEntry(
-                    name="reminders",
-                    status="healthy",
-                    freshness="live",
-                    observed_at=now,
-                    data={
-                        "count": 9,
-                        "records": [
-                            {"id": f"reminder-{index}", "note": f"Task {index}"}
-                            for index in range(9)
-                        ],
-                    },
-                ),
-                "calendar": TelemetryModuleEntry(
-                    name="calendar",
-                    status="healthy",
-                    freshness="live",
-                    observed_at=now,
-                    data={
-                        "total_count": 13,
-                        "events": [
-                            {"event_id": f"event-{index}", "summary": f"Event {index}", "start": now}
-                            for index in range(13)
-                        ],
-                    },
-                ),
-            }
+        snapshot = ConnectorResult(
+            name="calendar",
+            status="healthy",
+            freshness="live",
+            observed_at=now,
+            data={
+                "total_count": 13,
+                "events": [
+                    {"event_id": f"event-{index}", "summary": f"Event {index}", "start": now}
+                    for index in range(13)
+                ],
+            },
         )
 
-        coverage, evidence = _telemetry_inputs(snapshot, None, dev_mode=False)
-        coverage_by_source = {item.source: item for item in coverage}
-
-        self.assertEqual(sum(item.source == "reminders" for item in evidence), 8)
-        self.assertEqual(sum(item.source == "calendar" for item in evidence), 12)
-        for source in ("reminders", "calendar"):
-            self.assertEqual(coverage_by_source[source].status, "partial")
-            self.assertTrue(coverage_by_source[source].truncated)
-            self.assertEqual(coverage_by_source[source].reason, "source_limit_reached")
+        coverage, evidence = _calendar_inputs(snapshot, dev_mode=False, now=datetime.now(timezone.utc))
+        self.assertEqual(len(evidence), 12)
+        self.assertEqual(coverage[0].status, "partial")
+        self.assertTrue(coverage[0].truncated)
+        self.assertEqual(coverage[0].reason, "source_limit_reached")
 
     def test_pending_review_and_action_caps_mark_coverage_partial(self) -> None:
         now = datetime.now(timezone.utc)
@@ -747,99 +649,20 @@ class DailyInputTests(unittest.TestCase):
         )
 
     def test_missing_provider_id_uses_content_identity_and_dev_masking(self) -> None:
-        snapshot = TelemetrySnapshot(
-            modules={
-                "reminders": TelemetryModuleEntry(
-                    name="reminders",
-                    status="healthy",
-                    freshness="live",
-                    observed_at="2026-09-25T13:00:00Z",
-                    data={"records": [{"note": "Private reminder", "due": "2026-09-25T15:00:00Z"}]},
-                )
-            }
+        snapshot = ConnectorResult(
+            name="calendar", status="healthy", freshness="live",
+            observed_at="2026-09-25T13:00:00Z",
+            data={"events": [{"summary": "Private event", "start": "2026-09-25T15:00:00Z"}]},
         )
 
         with patch("core.briefings.daily_inputs.is_dev_mode", return_value=True):
-            _coverage, evidence = _telemetry_inputs(snapshot, None, dev_mode=True)
+            _coverage, evidence = _calendar_inputs(snapshot, dev_mode=True, now=datetime.now(timezone.utc))
 
         self.assertEqual(len(evidence), 1)
         self.assertEqual(evidence[0].identity_kind, "masked")
         self.assertEqual(evidence[0].revision_kind, "content")
-        self.assertNotIn("Private reminder", evidence[0].content or "")
+        self.assertNotIn("Private event", evidence[0].content or "")
         self.assertTrue(evidence[0].source_id.startswith("dev:"))
-
-    def test_dev_masks_personal_sources_but_retains_weather_telemetry(self) -> None:
-        snapshot = TelemetrySnapshot(
-            modules={
-                "reminders": TelemetryModuleEntry(
-                    name="reminders",
-                    status="healthy",
-                    freshness="live",
-                    observed_at="2026-09-25T13:00:00Z",
-                    data={"records": [{"id": "task-1", "note": "Private note"}]},
-                ),
-                "weather": TelemetryModuleEntry(
-                    name="weather",
-                    status="healthy",
-                    freshness="live",
-                    observed_at="2026-09-25T13:00:00Z",
-                    data={"current": {"condition": "Clear", "temp_f": 72}},
-                ),
-            }
-        )
-
-        with patch("core.briefings.daily_inputs.is_dev_mode", return_value=True):
-            _coverage, evidence = _telemetry_inputs(snapshot, None, dev_mode=True)
-
-        by_source = {item.source: item for item in evidence}
-        self.assertEqual(by_source["reminders"].identity_kind, "masked")
-        self.assertNotIn("Private note", by_source["reminders"].content or "")
-        self.assertEqual(by_source["weather"].source_id, "weather:current")
-        self.assertEqual(by_source["weather"].identity_kind, "provider")
-        self.assertIn("Clear", by_source["weather"].content or "")
-
-    def test_daily_evidence_excludes_device_coordinates_from_weather_provider_payload(self) -> None:
-        marker = (12.3456, 98.7654)
-        provider = Mock()
-        provider.status_code = 200
-        provider.json.return_value = {
-            "latitude": marker[0],
-            "longitude": marker[1],
-            "current": {"temperature_2m": 72, "weather_code": 0},
-            "daily": {
-                "time": ["2026-08-10"],
-                "temperature_2m_max": [81],
-                "temperature_2m_min": [65],
-                "weather_code": [0],
-            },
-        }
-        session = Mock()
-        session.get.return_value = provider
-        resolved = SimpleNamespace(
-            location="Current area", source="device", coordinates=marker, revision=2
-        )
-        with patch(
-            "clients.weather_client.resolve_weather_location", return_value=resolved
-        ), patch.object(
-            weather_client, "get_connector_http_session", return_value=session
-        ):
-            weather = weather_client.collect_weather()
-
-        snapshot = TelemetrySnapshot(
-            modules={
-                "weather": TelemetryModuleEntry.from_connector_result(weather),
-            }
-        )
-        with patch("core.briefings.daily_inputs.is_dev_mode", return_value=False):
-            _coverage, evidence = _telemetry_inputs(snapshot, None, dev_mode=False)
-
-        weather_evidence = next(item for item in evidence if item.source == "weather")
-        self.assertEqual(weather.data["location_source"], "device")
-        self.assertEqual(weather.data["location"], "Current area")
-        self.assertNotIn(str(marker[0]), str(weather.model_dump()))
-        self.assertNotIn(str(marker[1]), str(weather.model_dump()))
-        self.assertNotIn(str(marker[0]), weather_evidence.content or "")
-        self.assertNotIn(str(marker[1]), weather_evidence.content or "")
 
     def test_external_report_selection_is_bounded_and_untrusted(self) -> None:
         reports = []
@@ -907,6 +730,32 @@ class DailyInputTests(unittest.TestCase):
         self.assertIn("analysis; untrusted external report", rendered)
         self.assertIn("suggestion; pending review", rendered)
 
+    def test_unscoped_daily_with_no_sources_stays_offline_and_out_of_projects(self) -> None:
+        configuration = _model_configuration()
+        request = BriefingGenerationRequest(
+            idempotency_key=uuid4(), profile_id="daily", model_id=configuration.model.model_id,
+        )
+        settings = Mock()
+        settings.get_snapshot.return_value = RuntimeSettingsSnapshot()
+        with (
+            patch("core.briefings.daily.get_settings_store", return_value=settings),
+            patch("core.connectors.collect.get_settings_store", return_value=settings),
+            patch("clients.google_auth.get_service") as authorize,
+            patch("core.briefings.daily.project_inputs") as project_inputs,
+            patch("core.briefings.daily.execute_single_call") as model,
+        ):
+            output = generate_briefing_generation(uuid4(), request, configuration, _Control())
+
+        authorize.assert_not_called()
+        project_inputs.assert_not_called()
+        model.assert_not_called()
+        self.assertFalse(output.evidence)
+        self.assertTrue(output.draft.limitations)
+        self.assertEqual({row.source for row in output.coverage}, {
+            "calendar", "accepted_context", "pending_review", "external_report", "action",
+        })
+        self.assertTrue(all(row.status == "disabled" for row in output.coverage))
+
     def test_demo_generation_returns_an_isolated_daily_fixture(self) -> None:
         configuration = _model_configuration().model_copy(update={"execution_kind": "demo"})
         request = BriefingGenerationRequest(
@@ -922,35 +771,11 @@ class DailyInputTests(unittest.TestCase):
 
     def test_generation_runs_bounded_model_call_and_returns_canonical_evidence(self) -> None:
         now = datetime.now(timezone.utc).isoformat()
-        snapshot = TelemetrySnapshot(
-            modules={
-                "reminders": TelemetryModuleEntry(
-                    name="reminders",
-                    status="healthy",
-                    freshness="live",
-                    observed_at=now,
-                    data={"records": [{"id": "task-17", "note": "Prepare roadmap review", "due": now}]},
-                ),
-                **{
-                    source: TelemetryModuleEntry(
-                        name=source,
-                        status="disabled",
-                        freshness="none",
-                        reason_code="disabled_by_settings",
-                    )
-                    for source in ("calendar", "email", "weather", "f1", "football", "market")
-                },
-            }
+        snapshot = ConnectorResult(
+            name="calendar", status="healthy", freshness="live", observed_at=now,
+            data={"events": [{"calendar_id": "primary", "event_id": "review",
+                              "summary": "Prepare roadmap review", "start": now}]},
         )
-
-        class _Telemetry:
-            def refresh(self, *, connectors, force, before_collect):
-                for name in connectors:
-                    before_collect(name)
-                return snapshot
-
-            def latest(self):
-                return snapshot
 
         captured: dict[str, object] = {"prompts": [], "rows": []}
         initial_response = '{"sections":[],"limitations":[]}'
@@ -977,7 +802,7 @@ class DailyInputTests(unittest.TestCase):
             rows = model_response(prompt)
             if len(captured["prompts"]) == 1:  # type: ignore[arg-type]
                 return response_for(initial_response)
-            reminder = next(row for row in rows if row["source"] == "reminders")
+            event = next(row for row in rows if row["source"] == "calendar")
             output = {
                 "sections": [{
                     "title": "Today",
@@ -985,7 +810,7 @@ class DailyInputTests(unittest.TestCase):
                         "category": "observation",
                         "title": "Roadmap review",
                         "body": "Prepare the roadmap review.",
-                        "evidence_ids": [reminder["id"]],
+                        "evidence_ids": [event["id"]],
                     }],
                 }],
                 "limitations": [],
@@ -1017,7 +842,7 @@ class DailyInputTests(unittest.TestCase):
             reasoning="high",
         )
         with (
-            patch("core.briefings.daily.get_telemetry_service", return_value=_Telemetry()),
+            patch("core.briefings.daily.collect_calendar", return_value=snapshot),
             patch("core.briefings.daily.get_settings_store", return_value=SimpleNamespace(get_snapshot=lambda: object())),
             patch("core.briefings.daily.ContextPolicy.from_settings", return_value=SimpleNamespace(permits_retrieval=False)),
             patch("core.briefings.daily.get_visible_model_profile", return_value=visible_profile),
@@ -1033,7 +858,7 @@ class DailyInputTests(unittest.TestCase):
                 uuid4(), request, _model_configuration(), control  # type: ignore[arg-type]
             )
 
-        row = next(item for item in output.evidence if item.source == "reminders")
+        row = next(item for item in output.evidence if item.source == "calendar")
         self.assertEqual(row.identity_kind, "provider")
         self.assertEqual(row.revision_kind, "content")
         self.assertTrue(row.included_in_synthesis)

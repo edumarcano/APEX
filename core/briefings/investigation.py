@@ -53,23 +53,9 @@ MAX_DEEP_SCHEMA_TOKENS = 3_072
 
 _FAMILIES_BY_SOURCE: dict[str, tuple[str, ...]] = {
     "calendar": ("schedule",),
-    "reminders": ("microsoft_todo", "schedule"),
-    "email": ("mail",),
-    "weather": ("weather",),
-    "market": ("market",),
-    "f1": ("formula_1",),
-    "football": ("football",),
     "external_report": ("web_search",),
 }
-_FAMILY_ORDER = (
-    "microsoft_todo", "schedule", "mail", "weather", "web_search", "market", "formula_1", "football"
-)
-_STATIC_TOOL_ORDER: dict[str, tuple[str, ...]] = {
-    "microsoft_todo": ("list_microsoft_todo_lists", "list_microsoft_todo_tasks"),
-    "schedule": ("get_upcoming_calendar_events", "get_active_reminders"),
-    "mail": ("search_gmail", "get_gmail_message"),
-    "weather": ("get_weather_forecast",),
-}
+_FAMILY_ORDER = ("schedule", "web_search")
 
 
 class DeepInvestigationCapabilityError(ValueError):
@@ -602,12 +588,7 @@ def _select_deep_tools(
 
 
 def _family_tool_names(family: str, available: dict[str, Any]) -> list[str]:
-    static_order = [name for name in _STATIC_TOOL_ORDER.get(family, ()) if name in available]
-    dynamic = sorted(
-        name for name, tool in available.items()
-        if tool.apex_family == family and name not in static_order
-    )
-    return [*static_order, *dynamic]
+    return sorted(name for name, tool in available.items() if tool.apex_family == family)
 
 
 def _build_investigation_prompt(

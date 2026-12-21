@@ -20,7 +20,6 @@ from core.api.models import (
     LocalLoadResponse,
     LocalUnloadResponse,
 )
-from core.reminders.service import ReminderServiceError
 from core.conversations.store import ConversationNotFoundError
 
 
@@ -110,182 +109,18 @@ class ApiHttpContractTests(unittest.TestCase):
         self.assertIn("/api/v1/briefing-sessions", paths)
         self.assertIn("/api/v1/briefing-sessions/{session_id}", paths)
 
-    def test_reminder_routes_delegate_and_preserve_payloads(self) -> None:
-        service = mock.Mock()
-        service.list.return_value.to_dict.return_value = {
-            "items": [
-                {
-                    "id": "local:7",
-                    "note": "Review branch",
-                    "source": "local",
-                    "sync_state": "pending",
-                }
-            ],
-            "source_state": "unavailable",
-            "cache_timestamp": None,
-            "pending_sync_count": 1,
-        }
-        service.create.return_value = {
-            "id": "local:8",
-            "outcome": "pending",
-            "action_id": None,
-        }
-        service.complete.return_value = {
-            "id": "local:7",
-            "outcome": "dismissed",
-            "action_id": None,
-        }
-        with mock.patch(
-            "core.api.routers.reminders.DEMO_MODE", False
-        ), mock.patch(
-            "core.api.routers.reminders.get_reminder_service", return_value=service,
-        ):
-            response = self.client.get("/api/v1/reminders")
-
+    def test_retired_routes_are_absent_from_the_public_api(self) -> None:
+        response = self.client.get("/openapi.json")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["items"][0]["id"], "local:7")
-
-        with mock.patch(
-            "core.api.routers.reminders.DEMO_MODE", False
-        ), mock.patch(
-            "core.api.routers.reminders.get_reminder_service", return_value=service,
-        ):
-            response = self.client.post(
-                "/api/v1/reminders",
-                json={"text": "**Call** advisor"},
-            )
-
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["id"], "local:8")
-        service.create.assert_called_once_with("Call advisor")
-
-        with mock.patch(
-            "core.api.routers.reminders.DEMO_MODE", False
-        ), mock.patch(
-            "core.api.routers.reminders.get_reminder_service", return_value=service,
-        ):
-            response = self.client.post(
-                "/api/v1/reminders/complete",
-                json={"id": "local:7"},
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["outcome"], "dismissed")
-        service.complete.assert_called_once_with("local:7")
-
-    def test_reminder_task_management_routes_validate_and_delegate(self) -> None:
-        service = mock.Mock()
-        task = {
-            "id": "todo:task-7", "title": "Review branch", "due": None,
-            "importance": "normal", "is_completed": False,
-            "completed_at": None, "last_modified_at": "stamp-7",
-        }
-        service.task_detail.return_value = task
-        service.completed.return_value = {"items": [task], "source_state": "live"}
-        service.update_task.return_value = {
-            "id": "todo:task-7", "outcome": "synced", "action_id": "action-7"
-        }
-        service.delete_task.return_value = {
-            "id": "todo:task-7", "outcome": "unknown", "action_id": "action-8"
-        }
-        service.reopen_task.return_value = {
-            "id": "todo:task-7", "outcome": "synced", "action_id": "action-9"
-        }
-        patch = mock.patch(
-            "core.api.routers.reminders.get_reminder_service", return_value=service,
-        )
-        demo = mock.patch("core.api.routers.reminders.DEMO_MODE", False)
-        with patch, demo:
-            response = self.client.get("/api/v1/reminders/task", params={"id": "todo:task-7"})
-            completed = self.client.get("/api/v1/reminders/completed")
-            update = self.client.post("/api/v1/reminders/update", json={
-                "id": "todo:task-7", "last_modified_at": "stamp-7", "due": None,
-            })
-            deleted = self.client.post("/api/v1/reminders/delete", json={
-                "id": "todo:task-7", "last_modified_at": "stamp-7",
-            })
-            reopened = self.client.post("/api/v1/reminders/reopen", json={
-                "id": "todo:task-7", "last_modified_at": "stamp-7",
-            })
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(completed.json()["source_state"], "live")
-        self.assertEqual(update.status_code, 200)
-        self.assertEqual(deleted.status_code, 202)
-        self.assertEqual(reopened.status_code, 200)
-        service.update_task.assert_called_once_with("todo:task-7", "stamp-7", {"due": None})
-        with self.assertRaises(Exception):
-            self.client.post("/api/v1/reminders/update", json={
-                "id": "todo:task-7", "last_modified_at": "stamp-7",
-            }).raise_for_status()
-
-    def test_reminder_task_mutation_errors_preserve_status_and_action_id(self) -> None:
-        service = mock.Mock()
-        payload = {
-            "id": "todo:task-7", "last_modified_at": "stamp-7", "title": "Review branch",
-        }
-        cases = (
-            ("reminder_not_found", 404),
-            ("reminder_target_changed", 409),
-            ("microsoft_todo_unavailable", 503),
-            ("microsoft_todo_mutation_failed", 502),
-        )
-        with mock.patch(
-            "core.api.routers.reminders.DEMO_MODE", False
-        ), mock.patch(
-            "core.api.routers.reminders.get_reminder_service", return_value=service,
-        ):
-            for code, expected_status in cases:
-                service.update_task.side_effect = ReminderServiceError(
-                    code, action_id=f"action-{code}"
-                )
-                response = self.client.post("/api/v1/reminders/update", json=payload)
-                self.assertEqual(response.status_code, expected_status)
-                self.assertEqual(response.json()["detail"], {
-                    "code": code, "action_id": f"action-{code}"
-                })
-
-    def test_market_route_delegates_and_validates_payload(self) -> None:
-        market_payload = {
-            "status": "healthy",
-            "freshness": "fresh_cache",
-            "reason_code": "ok",
-            "observed_at": "2026-07-13T12:00:00+00:00",
-            "collection_revision": 4,
-            "tickers": [
-                {
-                    "symbol": "SPY",
-                    "price": 520.0,
-                    "change": 1.5,
-                    "change_percent": 0.29,
-                    "status": "healthy",
-                    "freshness": "fresh_cache",
-                    "reason_code": "ok",
-                    "observed_at": "2026-07-13T12:00:00+00:00",
-                    "close_date": "2026-07-13",
-                    "last_successful_fetch_date": None,
-                    "last_attempt_date": None,
-                    "next_attempt_date": None,
-                    "history": [
-                        {"date": "2026-07-11", "open": 518.0, "high": 520.0, "low": 517.0, "close": 518.5, "volume": 100.0},
-                        {"date": "2026-07-13", "open": 519.0, "high": 521.0, "low": 518.0, "close": 520.0, "volume": 110.0},
-                    ],
-                    "period_return_percent": 0.29,
-                    "period_low": 517.0,
-                    "period_high": 521.0,
-                    "volume_ratio": 1.1,
-                }
-            ],
-        }
-        with mock.patch(
-            "core.api.routers.market.market_client.read_market_data",
-            return_value=market_payload,
-        ) as read_market:
-            response = self.client.get("/api/v1/market")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), market_payload)
-        read_market.assert_called_once_with()
+        paths = response.json()["paths"]
+        self.assertIn("/api/v1/actions", paths)
+        self.assertIn("/api/v1/portfolio", paths)
+        for path in paths:
+            self.assertFalse(path.startswith((
+                "/api/v1/activity/", "/api/v1/market", "/api/v1/preflight", "/api/v1/microsoft",
+                "/api/v1/reminders", "/api/v1/telemetry", "/api/v1/voice/",
+            )), path)
+            self.assertNotIn("/speech", path)
 
     def test_cortex_routes_delegate_and_preserve_payloads(self) -> None:
         response = self.client.get("/api/v1/cortex/agent")

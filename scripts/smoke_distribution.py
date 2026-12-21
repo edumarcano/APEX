@@ -814,7 +814,6 @@ def _preservation_fingerprints(data: Path) -> dict[str, str]:
         "credentials.json": data / "credentials.json",
         "embedding_fixture": data / "weights" / "fastembed" / "fixture-model.bin",
         "kokoro_fixture": data / "core" / "weights" / "kokoro" / "fixture-model.bin",
-        "market_cache": data / "clients" / ".market_cache.json",
         "vault_file": data.parent / "external-context-vault" / "fixture.md",
         "dpapi_cache": data.parent / "local-app-data" / "APEX" / "auth" / "microsoft_todo_token_cache.bin",
     }

@@ -13,10 +13,9 @@ from fastapi import HTTPException
 from clients.calendar_client import fetch_selected_calendar_events, list_readable_calendars
 from core.api.routers.system import get_google_calendar_choices
 from core.connectors.collect import _calendar_data, collect_calendar
-from core.settings import CalendarSettings, FeaturesSettings, ModulesSettings, SettingsPatch
+from core.settings import CalendarSettings, SettingsPatch
 from core.settings.models import CalendarPatch
 from core.settings.store import RuntimeSettingsStore
-from core.telemetry.collector import collect_connector_results
 
 
 class _Request:
@@ -76,9 +75,8 @@ class MultipleGoogleCalendarsTests(unittest.TestCase):
         for module in ("core.connectors.collect", "core.api.routers.system", "core.settings"):
             self.enterContext(mock.patch(f"{module}.get_settings_store", return_value=store))
 
-    def test_classic_and_direct_requests_obey_disabled_connectors(self) -> None:
+    def test_disabled_calendar_blocks_discovery_collection_and_tools(self) -> None:
         from core.agent.capabilities import CapabilityError, invoke_capability, list_agent_capabilities
-        from core.connectors.collect import collect_email
 
         self.snapshot.features.calendar = False
         self.snapshot.features.email = True
@@ -87,14 +85,6 @@ class MultipleGoogleCalendarsTests(unittest.TestCase):
                 get_google_calendar_choices()
             self.assertEqual(raised.exception.status_code, 403)
             self.assertEqual(collect_calendar(settings=self.snapshot.calendar).status, "disabled")
-            self.assertEqual(collect_email().status, "disabled")
-            results = collect_connector_results(
-                features=self.snapshot.features,
-                modules=ModulesSettings(),
-                connectors=["calendar", "email"],
-            )
-            for name in ("calendar", "email"):
-                self.assertEqual(results[name].status, "disabled")
             tool = "get_upcoming_calendar_events"
             self.assertNotIn(tool, {item.name for item in list_agent_capabilities()})
             with self.assertRaises(CapabilityError):
@@ -200,7 +190,7 @@ class MultipleGoogleCalendarsTests(unittest.TestCase):
 
         self.assertNotIn("calendar_name", result.events[0])
 
-    def test_selected_fetch_preserves_bounded_provider_identity_through_telemetry(self) -> None:
+    def test_selected_fetch_preserves_bounded_provider_identity_through_collection(self) -> None:
         now = datetime(2030, 1, 1, tzinfo=timezone.utc)
         service = _Service(
             [{"items": [{"id": "team", "summary": "Team"}]}],
@@ -280,18 +270,13 @@ class MultipleGoogleCalendarsTests(unittest.TestCase):
         self.assertEqual((result.status, result.reason_code), ("unavailable", "connection_error"))
         self.assertEqual(result.data["selected_calendar_ids"], ["primary", "team"])
 
-    def test_telemetry_passes_selected_calendar_settings_to_collection(self) -> None:
-        selected = CalendarSettings(selected_calendar_ids=("primary", "team"))
-        calendar_result = mock.Mock(name="calendar")
-        with mock.patch("core.telemetry.collector.collect_calendar", return_value=calendar_result) as collect:
-            results = collect_connector_results(
-                features=FeaturesSettings(calendar=True),
-                modules=ModulesSettings(),
-                calendar=selected,
-                connectors=["calendar"],
-            )
-        collect.assert_called_once_with(settings=selected)
-        self.assertIs(results["calendar"], calendar_result)
+    def test_collection_uses_saved_calendar_selection(self) -> None:
+        service = _Service([], {"team": [{"items": []}]})
+        with mock.patch("clients.google_auth.get_service", return_value=service):
+            result = collect_calendar()
+        self.assertEqual(result.status, "healthy")
+        self.assertEqual(service.events().calls[0]["calendarId"], "team")
+        self.assertEqual(result.data["selected_calendar_ids"], ["team"])
 
     def test_discovery_route_hides_provider_failure_details(self) -> None:
         with mock.patch("clients.google_auth.get_service", side_effect=RuntimeError("private provider detail")):

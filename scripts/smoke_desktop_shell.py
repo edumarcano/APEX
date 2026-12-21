@@ -606,29 +606,14 @@ def _http_post_json(path: str, payload: dict[str, object], timeout: float = 60.0
         raise SmokeFailure(f"idle measurement API returned invalid JSON: {type(exc).__name__}") from None
 
 
-def _stage_idle_assets(profile: Path, fastembed_cache: Path | None, kokoro_assets: Path | None) -> bool:
-    if fastembed_cache is None or kokoro_assets is None:
+def _stage_idle_assets(profile: Path, fastembed_cache: Path | None) -> bool:
+    if fastembed_cache is None:
         return False
-    if not fastembed_cache.is_dir() or not kokoro_assets.is_dir():
+    if not fastembed_cache.is_dir():
         raise SmokeFailure("idle measurement asset paths must point to existing directories")
-    if not any(path.is_file() for path in fastembed_cache.rglob("*")) or not any(path.is_file() for path in kokoro_assets.rglob("*")):
-        raise SmokeFailure("idle measurement requires non-empty cached FastEmbed and Kokoro assets")
+    if not any(path.is_file() for path in fastembed_cache.rglob("*")):
+        raise SmokeFailure("idle measurement requires non-empty cached FastEmbed assets")
     shutil.copytree(fastembed_cache, profile / "weights" / "fastembed", dirs_exist_ok=True)
-    shutil.copytree(kokoro_assets, profile / "core" / "weights" / "kokoro", dirs_exist_ok=True)
-    config_path = profile / "config.local.json"
-    try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        config = {}
-    if not isinstance(config, dict):
-        config = {}
-    tts = config.get("tts_settings")
-    if not isinstance(tts, dict):
-        tts = {}
-    tts["primary_tts"] = "kokoro"
-    tts["voice_mode"] = "automatic"
-    config["tts_settings"] = tts
-    config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return True
 
 
@@ -908,13 +893,6 @@ def _exercise_semantic_retrieval(fixture: LlamaCppStreamFixture) -> dict[str, ob
     }
 
 
-def _exercise_kokoro_synthesis() -> dict[str, object]:
-    result = _http_post_json("/api/v1/voice/speak", {"text": "APEX idle runtime validation speech."}, timeout=180.0)
-    if not isinstance(result, dict) or result.get("resolved_engine") != "kokoro":
-        raise SmokeFailure("voice route did not synthesize through the configured Kokoro engine")
-    return {"engine": "kokoro", "status": result.get("status")}
-
-
 def _start_completed_fixture_run(conversation_id: str) -> tuple[threading.Thread, dict[str, object], threading.Event]:
     outcome: dict[str, object] = {}
     done = threading.Event()
@@ -963,25 +941,23 @@ def _run_idle_workload_scenario(
     })
     if not assets_ready:
         report.idle_measurements.append({
-            "name": "semantic_retrieval_with_kokoro_synthesis",
+            "name": "semantic_retrieval",
             "status": "unverified",
-            "reason": "real cached FastEmbed and Kokoro assets were not staged",
+            "reason": "real cached FastEmbed assets were not staged",
         })
         return
 
     try:
         first_semantic = _exercise_semantic_retrieval(fixture)
-        first_speech = _exercise_kokoro_synthesis()
     except IdleDemandFailure as exc:
-        report.add("idle_semantic_and_kokoro_demand", "failed", exc.category)
-        report.idle_measurements.append({"name": "semantic_retrieval_with_kokoro_synthesis", "status": "failed", **exc.diagnostics})
+        report.add("idle_semantic_demand", "failed", exc.category)
+        report.idle_measurements.append({"name": "semantic_retrieval", "status": "failed", **exc.diagnostics})
         raise
-    report.add("idle_semantic_and_kokoro_demand", "passed", "production Cortex retrieval and voice routes acquired real FastEmbed and Kokoro assets")
+    report.add("idle_semantic_demand", "passed", "production Cortex retrieval used the staged FastEmbed cache")
     report.idle_measurements.append({
-        "name": "semantic_retrieval_with_kokoro_synthesis",
+        "name": "semantic_retrieval",
         "status": "passed",
         "retrieval_mode": first_semantic["retrieval_mode"],
-        "speech_engine": first_speech["engine"],
         "initial_tool_error_category": first_semantic.get("initial_tool_error_category"),
         "initial_tool_trace": first_semantic.get("initial_tool_trace", []),
         "final_tool_trace": first_semantic.get("final_tool_trace", []),
@@ -997,17 +973,15 @@ def _run_idle_workload_scenario(
 
     try:
         second_semantic = _exercise_semantic_retrieval(fixture)
-        second_speech = _exercise_kokoro_synthesis()
     except IdleDemandFailure as exc:
         report.add("idle_repeat_demand_after_tray", "failed", exc.category)
         report.idle_measurements.append({"name": "tray_show_after_idle_and_repeat_demand", "status": "failed", **exc.diagnostics})
         raise
-    report.add("idle_repeat_demand_after_tray", "passed", "semantic retrieval and Kokoro synthesis succeeded after the full tray idle interval")
+    report.add("idle_repeat_demand_after_tray", "passed", "semantic retrieval succeeded after the full tray idle interval")
     report.idle_measurements.append({
         "name": "tray_show_after_idle_and_repeat_demand",
         "status": "passed",
         "retrieval_mode": second_semantic["retrieval_mode"],
-        "speech_engine": second_speech["engine"],
         "initial_tool_error_category": second_semantic.get("initial_tool_error_category"),
         "initial_tool_trace": second_semantic.get("initial_tool_trace", []),
         "final_tool_trace": second_semantic.get("final_tool_trace", []),
@@ -1153,7 +1127,6 @@ def _sanitized_environment(root: Path, *, demo: bool = True, local_model_host: s
                     "reasoning_mode": "none",
                 },
             },
-            "tts_settings": {"primary_tts": "pyttsx3", "voice_gender": "female"},
             "llama_cpp": {"enabled": True, "managed": False, "host": local_model_host},
             "ollama": {"enabled": False, "host": "http://127.0.0.1:11434"},
         }, indent=2) + "\n", encoding="utf-8")
@@ -2340,7 +2313,6 @@ def _run_smoke(
     idle_cold_seconds: float = 60.0,
     idle_boundary_seconds: float = 360.0,
     fastembed_cache: Path | None = None,
-    kokoro_assets: Path | None = None,
 ) -> Report:
     report = Report()
     if measure_idle:
@@ -2361,7 +2333,6 @@ def _run_smoke(
                 "provider": "loopback_http_fixture",
                 "real_checkpoint_configured": False,
                 "fastembed_assets_supplied": fastembed_cache is not None,
-                "kokoro_assets_supplied": kokoro_assets is not None,
             },
         }
     if os.name != "nt":
@@ -2539,14 +2510,14 @@ def _run_smoke(
             if measure_idle:
                 idle_profile = Path(stream_env["APEX_DATA_DIR"])
                 try:
-                    idle_asset_stage = _stage_idle_assets(idle_profile, fastembed_cache, kokoro_assets)
+                    idle_asset_stage = _stage_idle_assets(idle_profile, fastembed_cache)
                 except SmokeFailure as exc:
                     report.add("idle_real_asset_staging", "failed", str(exc))
                     raise
                 if idle_asset_stage:
-                    report.add("idle_real_asset_staging", "passed", "cached FastEmbed and Kokoro assets were copied into the disposable profile")
+                    report.add("idle_real_asset_staging", "passed", "cached FastEmbed assets were copied into the disposable profile")
                 else:
-                    report.add("idle_real_asset_staging", "unverified", "pass both --fastembed-cache and --kokoro-assets to exercise real optional assets")
+                    report.add("idle_real_asset_staging", "unverified", "pass --fastembed-cache to exercise semantic retrieval")
             control_port = _available_port()
             native_port = _available_port()
             while native_port == control_port:
@@ -3074,7 +3045,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=120.0, help="overall per-stage bound in seconds")
     parser.add_argument("--measure-idle", action="store_true", help="opt in to measured non-demo idle and demand phases")
     parser.add_argument("--fastembed-cache", type=Path, help="cached real FastEmbed model copied into the disposable profile")
-    parser.add_argument("--kokoro-assets", type=Path, help="real Kokoro ONNX and voice asset directory copied into the disposable profile")
     parser.add_argument("--idle-cold-seconds", type=_measurement_seconds, default=60.0, help="cold visible and tray idle duration (default: 60 seconds)")
     parser.add_argument("--idle-boundary-seconds", type=_measurement_seconds, default=360.0, help="tray idle duration after real model demand; spans the five-minute release boundary (default: 360 seconds)")
     args = parser.parse_args(argv)
@@ -3090,12 +3060,11 @@ def main(argv: list[str] | None = None) -> int:
         idle_cold_seconds=args.idle_cold_seconds,
         idle_boundary_seconds=args.idle_boundary_seconds,
         fastembed_cache=args.fastembed_cache.expanduser().resolve() if args.fastembed_cache else None,
-        kokoro_assets=args.kokoro_assets.expanduser().resolve() if args.kokoro_assets else None,
     )
     if args.measure_idle:
         _append_missing_idle_phases(report, [
             "explicit_local_inference",
-            "semantic_retrieval_with_kokoro_synthesis",
+            "semantic_retrieval",
             "cold_visible_idle",
             "cold_tray_idle",
             "visible_idle_after_inference",
