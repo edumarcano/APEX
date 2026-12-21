@@ -1243,10 +1243,8 @@ def _run_installed_services_gate(
         run_command, approval = _run_value_and_approval()
         if run_command is not None or approval is not None:
             raise DistributionError("disabled startup preference left a Windows sign-in registration or approval value")
-        if not _click_for_driver(driver, "Settings", 8) or not _click_for_driver(driver, "System & Diagnostics", 8):
+        if not desktop_smoke._open_desktop_settings(driver, 8):
             raise DistributionError("installed Settings UI did not expose the Desktop preference page")
-        if not driver.wait_for("desktop settings rendered", lambda: "Startup registration" in driver.text() and "Windows notifications" in driver.text(), 15):
-            raise DistributionError("installed Settings UI did not expose requested and effective desktop service status")
         _notification_history(work)
         enabled = _patch_runtime_settings({"desktop": {"launch_on_startup": True, "completion_notifications": True}}, work)
         requested = enabled.get("desktop")
@@ -1280,7 +1278,7 @@ def _run_installed_services_gate(
         _set_startup_approval_disabled()
         if not _click_for_driver(driver, "Close settings", 8):
             raise DistributionError("could not close the isolated Settings panel to refresh OS startup state")
-        if not _click_for_driver(driver, "Settings", 8) or not _click_for_driver(driver, "System & Diagnostics", 8):
+        if not desktop_smoke._open_desktop_settings(driver, 8):
             raise DistributionError("could not reopen the installed Desktop page after the startup mismatch fixture")
         mismatch = _native_desktop_services_status(driver)
         if (

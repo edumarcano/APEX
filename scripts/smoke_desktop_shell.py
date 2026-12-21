@@ -1926,6 +1926,18 @@ def _lynx_delta_visible(driver: WebDriver) -> bool:
     return bool(log and driver.is_displayed(log) and "first streamed segment" in driver.element_text(log).lower())
 
 
+def _open_desktop_settings(driver: WebDriver, timeout: float) -> bool:
+    return (
+        _click_button(driver, "Settings", timeout)
+        and _click_button(driver, "App & Display", timeout, within="//nav[@aria-label='Settings categories']")
+        and driver.wait_for(
+            "desktop services",
+            lambda: all(label in driver.text().casefold() for label in ("startup registration", "windows notifications")),
+            timeout,
+        )
+    )
+
+
 def _exercise_demo_navigation(driver: WebDriver, report: Report, timeout: float) -> None:
     bound = min(15.0, timeout)
 
@@ -1963,8 +1975,7 @@ def _exercise_demo_navigation(driver: WebDriver, report: Report, timeout: float)
         return
     if not check(
         "settings",
-        _click_button(driver, "Settings", bound)
-        and _wait_for_ready_element(driver, "css selector", '[role="dialog"] [aria-label="Settings categories"]', bound) is not None
+        _open_desktop_settings(driver, bound)
         and _click_button(driver, "Close settings", bound),
         "Settings did not open with categories or could not be closed",
     ):
