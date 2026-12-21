@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from scripts.build_distribution_fixture import (
     _fixture_sidecar,
     _overlay_digest,
     _validate_external_output,
+    build_fixture,
 )
 
 
@@ -152,6 +154,55 @@ class DistributionFixtureOverlayTests(unittest.TestCase):
                 _validate_external_output(nonempty, repo)
             self.assertEqual((nonempty / "keep.txt").read_text(encoding="utf-8"), "operator data")
 
+    def test_fixture_publishes_baseline_probe_with_runtime_and_executable_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "previous installer"
+            installer_name = "APEX_2.0.0_x64-setup.exe"
+
+            def run(command, *, cwd, **kwargs):
+                if command[:2] == ["git", "rev-parse"]:
+                    return "a" * 40
+                if "scripts/build_backend_bundle.py" in command:
+                    self.assertIn("--with-smoke-probe", command)
+                    info = cwd / "dist/backend-bundle/_internal/build-info.json"
+                    info.parent.mkdir(parents=True)
+                    info.write_text('{"build_id": "baseline"}', encoding="utf-8")
+                    probe = cwd / "build/backend-bundle/smoke-probe"
+                    (probe / "_internal").mkdir(parents=True)
+                    (probe / "_internal/runtime.dll").write_bytes(b"dependency")
+                    (probe / "apex-bundle-probe.exe").write_bytes(b"baseline probe")
+                if "desktop:package" in command:
+                    installers = cwd.parent / "build/desktop-shell/installers"
+                    installers.mkdir(parents=True)
+                    (installers / installer_name).write_bytes(b"installer")
+                    (installers / "distribution-manifest.json").write_text(json.dumps({
+                        "schema_version": 1,
+                        "product": "APEX",
+                        "version": "2.0.0",
+                        "target": "x86_64-pc-windows-msvc",
+                        "source_commit": "a" * 40,
+                        "backend_build_id": "baseline",
+                        "installer": installer_name,
+                        "installer_sha256": hashlib.sha256(b"installer").hexdigest(),
+                    }), encoding="utf-8")
+                return ""
+
+            module = "scripts.build_distribution_fixture"
+            with (
+                patch(f"{module}._run", side_effect=run),
+                patch(f"{module}._tracked_overlay_files", return_value=[]),
+                patch(f"{module}._assert_baseline_versions"),
+                patch(f"{module}._apply_overlay", return_value=[]),
+                patch(f"{module}.shutil.which", return_value="npm"),
+            ):
+                build_fixture(base_ref=BASELINE_COMMIT, output=output)
+
+            probe = output / "previous-probe"
+            self.assertEqual((probe / "_internal/runtime.dll").read_bytes(), b"dependency")
+            self.assertEqual((probe / "apex-bundle-probe.exe").read_bytes(), b"baseline probe")
+            sidecar = json.loads((output / f"{installer_name}.fixture.json").read_text(encoding="utf-8"))
+            self.assertEqual(sidecar["previous_probe_sha256"], hashlib.sha256(b"baseline probe").hexdigest())
+
     def test_sidecar_records_approved_baseline_and_installer_identity(self) -> None:
         sidecar = _fixture_sidecar(
             base_commit=BASELINE_COMMIT,
@@ -160,6 +211,7 @@ class DistributionFixtureOverlayTests(unittest.TestCase):
             backend_build_id="build-identifier",
             installer_name="APEX_2.0.0_x64-setup.exe",
             installer_sha256="c" * 64,
+            previous_probe_sha256="d" * 64,
         )
         self.assertEqual(sidecar["kind"], "synthetic_upgrade_fixture")
         self.assertEqual(sidecar["app_version"], "2.0.0")

@@ -108,7 +108,7 @@ npm run desktop:package -- --bundle "C:\path\to\backend-bundle"
 
 The distribution smoke installs current and synthetic previous-version installers in a guarded disposable Windows account, then checks upgrade, uninstall, reinstall, the frozen probe, and data preservation. Build the previous-version fixture from a clean committed checkout before running the smoke. The fixture uses the actual `2.0.0` application payload from the approved baseline and overlays only the current installer wiring. Its sidecar binds the installer hash, baseline and overlay provenance, and backend build ID; it is a test fixture, not a released APEX installer.
 
-Choose a new, empty output directory outside the repository for the fixture. The helper requires a clean committed source checkout, builds a temporary worktree from the approved baseline, packages the previous app, and places one discovered `*-setup.exe` plus its adjacent `.fixture.json` sidecar in the output directory:
+Choose a new, empty output directory outside the repository for the fixture. The helper requires a clean committed source checkout, builds a temporary worktree from the approved baseline, packages the previous app, and places one `*-setup.exe`, its adjacent `.fixture.json` sidecar, and the `previous-probe/` directory in the output directory.
 
 ```powershell
 python scripts/build_distribution_fixture.py `
@@ -117,7 +117,7 @@ python scripts/build_distribution_fixture.py `
   --report build\desktop-shell\distribution-fixture-report.json
 ```
 
-Keep the sidecar beside the fixture installer. The distribution controller validates it before starting an upgrade test. Build the current installer separately with `npm run desktop:package`; its installer and `distribution-manifest.json` are written to `build/desktop-shell/installers/`.
+Keep the sidecar and the entire `previous-probe/` directory beside the fixture installer. Rebuild older fixtures that lack the probe. The controller checks the probe executable hash and build identity before using the previous version to seed and verify the profile. After upgrade, the installed backend migrates the profile on first startup. The current probe then checks the preserved records. Build the current installer separately with `npm run desktop:package`; its installer and `distribution-manifest.json` are written to `build/desktop-shell/installers/`.
 
 Use the asset provisioner to verify any external FastEmbed and Kokoro test assets before running the distribution smoke. It writes `apex-distribution-smoke-assets.json`, `fastembed_cache/`, and `kokoro/` into the destination you choose; keep these model files outside the repository and installer:
 
