@@ -306,7 +306,7 @@ A managed parent compares this identity with its child's private `ready` event, 
 
 Returns `enabled`, `permission`, `availability`, effective default `source`, `freshness`, and optional `fix_age_seconds`. Coordinates and paths are omitted. This read does not acquire location or request Windows permission. Permission distinguishes unknown, granted, denied, revoked, and unsupported; acquisition availability separately reports unknown, available, unavailable, timed out, or unsupported. Source is device, configured, or none; freshness describes the in-memory device fix.
 
-The saved `device_context.location_enabled` preference defaults to `false`. Native permission checks require an explicit foreground Settings action after saving it and again in each native app session. Browser, standalone, and demo runtimes retain configured-location fallback. See [Configuration](configuration.md#device-location-for-weather).
+The legacy `device_context.location_enabled` preference defaults to `false`. The unified interface has no Weather panel.
 
 ### GET `/api/v1/config`
 
