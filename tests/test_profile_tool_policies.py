@@ -18,10 +18,6 @@ from core.agent.types import (
     GroundingPresentation,
     ToolCall,
 )
-from core.api.cortex import _build_telemetry_context
-from core.connectors.models import ConnectorResult, utc_now_iso
-from core.telemetry.service import get_telemetry_service, reset_telemetry_service_for_tests
-from core.telemetry.store import build_snapshot_from_results
 from tests.support.agent_fixtures import (
     GEMINI_FLASH_MODEL,
     build_cloud_profile,
@@ -190,32 +186,6 @@ class ToolAccessInstructionTests(unittest.TestCase):
 
 
 class SandboxContextTests(unittest.TestCase):
-    def setUp(self) -> None:
-        reset_telemetry_service_for_tests()
-        self.addCleanup(reset_telemetry_service_for_tests)
-
-    def test_sandbox_never_receives_current_telemetry_snapshot(self) -> None:
-        snapshot = build_snapshot_from_results({"weather": ConnectorResult(
-            name="weather", status="healthy", freshness="live", reason_code="ok",
-            observed_at=utc_now_iso(), display_text="72F sunny", data={},
-        )})
-        get_telemetry_service().store.set(snapshot)
-        ask_apex = mock.Mock()
-        ask_apex.sandbox_mode = True
-        with mock.patch("core.api.cortex.get_settings_store") as store, mock.patch(
-            "core.api.cortex.is_dev_mode", return_value=True
-        ):
-            store.return_value.get_snapshot.return_value.ask_apex = ask_apex
-            context = _build_telemetry_context(
-                AgentQueryRequest(
-                    prompt="Summarize",
-                    agent="apex",
-                    snapshot_id=snapshot.snapshot_id,
-                    history_partition="sandbox",
-                ),
-                agent_key="apex",
-            )
-        self.assertEqual(context, "")
 
     def test_disallowed_hallucinated_tool_call_is_not_executed(self) -> None:
         weather = CapabilityDescriptor(

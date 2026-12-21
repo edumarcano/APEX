@@ -10,21 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from core.project_scope import ProjectScope
 from core.agent.types import AgentKey, ApexEffort, LocalReasoningMode, ToolProfileMetadata
-from core.activity.models import ActivityReportContent
-from core.connectors.models import ConnectorFreshness, ConnectorHealthEntry, ConnectorStatus
 from core.voice_cues import VoiceCueName
 from core.settings.models import ContextVaultScopeSettings
-
-
-class ActivityReportResponse(BaseModel):
-    id: str
-    partition: Literal["production", "sandbox"]
-    client_id: str
-    client_display_name: str
-    principal: str
-    received_at: str
-    disposition: Literal["new", "reviewed", "dismissed"]
-    report: ActivityReportContent
 
 
 class RuntimeIdentityResponse(BaseModel):
@@ -52,180 +39,6 @@ class DeviceContextStatusResponse(BaseModel):
     source: Literal["device", "configured", "none"]
     freshness: Literal["none", "fresh", "expired"]
     fix_age_seconds: float | None = Field(default=None, ge=0)
-
-
-class ActivityReportFolderStatusResponse(BaseModel):
-    """Local report folder readiness and result of its latest completed scan."""
-
-    enabled: bool
-    state: Literal[
-        "disabled",
-        "demo_mode",
-        "not_configured",
-        "folder_unavailable",
-        "ready",
-        "scan_error",
-    ]
-    folder_available: bool | None
-    last_scan_at: str | None
-    last_imported_count: int
-    last_error: str | None
-
-
-class ActivitySubmissionResponse(ActivityReportResponse):
-    duplicate: bool
-
-
-class ActivityDispositionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    disposition: Literal["new", "reviewed", "dismissed"]
-
-
-class ActivityContextReviewLinkResponse(BaseModel):
-    finding_reference: str
-    review: "ContextReviewResponse"
-
-
-class CreateReminderRequest(BaseModel):
-    text: str = Field(
-        ...,
-        min_length=1,
-        max_length=500,
-        description="Reminder title; sanitized before a local or approved Graph write.",
-    )
-
-
-class CreateReminderResponse(BaseModel):
-    id: str | None = Field(default=None, description="Opaque todo: or local: reminder identifier when known.")
-    outcome: Literal["synced", "pending", "unknown"]
-    action_id: str | None = None
-
-
-class ReminderRecord(BaseModel):
-    id: str = Field(description="Opaque todo: or local: reminder identifier.")
-    note: str = Field(..., description="Sanitized reminder text.")
-    source: Literal["todo", "local"]
-    sync_state: Literal["synced", "pending", "unknown"]
-    due: dict[str, str] | None = None
-    importance: Literal["low", "normal", "high"] | None = None
-
-
-class ReminderListResponse(BaseModel):
-    items: list[ReminderRecord]
-    source_state: Literal["live", "stale", "unavailable"]
-    cache_timestamp: str | None = None
-    pending_sync_count: int = Field(ge=0)
-
-
-class CompleteReminderRequest(BaseModel):
-    id: str = Field(min_length=3, max_length=520)
-
-
-class CompleteReminderResponse(BaseModel):
-    id: str
-    outcome: Literal["synced", "dismissed"]
-    action_id: str | None = None
-
-
-class SyncRemindersRequest(BaseModel):
-    ids: list[str] = Field(min_length=1, max_length=50)
-
-    @model_validator(mode="after")
-    def _unique_ids(self) -> "SyncRemindersRequest":
-        if len(set(self.ids)) != len(self.ids):
-            raise ValueError("Reminder IDs must be unique.")
-        return self
-
-
-class SyncReminderResult(BaseModel):
-    id: str
-    outcome: Literal["synced", "failed", "unknown"]
-    action_id: str | None = None
-
-
-class SyncRemindersResponse(BaseModel):
-    items: list[SyncReminderResult]
-
-
-class DismissReminderRequest(BaseModel):
-    id: str = Field(min_length=3, max_length=520)
-
-
-class ReminderDueDateTime(BaseModel):
-    """A bounded Microsoft To Do due date/timezone pair."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    date_time: str = Field(min_length=1, max_length=64, pattern=r".*\S.*")
-    time_zone: str = Field(min_length=1, max_length=64, pattern=r".*\S.*")
-
-
-class ReminderTaskDetail(BaseModel):
-    """One selected-list Microsoft To Do task safe for direct HUD management."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    id: str = Field(min_length=6, max_length=520, pattern=r"^todo:.*\S.*$")
-    title: str = Field(min_length=1, max_length=500)
-    due: ReminderDueDateTime | None = None
-    importance: Literal["low", "normal", "high"]
-    is_completed: bool
-    completed_at: ReminderDueDateTime | None = None
-    last_modified_at: str = Field(min_length=1, max_length=64, pattern=r".*\S.*")
-
-
-class CompletedReminderListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    items: list[ReminderTaskDetail] = Field(max_length=50)
-    source_state: Literal["live", "unavailable"]
-
-
-class ReminderTaskUpdateRequest(BaseModel):
-    """Sparse direct update request using the task version observed by the HUD."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    id: str = Field(min_length=6, max_length=520, pattern=r"^todo:.*\S.*$")
-    last_modified_at: str = Field(min_length=1, max_length=64, pattern=r".*\S.*")
-    title: str | None = Field(default=None, min_length=1, max_length=500, pattern=r".*\S.*")
-    due: ReminderDueDateTime | None = None
-    importance: Literal["low", "normal", "high"] | None = None
-
-    @model_validator(mode="after")
-    def _has_update(self) -> "ReminderTaskUpdateRequest":
-        if not {"title", "due", "importance"}.intersection(self.model_fields_set):
-            raise ValueError("At least one reminder task field must be supplied.")
-        if "title" in self.model_fields_set and self.title is None:
-            raise ValueError("Reminder task title cannot be null.")
-        if "importance" in self.model_fields_set and self.importance is None:
-            raise ValueError("Reminder task importance cannot be null.")
-        return self
-
-
-class ReminderTaskTargetRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    id: str = Field(min_length=6, max_length=520, pattern=r"^todo:.*\S.*$")
-    last_modified_at: str = Field(min_length=1, max_length=64, pattern=r".*\S.*")
-
-
-class ReminderTaskMutationResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    id: str = Field(min_length=6, max_length=520, pattern=r"^todo:.*\S.*$")
-    outcome: Literal["synced", "unknown"]
-    action_id: str = Field(min_length=1, max_length=128)
-
-
-class MicrosoftTodoReminderList(BaseModel):
-    id: str = Field(min_length=1, max_length=512)
-    display_name: str = Field(min_length=1, max_length=300)
-
-
-class MicrosoftTodoReminderListsResponse(BaseModel):
-    lists: list[MicrosoftTodoReminderList] = Field(max_length=50)
 
 
 ActionStatusResponse = Literal[
@@ -303,13 +116,6 @@ class ContextCaptureRequest(BaseModel):
             if not self.subject or not self.predicate or bool(self.object_entity) == bool(self.object_value):
                 raise ValueError("Structured context requires subject, predicate, and exactly one object value.")
         return self
-
-
-class ActivityContextProposalRequest(ContextCaptureRequest):
-    """A selected activity finding and an operator-edited context claim."""
-
-    finding_reference: Annotated[str, Field(min_length=1, max_length=128)]
-    correction_record_id: UUID | None = None
 
 
 class ContextSaveRequest(ContextCaptureRequest):
@@ -890,64 +696,6 @@ class LocalLoadResponse(BaseModel):
         description="Outcome label for the verified local model load.",
     )
     model_id: str = Field(description="Local model confirmed resident by the runtime.")
-
-
-class MarketDailyBar(BaseModel):
-    """One validated end-of-day OHLCV observation."""
-
-    date: str = Field(description="Trading date in ISO-8601 calendar format.")
-    open: float
-    high: float
-    low: float
-    close: float
-    volume: float = Field(ge=0)
-
-
-class MarketTickerItem(BaseModel):
-    symbol: str = Field(description="Configured ticker symbol.")
-    price: float | None = Field(default=None, description="Latest available daily close price.")
-    change: float | None = Field(
-        default=None,
-        description="Absolute close-to-close change versus the prior trading day.",
-    )
-    change_percent: float | None = Field(
-        default=None,
-        description="Percent close-to-close change without the trailing percent sign.",
-    )
-    status: ConnectorStatus
-    freshness: ConnectorFreshness = "none"
-    reason_code: str = "ok"
-    observed_at: str | None = None
-    close_date: str | None = Field(default=None, description="Trading date for the displayed close.")
-    last_successful_fetch_date: str | None = Field(
-        default=None,
-        description="UTC calendar date of the last successful provider request.",
-    )
-    last_attempt_date: str | None = Field(
-        default=None,
-        description="UTC calendar date of the last provider request attempt.",
-    )
-    next_attempt_date: str | None = Field(
-        default=None,
-        description="Earliest UTC calendar date allowed by failure backoff.",
-    )
-    history: list[MarketDailyBar] = Field(default_factory=list, max_length=20)
-    period_return_percent: float | None = None
-    period_low: float | None = None
-    period_high: float | None = None
-    volume_ratio: float | None = Field(default=None, ge=0)
-
-
-class MarketResponse(BaseModel):
-    status: ConnectorStatus
-    freshness: ConnectorFreshness = "none"
-    reason_code: str = "ok"
-    observed_at: str | None = None
-    collection_revision: int = Field(ge=0)
-    tickers: list[MarketTickerItem] = Field(
-        default_factory=list,
-        description="Ordered market ticker snapshots for configured symbols.",
-    )
 
 
 class VoiceSpeakRequest(BaseModel):

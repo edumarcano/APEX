@@ -88,7 +88,7 @@ _assert_no_write_violations()
 from core import database
 from core.settings.models import FeaturesPatch, SettingsPatch
 from core.settings.store import RuntimeSettingsStore
-from clients import google_auth, market_client, sports_client
+from clients import google_auth
 
 assert paths.resource_root == Path(os.environ["APEX_EXPECT_RESOURCE"]).resolve()
 assert paths.data_root == Path(os.environ["APEX_DATA_DIR"]).resolve()
@@ -99,24 +99,6 @@ reminder_id = database.save_reminder("runtime profile rehearsal")
 
 settings = RuntimeSettingsStore()
 settings.apply_patch(SettingsPatch(user_designation="Profile Operator", features=FeaturesPatch(calendar=True)))
-
-market_cache = market_client._empty_cache()
-market_cache["collection_revision"] = 17
-assert market_client._write_cache(market_cache)
-f1_marker = {"raceName": "Profile Grand Prix"}
-sports_client._write_f1_cache(f1_marker)
-kickoff = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-football_fixture = {
-    "fixture_id": "profile-fixture",
-    "team_id": 71,
-    "team": "Profile FC",
-    "opponent": "Runtime United",
-    "home_or_away": "home",
-    "competition_id": 5,
-    "competition": "Profile League",
-    "kickoff_at": kickoff,
-}
-sports_client._write_football_cache({71: [football_fixture]})
 
 class _Credentials:
     scopes = google_auth.SCOPES
@@ -142,10 +124,8 @@ with (
     build.assert_called_once()
 
 from core.retrieval.docs import documentation_paths
-from core.mock.demo_fixture import _load_raw_fixture
 from core.api.demo import load_mock_agent_responses
 assert any(path.name == "README.md" for path in documentation_paths())
-assert isinstance(_load_raw_fixture(), dict)
 responses, fallback = load_mock_agent_responses()
 assert isinstance(responses, list) and isinstance(fallback, dict)
 
@@ -156,9 +136,6 @@ print("__APEX_RESULT__" + json.dumps({
     "database_path": str(paths.database_path),
     "reminder_id": reminder_id,
     "designation": settings.get_snapshot().user_designation,
-    "market_revision": market_cache["collection_revision"],
-    "f1_marker": f1_marker["raceName"],
-    "football_fixture": football_fixture["fixture_id"],
 }))
 '''
 
@@ -175,7 +152,7 @@ _assert_no_write_violations()
 
 from core import database
 from core.settings.store import RuntimeSettingsStore
-from clients import google_auth, market_client, sports_client
+from clients import google_auth
 
 assert paths.resource_root == Path(os.environ["APEX_EXPECT_RESOURCE"]).resolve()
 assert paths.data_root == Path(os.environ["APEX_DATA_DIR"]).resolve()
@@ -187,12 +164,6 @@ reminders = database.fetch_local_reminders()
 assert [row["note"] for row in reminders] == ["runtime profile rehearsal"]
 settings = RuntimeSettingsStore()
 assert settings.get_snapshot().user_designation == "Profile Operator"
-assert market_client._read_cache()["collection_revision"] == 17
-assert sports_client._read_f1_cache()["f1_map"]["raceName"] == "Profile Grand Prix"
-now = datetime.now(timezone.utc)
-football = sports_client._read_football_cache(now=now)
-assert football[71][1][0]["fixture_id"] == "profile-fixture"
-
 class _Credentials:
     scopes = google_auth.SCOPES
     granted_scopes = None
@@ -216,9 +187,6 @@ print("__APEX_RESULT__" + json.dumps({
     "data_root": str(paths.data_root),
     "reminder": reminders[0]["note"],
     "designation": settings.get_snapshot().user_designation,
-    "market_revision": market_client._read_cache()["collection_revision"],
-    "f1_marker": sports_client._read_f1_cache()["f1_map"]["raceName"],
-    "football_fixture": football[71][1][0]["fixture_id"],
     "google_token_path": str(paths.google_token_path),
 }))
 '''
@@ -244,7 +212,6 @@ del sys._MEIPASS
 sys.executable = _real_executable
 _assert_no_write_violations()
 from core import database
-from core.mock.demo_fixture import _load_raw_fixture
 from core.api.demo import load_mock_agent_responses
 from core.retrieval.docs import documentation_paths
 
@@ -256,7 +223,6 @@ assert paths.installation_root == Path(os.environ["APEX_SIM_EXECUTABLE"]).resolv
 assert database.DB_NAME == str(paths.database_path)
 database.initialize_db()
 database.save_reminder("frozen profile rehearsal")
-assert isinstance(_load_raw_fixture(), dict)
 responses, fallback = load_mock_agent_responses()
 assert isinstance(responses, list) and isinstance(fallback, dict)
 assert {path.name for path in documentation_paths()} >= {"README.md", "runtime-profile.md"}
@@ -360,9 +326,6 @@ class RuntimeProfileRehearsalTests(unittest.TestCase):
             self.assertEqual(restarted["data_root"], str(source_profile.resolve()))
             self.assertEqual(restarted["reminder"], "runtime profile rehearsal")
             self.assertEqual(restarted["designation"], "Profile Operator")
-            self.assertEqual(restarted["market_revision"], 17)
-            self.assertEqual(restarted["f1_marker"], "Profile Grand Prix")
-            self.assertEqual(restarted["football_fixture"], "profile-fixture")
             self.assertFalse(other_profile.exists(), "the selected profile's .env must not retarget writes")
             self.assertFalse(any(source_cwd.iterdir()), "the unrelated working directory must remain untouched")
 
@@ -374,10 +337,6 @@ class RuntimeProfileRehearsalTests(unittest.TestCase):
             shutil.copy2(
                 REPOSITORY_ROOT / "docs" / "identity-and-naming.md",
                 resource_root / "docs" / "runtime-profile.md",
-            )
-            shutil.copy2(
-                REPOSITORY_ROOT / "core" / "mock" / "telemetry.json",
-                resource_root / "core" / "mock" / "telemetry.json",
             )
             shutil.copy2(
                 REPOSITORY_ROOT / "core" / "mock" / "assistant.json",

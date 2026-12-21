@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from requests.adapters import BaseAdapter
 
 from clients.github_client import GitHubClient
-from core.activity import ActivityService, ActivityStore
+from core.activity import ActivityStore
 from core.api import app
 from core.api.routers.portfolio import _portfolio_mode
 from core.conversations import ConversationService, ConversationStore
@@ -976,7 +976,7 @@ class PortfolioRefreshTests(unittest.TestCase):
             item = conn.execute("SELECT 1 FROM portfolio_items WHERE id = ?", (ids["release"],)).fetchone()
             self.assertIsNotNone(item)
 
-    def test_portfolio_pin_is_excluded_from_classic_reads_of_the_same_profile(self) -> None:
+    def test_portfolio_pin_is_excluded_from_unscoped_reads_of_the_same_profile(self) -> None:
         activity = ActivityStore(self.path)
         conversations = ConversationStore(self.path)
         knowledge = KnowledgeStore(self.path, retrieval_enabled=False)
@@ -987,7 +987,6 @@ class PortfolioRefreshTests(unittest.TestCase):
         conversation_service = ConversationService(conversations, history_limit=10)
         self.enterContext(patch("core.conversations.service._service", conversation_service))
         self.enterContext(patch("core.conversations.service.is_dev_mode", return_value=False))
-        self.enterContext(patch("core.activity.service._service", ActivityService(activity)))
         self.enterContext(patch("core.knowledge.service._service", KnowledgeService(knowledge)))
 
         project = self._enroll("atlas")
@@ -995,7 +994,8 @@ class PortfolioRefreshTests(unittest.TestCase):
         response = self.http.post(f"{ROOT}/projects/{project['id']}/pins", json={"id": str(uuid4()), "text": note})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["text"], note)
-        for path in ("/api/v1/cortex/context", "/api/v1/activity/reports", "/api/v1/cortex/conversations"):
+        self.assertEqual(activity.list(partition="production"), [])
+        for path in ("/api/v1/cortex/context", "/api/v1/cortex/conversations"):
             with self.subTest(path=path):
                 response = self.http.get(path)
                 self.assertEqual(response.status_code, 200, response.text)
