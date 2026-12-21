@@ -564,6 +564,19 @@ def _validate_previous_build(manifest: dict[str, Any], build_info: dict[str, Any
         raise DistributionError("synthetic previous payload does not match its fixture commit, version, and bundle build ID")
 
 
+def _previous_probe(previous: Path, manifest: dict[str, Any], version: str) -> Path:
+    root = previous.parent / "previous-probe"
+    probe = root / "apex-bundle-probe.exe"
+    if (
+        not probe.is_file()
+        or probe.resolve() != probe
+        or _sha256(probe) != manifest.get("previous_probe_sha256")
+    ):
+        raise DistributionError("previous profile probe is missing or differs from its fixture receipt")
+    _validate_previous_build(manifest, _bundle_build_info(root), version)
+    return probe
+
+
 def _data_root_fingerprint(path: Path) -> str:
     return hashlib.sha256(os.path.normcase(str(path.resolve())).encode("utf-8")).hexdigest()
 
@@ -1539,6 +1552,7 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         or not manifest.get("backend_build_id")
     ):
         raise DistributionError("previous installer provenance does not bind this synthetic 2.0.0 fixture")
+    previous_probe = _previous_probe(previous, manifest, args.previous_version)
     report.add("synthetic_previous_installer_provenance", "passed")
 
     with _distribution_workspace(report) as cwd:
@@ -1555,8 +1569,10 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         _validate_previous_build(manifest, previous_build_info, args.previous_version)
 
         _, data, _desktop, _bundle = _installed_paths(profile)
-        expected = _verify_fixture(probe, "seed", data, cwd)
-        baseline = _verify_fixture(probe, "verify", data, cwd)
+        # Seed through the previous stores. Current schemas can be unreadable
+        # by the previous backend even before the upgrade is attempted.
+        _verify_fixture(previous_probe, "seed", data, cwd)
+        baseline = _verify_fixture(previous_probe, "verify", data, cwd)
         preserved_files = _preservation_fingerprints(data)
         sentinel = data / "distribution-smoke-sentinel.json"
         sentinel_bytes = json.dumps({"token": "synthetic-only", "created": "distribution-smoke"}, sort_keys=True).encode()
@@ -1583,7 +1599,7 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
             report.add("requested_effective_preferences_and_toast_history", "unverified", "interactive Windows mode is required")
             report.add("hidden_autostart_and_tray_recovery", "unverified", "interactive Windows mode is required")
 
-        _, backend, cli = _locate_installed_executables(install)
+        _, backend, _ = _locate_installed_executables(install)
         old_backend_hash = _sha256(backend)
         host = _installed_host(backend, data, cwd, args.previous_version)
         before = _process_inventory()
@@ -1606,8 +1622,18 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         registration = _registry_uninstall()
         if not registration or registration.get("DisplayVersion") != args.expected_version:
             raise DistributionError("upgrade did not register the expected current version")
-        _locate_installed_executables(install)
         _validate_registration(profile, install, args.expected_version, expected_startup=args.mode == "interactive")
+        # Installing replaces files. The new backend owns schema migration
+        # on first startup, before the current probe reads domain records.
+        _, backend, cli = _locate_installed_executables(install)
+        host = _installed_host(backend, data, cwd, args.expected_version)
+        cli_result = _run([str(cli), "status"], cwd=cwd, timeout=60)
+        if cli_result.returncode != 0:
+            raise DistributionError("installed CLI status failed from an unrelated working directory")
+        report.add("installed_cli_from_unrelated_cwd", "passed")
+        _stop_installed_host(host)
+        report.add("installed_headless_backend_from_unrelated_cwd", "passed")
+
         _assert_preservation(probe, data, baseline, cwd)
         if _preservation_fingerprints(data) != preserved_files:
             raise DistributionError("upgrade changed a settings, credential, model, cache, or vault sentinel")
@@ -1672,16 +1698,6 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
             _assert_preservation(probe, data, baseline, cwd)
             _run_installed_ui_checks(probe, install, cwd, args, suffix="current")
             report.add("installed_webview_tray_and_foreground_location", "passed")
-
-        # Verify the installed CLI from an unrelated working directory and
-        # launch a real frozen managed backend against the installed data root.
-        host = _installed_host(backend, data, cwd, args.expected_version)
-        cli_result = _run([str(cli), "status"], cwd=cwd, timeout=60)
-        if cli_result.returncode != 0:
-            raise DistributionError("installed CLI status failed from an unrelated working directory")
-        report.add("installed_cli_from_unrelated_cwd", "passed")
-        _stop_installed_host(host)
-        report.add("installed_headless_backend_from_unrelated_cwd", "passed")
 
         registration = _registry_uninstall()
         assert registration is not None

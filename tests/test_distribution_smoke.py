@@ -612,6 +612,26 @@ class DistributionSmokeGuardTests(unittest.TestCase):
     def test_current_sid_comes_from_windows_identity(self) -> None:
         self.assertRegex(distribution._current_sid(), r"^S-1-[0-9-]+$")
 
+    def test_previous_probe_must_match_fixture_executable_and_build(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            previous = root / "previous-setup.exe"
+            probe = root / "previous-probe" / "apex-bundle-probe.exe"
+            (probe.parent / "_internal").mkdir(parents=True)
+            probe.write_bytes(b"previous")
+            metadata = {"build_id": "previous", "application_version": "2.0.0", "commit": "a" * 40}
+            (probe.parent / "_internal" / "build-info.json").write_text(json.dumps(metadata), encoding="utf-8")
+            receipt = {
+                "fixture_commit": metadata["commit"], "backend_build_id": metadata["build_id"],
+                "previous_probe_sha256": hashlib.sha256(probe.read_bytes()).hexdigest(),
+            }
+            self.assertEqual(distribution._previous_probe(previous, receipt, "2.0.0"), probe)
+            with self.assertRaises(distribution.DistributionError):
+                distribution._previous_probe(previous, {**receipt, "backend_build_id": "other"}, "2.0.0")
+            probe.write_bytes(b"replacement")
+            with self.assertRaises(distribution.DistributionError):
+                distribution._previous_probe(previous, receipt, "2.0.0")
+
     def test_installed_backend_metadata_is_read_from_pyinstaller_internal_root(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary)
