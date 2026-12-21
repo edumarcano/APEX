@@ -50,6 +50,7 @@ ESSENTIAL_CHECKS = {
     "startup_conflict",
     "startup_retry",
     "managed_backend_identity",
+    "device_location_off",
     "home",
     "project_desk",
     "project_library",
@@ -1933,6 +1934,15 @@ def _exercise_demo_navigation(driver: WebDriver, report: Report, timeout: float)
         return passed
 
     if not check("home", _home_ready(driver, bound), "Home did not load the demo projects"):
+        return
+    status = _http_json("/api/v1/device-context")
+    if not check(
+        "device_location_off",
+        isinstance(status, dict) and status.get("enabled") is False
+        and status.get("source") != "device" and status.get("fix_age_seconds") is None
+        and set(status) == {"enabled", "permission", "availability", "source", "freshness", "fix_age_seconds"},
+        "Fresh profile did not report disabled, coordinate-free device status",
+    ):
         return
     project = _wait_for_ready_element(
         driver, "css selector", 'main section article h3 button[id^="project-row-"][aria-disabled="false"]', bound

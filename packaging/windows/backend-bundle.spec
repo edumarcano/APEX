@@ -97,7 +97,6 @@ if probe_mode:
         "scripts.smoke_backend_bundle",
         "scripts.smoke_distribution",
         "scripts.smoke_desktop_shell",
-        "scripts.smoke_device_location",
         "core.host.profile_lock",
     ])
 

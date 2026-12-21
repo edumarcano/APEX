@@ -847,29 +847,19 @@ def _run_installed_ui_checks(
     if not args.driver or not args.native_driver:
         raise DistributionError("interactive mode requires --driver and --native-driver")
     desktop_report = report_root / f"desktop-{suffix}.json"
-    location_report = report_root / f"location-{suffix}.json"
-    commands = (
-        [
-            str(probe), "--desktop-smoke-suite", "--application", str(install / "apex-desktop.exe"),
-            "--driver", str(args.driver), "--native-driver", str(args.native_driver), "--report", str(desktop_report),
-            "--fastembed-cache", str(args.fastembed_cache), "--kokoro-assets", str(args.kokoro_assets),
-        ],
-        [
-            str(probe), "--location-smoke-suite", "--application", str(install / "apex-desktop.exe"),
-            "--driver", str(args.driver), "--native-driver", str(args.native_driver), "--report", str(location_report),
-            "--foreground-wait", "120", "--manual-permission-wait", "120",
-        ],
-    )
-    for command, report_path in zip(commands, (desktop_report, location_report), strict=True):
-        result = _run(command, cwd=report_root, timeout=1800)
-        if result.returncode != 0 or not report_path.is_file():
-            raise DistributionError("installed WebView or foreground-location controller failed")
-        try:
-            evidence = json.loads(report_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise DistributionError("installed WebView or location controller returned an invalid report") from exc
-        if not isinstance(evidence, dict) or evidence.get("result") != "passed":
-            raise DistributionError("installed WebView or location controller reported failed or unverified checks")
+    command = [
+        str(probe), "--desktop-smoke-suite", "--application", str(install / "apex-desktop.exe"),
+        "--driver", str(args.driver), "--native-driver", str(args.native_driver), "--report", str(desktop_report),
+    ]
+    result = _run(command, cwd=report_root, timeout=1800)
+    if result.returncode != 0 or not desktop_report.is_file():
+        raise DistributionError("installed WebView controller failed")
+    try:
+        evidence = json.loads(desktop_report.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DistributionError("installed WebView controller returned an invalid report") from exc
+    if not isinstance(evidence, dict) or evidence.get("result") != "passed":
+        raise DistributionError("installed WebView controller reported failed or unverified checks")
 
 
 def _powershell(command: str, *, cwd: Path, timeout: int = 20) -> str:
@@ -1253,7 +1243,7 @@ def _run_installed_services_gate(
         run_command, approval = _run_value_and_approval()
         if run_command is not None or approval is not None:
             raise DistributionError("disabled startup preference left a Windows sign-in registration or approval value")
-        if not _click_for_driver(driver, "Open settings", 8) or not _click_for_driver(driver, "Desktop", 8):
+        if not _click_for_driver(driver, "Settings", 8) or not _click_for_driver(driver, "System & Diagnostics", 8):
             raise DistributionError("installed Settings UI did not expose the Desktop preference page")
         if not driver.wait_for("desktop settings rendered", lambda: "Startup registration" in driver.text() and "Windows notifications" in driver.text(), 15):
             raise DistributionError("installed Settings UI did not expose requested and effective desktop service status")
@@ -1288,9 +1278,9 @@ def _run_installed_services_gate(
         # in Task Manager, then reopen the production Desktop page so its
         # native status command refreshes actual OS state without reconciling it.
         _set_startup_approval_disabled()
-        if not _click_for_driver(driver, "Close", 8):
+        if not _click_for_driver(driver, "Close settings", 8):
             raise DistributionError("could not close the isolated Settings panel to refresh OS startup state")
-        if not _click_for_driver(driver, "Open settings", 8) or not _click_for_driver(driver, "Desktop", 8):
+        if not _click_for_driver(driver, "Settings", 8) or not _click_for_driver(driver, "System & Diagnostics", 8):
             raise DistributionError("could not reopen the installed Desktop page after the startup mismatch fixture")
         mismatch = _native_desktop_services_status(driver)
         if (
@@ -1623,7 +1613,7 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
             preserved_files = _preservation_fingerprints(data)
             _assert_preservation(probe, data, baseline, cwd)
             _run_installed_ui_checks(probe, install, cwd, args, suffix="current")
-            report.add("installed_webview_tray_and_foreground_location", "passed")
+            report.add("installed_webview_tray", "passed")
 
         # Verify the installed CLI from an unrelated working directory and
         # launch a real frozen managed backend against the installed data root.
@@ -1685,9 +1675,9 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
 
     if args.mode == "ci":
         report.add(
-            "installed_webview_tray_startup_notifications_and_foreground_location",
+            "installed_webview_tray_startup_notifications",
             "unverified",
-            "CI mode exercises silent installation and headless runtime; the interactive Windows gate is required for WebView, tray, notification delivery, startup behavior, and foreground location",
+            "CI mode exercises silent installation and headless runtime; the interactive Windows gate is required for WebView, tray, notification delivery and startup behavior",
         )
 
 

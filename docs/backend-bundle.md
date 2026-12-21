@@ -145,7 +145,7 @@ The smoke controller refuses to run installers in the operator's Windows account
 
 Hosted CI has a narrow exception: the runner must report `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`, and `APEX_DISTRIBUTION_SMOKE_OPERATOR_SID` must be `S-1-0-0`. The profile flag and marker bound to that hosted runner's actual account are still required. Do not use this sentinel SID outside a GitHub-hosted Actions runner.
 
-CI mode exercises silent installation and headless runtime but reports the visible WebView, tray, startup behavior, notification delivery, and foreground location checks as `unverified`. The frozen probe can run the distribution controller on a clean Windows VM without Python or uv:
+CI mode exercises silent installation and headless runtime but reports the visible WebView, tray, startup behavior, and notification delivery checks as `unverified`. The frozen probe can run the distribution controller on a clean Windows VM without Python or uv:
 
 ```powershell
 build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
@@ -177,7 +177,7 @@ build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
   --report build\desktop-shell\distribution-interactive-report.json
 ```
 
-This exercises the installed WebView, tray, notifications, startup, and foreground location flow through the operating system. Notification validation reads Windows toast history for APEX's own app identity; it does not request broad notification-listener permission. A clean-machine WebView2 bootstrap check requires a VM where the runtime is absent and network access is available. A build or CI-mode report is not evidence that this interactive gate passed.
+This exercises the installed WebView, tray, notifications and startup through the operating system. Notification validation reads Windows toast history for APEX's own app identity; it does not request broad notification-listener permission. A clean-machine WebView2 bootstrap check requires a VM where the runtime is absent and network access is available. A build or CI-mode report is not evidence that this interactive gate passed.
 
 ## Troubleshooting
 
