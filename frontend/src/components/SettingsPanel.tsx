@@ -31,7 +31,6 @@ import {
 import { useFocusTrap } from '../hooks/useFocusTrap'
 import { useLlamaCppStatus } from '../hooks/useLlamaCppStatus'
 import { useMcpStatus, type McpStatusState } from '../hooks/useMcpStatus'
-import { useActivityReportFolderStatus } from '../hooks/useActivityReportFolderStatus'
 import { useSettingsEditor } from '../hooks/useSettingsEditor'
 import {
   buildSettingsTimingRuntime,
@@ -138,10 +137,6 @@ function SettingsSession({
   const polledMcpRuntime = useMcpStatus(runtimeOpen && sharedMcpRuntime === undefined)
   const mcpRuntime = sharedMcpRuntime ?? polledMcpRuntime
   const llamaCppRuntime = useLlamaCppStatus(runtimeOpen)
-  const activityReportFolderRuntime = useActivityReportFolderStatus(runtimeOpen)
-  const refreshActivityReportFolderStatus = activityReportFolderRuntime.refresh
-  const reportFolderStatus = activityReportFolderRuntime.status
-  const reportFolderAvailability = activityReportFolderRuntime.unavailable
 
   useFocusTrap(open, dialogRef, restoreFocusRef)
   useLayoutEffect(() => {
@@ -193,23 +188,6 @@ function SettingsSession({
       categories[0],
     [activeTab, categories],
   )
-
-  const reportFolderStatusMessage = reportFolderAvailability
-    ? 'Report folder status is unavailable.'
-    : !reportFolderStatus
-      ? 'Checking report folder status…'
-      : reportFolderStatus.last_error ??
-        (reportFolderStatus.state === 'disabled'
-          ? 'Disabled. APEX will not read this folder.'
-          : reportFolderStatus.state === 'demo_mode'
-            ? 'Unavailable in demo mode.'
-            : reportFolderStatus.state === 'not_configured'
-              ? 'Choose an absolute folder path.'
-              : reportFolderStatus.state === 'folder_unavailable'
-                ? 'Folder unavailable. APEX will retry when it scans again.'
-                : reportFolderStatus.state === 'scan_error'
-                  ? 'Some files could not be imported; APEX will retry.'
-                  : `Ready. Latest scan imported ${reportFolderStatus.last_imported_count} report${reportFolderStatus.last_imported_count === 1 ? '' : 's'}.`)
 
   const requestClose = useCallback(() => {
     if (isDirty || saving) {
@@ -276,10 +254,9 @@ function SettingsSession({
       if (saved) {
         window.dispatchEvent(new Event('desktop-preferences-saved'))
         void mcpRuntime.refresh()
-        void refreshActivityReportFolderStatus()
       }
     })
-  }, [save, mcpRuntime, refreshActivityReportFolderStatus])
+  }, [save, mcpRuntime])
 
   const providerRows = useMemo(() => {
     const cloud = modelCatalog.filter((model) => model.runtime === 'cloud')
@@ -503,8 +480,6 @@ function SettingsSession({
                     setDraft={setDraft}
                     mcpTiming={mcpTiming}
                     mcpRuntime={mcpRuntime}
-                    reportFolderStatusMessage={reportFolderStatusMessage}
-                    reportFolderStatus={reportFolderStatus}
                   />
                   </div>
                 ) : null}

@@ -41,11 +41,6 @@ export interface MicrosoftTodoSettings {
   reminder_list_id: string
 }
 
-export interface ActivityReportFolderSettings {
-  enabled: boolean
-  folder_path: string
-}
-
 export interface DesktopSettings {
   launch_on_startup: boolean
   completion_notifications: boolean
@@ -54,24 +49,6 @@ export interface DesktopSettings {
 export interface DeviceContextSettings {
   location_enabled: boolean
 }
-
-export type ActivityReportFolderState =
-  | 'disabled'
-  | 'demo_mode'
-  | 'not_configured'
-  | 'folder_unavailable'
-  | 'ready'
-  | 'scan_error'
-
-export interface ActivityReportFolderStatusResponse {
-  enabled: boolean
-  state: ActivityReportFolderState
-  folder_available: boolean | null
-  last_scan_at: string | null
-  last_imported_count: number
-  last_error: string | null
-}
-
 
 export interface FeaturesSettings {
   weather: boolean
@@ -192,7 +169,6 @@ export interface RuntimeSettings {
   mcp: McpSettings
   llama_cpp: LlamaCppSettings
   microsoft_todo: MicrosoftTodoSettings
-  activity_report_folder: ActivityReportFolderSettings
   desktop: DesktopSettings
   device_context: DeviceContextSettings
 }
@@ -293,11 +269,6 @@ export interface MicrosoftTodoPatch {
   reminder_list_id?: string
 }
 
-export interface ActivityReportFolderPatch {
-  enabled?: boolean
-  folder_path?: string
-}
-
 export interface DesktopPatch {
   launch_on_startup?: boolean
   completion_notifications?: boolean
@@ -347,7 +318,6 @@ export interface SettingsPatch {
   mcp?: McpPatch
   llama_cpp?: LlamaCppPatch
   microsoft_todo?: MicrosoftTodoPatch
-  activity_report_folder?: ActivityReportFolderPatch
   desktop?: DesktopPatch
   device_context?: DeviceContextPatch
 }

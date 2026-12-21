@@ -84,16 +84,6 @@ function mockSettingsPanelFetches(
     if (url === API_ENDPOINTS.llamaCppStatus) {
       return jsonResponse(buildLlamaCppStatusResponse())
     }
-    if (url === API_ENDPOINTS.activityReportFolderStatus) {
-      return jsonResponse({
-        enabled: false,
-        state: 'disabled',
-        folder_available: null,
-        last_scan_at: null,
-        last_imported_count: 0,
-        last_error: null,
-      })
-    }
     return jsonResponse({})
   })
 }
@@ -204,18 +194,6 @@ describe('SettingsPanel', () => {
     expect(dialog).toContainElement(document.activeElement as HTMLElement)
   })
 
-  it('shows the optional local report folder settings without a client registration control', async () => {
-    mockSettingsPanelFetches()
-    const user = userEvent.setup()
-    renderPanel()
-
-    await user.click(await screen.findByRole('tab', { name: /sources & mcp/i }))
-    expect(await screen.findByRole('switch', { name: 'Enable report folder' })).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByLabelText('Absolute folder path')).toBeInTheDocument()
-    expect(screen.queryByLabelText(/client id/i)).not.toBeInTheDocument()
-    expect(await screen.findByText(/Disabled. APEX will not read this folder./)).toBeInTheDocument()
-  })
-
   it('keeps focus trapped after settings become ready', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(buildSettingsResponse()))
     const user = userEvent.setup()
@@ -320,7 +298,7 @@ describe('SettingsPanel', () => {
     expect(screen.getByRole('tab', { name: /sources & mcp/i })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { name: 'External MCP Tools' })).toBeVisible()
     expect(screen.queryByRole('heading', { name: 'Microsoft To Do' })).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Local report folder' })).toBeVisible()
+    expect(screen.queryByRole('switch', { name: /report folder/i })).toBeNull()
 
     expect(screen.queryByRole('tab', { name: /voice/i })).toBeNull()
     expect(screen.queryByRole('switch', { name: /weather|market|sports|email|gmail/i })).toBeNull()
@@ -478,9 +456,13 @@ describe('SettingsPanel', () => {
   })
 
   it('edits the optional user designation through local settings', async () => {
-    const saved = structuredClone(buildSettingsResponse())
+    const initial = structuredClone(buildSettingsResponse())
+    Object.assign(initial.settings, {
+      activity_report_folder: { enabled: true, folder_path: '/legacy/reports' },
+    })
+    const saved = structuredClone(initial)
     saved.settings.user_designation = 'Chief'
-    mockSettingsPanelFetches({ patch: jsonResponse(saved) })
+    mockSettingsPanelFetches({ settings: jsonResponse(initial), patch: jsonResponse(saved) })
     const user = userEvent.setup()
     renderPanel()
 
@@ -499,10 +481,8 @@ describe('SettingsPanel', () => {
       method: 'PATCH',
       body: JSON.stringify({ user_designation: 'Chief' }),
     })
-    await waitFor(() =>
-      expect(
-        vi.mocked(fetch).mock.calls.filter(([input]) => input === API_ENDPOINTS.activityReportFolderStatus),
-      ).toHaveLength(2),
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).not.toContainEqual(
+      expect.stringContaining('/activity/report-folder/'),
     )
   })
 
@@ -534,7 +514,9 @@ describe('SettingsPanel', () => {
     expect(fetch).toHaveBeenCalledWith(API_ENDPOINTS.settings, expect.objectContaining({
       method: 'PATCH', body: JSON.stringify({ features: { calendar: true } }),
     }))
-    expect(fetch).not.toHaveBeenCalledWith(API_ENDPOINTS.microsoftTodoStatus, expect.anything())
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).not.toContainEqual(
+      expect.stringContaining('/microsoft-todo/status'),
+    )
   })
 
   it.each([
