@@ -33,7 +33,7 @@ class DistributionSmokeCliImportTests(unittest.TestCase):
             ) as launch:
                 distribution._run_installed_ui_checks(root / "probe.exe", root, root, args, suffix="fresh")
             launch.assert_called_once()
-            self.assertEqual(launch.call_args.kwargs["application"], root / "apex-desktop.exe")
+            self.assertEqual(launch.call_args.kwargs["application"], (root / "apex-desktop.exe").resolve())
 
     def test_installed_host_lazy_import_works_from_unrelated_directory(self) -> None:
         script = Path(distribution.__file__).resolve()
