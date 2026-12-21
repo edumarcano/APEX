@@ -21,6 +21,8 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 try:
     import winreg
 except ImportError:  # Keep report/unit-test imports available on non-Windows hosts.
@@ -1437,6 +1439,52 @@ def _click_for_driver(driver: Any, label: str, timeout: float) -> bool:
     return _click_button(driver, label, timeout)
 
 
+@contextmanager
+def _record_failures(report: Report) -> Iterator[None]:
+    try:
+        yield
+    except (RuntimeError, OSError, ValueError) as exc:
+        if isinstance(exc, DistributionError):
+            detail = str(exc)[:2048]
+        else:
+            # Never publish paths, protocol payloads, or captured stderr.
+            frame = exc.__traceback__
+            locations = []
+            while frame:
+                code = frame.tb_frame.f_code
+                if code.co_filename == __file__ and code.co_name != "_record_failures":
+                    locations.append(f"{code.co_name}:{frame.tb_lineno}")
+                frame = frame.tb_next
+            detail = f"{type(exc).__name__}: operation failed at {', '.join(locations[-2:])}"
+            if isinstance(exc, OSError) and getattr(exc, "winerror", None) is not None:
+                detail += f" (WinError {exc.winerror})"
+        report.add("distribution_lifecycle", "failed", detail)
+        install = _owned_install
+        if install is not None:
+            try:
+                _cleanup_owned_install()
+            except (RuntimeError, OSError, ValueError) as cleanup_error:
+                summary = {
+                    "error_class": type(cleanup_error).__name__,
+                    "failure_categories": _cleanup_failure_codes(cleanup_error),
+                    "leftovers": _owned_install_snapshot(install),
+                }
+                report.add(
+                    "owned_install_cleanup",
+                    "failed",
+                    json.dumps(summary, sort_keys=True, separators=(",", ":")),
+                )
+
+
+@contextmanager
+def _distribution_workspace(report: Report) -> Iterator[Path]:
+    # Windows locks a running child's cwd. Record the primary failure and
+    # release the owned host before TemporaryDirectory attempts removal.
+    with tempfile.TemporaryDirectory(prefix="apex-distribution-smoke-") as temporary:
+        with _record_failures(report):
+            yield Path(temporary).resolve()
+
+
 def _run_distribution(args: argparse.Namespace, report: Report) -> None:
     global _owned_install
     _windows_only()
@@ -1493,8 +1541,7 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         raise DistributionError("previous installer provenance does not bind this synthetic 2.0.0 fixture")
     report.add("synthetic_previous_installer_provenance", "passed")
 
-    with tempfile.TemporaryDirectory(prefix="apex-distribution-smoke-") as temporary:
-        cwd = Path(temporary).resolve()
+    with _distribution_workspace(report) as cwd:
         _owned_install = install
         old = _installer(previous, ["/S"], cwd=cwd)
         report.add("silent_install_previous", "passed")
@@ -1713,44 +1760,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     report = Report()
-    try:
+    with _record_failures(report):
         _run_distribution(args, report)
-    except DistributionError as exc:
-        report.add("distribution_lifecycle", "failed", str(exc)[:2048])
-        if _owned_install is not None:
-            install = _owned_install
-            try:
-                _cleanup_owned_install()
-            except DistributionError as cleanup_error:
-                summary = {
-                    "error_class": type(cleanup_error).__name__,
-                    "failure_categories": _cleanup_failure_codes(cleanup_error),
-                    "leftovers": _owned_install_snapshot(install),
-                }
-                report.add(
-                    "owned_install_cleanup",
-                    "failed",
-                    json.dumps(summary, sort_keys=True, separators=(",", ":")),
-                )
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        # Filesystem and JSON exceptions commonly embed absolute user paths or
-        # data snippets. Keep the public report useful without exposing them.
-        report.add("distribution_lifecycle", "failed", f"{type(exc).__name__}: operation failed")
-        if _owned_install is not None:
-            install = _owned_install
-            try:
-                _cleanup_owned_install()
-            except DistributionError as cleanup_error:
-                summary = {
-                    "error_class": type(cleanup_error).__name__,
-                    "failure_categories": _cleanup_failure_codes(cleanup_error),
-                    "leftovers": _owned_install_snapshot(install),
-                }
-                report.add(
-                    "owned_install_cleanup",
-                    "failed",
-                    json.dumps(summary, sort_keys=True, separators=(",", ":")),
-                )
     result = report.as_dict(mode=args.mode)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")

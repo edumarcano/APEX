@@ -15,6 +15,49 @@ from scripts import provision_distribution_smoke_assets as assets
 from scripts import smoke_distribution as distribution
 
 
+class DistributionWorkspaceTests(unittest.TestCase):
+    def test_managed_host_failure_keeps_stderr_out_of_report(self) -> None:
+        report = distribution.Report()
+        with distribution._distribution_workspace(report):
+            raise RuntimeError("managed host failed; stderr tail: private-output")
+        result = report.as_dict(mode="ci")
+        self.assertEqual(result["result"], "failed")
+        self.assertIn("RuntimeError", report.checks[0].detail)
+        self.assertNotIn("private-output", json.dumps(result))
+
+    def test_failure_stops_owned_child_before_removing_its_working_directory(self) -> None:
+        report = distribution.Report()
+        with patch.object(distribution, "_owned_install", None), patch.object(
+            distribution, "_cleanup_owned_install",
+        ) as cleanup:
+            child = None
+            try:
+                with distribution._distribution_workspace(report) as cwd:
+                    distribution._owned_install = cwd / "absent-install"
+                    child = subprocess.Popen(
+                        [sys.executable, "-c", "print(1, flush=True); input()"],
+                        cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    )
+                    self.assertEqual(child.stdout.readline().strip(), b"1")
+                    cleanup.side_effect = lambda: child.communicate(b"\n", timeout=10)
+                    raise distribution.DistributionError("primary failure")
+            finally:
+                if child is not None and child.poll() is None:
+                    child.kill()
+                    child.communicate()
+        cleanup.assert_called_once()
+        self.assertFalse(cwd.exists())
+        self.assertEqual(report.checks[0].detail, "primary failure")
+
+    def test_controller_error_reports_location_without_private_output(self) -> None:
+        report = distribution.Report()
+        with distribution._distribution_workspace(report) as cwd:
+            distribution._sha256(cwd / "private-profile-name")
+        self.assertEqual(report.as_dict(mode="ci")["result"], "failed")
+        self.assertIn("_sha256", report.checks[0].detail)
+        self.assertNotIn("private-profile-name", report.checks[0].detail)
+
+
 class DistributionSmokeCliImportTests(unittest.TestCase):
     def test_installed_host_lazy_import_works_from_unrelated_directory(self) -> None:
         script = Path(distribution.__file__).resolve()
