@@ -227,27 +227,6 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | GET | `/api/v1/briefing-sessions/{session_id}` | Saved briefing-session detail and completed artifact |
 | GET | `/api/v1/briefing-sessions/{session_id}/evidence/{evidence_id}` | Evidence captured by a completed session |
 | POST | `/api/v1/briefing-sessions/{session_id}/presented` | Idempotently acknowledge the first presentation |
-| GET | `/api/v1/briefing-sessions/{session_id}/speech` | Speech-preparation status and canonical-artifact binding |
-| POST | `/api/v1/briefing-sessions/{session_id}/speech/prepare` | Prepare optional grounded speech and cache local audio |
-| POST | `/api/v1/briefing-sessions/{session_id}/speech/play` | Play previously cached briefing audio |
-| POST | `/api/v1/briefing-sessions/{session_id}/speech/stop` | Stop only this session's preparation or playback |
-| GET | `/api/v1/reminders` | Active reminders |
-| GET | `/api/v1/reminders/task` | Exact selected-list task detail (`id=todo:…`) |
-| GET | `/api/v1/reminders/completed` | Live bounded completed reminders |
-| POST | `/api/v1/reminders` | Create a reminder |
-| POST | `/api/v1/reminders/complete` | Complete or dismiss one reminder |
-| POST | `/api/v1/reminders/update` | Update one active Microsoft To Do task |
-| POST | `/api/v1/reminders/delete` | Delete one confirmed Microsoft To Do task |
-| POST | `/api/v1/reminders/reopen` | Reopen one completed Microsoft To Do task |
-| POST | `/api/v1/reminders/sync` | Reviewed local reminder synchronization |
-| POST | `/api/v1/reminders/dismiss` | Dismiss a reviewed uncertain local reminder |
-| POST | `/api/v1/activity/reports` | Receive one local external activity report |
-| GET | `/api/v1/activity/reports` | List reports in the current partition |
-| GET | `/api/v1/activity/report-folder/status` | Read local report-folder readiness and latest scan status |
-| POST | `/api/v1/activity/report-folder/scan` | Scan the configured report folder now |
-| GET | `/api/v1/activity/reports/{report_id}` | Inspect one immutable report |
-| PATCH | `/api/v1/activity/reports/{report_id}` | Set its reversible report disposition |
-| GET | `/api/v1/activity/reports/{report_id}/context-reviews` | List durable reviews linked from this report |
 | GET | `/api/v1/actions` | List durable action proposals |
 | GET | `/api/v1/actions/{action_id}` | Inspect one proposal and its audit events |
 | POST | `/api/v1/actions/{action_id}/approve` | Approve, execute, and verify one action |
@@ -282,7 +261,6 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/cortex/context/reviews/{review_id}/accept` | Execute and verify a review |
 | POST | `/api/v1/cortex/context/reviews/{review_id}/refresh` | Revalidate a stale review before another decision |
 | POST | `/api/v1/cortex/context/reviews/{review_id}/reject` | Reject a review |
-| POST | `/api/v1/activity/reports/{report_id}/context-proposals` | Create or retrieve a review linked to immutable activity evidence |
 | GET | `/api/v1/cortex/context` | List local personal-context records in the current partition |
 | GET | `/api/v1/cortex/context/{record_id}` | Inspect one record, its sources, history, and related records |
 | PATCH | `/api/v1/cortex/context/{record_id}/sensitivity` | Revision-check a record's sensitivity classification |
@@ -294,19 +272,8 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/cortex/context/actions` | Propose an approval-gated context reconciliation operation |
 | GET | `/api/v1/cortex/retrieval/status` | Show local retrieval readiness and indexing state |
 | POST | `/api/v1/cortex/retrieval/prepare` | Explicitly prepare the local embedding model and backfill vectors |
-| GET | `/api/v1/market` | Cache-backed EOD market display data |
 | GET | `/api/v1/mcp/status` | Sanitized MCP runtime status |
 | GET | `/api/v1/llama-cpp/status` | Sanitized llama.cpp server ownership status |
-| GET | `/api/v1/microsoft-todo/status` | Microsoft To Do authorization status |
-| GET | `/api/v1/microsoft-todo/lists` | Bounded selected-list choices |
-| POST | `/api/v1/microsoft-todo/auth/start` | Begin device-code authorization |
-| DELETE | `/api/v1/microsoft-todo/auth` | Disconnect Microsoft To Do |
-| GET | `/api/v1/telemetry/latest` | Current process-local snapshot |
-| GET | `/api/v1/telemetry/reuse` | Check whether a normal refresh would reuse the current snapshot |
-| POST | `/api/v1/telemetry/refresh` | Refresh all or selected connectors |
-| POST | `/api/v1/preflight` | Evaluate an intended operation |
-| POST | `/api/v1/voice/speak` | Speak an existing transcript |
-| POST | `/api/v1/voice/cue` | Speak a supported contextual cue |
 
 ## Service and configuration
 
@@ -339,7 +306,7 @@ A managed parent compares this identity with its child's private `ready` event, 
 
 Returns `enabled`, `permission`, `availability`, effective default `source`, `freshness`, and optional `fix_age_seconds`. Coordinates and paths are omitted. This read does not acquire location or request Windows permission. Permission distinguishes unknown, granted, denied, revoked, and unsupported; acquisition availability separately reports unknown, available, unavailable, timed out, or unsupported. Source is device, configured, or none; freshness describes the in-memory device fix.
 
-The saved `device_context.location_enabled` preference defaults to `false`. Native permission checks require an explicit foreground Settings action after saving it and again in each native app session. Browser, standalone, and demo runtimes retain configured-location fallback. See [Configuration](configuration.md#device-location-for-weather).
+The legacy `device_context.location_enabled` preference defaults to `false`. The unified interface has no Weather panel.
 
 ### GET `/api/v1/config`
 
@@ -393,55 +360,9 @@ Returns sanitized llama.cpp server ownership for Runtime Settings: `enabled`, `m
 
 Returns current CPU, memory, disk, and network diagnostics for the interface. This poll is independent of telemetry and briefing state.
 
-## Telemetry and preflight
+## Retired dashboard routes
 
-### GET `/api/v1/telemetry/latest`
-
-Returns the current process-local `TelemetrySnapshot`. Each module reports typed status, freshness, reason, observation time, display text, and structured data. `failed_connectors` identifies unavailable modules by their canonical names, including independent `f1` and `football` entries.
-
-Returns `404` before the first successful snapshot or after a process restart.
-
-### GET `/api/v1/telemetry/reuse`
-
-Returns `{ "reusable": true }` when a normal full refresh would return the current snapshot without connector calls, and `{ "reusable": false }` when it would collect, including when no snapshot exists and in demo mode. It reads state only and never starts a refresh. The interface uses it to skip the "collecting" voice cue when nothing will be collected.
-
-### POST `/api/v1/telemetry/refresh`
-
-Refreshes all enabled connectors or a selected subset. The supported connector IDs are `weather`, `email`, `calendar`, `f1`, `football`, `reminders`, and `market`. `news` is retired: explicitly requesting it returns `400` through the usual unknown-connector validation. Preflight requests naming `news` return an `invalid_input` blocker through the usual connector validation. Omitting the connector list refreshes only the supported connectors.
-
-Market participates in this lifecycle and in Sync Health. Each symbol can make at most one Alpha Vantage request per UTC calendar day after a successful response. Successful results remain fresh cached data for that day even when the latest trading close is older, such as on weekends. Temporary provider throttling retries after a short same-day cooldown, and daily quota exhaustion waits for the next UTC day. Other failed symbols wait until a later UTC date according to their failure backoff. Briefing profiles can use the bounded Market snapshot.
-
-Calendar reads every selected calendar independently and merges successful results in start-time order. If one selected calendar fails, the snapshot keeps events from the others and reports `degraded` with `partial_failure`; no selected calendars reports `unavailable` with `no_calendars_selected`. The calendar data includes selected, successful, and failed counts plus a truncation flag.
-
-Football reads up to five upcoming fixtures per followed team within fourteen days, including `SCHEDULED` and `TIMED` matches. When every team read succeeds, no qualifying fixtures reports `healthy` and "No upcoming football fixtures." A failed team read reports `degraded` if fixtures remain from another team or the cache, and `unavailable` otherwise. Missing teams or credentials also report `unavailable`.
-
-```json
-{ "connectors": ["weather", "calendar"], "force": true }
-```
-
-Omit the body to perform a normal full refresh. A normal refresh may reuse a snapshot younger than five minutes; `force: true` bypasses that reuse.
-
-- `200` — complete snapshot, including partial/stale connector outcomes.
-- `400` — unknown or invalid connector selection.
-- `409` — another refresh owns collection.
-
-### POST `/api/v1/preflight`
-
-Evaluates warnings and non-overridable blockers for one intended operation without executing it.
-
-```json
-{
-  "operation": "generate_briefing_session",
-  "model_id": "z-ai/glm-5.3-flash",
-  "connectors": ["weather", "calendar"],
-  "force": false,
-  "acknowledged_warnings": []
-}
-```
-
-Warnings can cover configured-network mismatch, battery use, rapid refresh, and elevated local resource use. Blockers are reserved for conditions that prevent the selected work, including missing required credentials, unavailable models, local inference contention, failed resource gates, invalid input, or broken local configuration/database state.
-
-Calling an operation endpoint directly skips advisory acknowledgement; operation-specific hard failures still apply.
+The main API no longer serves telemetry, dashboard preflight, market, reminder, Microsoft To Do, external activity report or speech routes. Project Activity stays available through Portfolio. Existing profile settings and historical evidence remain in local storage. Legacy voice and dashboard fields do not activate these services.
 
 ## Project scope for Lynx
 
@@ -493,19 +414,12 @@ Deep requires capacity for at least two investigation turns, one tool call, and 
 
 Catch Up compares each source with compatible completed sessions that the client has marked presented. Admission freezes up to 100 newest eligible sessions in the active partition. Reading a session does not make it a checkpoint; presentation uses the dedicated acknowledgment route.
 
-The newest complete, untruncated inventory is the source's membership checkpoint. A newer partial or capped snapshot does not replace it, and incomplete membership alone cannot establish new items. Unmatched email can count as new only with a stable provider ID and a received timestamp after the prior source observation and no later than the current observation. News is no longer a collected source for new sessions; saved sessions may still contain historical News evidence and comparison data. Changed settings or normalization versions make a baseline incompatible.
+The newest complete, untruncated inventory is the source's membership checkpoint. A newer partial or capped snapshot does not replace it, and incomplete membership alone cannot establish new items. Changed settings or normalization versions make a baseline incompatible.
 
 The artifact's `comparison` field reports the overall outcome, each source's status, baseline/current observation times, and limitations. Failed, partial, disabled, stale, or missing sources can make the result limited. Missing values or regressed observation times also prevent a supported no-change claim.
 
-Comparison uses each source's `observed_at`, rather than session creation, completion, or presentation time. The combined period spans the earliest comparable baseline through the latest current source observation. Material changes include:
 
-- Reminders or calendar events entering their fixed attention window.
-- Market prices moving at least 5% from the baseline.
-- Weather conditions changing, or temperature moving at least 5°F, precipitation chance 20 percentage points, precipitation 0.1 inch, or wind 5 mph. Forecast-date rollover alone is not material.
-
-See [Architecture](architecture.md#briefing-routes) for the relationship between evidence, presentation checkpoints, and no-change results.
-
-Current source inventories are bounded: reminders include at most 8 items in the selected list; calendar includes at most 12 selected-calendar events in its 14-day window; email includes at most 8 unread primary-inbox records; weather includes current conditions and up to 3 forecast days; F1 includes the next-race snapshot; football includes at most 6 fixtures; and market includes at most 12 configured symbols. News is not collected into new sessions. Saved historical sessions may still expose their captured News evidence through the evidence routes. Personal evidence is retrieval/relevance-limited; pending reviews include at most 5 items, external reports select at most 3 relevant reports from the newest 50 candidates, and verified action outcomes include at most 20 records. The persisted observed inventory is capped at 32 evidence records and model synthesis at 18 evidence records; omitted synthesis evidence does not reduce the persisted source-coverage claim.
+Comparison uses source observation times. A missing item in partial coverage cannot establish completion. Historical sessions retain their original evidence even when a connector has retired.
 
 ### GET `/api/v1/briefing-sessions`
 
@@ -526,121 +440,6 @@ Returns one immutable evidence snapshot or unavailable-source entry captured wit
 ### POST `/api/v1/briefing-sessions/{session_id}/presented`
 
 Records the first time the client presents a completed briefing and returns the session detail. Repeated acknowledgments preserve the original timestamp. The server rejects a session that is pending or did not complete with `409`; a session outside the active partition returns `404`. Clients should call this only after the artifact has actually been shown.
-
-### GET `/api/v1/briefing-sessions/{session_id}/speech`
-
-Returns the speech status, a SHA-256 binding to the exact persisted canonical artifact, and the engine and voice gender used for cached audio when available. The saved script is returned when available; audio bytes are not returned. Persisted status is `not_requested`, `preparing`, `ready`, `unavailable`, or `cancelled`; an active playback may report `playing` or `stopping`. Demo Daily and Catch Up sessions use a deterministic script from their saved fixture artifact and the configured `DEMO_TTS` engine; they do not call a model. A session outside the active partition returns `404`; unsupported fixture sessions return `403`.
-
-### POST `/api/v1/briefing-sessions/{session_id}/speech/prepare`
-
-Prepares spoken highlights from the completed session's persisted artifact and caches ordered audio chunks. Model-backed sessions use that session's selected model with no tools, retrieval, or other conversation context. APEX validates the highlights against the artifact, including numbers, dates, uncertainty, attribution, and review status. It can retain valid segments, use eligible exact-source text after a numeric mismatch, or make one repair call. These checks reject specific reference, numeric, date-word, and qualifier mismatches; they do not verify every factual claim. If no usable segment remains, preparation reports unavailable.
-
-The script call is bounded by the smaller of its saved model budget and 240 seconds; a deadline reports `speech_model_timeout`. Demo Daily and Catch Up use a deterministic script from their saved artifact and `DEMO_TTS`, without a model call.
-
-New work returns `202`; a matching ready cache returns `200`. Changing the voice engine or gender replaces the cached derivative on the next Prepare. `?force=true` rebuilds it with current voice settings without regenerating the briefing. The response includes `session_id`, `artifact_sha256`, `status`, `error_code`, `engine`, and `voice_gender`.
-
-See [Architecture](architecture.md#speech-derived-from-briefings) for artifact ownership, [Speech Runtime](speech-runtime.md) for engines and playback, and [Privacy](privacy.md#speech) for text sharing.
-
-### POST `/api/v1/briefing-sessions/{session_id}/speech/play`
-
-Plays only previously prepared audio and returns `202` when playback is queued. Replay uses the exact ordered chunks in local SQLite and does not call a model or TTS engine again. Playback shares the speaker lock with voice cues and the generic `/api/v1/voice/speak` endpoint, so it will not overlap them. Audio bytes are never sent to the browser.
-
-### POST `/api/v1/briefing-sessions/{session_id}/speech/stop`
-
-Cancels this session's preparation or playback and returns the current status. Stop does not cancel unrelated voice cues or generic speech requests. Preparing or playing requires voice mode to be enabled (`403` otherwise); an incomplete session or play request without a ready cache returns `409`, a busy single-worker queue returns `429`, and unavailable speech/runtime services return `503`.
-
-## Reminders
-
-### GET `/api/v1/reminders`
-
-Returns the unified reminder envelope. A configured selected list is authoritative: a successful read returns its newest 50 incomplete tasks as `live`; a failed read returns only that list's bounded cache as `stale`; no matching cache or no selected list is `unavailable`. Pending and uncertain local rows remain visible in every state.
-
-```json
-{
-  "items": [{ "id": "todo:opaque", "note": "Review plan", "source": "todo", "sync_state": "synced" }],
-  "source_state": "live",
-  "cache_timestamp": null,
-  "pending_sync_count": 0
-}
-```
-
-### POST `/api/v1/reminders`
-
-Accepts bounded text (maximum 500 characters). A connected selected list creates one immediately approved `create_microsoft_todo_task` action and returns `201` only after verification. Known offline/no-list requests return a local `pending` item with `201`. An ambiguous or verification-failed attempted write returns `202` with `outcome: "unknown"` and an action ID; a definitive attempted write returns `502` with its action ID and never creates a local fallback.
-
-```json
-{ "text": "Review the APEX documentation" }
-```
-
-Invalid or empty text returns `422`.
-
-### POST `/api/v1/reminders/complete`
-
-Accepts one opaque `{ "id": "todo:…" | "local:…" }`. Remote completion rereads the exact selected-list task before proposing the immediate verified action and uses its live `last_modified_at` rather than a cached timestamp. An unavailable remote source returns `503`; a missing task returns `404`; a changed target returns `409`. Pending local rows are dismissed, while uncertain local rows require explicit review.
-
-### Microsoft To Do task management
-
-`GET /api/v1/reminders/task?id=todo:…` reads one exact task from the selected list for the edit and delete dialogs. It returns the opaque ID, title, due date/timezone, importance, completion metadata, and observed `last_modified_at`.
-
-`GET /api/v1/reminders/completed` reads one bounded live collection and returns only completed Microsoft To Do tasks. It never reads SQLite cache or local outbox rows. When no selected list or live Microsoft connection is available, it returns an empty `unavailable` envelope.
-
-`POST /api/v1/reminders/update`, `/delete`, and `/reopen` are explicit operator commands. They require the opaque `todo:` ID and the `last_modified_at` observed by the client; update accepts only title, due date/timezone, and importance. A verified mutation returns `200`; an ambiguous execution or failed verification returns `202` with an action ID and is never replayed automatically. Stale targets return `409`, known unavailability returns `503`, absence returns `404`, and definitive action failure returns `502` with its action ID.
-
-### POST `/api/v1/reminders/sync`
-
-Accepts one to 50 unique, explicitly selected pending `local:` IDs. Rows are processed sequentially with one action per item and return `synced`, `failed`, or `unknown` results. Concurrent batches return `409`; uncertain rows are never replayed automatically.
-
-### POST `/api/v1/reminders/dismiss`
-
-Archives one explicitly reviewed uncertain local row after the operator has inspected Microsoft To Do.
-
-```json
-{ "id": "local:12" }
-```
-
-## External activity reports
-
-### POST `/api/v1/activity/reports`
-
-Receives one report from a local caller. The request contains a caller-declared `client_id` matching `^[a-z][a-z0-9_-]{0,63}$` and a version-one `report` object. A report requires `submission_key`, `title`, `task_status`, and `outcome`; it may contain findings, evidence links, artifact references, unresolved questions, suggested follow-up, subject or project labels, occurrence time, a native task URL, and a Markdown body. A structured finding may declare `derivation: "model_interpretation"`; omitted derivation remains `unknown`.
-
-APEX records the server-derived production or sandbox partition, the local operator principal, and the claimed source ID as both `client_id` and the new receipt's `client_display_name`. The ID is attribution only and does not authenticate the submitting program. Repeating identical content with the same source ID, partition, and submission key returns the original report with `duplicate: true`; changed content with the key returns `409`.
-
-Report content is limited to 256 KiB and remains immutable. Artifact references are stored without fetching URLs, reading directories, or accepting binary uploads. Stable future-review evidence locations are `/findings/<index>` when structured findings exist, or `/outcome` and `/markdown_body` when no structured finding exists. `DEMO_MODE` rejects submissions. The local route requires a loopback Host header, permits only the documented local browser origins, and requires `application/json`.
-
-### GET `/api/v1/activity/reports`
-
-Lists up to 100 newest reports in the current partition. `client_id`, `disposition` (`new`, `reviewed`, or `dismissed`), and `limit` are optional filters.
-
-### GET `/api/v1/activity/report-folder/status`
-
-Returns the main backend's local report-folder settings state, configured-folder availability, and the latest scan time, import count, and retryable error. The report folder remains disabled unless Runtime Settings enable it.
-
-### POST `/api/v1/activity/report-folder/scan`
-
-Scans the folder from Runtime Settings and waits for the result. Each top-level JSON file must be an `ActivitySubmissionRequest` envelope with `client_id` and `report`; bare report objects are rejected. The request takes no body or path; callers cannot choose a directory. Concurrent manual and scheduled scans share one in-progress scan. The route is available only on the main loopback service, not the narrow activity gateway. A failed or partial scan returns status and an error while leaving existing reports available for the caller to reload. See [Optional local report folder](configuration.md#optional-local-report-folder) for file format, size, attribution, and retry behavior.
-
-### GET `/api/v1/activity/reports/{report_id}`
-
-Returns one report only when it belongs to the current partition, including immutable content and receipt metadata.
-
-### PATCH `/api/v1/activity/reports/{report_id}`
-
-Sets the operator's report disposition to `new`, `reviewed`, or `dismissed`. This changes no report content, evidence, retrieval state, or context review decision. Setting `new` reopens a report.
-
-### GET `/api/v1/activity/reports/{report_id}/context-reviews`
-
-Returns the report's linked context reviews and their current decisions in the current partition. Links are returned only for the selected report; this route does not expose unrelated reviews.
-
-### POST `/api/v1/activity/reports/{report_id}/context-proposals`
-
-The local operator can select a stable finding reference and submit the normal context capture fields, with an optional `correction_record_id`. The server reads the finding from the immutable stored report; callers cannot replace its evidence text. A new proposal creates a pending context review. Retrying the same proposal returns its linked review with its current decision, including `accepted` or `rejected`. Acceptance, rejection, refresh, and verification use the normal context-review routes.
-
-Accepted claims retain an `external_activity` source with the report-and-finding locator, original selected text, `external_tool` origin, occurrence time when the report supplied one, and the report's declared derivation. A report is never indexed directly.
-
-Reports remain untrusted and are not indexed or automatically accepted as personal context. Outside DEV mode, briefing generation can select relevant non-dismissed reports when personal context is enabled for the selected model runtime. The evidence keeps its source attribution and untrusted label. Report disposition and context-review decisions are independent; dismissing a report excludes it from subsequent report selection without retracting an accepted claim. Retraction remains an explicit context operation.
-
-The separately started activity gateway is not part of this API schema. It exposes a liveness probe, JSON submission, and a Streamable HTTP MCP endpoint; see [External activity gateway](configuration.md#external-activity-gateway) for its startup and boundary contract.
 
 ## APEX Agent and local models
 
@@ -663,7 +462,7 @@ policy when `DEV_MODE` and `ask_apex.sandbox_mode` are active.
 
 Accepts an Agent, optional model override, optional context window, optional local reasoning mode, selected stable names, optional profile, prompt, optional conversation ID, and an optional current telemetry snapshot ID. The backend reconstructs
 the bounded active branch when a conversation ID is present. It returns estimates for
-system instructions, conversation history, telemetry context, reserved retrieved context, selected schemas,
+system instructions, conversation history, reserved retrieved context, selected schemas,
 prompt, total, configured context, reserved response capacity, and remaining
 capacity. Every value is marked as an estimate by the response contract.
 Rejected selections remain in the response as structured diagnostics with
@@ -678,8 +477,7 @@ whether the current interaction fits.
 ### GET `/api/v1/cortex/tool-profiles`
 
 Returns built-in and persisted custom profiles. Built-in profiles are `No APEX
-Tools`, `All APEX Tools`, `Personal Ops`, `Daily Planning`, `Research`, and
-`Markets`. `All APEX Tools` resolves dynamically against
+Tools`, `All APEX Tools` and `Research`. `All APEX Tools` resolves dynamically against
 current Agent policy and runtime availability; other profiles retain explicit
 stable names. Custom profile references are preserved when a tool later becomes
 unavailable. Profile writes persist non-secret settings in `config.local.json`
@@ -802,7 +600,7 @@ messages and detailed tool outcomes.
 
 `model_id`, `context_window`, and `local_reasoning_mode` are optional per-turn overrides. When supplied, the turn uses those values instead of saved model preferences. Briefing follow-ups and their tool preflight use the shared APEX Agent selection: the saved cloud reasoning effort, or the saved local context window and reasoning mode. These per-turn values are ephemeral and are not written back by a follow-up.
 
-`snapshot_id` is optional explicit current telemetry context; when absent, APEX injects no telemetry context. A stale snapshot ID is omitted rather than replaced with the latest data. A briefing session owns its linked Cortex conversation and canonical opening artifact; callers continue that session by using the returned conversation ID, not by attaching a legacy briefing ID. The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox setting are active; clients cannot select or cross partitions. Snapshot context is included only when its ID matches the process-current telemetry snapshot.
+The legacy `snapshot_id` field is accepted but contributes no context. A briefing session owns its linked Cortex conversation and canonical opening artifact; callers continue that session by using the returned conversation ID, not by attaching a legacy briefing ID. The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox setting are active; clients cannot select or cross partitions.
 
 The effective exposure is `selected tools ∩ APEX Agent policy ∩ runtime availability ∩ persistent MCP allowlists`. An explicit empty `selected_tool_names` list means `No APEX Tools`; omitted selection uses the configured default profile for the effective request model's runtime, including a turn-specific model override. Fresh defaults are All APEX Tools for cloud and No APEX Tools for local. Invalid, unauthorized, disconnected, risk-rejected, or unavailable selected names are returned as structured per-tool failures. Cloud models can receive approved APEX capabilities and optional provider-hosted grounding where supported. `effort` is accepted only for models with reasoning levels. Responses contain APEX Agent and resolved model metadata, tool trace, usage, timing, and cost evidence.
 
@@ -1023,9 +821,7 @@ excerpt as `path:Lstart-Lend`; it cannot alter system instructions or policy.
 
 ## Actions
 
-Actions are loopback-only, durable proposals for supported native write capabilities. A Cortex turn validates and freezes the requested arguments, then returns a proposed action instead of performing the write. The API exposes the proposal, its ordered audit events, and the current lifecycle version.
-
-Supported Microsoft To Do action capabilities are `create_microsoft_todo_task`, `update_microsoft_todo_task`, `complete_microsoft_todo_task`, `reopen_microsoft_todo_task`, and destructive `delete_microsoft_todo_task`. Existing-task mutations require an opaque list ID, task ID, and the task's observed `last_modified_at` from `list_microsoft_todo_tasks`; approval rereads that exact task and fails without writing when it changed. Updates can alter only title, due date, and importance; completion and reopening alter only status. Deletion verifies only through a confirmed exact-task `404`. A timeout or other ambiguous write outcome remains `outcome_unknown`; APEX never retries a write automatically, while explicit verification retry rereads only the frozen target.
+The action ledger retains previous proposals and their audit history. Lynx does not offer Microsoft To Do mutations.
 
 `GET /api/v1/actions` returns newest-first records, accepts repeated `status` filters, and accepts `limit` from `1` through `50` (default `50`). The limit is applied after status filtering. `GET /api/v1/actions/{action_id}` also returns audit events. In demo mode the list is empty and detail is unavailable, so demo requests never read the real action ledger.
 
@@ -1036,11 +832,7 @@ The approve, reject, and verify routes require `{"expected_version": 0}` with th
 - `409` — the supplied version is stale or the requested lifecycle state is no longer valid.
 - `503` — the local action service is unavailable.
 
-## Markets and MCP
-
-### GET `/api/v1/market`
-
-Returns cache-backed end-of-day display data after telemetry has collected Market. It never calls Alpha Vantage. The response uses the common connector `status`, `freshness`, `reason_code`, and `observed_at` fields, plus a collection revision and up to 20 chronological daily OHLCV bars per configured symbol. Per-symbol fields expose the last successful fetch date, last attempt date, and next eligible retry date. It also includes derived period return, range, volume comparison, and the trading date of the displayed close. Missing Market configuration is reported as unavailable; it does not block activation. Demo mode returns simulated history without network access.
+## MCP
 
 ### GET `/api/v1/mcp/status`
 
@@ -1049,58 +841,6 @@ Returns sanitized global and per-provider MCP status, reasons, transport labels,
 An enabled but unavailable provider remains enabled in settings while reporting a degraded or authorization-required state.
 
 The status schema is unchanged while the runtime recovers transient provider failures automatically. A browser failure to retrieve this endpoint is a status-service failure, not evidence that every MCP provider is unavailable.
-
-## Microsoft To Do authorization
-
-### GET `/api/v1/microsoft-todo/status`
-
-Returns whether the integration is configured, its authorization state, the fixed `Tasks.ReadWrite` permission, and a bounded authorization error when applicable. Existing read-only grants report authentication required until the user reconnects with the broader delegated permission.
-
-### GET `/api/v1/microsoft-todo/lists`
-
-Returns at most 50 sanitized `{ "id", "display_name" }` records for the Runtime Settings selected-list control. It returns `503` when the connected account cannot be read.
-
-### POST `/api/v1/microsoft-todo/auth/start`
-
-Begins device-code authorization and returns the Microsoft verification URI, user code, and expiry. APEX never uses a client secret for this public/native flow.
-
-### DELETE `/api/v1/microsoft-todo/auth`
-
-Clears the local authorization cache and returns the disconnected status. It does not alter Microsoft tasks or SQLite reminders.
-
-## Voice
-
-### POST `/api/v1/voice/speak`
-
-Speaks an existing bounded transcript through the currently resolved engine.
-
-```json
-{ "text": "Your briefing is ready." }
-```
-
-Successful response after playback completes:
-
-```json
-{ "status": "spoken", "resolved_engine": "pyttsx3" }
-```
-
-- `200` — playback completed and the resolved engine is reported.
-- `409` — speech is already active.
-- `503` — no configured fallback completed delivery.
-
-The endpoint does not generate or persist a briefing. It speaks only the text supplied in the request. Session briefing speech uses the separate Prepare and Play routes. The interface can request preparation automatically after a new briefing completes, but playback always requires an explicit request.
-
-### POST `/api/v1/voice/cue`
-
-Formats and speaks one fixed contextual cue using the local daypart and optional saved user designation. The request contains a `cue` key.
-
-```json
-{ "cue": "activation_ready" }
-```
-
-Supported cue names are `activation_ready`, `activation_loading`, `activation_refresh_failed`, `activation_no_fresh_telemetry`, `briefing_generating`, `briefing_ready`, `briefing_failed`, `highlights_ready`, and `highlights_failed`. `briefing_generating` accepts an optional `briefing_profile` (`daily`, `catch_up`, or `deep`) that the spoken text names; other values return `422`.
-
-Automatic voice mode speaks the cue and returns its resolved engine. Manual and off modes return `{ "status": "skipped", "resolved_engine": null }`. The endpoint shares the speech lock with `/api/v1/voice/speak`; a busy speaker returns `409`, and failed delivery returns `503`.
 
 ## Error and compatibility conventions
 

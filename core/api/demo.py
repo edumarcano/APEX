@@ -13,7 +13,6 @@ from core.agent.types import (
     ToolSelectionDiagnostics,
 )
 from core.agent.model_catalog import ModelProfile
-from core.mock.demo_fixture import DemoBundle, DemoFixtureError, load_demo_bundle
 from core.runtime_paths import get_runtime_paths
 
 
@@ -108,17 +107,6 @@ def _validate_mock_agent_response(
         "tool_outputs": tool_outputs,
         "keywords": keywords,
     }
-
-
-def load_demo_bundle_or_raise() -> DemoBundle:
-    """Load the normalized DEMO_MODE bundle or raise an HTTP 500."""
-    try:
-        return load_demo_bundle()
-    except DemoFixtureError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
-        ) from None
 
 
 def load_mock_agent_responses() -> tuple[list[dict[str, Any]], dict[str, Any]]:

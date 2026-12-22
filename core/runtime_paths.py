@@ -74,10 +74,6 @@ class RuntimePaths:
         return self.data_root / "core" / "weights" / "kokoro"
 
     @property
-    def demo_telemetry_path(self) -> Path:
-        return self.resource_root / "core" / "mock" / "telemetry.json"
-
-    @property
     def demo_assistant_path(self) -> Path:
         return self.resource_root / "core" / "mock" / "assistant.json"
 

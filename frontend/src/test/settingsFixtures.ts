@@ -74,10 +74,6 @@ export const BASE_SETTINGS: RuntimeSettings = {
   microsoft_todo: {
     reminder_list_id: '',
   },
-  activity_report_folder: {
-    enabled: false,
-    folder_path: '',
-  },
   desktop: {
     launch_on_startup: false,
     completion_notifications: false,

@@ -207,7 +207,7 @@ The desktop app asks whether to start fresh or copy an existing APEX data folder
 
 Choose **Fresh Start** to start the selected profile without importing another folder. Existing files in that profile are preserved and may still be used; Fresh Start does not delete or reset a checkout, another profile, or files outside the selected desktop data folder. You can keep using the source checkout separately.
 
-The preview lists the managed files that will be copied. Some destinations remain where configured, including the encrypted Microsoft To Do token cache and external Context vault, report-folder, and model paths. The import flow reuses the existing same-user Microsoft encrypted storage where supported; it leaves those cache bytes in place. Correct any reported credential reference after setup. See [Configuration](configuration.md#desktop-first-run-and-import) for profile and path rules.
+The preview lists the managed files that will be copied. External Context vault and model paths stay where configured. Correct any reported credential reference after setup. See [Configuration](configuration.md#desktop-first-run-and-import) for profile and path rules.
 
 ## Explore the workspaces
 
@@ -245,17 +245,16 @@ Confirm the llama.cpp backend is running and the router lists the selected model
 
 ### Live connectors return no data
 
-Confirm the connector is enabled, its required credential is present, and the preflight or telemetry health reason. Disabled connectors deliberately make no network or authentication attempt.
+Check the credential for the affected service and restart APEX after changing `.env`. For GitHub, check the repository coverage and the [token permissions](configuration.md#portfolio-github-access).
 
 ### Google authorization changed
 
-Google Calendar is optional and defaults to off. If you previously connected Gmail and Calendar together, follow the [Calendar reauthorization steps](configuration.md#google-calendar-selection) before reconnecting. APEX no longer reads Gmail.
+Google Calendar is optional and off by default. For headless use, follow the [Calendar setup and reauthorization instructions](configuration.md#google-calendar-selection).
 
 ## Next references
 
 - [Configuration](configuration.md) for all settings and provider boundaries
 - [Architecture](architecture.md) for runtime ownership and failure behavior
 - [Privacy](privacy.md) before enabling personal data or cloud processing
-- [Speech Runtime](speech-runtime.md) for local and cloud voice options
 - [Context Vault](context-vault.md) for managing personal knowledge exports
 - [API](api.md) for manual HTTP workflows

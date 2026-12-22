@@ -1,22 +1,8 @@
 # Speech Runtime
 
-APEX uses speech for short progress cues, explicit text requests, and highlights from saved briefings. Audio plays on the machine running the backend, through one shared speaker lock. The browser controls delivery but does not receive audio files.
+Speech is dormant. The unified interface has no voice controls. The backend does not register speech routes, start the speech worker or play cues. Existing profiles retain saved speech settings and cached audio. See [Retired dashboard routes](api.md#retired-dashboard-routes).
 
-For engine and voice settings, see [Configuration](configuration.md#voice-settings). This guide explains preparation, playback, fallback, and cancellation; the [API reference](api.md#voice) documents the HTTP requests.
-
-## Voice modes and briefing controls
-
-Voice mode determines which speech requests are allowed:
-
-| Mode | Progress cues | Explicit speech and briefing highlights |
-|---|---|---|
-| Automatic | Best-effort cues for work started in the current page session | Available |
-| Manual | Silent | Available |
-| Off | Silent | Preparation and playback blocked |
-
-Saved briefings have separate **Prepare**, **Play**, and **Stop** controls. Prepare creates a script and caches its audio. Play uses that cache, and Stop cancels that session's preparation or playback. Highlights never play automatically.
-
-The interface also offers an option to prepare highlights automatically after a newly generated briefing completes. This preference is saved in the browser and works in automatic or manual voice mode. It does not prepare highlights just because a saved session is opened.
+This reference describes the retained modules for maintenance and isolated packaging checks. Installing assets does not enable speech in the app.
 
 ## Installation
 
@@ -53,11 +39,7 @@ A Kokoro request never falls back to Google Cloud TTS. Its text stays local duri
 
 ## Contextual cues
 
-In automatic voice mode, APEX may speak a short first-person cue when telemetry collection starts and when it finishes, fails, or returns no fresh data. If the refresh will reuse a fresh snapshot, the start cue is skipped because no collection is needed. The result cue can still be spoken.
-
-Briefing cues announce the start, including the profile name, and completion or failure. Spoken highlights have their own preparation completion and failure cues. These announcements apply only to work started in the current page session and are deduplicated for that work. Opening saved sessions, reloading during a run, cancelling, and reading saved highlight status are silent.
-
-Greetings use the local time of day and an optional saved user designation. Cues do not announce engine fallback. They share the speaker lock with other delivery and are best effort: a busy or failed cue does not fail the operation it describes. See the [voice cue API](api.md#post-apiv1voicecue) for the request and response contract.
+The retained cue builder can format historical cue names. No workspace triggers these announcements.
 
 ## Saved briefing highlights
 
@@ -83,7 +65,7 @@ The cache is bound to the exact briefing artifact and records the requested engi
 
 Play sends the ordered cached chunks through the shared `core.speaker` lock. It does not regenerate the script or audio, and it does not stream bytes to the browser. A busy speaker can prevent delivery. Playback has a deadline derived from the stored chunk durations, and cancellation remains responsive while the mixer is active.
 
-Stop cancels only the selected session's job and leaves unrelated speech alone. See the [briefing speech API](api.md#get-apiv1briefing-sessionssessionidspeech) for status, Prepare, Play, and Stop requests.
+Stop cancels only the selected session's job and leaves unrelated speech alone.
 
 ## Long-text delivery
 

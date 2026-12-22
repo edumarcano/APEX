@@ -75,13 +75,10 @@ class PersistenceLifecycleTests(unittest.TestCase):
                 conn.execute("INSERT INTO conversations VALUES ('keep-me', 'old row')")
             return "\n".join(conn.iterdump())
 
-    def test_unsupported_core_schema_fails_before_bootstrap_auth_or_recovery(self) -> None:
+    def test_unsupported_core_schema_fails_before_bootstrap_or_recovery(self) -> None:
         from core.api.app import app
 
         before = self._seed_unsupported_core_schema()
-        auth = mock.Mock()
-        auth.initialize = mock.AsyncMock()
-        auth.shutdown = mock.AsyncMock()
 
         with ExitStack() as stack:
             stack.enter_context(mock.patch("core.api.app.DEMO_MODE", False))
@@ -89,16 +86,11 @@ class PersistenceLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.configure_logging"))
             stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=mock.Mock()))
             bootstrap = stack.enter_context(mock.patch("core.api.app.database.initialize_db"))
-            auth_factory = stack.enter_context(
-                mock.patch("core.api.app.MicrosoftTodoAuthenticationService", return_value=auth)
-            )
             with self.assertRaisesRegex(RuntimeError, "conversations persistence schema"):
                 with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
                     self.fail("unsupported core persistence must block startup")
 
         self.assertFalse(bootstrap.called)
-        self.assertFalse(auth_factory.called)
-        auth.initialize.assert_not_awaited()
         with closing(sqlite3.connect(self.path)) as conn:
             after = "\n".join(conn.iterdump())
         self.assertEqual(after, before)
@@ -134,18 +126,12 @@ class PersistenceLifecycleTests(unittest.TestCase):
                 conn.execute("CREATE TABLE retrieval_items(id TEXT PRIMARY KEY, text TEXT)")
                 conn.execute("INSERT INTO retrieval_items VALUES ('preserved', 'old derived row')")
 
-        auth = mock.Mock()
-        auth.initialize = mock.AsyncMock()
-        auth.shutdown = mock.AsyncMock()
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
         supervisor = mock.Mock()
         context_vault = mock.Mock()
         context_vault.start.side_effect = lambda: asyncio.create_task(asyncio.sleep(0))
-
-        async def wait_for_report_shutdown(_folder, stop_event):
-            await stop_event.wait()
 
         retention_sweep_finished = threading.Event()
 
@@ -175,10 +161,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.database.DB_NAME", str(self.path)))
             stack.enter_context(mock.patch("core.api.app.configure_logging"))
             stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=mock.Mock()))
-            stack.enter_context(
-                mock.patch("core.api.app.MicrosoftTodoAuthenticationService", return_value=auth)
-            )
-            stack.enter_context(mock.patch("core.api.app.MicrosoftTodoClient", return_value=mock.Mock()))
             stack.enter_context(mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor))
             stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
             stack.enter_context(
@@ -188,13 +170,9 @@ class PersistenceLifecycleTests(unittest.TestCase):
                 )
             )
             stack.enter_context(mock.patch("core.api.app.MCPClientManager", return_value=manager))
-            stack.enter_context(mock.patch("core.api.app.ReminderService"))
             stack.enter_context(mock.patch("core.api.app.get_settings_store", return_value=mock.Mock()))
             stack.enter_context(mock.patch("core.api.app.ContextVaultRuntime", return_value=context_vault))
             stack.enter_context(mock.patch("core.api.app.purge_expired_archived_conversations", new=run_real_retention_sweep))
-            stack.enter_context(mock.patch("core.api.app.run_activity_report_folder_poller", new=wait_for_report_shutdown))
-            stack.enter_context(mock.patch("core.api.app.speaker.initialize"))
-            stack.enter_context(mock.patch("core.api.app.speaker.shutdown"))
             stack.enter_context(mock.patch.object(RetrievalStore, "initialize", autospec=True, side_effect=track_initialize))
             stack.enter_context(mock.patch.object(RetrievalService, "prepare", autospec=True, side_effect=track_prepare))
 
@@ -274,9 +252,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
         )
         seed_store.close()
 
-        auth = mock.Mock()
-        auth.initialize = mock.AsyncMock()
-        auth.shutdown = mock.AsyncMock()
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
@@ -294,11 +269,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
         context_vault = mock.Mock()
         context_vault.start.side_effect = lambda: asyncio.create_task(vault_stop.wait())
         context_vault.request_stop.side_effect = vault_stop.set
-        registry = mock.Mock()
-
-        async def wait_for_report_shutdown(_folder, stop_event):
-            await stop_event.wait()
-
         with ExitStack() as stack:
             stack.enter_context(mock.patch("core.api.app.database.DB_NAME", str(self.path)))
             # Establish the real supported core schemas before the profile begins its read-only checks.
@@ -307,10 +277,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.configure_logging"))
             stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=mock.Mock()))
             stack.enter_context(
-                mock.patch("core.api.app.MicrosoftTodoAuthenticationService", return_value=auth)
-            )
-            stack.enter_context(mock.patch("core.api.app.MicrosoftTodoClient", return_value=mock.Mock()))
-            stack.enter_context(
                 mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor)
             )
             stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
@@ -318,16 +284,8 @@ class PersistenceLifecycleTests(unittest.TestCase):
                 mock.patch("core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={}))
             )
             stack.enter_context(mock.patch("core.api.app.MCPClientManager", return_value=manager))
-            stack.enter_context(mock.patch("core.api.app.ReminderService"))
             stack.enter_context(mock.patch("core.api.app.get_settings_store", return_value=settings))
             stack.enter_context(mock.patch("core.api.app.ContextVaultRuntime", return_value=context_vault))
-            stack.enter_context(
-                mock.patch("core.api.app.run_activity_report_folder_poller", new=wait_for_report_shutdown)
-            )
-            stack.enter_context(mock.patch("core.api.app.speaker.initialize"))
-            stack.enter_context(mock.patch("core.api.app.speaker.shutdown"))
-            stack.enter_context(mock.patch("core.api.app.speaker.close_kokoro", return_value=True))
-            stack.enter_context(mock.patch("core.api.app.ConnectorHttpSessions", return_value=registry))
             stack.enter_context(
                 mock.patch.object(
                     FastEmbedAdapter,
@@ -350,129 +308,88 @@ class PersistenceLifecycleTests(unittest.TestCase):
         from core.api.app import app
         from core.mcp.models import McpRuntimeConfig
 
-        for failed_resource in ("retrieval", "kokoro"):
-            with self.subTest(failed_resource=failed_resource):
-                self.path = Path(self.temp_dir.name) / f"{failed_resource}-close.db"
-                auth = mock.Mock()
-                auth.initialize = mock.AsyncMock()
-                auth.shutdown = mock.AsyncMock()
-                manager = mock.Mock()
-                manager.start = mock.AsyncMock()
-                manager.shutdown = mock.AsyncMock()
-                supervisor = mock.Mock()
-                settings = mock.Mock()
-                settings.get_snapshot.return_value.device_context.location_enabled = False
-                vault_stop = asyncio.Event()
-                context_vault = mock.Mock()
-                context_vault.start.side_effect = lambda: asyncio.create_task(vault_stop.wait())
-                context_vault.request_stop.side_effect = vault_stop.set
+        manager = mock.Mock()
+        manager.start = mock.AsyncMock()
+        manager.shutdown = mock.AsyncMock()
+        supervisor = mock.Mock()
+        settings = mock.Mock()
+        settings.get_snapshot.return_value.device_context.location_enabled = False
+        vault_stop = asyncio.Event()
+        context_vault = mock.Mock()
+        context_vault.start.side_effect = lambda: asyncio.create_task(vault_stop.wait())
+        context_vault.request_stop.side_effect = vault_stop.set
 
-                async def wait_for_report_shutdown(_folder, stop_event):
-                    await stop_event.wait()
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch("core.api.app.database.DB_NAME", str(self.path)))
+            database.initialize_db()
+            stack.enter_context(mock.patch("core.api.app.DEMO_MODE", False))
+            stack.enter_context(mock.patch("core.api.app.configure_logging"))
+            tracing = mock.Mock()
+            stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=tracing))
+            stack.enter_context(
+                mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor)
+            )
+            stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
+            stack.enter_context(
+                mock.patch("core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={}))
+            )
+            stack.enter_context(mock.patch("core.api.app.MCPClientManager", return_value=manager))
+            stack.enter_context(mock.patch("core.api.app.get_settings_store", return_value=settings))
+            stack.enter_context(mock.patch("core.api.app.ContextVaultRuntime", return_value=context_vault))
+            retrieval_close = stack.enter_context(
+                mock.patch.object(
+                    RetrievalService, "close", return_value=False
+                )
+            )
+            conversation_close = stack.enter_context(mock.patch.object(ConversationStore, "close"))
 
-                with ExitStack() as stack:
-                    stack.enter_context(mock.patch("core.api.app.database.DB_NAME", str(self.path)))
-                    database.initialize_db()
-                    stack.enter_context(mock.patch("core.api.app.DEMO_MODE", False))
-                    stack.enter_context(mock.patch("core.api.app.configure_logging"))
-                    tracing = mock.Mock()
-                    stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=tracing))
-                    stack.enter_context(
-                        mock.patch("core.api.app.MicrosoftTodoAuthenticationService", return_value=auth)
-                    )
-                    stack.enter_context(mock.patch("core.api.app.MicrosoftTodoClient", return_value=mock.Mock()))
-                    stack.enter_context(
-                        mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor)
-                    )
-                    stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
-                    stack.enter_context(
-                        mock.patch("core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={}))
-                    )
-                    stack.enter_context(mock.patch("core.api.app.MCPClientManager", return_value=manager))
-                    stack.enter_context(mock.patch("core.api.app.ReminderService"))
-                    stack.enter_context(mock.patch("core.api.app.get_settings_store", return_value=settings))
-                    stack.enter_context(mock.patch("core.api.app.ContextVaultRuntime", return_value=context_vault))
-                    stack.enter_context(
-                        mock.patch("core.api.app.run_activity_report_folder_poller", new=wait_for_report_shutdown)
-                    )
-                    stack.enter_context(mock.patch("core.api.app.speaker.initialize"))
-                    speaker_shutdown = stack.enter_context(mock.patch("core.api.app.speaker.shutdown"))
-                    kokoro_close = stack.enter_context(
-                        mock.patch(
-                            "core.api.app.speaker.close_kokoro",
-                            return_value=failed_resource != "kokoro",
-                        )
-                    )
-                    stack.enter_context(mock.patch("core.api.app.ConnectorHttpSessions", return_value=mock.Mock()))
-                    retrieval_close = stack.enter_context(
-                        mock.patch.object(
-                            RetrievalService, "close", return_value=failed_resource != "retrieval"
-                        )
-                    )
-                    conversation_close = stack.enter_context(mock.patch.object(ConversationStore, "close"))
+            expected_error = "Retrieval shutdown timed out"
+            with self.assertRaisesRegex(RuntimeError, expected_error):
+                with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
+                    # Keep the fixture cleanup separate from the runtime
+                    # contract to retain dependencies after a failed drain.
+                    portfolio_store = app.state.portfolio_store
+                    stack.callback(portfolio_store.close)
+            self.assertEqual(
+                portfolio_store.read("production", mode="production", now=datetime.now(UTC)).projects,
+                [],
+            )
 
-                    expected_error = (
-                        "Retrieval shutdown timed out"
-                        if failed_resource == "retrieval"
-                        else "Kokoro shutdown timed out"
-                    )
-                    with self.assertRaisesRegex(RuntimeError, expected_error):
-                        with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
-                            # Keep the fixture cleanup separate from the runtime
-                            # contract to retain dependencies after a failed drain.
-                            portfolio_store = app.state.portfolio_store
-                            stack.callback(portfolio_store.close)
-                    self.assertEqual(
-                        portfolio_store.read("production", mode="production", now=datetime.now(UTC)).projects,
-                        [],
-                    )
+        retrieval_close.assert_called_once_with(timeout_seconds=mock.ANY)
+        conversation_close.assert_not_called()
+        tracing.shutdown.assert_not_called()
+        self.assertFalse(app.state.lifecycle_cleanup_complete)
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertIsNotNone(
+                conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='conversations'"
+                ).fetchone()
+            )
 
-                retrieval_close.assert_called_once_with(timeout_seconds=mock.ANY)
-                if failed_resource == "retrieval":
-                    kokoro_close.assert_not_called()
-                else:
-                    kokoro_close.assert_called_once_with(mock.ANY)
-                conversation_close.assert_not_called()
-                speaker_shutdown.assert_not_called()
-                tracing.shutdown.assert_not_called()
-                self.assertFalse(app.state.lifecycle_cleanup_complete)
-                with closing(sqlite3.connect(self.path)) as conn:
-                    self.assertIsNotNone(
-                        conn.execute(
-                            "SELECT name FROM sqlite_master WHERE type='table' AND name='conversations'"
-                        ).fetchone()
-                    )
-
-                # The runtime deliberately retained its lease and stores on failure;
-                # release test-owned references after proving that behavior.
-                context = app.state.host_context
-                if context is not None and context.profile_lock.acquired:
-                    context.release()
-                app.state.host_context = None
-                app.state.lifecycle_entered = False
-                app.state.lifecycle_established = False
-                app.state.lifecycle_cleanup_complete = False
-                app.state.portfolio_store = None
-                for setter in (
-                    "set_action_service",
-                    "set_connector_http_sessions",
-                    "set_microsoft_auth_service",
-                    "set_microsoft_todo_client",
-                    "set_mcp_manager",
-                    "set_conversation_service",
-                    "set_run_service",
-                    "set_run_coordinator",
-                    "set_briefing_service",
-                    "set_briefing_speech_service",
-                    "set_briefing_session_queries",
-                    "set_retrieval_service",
-                    "set_knowledge_service",
-                    "set_reminder_service",
-                    "set_context_vault_runtime",
-                    "set_activity_service",
-                    "set_activity_report_folder",
-                ):
-                    getattr(__import__("core.api.app", fromlist=[setter]), setter)(None)
+        # The runtime deliberately retained its lease and stores on failure;
+        # release test-owned references after proving that behavior.
+        context = app.state.host_context
+        if context is not None and context.profile_lock.acquired:
+            context.release()
+        app.state.host_context = None
+        app.state.lifecycle_entered = False
+        app.state.lifecycle_established = False
+        app.state.lifecycle_cleanup_complete = False
+        app.state.portfolio_store = None
+        for setter in (
+            "set_action_service",
+            "set_mcp_manager",
+            "set_conversation_service",
+            "set_run_service",
+            "set_run_coordinator",
+            "set_briefing_service",
+            "set_briefing_session_queries",
+            "set_retrieval_service",
+            "set_knowledge_service",
+            "set_context_vault_runtime",
+            "set_activity_service",
+        ):
+            getattr(__import__("core.api.app", fromlist=[setter]), setter)(None)
 
 
 if __name__ == "__main__":

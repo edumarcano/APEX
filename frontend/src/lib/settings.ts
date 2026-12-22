@@ -291,24 +291,6 @@ function parseMicrosoftTodoSettings(value: unknown): RuntimeSettings['microsoft_
   return { reminder_list_id: value.reminder_list_id }
 }
 
-function parseActivityReportFolderSettings(
-  value: unknown,
-): RuntimeSettings['activity_report_folder'] | null {
-  if (value === undefined) {
-    return { enabled: false, folder_path: '' }
-  }
-  if (!isRecord(value) || typeof value.enabled !== 'boolean' ||
-    typeof value.folder_path !== 'string' ||
-    value.folder_path.length > 4096 || value.folder_path.includes('\0') ||
-    value.folder_path !== value.folder_path.trim()) {
-    return null
-  }
-  return {
-    enabled: value.enabled,
-    folder_path: value.folder_path,
-  }
-}
-
 function parseMcpSettings(value: unknown): McpSettings | null {
   if (!isRecord(value) || typeof value.enabled !== 'boolean' || !isRecord(value.servers)) {
     return null
@@ -503,7 +485,6 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
   const tool_profiles = parseToolProfiles(value.tool_profiles)
   const llama_cpp = parseLlamaCppSettings(value.llama_cpp)
   const microsoft_todo = parseMicrosoftTodoSettings(value.microsoft_todo)
-  const activity_report_folder = parseActivityReportFolderSettings(value.activity_report_folder)
   const desktop = value.desktop === undefined
     ? { launch_on_startup: false, completion_notifications: false }
     : isRecord(value.desktop) &&
@@ -526,7 +507,6 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     !mcp ||
     !llama_cpp ||
     !microsoft_todo ||
-    !activity_report_folder ||
     !desktop ||
     !device_context ||
     !calendar ||
@@ -592,7 +572,6 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     mcp,
     llama_cpp,
     microsoft_todo,
-    activity_report_folder,
     desktop,
     device_context,
   }
@@ -661,7 +640,6 @@ export function cloneRuntimeSettings(settings: RuntimeSettings): RuntimeSettings
     },
     llama_cpp: { ...settings.llama_cpp },
     microsoft_todo: { ...settings.microsoft_todo },
-    activity_report_folder: { ...settings.activity_report_folder },
     desktop: { ...settings.desktop },
     device_context: { ...settings.device_context },
   }
@@ -848,11 +826,6 @@ export function diffSettingsPatch(
     patch.microsoft_todo = microsoftTodo
   }
 
-  const activityReportFolder = diffSection(baseline.activity_report_folder, draft.activity_report_folder)
-  if (activityReportFolder) {
-    patch.activity_report_folder = activityReportFolder
-  }
-
   const desktop = diffSection(baseline.desktop, draft.desktop)
   if (desktop) patch.desktop = desktop
 
@@ -878,7 +851,6 @@ export function isSettingsPatchEmpty(patch: SettingsPatch): boolean {
     patch.mcp === undefined &&
     patch.llama_cpp === undefined &&
     patch.microsoft_todo === undefined &&
-    patch.activity_report_folder === undefined &&
     patch.desktop === undefined &&
     patch.device_context === undefined
   )

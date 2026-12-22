@@ -45,7 +45,9 @@ uv run --locked --all-extras --python 3.14.7 python scripts/smoke_backend_bundle
   --report build/backend-bundle/smoke-report.json
 ```
 
-The smoke checks cover backend startup, authentication imports, retrieval, audio export, and worker dispatch. Supply external resources when you want the semantic retrieval and Kokoro asset checks:
+The smoke starts the packaged backend in production, development with the sandbox enabled, and demo modes. It matches the managed process identity to the HTTP runtime and checks the mode, revision, and project list from `GET /api/v1/portfolio/home`. Sandbox and demo runs must return seeded projects. The import rehearsal reopens historical reports and saved briefing audio after startup.
+
+The frozen probe checks Google authentication imports, retrieval, and standalone audio workers. Speech export runs independently of the HTTP API. Supply external resources to exercise semantic retrieval and Kokoro synthesis.
 
 ```powershell
 uv run --locked --all-extras --python 3.14.7 python scripts/smoke_backend_bundle.py `
@@ -72,7 +74,7 @@ The suite relocates the packaged programs under a Unicode path, runs them from a
 
 ## Included and excluded files
 
-The bundle contains the backend runtime, standalone CLI, default configuration, demo JSON fixtures, and the documentation the backend needs at runtime. It excludes model weights, provider credentials, databases, operator configuration, caches, and other personal data. Mutable installed data defaults to `%LOCALAPPDATA%\APEX`; see [runtime paths](architecture.md#runtime-resource-and-data-paths) and [configuration](configuration.md#where-settings-live).
+The bundle contains the backend runtime, standalone CLI, default configuration, the assistant JSON fixture, and the documentation the backend needs at runtime. It excludes model weights, provider credentials, databases, operator configuration, caches, and other personal data. Mutable installed data defaults to `%LOCALAPPDATA%\APEX`; see [runtime paths](architecture.md#runtime-resource-and-data-paths) and [configuration](configuration.md#where-settings-live).
 
 The manifest records the source commit, reproducibility seed, staged notices, and final output files. Rebuild from the same commit and `SOURCE_DATE_EPOCH` to compare output manifests and verify reproducibility.
 
@@ -143,7 +145,7 @@ The smoke controller refuses to run installers in the operator's Windows account
 
 Hosted CI has a narrow exception: the runner must report `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`, and `APEX_DISTRIBUTION_SMOKE_OPERATOR_SID` must be `S-1-0-0`. The profile flag and marker bound to that hosted runner's actual account are still required. Do not use this sentinel SID outside a GitHub-hosted Actions runner.
 
-CI mode exercises silent installation and headless runtime but reports the visible WebView, tray, startup behavior, notification delivery, and foreground location checks as `unverified`. The frozen probe can run the distribution controller on a clean Windows VM without Python or uv:
+CI mode exercises silent installation and headless runtime but reports the visible WebView, tray, startup behavior, and notification delivery checks as `unverified`. The frozen probe can run the distribution controller on a clean Windows VM without Python or uv:
 
 ```powershell
 build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
@@ -175,7 +177,7 @@ build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
   --report build\desktop-shell\distribution-interactive-report.json
 ```
 
-This exercises the installed WebView, tray, notifications, startup, and foreground location flow through the operating system. Notification validation reads Windows toast history for APEX's own app identity; it does not request broad notification-listener permission. A clean-machine WebView2 bootstrap check requires a VM where the runtime is absent and network access is available. A build or CI-mode report is not evidence that this interactive gate passed.
+This exercises the installed WebView, tray, notifications and startup through the operating system. Notification validation reads Windows toast history for APEX's own app identity; it does not request broad notification-listener permission. A clean-machine WebView2 bootstrap check requires a VM where the runtime is absent and network access is available. A build or CI-mode report is not evidence that this interactive gate passed.
 
 ## Troubleshooting
 

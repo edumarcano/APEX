@@ -1,59 +1,6 @@
 {
   "responses": [
     {
-      "keywords": ["weather", "forecast", "temp"],
-      "answer": "The five-day outlook for Simulation City is generally stable. Current conditions are clear at 72\u00b0F, with a brief chance of light rain in the middle of the window:\n\n* Today: High 84\u00b0F, Low 70\u00b0F — Clear\n* Tomorrow: High 86\u00b0F, Low 71\u00b0F — Mostly clear\n* Monday: High 82\u00b0F, Low 69\u00b0F — Partly cloudy\n* Tuesday: High 79\u00b0F, Low 67\u00b0F — Light rain\n* Wednesday: High 81\u00b0F, Low 68\u00b0F — Clearing",
-      "tool_trace": [
-        {
-          "name": "get_weather_forecast",
-          "status": "ok",
-          "duration_ms": 118.6
-        }
-      ],
-      "tool_outputs": [
-        {
-          "name": "get_weather_forecast",
-          "status": "ok",
-          "duration_ms": 118.6,
-          "output": {
-            "location": "Simulation City",
-            "forecast": [
-              {
-                "date": "2026-08-08",
-                "temp_max": 84.0,
-                "temp_min": 70.0,
-                "condition": "clear sky"
-              },
-              {
-                "date": "2026-08-09",
-                "temp_max": 86.0,
-                "temp_min": 71.0,
-                "condition": "mostly clear"
-              },
-              {
-                "date": "2026-08-10",
-                "temp_max": 82.0,
-                "temp_min": 69.0,
-                "condition": "partly cloudy"
-              },
-              {
-                "date": "2026-08-11",
-                "temp_max": 79.0,
-                "temp_min": 67.0,
-                "condition": "light rain"
-              },
-              {
-                "date": "2026-08-12",
-                "temp_max": 81.0,
-                "temp_min": 68.0,
-                "condition": "clearing"
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
       "keywords": ["calendar", "schedule", "event"],
       "answer": "Schedule check complete. Three events are on the next fourteen-day calendar horizon:\n\n* Product review — today at 4:00 PM UTC\n* Design sync — tomorrow at 2:00 PM UTC\n* Roadmap checkpoint — Tuesday, all day\n\nNo overlapping events were returned.",
       "tool_trace": [
@@ -88,102 +35,6 @@
               }
             ]
           }
-        }
-      ]
-    },
-    {
-      "keywords": ["f1", "standings", "championship"],
-      "answer": "Max Verstappen leads the 2026 driver standings with 110 points and three wins. The next race on the demo calendar is the Dutch Grand Prix at Zandvoort, scheduled for next Sunday at 11:00 AM EDT.",
-      "tool_trace": [
-        {
-          "name": "get_f1_driver_standings",
-          "status": "ok",
-          "duration_ms": 143.8
-        }
-      ],
-      "tool_outputs": [
-        {
-          "name": "get_f1_driver_standings",
-          "status": "ok",
-          "duration_ms": 143.8,
-          "output": {
-            "season": "2026",
-            "round": "14",
-            "standings": [
-              {
-                "position": 1,
-                "points": 110.0,
-                "wins": 3,
-                "driver_name": "Max Verstappen",
-                "driver_code": "VER",
-                "team": "Red Bull"
-              },
-              {
-                "position": 2,
-                "points": 104.0,
-                "wins": 2,
-                "driver_name": "Lando Norris",
-                "driver_code": "NOR",
-                "team": "McLaren"
-              },
-              {
-                "position": 3,
-                "points": 98.0,
-                "wins": 2,
-                "driver_name": "Charles Leclerc",
-                "driver_code": "LEC",
-                "team": "Ferrari"
-              },
-              {
-                "position": 4,
-                "points": 86.0,
-                "wins": 1,
-                "driver_name": "Oscar Piastri",
-                "driver_code": "PIA",
-                "team": "McLaren"
-              },
-              {
-                "position": 5,
-                "points": 73.0,
-                "wins": 1,
-                "driver_name": "George Russell",
-                "driver_code": "RUS",
-                "team": "Mercedes"
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "keywords": ["reminder", "task"],
-      "answer": "Three active reminders are in the local ledger:\n\n* Review demo script\n* Charge laptop\n* Send stakeholder recap\n\nNo reminder is marked complete in this snapshot.",
-      "tool_trace": [
-        {
-          "name": "get_active_reminders",
-          "status": "ok",
-          "duration_ms": 97.5
-        }
-      ],
-      "tool_outputs": [
-        {
-          "name": "get_active_reminders",
-          "status": "ok",
-          "duration_ms": 97.5,
-          "output": [
-            {
-              "id": 1,
-              "note": "Review demo script"
-            },
-            {
-              "id": 2,
-              "note": "Charge laptop"
-            },
-            {
-              "id": 3,
-              "note": "Send stakeholder recap"
-            }
-          ]
         }
       ]
     },
@@ -290,7 +141,7 @@
     }
   ],
   "fallback": {
-    "answer": "APEX simulation is online, but no matching operation was found in the demo response set. Try a forecast, schedule, F1 standings, reminder, or briefing-history query.",
+    "answer": "APEX simulation is online, but no matching operation was found in the demo response set. Try a schedule or briefing-history query.",
     "tool_trace": []
   }
 }

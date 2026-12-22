@@ -102,7 +102,7 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 **Why.** A Wi-Fi name or battery state provides context, not proof of safety or permission. A personal tool should let the operator decide whether to proceed through an advisory warning.
 
-**Trade-off.** The operator must judge those warnings. Missing required credentials, unavailable models, inference contention, failed resource gates, and invalid required local state cannot be overridden. See [Telemetry and preflight](api.md#telemetry-and-preflight).
+**Trade-off.** The operator must judge those warnings. Missing required credentials, unavailable models, inference contention, failed resource gates, and invalid required local state cannot be overridden. See [Retired dashboard routes](api.md#retired-dashboard-routes).
 
 ### Stream live activity without persisting every event
 
@@ -212,7 +212,7 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 **Why.** To Do supplies cross-device synchronization without APEX needing a mobile application. Local records preserve reminder visibility and allow local creation during an outage.
 
-**Trade-off.** Cached reminders can become stale, and pending changes need later synchronization. Local state and confirmed external state must remain distinguishable. See [Reminders](api.md#reminders).
+**Trade-off.** Cached reminders can become stale, and pending changes need later synchronization. Local state and confirmed external state must remain distinguishable. See [Retired dashboard routes](api.md#retired-dashboard-routes).
 
 ### Keep the CLI as an API client
 

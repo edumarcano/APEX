@@ -6,7 +6,7 @@ This document explains the origins of APEX's names and logo, what each name refe
 
 **APEX** is a local-first personal intelligence workspace. Its name stands for **Automated Personal Environment Xylem** and draws its meaning primarily from nature.
 
-In a plant, xylem carries water and minerals upward from the roots. APEX follows a similar idea when preparing a briefing: it collects telemetry from connected sources and brings that information together for review. The sources act as the roots, supplying the material that flows into the briefing.
+In a plant, xylem carries water and minerals upward from the roots. In APEX, project records and saved evidence supply the material that flows into a briefing.
 
 The word *apex* adds the food-chain imagery: the top of a pyramid and the position of an apex predator. The logo brings these ideas together in an A-shaped food-chain pyramid with an upward xylem channel at its center.
 
@@ -37,8 +37,6 @@ APEX opens on **Home**, where the owner's shortlist shows **Start here** and **W
 **Lynx** opens over the workspace. Use **Catch me up** for a scoped comparison and **Portfolio brief** for a saved summary across projects.
 
 **Portfolio** names the project data model and API. See [frontend experience settings](configuration.md#frontend-experience) for compatibility with existing profiles.
-
-Telemetry means the status collected from connected services.
 
 ## Briefing profiles
 

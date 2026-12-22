@@ -706,6 +706,19 @@ class CliTests(unittest.TestCase):
         self.assertEqual(errors, "")
         self.assertEqual(json.loads(output)["error"]["kind"], "agent_error")
 
+    def test_retired_activity_and_project_scope_are_rejected_before_backend_access(self) -> None:
+        for arguments in (
+            ["activity", "list"],
+            ["ask", "Hello", "--project", "atlas"],
+            ["briefing", "--project", "atlas"],
+            ["briefing", "--speak"],
+        ):
+            with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()), mock.patch("apex.cli.ApiClient") as client:
+                with self.assertRaises(SystemExit) as raised:
+                    cli.main(arguments)
+                self.assertEqual(raised.exception.code, 2)
+                client.assert_not_called()
+
     def test_invalid_usage_keeps_argparse_exit_code_two(self) -> None:
         with redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(SystemExit, "2"):

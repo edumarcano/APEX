@@ -154,7 +154,6 @@ def _input_digest() -> str:
         ROOT / "config.json",
         ROOT / "README.md",
         ROOT / "core" / "mock" / "assistant.json",
-        ROOT / "core" / "mock" / "telemetry.json",
     ]
     notices = ROOT / "packaging" / "windows" / "notices.py"
     if notices.is_file():
@@ -228,7 +227,6 @@ def _copy_resources() -> None:
         ROOT / "config.json",
         ROOT / "README.md",
         ROOT / "core" / "mock" / "assistant.json",
-        ROOT / "core" / "mock" / "telemetry.json",
     ]
     docs_root = ROOT / "docs"
     if not docs_root.is_dir():

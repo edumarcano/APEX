@@ -135,6 +135,7 @@ def _sanitized_environment(root: Path, profile: Path, *, dev: bool = False, demo
     if initialize_local_config and not local_config.exists():
         local_config.write_text(json.dumps({
             "ollama": {"enabled": False}, "llama_cpp": {"enabled": False},
+            "ask_apex": {"sandbox_mode": dev},
         }), encoding="utf-8")
     return env
 
@@ -149,6 +150,20 @@ def _http_json(url: str, timeout: float = 4.0) -> object:
     if len(body) > MAX_HTTP_BODY:
         raise RuntimeError("HTTP response exceeded smoke-test limit")
     return json.loads(body)
+
+
+def _check_projects_home(expected_mode: str) -> None:
+    home = _http_json("http://127.0.0.1:8000/api/v1/portfolio/home")
+    if not isinstance(home, dict) or home.get("mode") != expected_mode:
+        raise RuntimeError("Projects home returned the wrong profile mode")
+    revision = home.get("revision")
+    projects = home.get("projects")
+    if type(revision) is not int or revision < 0 or not isinstance(projects, list):
+        raise RuntimeError("Projects home returned an invalid revision or project list")
+    if expected_mode != "production" and not projects:
+        raise RuntimeError("Projects home did not return seeded projects")
+    if any(not isinstance(project, dict) or not project.get("id") or not project.get("name") for project in projects):
+        raise RuntimeError("Projects home returned an incomplete project")
 
 
 def _port_available() -> bool:
@@ -806,6 +821,8 @@ def _run_once(bundle: Path, report: Report, *, dev: bool = False, demo: bool = F
         if bundle_manifest.get("build_id") != identity.get("build_id"):
             raise RuntimeError("bundle manifest build ID does not match the host runtime identity")
         report.add("managed_readiness_identity", "passed")
+        _check_projects_home("demo" if demo else "sandbox" if dev else "production")
+        report.add("projects_home", "passed")
         env = _sanitized_environment(root, profile, dev=dev, demo=demo)
         status = _cli(bundle / "apex.exe", ["status", "--json"], cwd, env)
         models = _cli(bundle / "apex.exe", ["models", "--json"], cwd, env)
@@ -834,19 +851,6 @@ def _run_once(bundle: Path, report: Report, *, dev: bool = False, demo: bool = F
                 kokoro_target = probe_root / "core" / "weights" / "kokoro"
                 shutil.copytree(fastembed_cache, fastembed_target, dirs_exist_ok=True)
                 shutil.copytree(kokoro_assets, kokoro_target, dirs_exist_ok=True)
-                config_path = probe_root / "config.local.json"
-                try:
-                    local_config = json.loads(config_path.read_text(encoding="utf-8"))
-                except (OSError, UnicodeError, json.JSONDecodeError):
-                    local_config = {}
-                if not isinstance(local_config, dict):
-                    local_config = {}
-                tts_settings = local_config.get("tts_settings")
-                if not isinstance(tts_settings, dict):
-                    tts_settings = {}
-                tts_settings.update({"primary_tts": "kokoro", "voice_mode": "automatic"})
-                local_config["tts_settings"] = tts_settings
-                config_path.write_text(json.dumps(local_config, indent=2) + "\n", encoding="utf-8")
                 asset_probe_env = dict(probe_env)
                 if require_idle_release:
                     asset_probe_env["APEX_SMOKE_REQUIRE_IDLE_RELEASE"] = "1"
@@ -858,12 +862,11 @@ def _run_once(bundle: Path, report: Report, *, dev: bool = False, demo: bool = F
                     startup_result.get("status") != "passed"
                     or startup_evidence.get("fastembed_assets_present") is not True
                     or startup_evidence.get("kokoro_assets_present") is not True
-                    or startup_evidence.get("configured_voice_engine") != "kokoro"
                     or startup_evidence.get("fastembed_constructor_calls") != 0
                     or startup_evidence.get("kokoro_constructor_calls") != 0
                 ):
-                    raise RuntimeError(f"cached-model startup constructed an optional model or did not select real Kokoro assets: {startup_result}")
-                report.add("cached_asset_startup_constructs_no_models", "passed", "FastEmbed cache and selected Kokoro engine remained unloaded through startup and runtime status")
+                    raise RuntimeError(f"cached-model startup constructed an optional model or did not find the staged assets: {startup_result}")
+                report.add("cached_asset_startup_constructs_no_models", "passed", "FastEmbed and Kokoro remained unloaded through startup and runtime status")
 
                 semantic_output = _cli(probe, ["semantic-assets"], cwd, asset_probe_env, timeout_seconds=inference_timeout)
                 semantic_result = json.loads(semantic_output)

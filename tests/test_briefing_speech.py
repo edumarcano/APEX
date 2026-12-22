@@ -13,11 +13,6 @@ from typing import Any
 from uuid import UUID, uuid4
 from unittest.mock import MagicMock, patch
 
-from fastapi import FastAPI, Response
-from fastapi.testclient import TestClient
-
-from tests.support import LOOPBACK_API_BASE_URL
-from core.api.routers import briefings as briefing_routes
 from core.agent.providers.gemini import GeminiProvider
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.types import AgentMessage
@@ -37,6 +32,7 @@ from core.briefings.models import (
     build_canonical_artifact,
 )
 from core.briefings.speech import (
+    BriefingSpeechNotAllowedError,
     BriefingSpeechDeadlineError,
     BriefingSpeechHighlight,
     BriefingSpeechScript,
@@ -90,23 +86,8 @@ class BriefingSpeechTests(unittest.TestCase):
             voice_settings_reader=lambda: self.voice_settings,
             user_designation_reader=lambda: self.user_designation,
         )
-        self.speech_patch = patch(
-            "core.api.routers.briefings.get_briefing_speech_service",
-            return_value=self.speech_service,
-        )
-        self.speech_patch.start()
-        self.query_patch = patch(
-            "core.api.routers.briefings.get_briefing_session_queries",
-            return_value=self.queries,
-        )
-        self.query_patch.start()
-        app = FastAPI()
-        app.include_router(briefing_routes.router)
-        self.client = TestClient(app, base_url=LOOPBACK_API_BASE_URL)
 
     def tearDown(self) -> None:
-        self.query_patch.stop()
-        self.speech_patch.stop()
         self.speech_service.close(timeout_seconds=2)
         self.coordinator.close(timeout_seconds=2)
         self.session_store.close()
@@ -1228,10 +1209,7 @@ class BriefingSpeechTests(unittest.TestCase):
                 "core.speaker.try_play_cached_audio",
                 side_effect=blocked_playback,
             ):
-                response = self.client.post(
-                    f"/api/v1/briefing-sessions/{record.id}/speech/play"
-                )
-                self.assertEqual(response.status_code, 202)
+                self.speech_service.play(record.id)
                 self.assertTrue(playback_started.wait(timeout=3))
                 with self.speech_service._lock:
                     play_job = self.speech_service._active
@@ -1278,22 +1256,18 @@ class BriefingSpeechTests(unittest.TestCase):
                 ),
                 patch("core.speaker.synthesize_audio") as synthesize,
             ):
-                response = self.client.post(
-                    f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-                )
-                self.assertEqual(response.status_code, 202)
+                _, cached = self.speech_service.prepare(record.id)
+                self.assertFalse(cached)
                 self.assertTrue(generation_started.wait(timeout=3))
                 with self.speech_service._lock:
                     job = self.speech_service._active
                 assert job is not None and job.future is not None
                 release_generation.set()
                 job.future.result(timeout=3)
-                status = self.client.get(
-                    f"/api/v1/briefing-sessions/{record.id}/speech"
-                ).json()
+                status = self.speech_service.status(record.id)
 
-            self.assertEqual(status["status"], "unavailable")
-            self.assertEqual(status["error_code"], "speech_model_timeout")
+            self.assertEqual(status.status, "unavailable")
+            self.assertEqual(status.error_code, "speech_model_timeout")
             synthesize.assert_not_called()
         finally:
             release_generation.set()
@@ -1328,10 +1302,8 @@ class BriefingSpeechTests(unittest.TestCase):
                     "duration_seconds": 1.0,
                 }], "pyttsx3")),
             ):
-                response = self.client.post(
-                    f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-                )
-                self.assertEqual(response.status_code, 202)
+                _, cached = self.speech_service.prepare(record.id)
+                self.assertFalse(cached)
                 self.assertTrue(generation_started.wait(timeout=3))
                 with self.speech_service._lock:
                     job = self.speech_service._active
@@ -1348,7 +1320,7 @@ class BriefingSpeechTests(unittest.TestCase):
         finally:
             release_generation.set()
 
-    def test_speech_http_flow_uses_202_for_work_200_for_ready_and_cached_replay(self) -> None:
+    def test_speech_preparation_and_cached_replay(self) -> None:
         record = self._completed_session()
         assert record.artifact is not None
         item = record.artifact.sections[0].items[0]
@@ -1390,15 +1362,13 @@ class BriefingSpeechTests(unittest.TestCase):
             ),
             patch("core.speaker.synthesize_audio", side_effect=synthesize) as synth_mock,
         ):
-            prepare = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-            )
-            self.assertEqual(prepare.status_code, 202)
+            prepare, cached = self.speech_service.prepare(record.id)
+            self.assertFalse(cached)
             self.assertTrue(synthesis_started.wait(timeout=3))
-            self.assertEqual(prepare.json()["status"], "preparing")
-            self.assertIsNone(prepare.json()["script"])
+            self.assertEqual(prepare.status, "preparing")
+            self.assertIsNone(prepare.script)
             self.assertEqual(
-                self.client.get(f"/api/v1/briefing-sessions/{record.id}").json()["speech_status"],
+                self.queries.get(record.id).speech_status,
                 "preparing",
             )
             release_synthesis.set()
@@ -1407,9 +1377,7 @@ class BriefingSpeechTests(unittest.TestCase):
             assert job is not None and job.future is not None
             job.future.result(timeout=3)
 
-            ready = self.client.get(f"/api/v1/briefing-sessions/{record.id}/speech")
-            self.assertEqual(ready.status_code, 200)
-            ready_json = ready.json()
+            ready_json = self.speech_service.status(record.id).model_dump(mode="json")
             self.assertEqual(ready_json["status"], "ready")
             self.assertEqual(ready_json["voice_gender"], "female")
             self.assertEqual(
@@ -1428,10 +1396,8 @@ class BriefingSpeechTests(unittest.TestCase):
             self.assertNotIn("chunks", ready_json)
             self.assertNotIn("audio", ready_json)
 
-            already_ready = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-            )
-            self.assertEqual(already_ready.status_code, 200)
+            _, cached = self.speech_service.prepare(record.id)
+            self.assertTrue(cached)
 
             self.voice_settings = ("manual", "google", "male")
             with patch(
@@ -1440,10 +1406,7 @@ class BriefingSpeechTests(unittest.TestCase):
                     [chunk["audio"] for chunk in chunks]
                 ) or True,
             ) as play_mock:
-                play = self.client.post(
-                    f"/api/v1/briefing-sessions/{record.id}/speech/play"
-                )
-                self.assertEqual(play.status_code, 202)
+                self.speech_service.play(record.id)
                 with self.speech_service._lock:
                     play_job = self.speech_service._active
                 if play_job is not None and play_job.future is not None:
@@ -1456,10 +1419,7 @@ class BriefingSpeechTests(unittest.TestCase):
             play_mock.assert_called_once()
             synth_mock.assert_called_once()
 
-            changed_voice = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-            )
-            self.assertIn(changed_voice.status_code, {200, 202})
+            self.speech_service.prepare(record.id)
             with self.speech_service._lock:
                 changed_job = self.speech_service._active
             if changed_job is not None and changed_job.future is not None:
@@ -1525,10 +1485,8 @@ class BriefingSpeechTests(unittest.TestCase):
             ),
             patch("core.speaker.synthesize_audio") as synthesize,
         ):
-            response = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-            )
-            self.assertEqual(response.status_code, 202)
+            _, cached = self.speech_service.prepare(record.id)
+            self.assertFalse(cached)
             self.assertTrue(first_call_started.wait(timeout=3))
             with self.speech_service._lock:
                 job = self.speech_service._active
@@ -1536,12 +1494,9 @@ class BriefingSpeechTests(unittest.TestCase):
             release_first_call.set()
             job.future.result(timeout=3)
 
-        status = self.client.get(
-            f"/api/v1/briefing-sessions/{record.id}/speech"
-        )
-        self.assertEqual(status.status_code, 200)
-        self.assertEqual(status.json()["status"], "unavailable")
-        self.assertEqual(status.json()["error_code"], "script_invalid")
+        status = self.speech_service.status(record.id)
+        self.assertEqual(status.status, "unavailable")
+        self.assertEqual(status.error_code, "script_invalid")
         self.assertEqual(provider_calls, 2)
         synthesize.assert_not_called()
 
@@ -1574,10 +1529,8 @@ class BriefingSpeechTests(unittest.TestCase):
             patch("core.briefings.speech._generate_speech_script", return_value=script),
             patch("core.speaker.synthesize_audio", side_effect=synthesize),
         ):
-            initial = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-            )
-            self.assertEqual(initial.status_code, 202)
+            _, cached = self.speech_service.prepare(record.id)
+            self.assertFalse(cached)
             self.assertTrue(synthesis_started.wait(timeout=3))
             with self.speech_service._lock:
                 first_job = self.speech_service._active
@@ -1585,18 +1538,14 @@ class BriefingSpeechTests(unittest.TestCase):
             release_synthesis.set()
             first_job.future.result(timeout=3)
 
-            cached = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-            )
-            self.assertEqual(cached.status_code, 200)
+            _, cached = self.speech_service.prepare(record.id)
+            self.assertTrue(cached)
             self.assertEqual(len(synthesized), 1)
 
             synthesis_started.clear()
             release_synthesis.clear()
-            forced = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/prepare?force=true"
-            )
-            self.assertEqual(forced.status_code, 202)
+            _, cached = self.speech_service.prepare(record.id, force=True)
+            self.assertFalse(cached)
             self.assertTrue(synthesis_started.wait(timeout=3))
             with self.speech_service._lock:
                 forced_job = self.speech_service._active
@@ -1610,11 +1559,11 @@ class BriefingSpeechTests(unittest.TestCase):
         self.assertEqual(saved["chunks"][0]["audio"], b"prepared-2")
         restored = self.session_store.get(record.id, "production")
         self.assertEqual(restored.artifact, record.artifact)
-        ready_speech = self.client.get(f"/api/v1/briefing-sessions/{record.id}/speech").json()
-        self.assertEqual(ready_speech["status"], "ready")
-        self.assertIsNotNone(ready_speech["script"])
+        ready_speech = self.speech_service.status(record.id)
+        self.assertEqual(ready_speech.status, "ready")
+        self.assertIsNotNone(ready_speech.script)
         self.assertEqual(
-            ready_speech["script"]["highlights"][0]["text"],
+            ready_speech.script.highlights[0].text,
             script.highlights[0].text,
         )
 
@@ -1659,19 +1608,13 @@ class BriefingSpeechTests(unittest.TestCase):
                     ),
                 ),
                 patch(
-                    "core.api.routers.briefings.get_briefing_speech_service",
-                    return_value=service,
-                ),
-                patch(
                     "core.briefings.speech._generate_speech_script",
                     side_effect=AssertionError("demo speech must not call a model"),
                 ) as model_call,
                 patch("core.speaker.synthesize_audio", side_effect=synthesize),
             ):
-                prepare = self.client.post(
-                    f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-                )
-                self.assertEqual(prepare.status_code, 202)
+                _, cached = service.prepare(record.id)
+                self.assertFalse(cached)
                 self.assertTrue(synthesis_started.wait(timeout=3))
                 with service._lock:
                     prepare_job = service._active
@@ -1679,13 +1622,10 @@ class BriefingSpeechTests(unittest.TestCase):
                 release_synthesis.set()
                 prepare_job.future.result(timeout=3)
 
-                ready = self.client.get(
-                    f"/api/v1/briefing-sessions/{record.id}/speech"
-                )
-                self.assertEqual(ready.status_code, 200)
-                self.assertEqual(ready.json()["status"], "ready")
-                self.assertEqual(ready.json()["engine"], "kokoro")
-                self.assertEqual(ready.json()["voice_gender"], "female")
+                ready = service.status(record.id)
+                self.assertEqual(ready.status, "ready")
+                self.assertEqual(ready.engine, "kokoro")
+                self.assertEqual(ready.voice_gender, "female")
                 saved = self.session_store.get_speech_audio(record.id, "production")
                 assert saved is not None
                 script = BriefingSpeechScript.model_validate_json(saved["script_json"])
@@ -1693,10 +1633,8 @@ class BriefingSpeechTests(unittest.TestCase):
                 self.assertIn(fixture_item.title, script.render())
                 self.assertIn(fixture_item.body, script.render())
 
-                replay = self.client.post(
-                    f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-                )
-                self.assertEqual(replay.status_code, 200)
+                _, cached = service.prepare(record.id)
+                self.assertTrue(cached)
 
                 def play_cached(chunks, **_kwargs):
                     playback_started.set()
@@ -1709,10 +1647,7 @@ class BriefingSpeechTests(unittest.TestCase):
                     "core.speaker.try_play_cached_audio",
                     side_effect=play_cached,
                 ):
-                    play = self.client.post(
-                        f"/api/v1/briefing-sessions/{record.id}/speech/play"
-                    )
-                    self.assertEqual(play.status_code, 202)
+                    service.play(record.id)
                     self.assertTrue(playback_started.wait(timeout=3))
                     with service._lock:
                         play_job = service._active
@@ -1749,7 +1684,7 @@ class BriefingSpeechTests(unittest.TestCase):
                 "duration_seconds": 1.0,
             }], "pyttsx3")),
         ):
-            self.client.post(f"/api/v1/briefing-sessions/{record.id}/speech/prepare")
+            self.speech_service.prepare(record.id)
             with self.speech_service._lock:
                 prepare_job = self.speech_service._active
             if prepare_job is not None and prepare_job.future is not None:
@@ -1771,18 +1706,12 @@ class BriefingSpeechTests(unittest.TestCase):
             ),
             patch("core.speaker.cancel") as global_cancel,
         ):
-            response = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/play"
-            )
-            self.assertEqual(response.status_code, 202)
+            self.speech_service.play(record.id)
             self.assertTrue(playing.wait(timeout=3))
             with self.speech_service._lock:
                 play_job = self.speech_service._active
             assert play_job is not None and play_job.future is not None
-            stopped = self.client.post(
-                f"/api/v1/briefing-sessions/{record.id}/speech/stop"
-            )
-            self.assertEqual(stopped.status_code, 200)
+            self.speech_service.stop(record.id)
             play_job.future.result(timeout=3)
             self.assertEqual(stop_id, [str(play_job.id)])
             global_cancel.assert_not_called()
@@ -1801,7 +1730,7 @@ class BriefingSpeechTests(unittest.TestCase):
             side_effect=ignore_cancel_until_released,
         ), patch("core.speaker.synthesize_audio") as synth_mock:
             self.voice_settings = ("manual", "google", "male")
-            self.client.post(f"/api/v1/briefing-sessions/{record.id}/speech/prepare")
+            self.speech_service.prepare(record.id)
             self.assertTrue(block_generation.wait(timeout=3))
             with self.speech_service._lock:
                 shutdown_job = self.speech_service._active
@@ -1815,17 +1744,15 @@ class BriefingSpeechTests(unittest.TestCase):
     def test_speech_prepare_and_play_respect_voice_off_and_partition(self) -> None:
         record = self._completed_session()
         self.voice_settings = ("off", "pyttsx3", "female")
-        prepare = self.client.post(
-            f"/api/v1/briefing-sessions/{record.id}/speech/prepare"
-        )
-        play = self.client.post(f"/api/v1/briefing-sessions/{record.id}/speech/play")
-        self.assertEqual(prepare.status_code, 403)
-        self.assertEqual(play.status_code, 403)
+        with self.assertRaises(BriefingSpeechNotAllowedError):
+            self.speech_service.prepare(record.id)
+        with self.assertRaises(BriefingSpeechNotAllowedError):
+            self.speech_service.play(record.id)
 
         self.voice_settings = ("manual", "pyttsx3", "female")
         self.partition = "sandbox"
-        missing = self.client.get(f"/api/v1/briefing-sessions/{record.id}/speech")
-        self.assertEqual(missing.status_code, 404)
+        with self.assertRaises(BriefingSessionNotFoundError):
+            self.speech_service.status(record.id)
 
 
 

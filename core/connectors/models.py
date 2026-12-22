@@ -8,22 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 ConnectorStatus = Literal["healthy", "degraded", "unavailable", "disabled"]
-ConnectorFreshness = Literal["live", "fresh_cache", "stale", "none"]
-
-CONNECTOR_NAMES = (
-    "weather",
-    "email",
-    "calendar",
-    "f1",
-    "football",
-    "reminders",
-    "market",
-)
-
-EXTERNAL_CONNECTOR_NAMES = tuple(
-    name for name in CONNECTOR_NAMES if name != "reminders"
-)
-
+ConnectorFreshness = Literal["live", "none"]
 
 def utc_now_iso() -> str:
     """Return a timezone-aware UTC ISO-8601 timestamp."""
@@ -33,37 +18,9 @@ def utc_now_iso() -> str:
 class ConnectorResult(BaseModel):
     """Structured outcome from a single briefing connector collection."""
 
-    name: str
+    name: Literal["calendar"]
     status: ConnectorStatus
     freshness: ConnectorFreshness = "none"
     reason_code: str = "ok"
     observed_at: str = Field(default_factory=utc_now_iso)
-    display_text: str = ""
     data: dict[str, Any] = Field(default_factory=dict)
-
-    @property
-    def score_weight(self) -> float:
-        if self.status == "healthy":
-            return 1.0
-        if self.status == "degraded":
-            return 0.5
-        # unavailable and disabled contribute nothing; disabled is excluded from scoring.
-        return 0.0
-
-
-class ConnectorHealthEntry(BaseModel):
-    """Public per-connector health row for digest payloads."""
-
-    name: str
-    status: ConnectorStatus
-    freshness: ConnectorFreshness = "none"
-    reason_code: str = "ok"
-    observed_at: str | None = None
-
-
-class SyncHealthReport(BaseModel):
-    """Aggregate sync health derived from typed connector results."""
-
-    sync_health_score: float
-    connector_health: list[ConnectorHealthEntry] = Field(default_factory=list)
-    failed_connectors: list[str] = Field(default_factory=list)

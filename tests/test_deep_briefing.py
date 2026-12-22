@@ -9,7 +9,6 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from clients import weather_client
 from core.agent.capabilities import CapabilityDescriptor, CapabilityError, CapabilityErrorCategory
 from core.agent.loop import ExecutionStopped
 from core.agent.providers.contract import ProviderTurnResult
@@ -120,89 +119,11 @@ class _FakeControl:
 
 
 class DeepBriefingTests(unittest.TestCase):
-    def test_deep_evidence_excludes_coordinates_from_weather_client_output(self) -> None:
-        marker = (12.3456, 98.7654)
-        provider_response = Mock(status_code=200)
-        provider_response.json.return_value = {
-            "latitude": marker[0],
-            "longitude": marker[1],
-            "current": {"temperature_2m": 72, "weather_code": 0},
-            "daily": {
-                "time": ["2026-08-10"],
-                "temperature_2m_max": [81],
-                "temperature_2m_min": [65],
-                "weather_code": [0],
-            },
-        }
-        session = Mock()
-        session.get.return_value = provider_response
-        resolved = SimpleNamespace(
-            location="Current area", source="device", coordinates=marker, revision=1
-        )
-        descriptor = _capability("get_weather_forecast")
-        plan = _ToolPlan(
-            names=("get_weather_forecast",),
-            descriptors=(descriptor,),
-            diagnostics=ToolSelectionDiagnostics(offered_tool_names=["get_weather_forecast"]),
-        )
-
-        def fake_loop(_request, _provider, _profile, **kwargs):
-            output = kwargs["tools_dispatcher"]("get_weather_forecast", {})
-            return AgentQueryResponse(
-                answer="Weather checked.",
-                agent_used={},
-                tool_trace=[{"name": "get_weather_forecast", "status": "ok"}],
-                tool_outputs=[{
-                    "name": "get_weather_forecast", "status": "ok", "output": output,
-                }],
-            )
-
-        with patch(
-            "clients.weather_client.resolve_weather_location", return_value=resolved
-        ), patch.object(
-            weather_client, "get_connector_http_session", return_value=session
-        ), patch(
-            "core.briefings.investigation._build_agent_profile", return_value=_FakeAgentProfile()
-        ), patch(
-            "core.briefings.investigation._select_deep_tools", return_value=plan
-        ), patch(
-            "core.briefings.investigation._context_window", return_value=16_384
-        ), patch(
-            "core.briefings.investigation.get_visible_model_profile",
-            return_value=SimpleNamespace(credential_env=None),
-        ), patch(
-            "core.briefings.investigation.create_provider", return_value=object()
-        ), patch(
-            "core.briefings.investigation.is_local_profile", return_value=False
-        ), patch(
-            "core.briefings.investigation._recheck_read_permission"
-        ), patch(
-            "core.briefings.investigation.invoke_read_only_capability",
-            side_effect=lambda _name, _arguments, timeout_seconds: weather_client.fetch_weather_forecast(),
-        ), patch(
-            "core.briefings.investigation.run_agent_loop", side_effect=fake_loop
-        ):
-            result = investigate_deep(
-                evidence=[BriefingEvidence(
-                    source="weather", source_id="weather:current", trust="observed",
-                    content="Current conditions: clear sky.", comparison_role="current",
-                )],
-                coverage=[],
-                configuration=_configuration(),
-                control=_FakeControl(),  # type: ignore[arg-type]
-                partition="production",
-            )
-
-        self.assertEqual(len(result.evidence), 1)
-        self.assertEqual(result.evidence[0].source, "get_weather_forecast")
-        self.assertNotIn(str(marker[0]), result.evidence[0].content or "")
-        self.assertNotIn(str(marker[1]), result.evidence[0].content or "")
-
     def test_preflight_reserves_two_synthesis_turns_and_requires_a_read(self) -> None:
         configuration = _configuration(max_model_turns=3)
         with patch("core.briefings.investigation._build_agent_profile", return_value=_FakeAgentProfile()), patch(
             "core.briefings.investigation._select_deep_tools",
-            return_value=_ToolPlan(("get_active_reminders",), (_capability("get_active_reminders"),), ToolSelectionDiagnostics()),
+            return_value=_ToolPlan(("get_upcoming_calendar_events",), (_capability("get_upcoming_calendar_events"),), ToolSelectionDiagnostics()),
         ):
             with self.assertRaisesRegex(DeepInvestigationCapabilityError, "two investigation turns"):
                 validate_deep_preflight(configuration, partition="production")
@@ -217,7 +138,7 @@ class DeepBriefingTests(unittest.TestCase):
 
         configuration = _configuration()
         bounded_plan = _ToolPlan(
-            ("get_active_reminders",), (_capability("get_active_reminders"),),
+            ("get_upcoming_calendar_events",), (_capability("get_upcoming_calendar_events"),),
             ToolSelectionDiagnostics(selected_schema_tokens=80),
         )
         with patch("core.briefings.investigation._build_agent_profile", return_value=_FakeAgentProfile()), patch(
@@ -257,20 +178,20 @@ class DeepBriefingTests(unittest.TestCase):
 
     def test_curated_tools_follow_relevant_evidence_and_exclude_unavailable_candidates(self) -> None:
         catalog = SimpleNamespace(groups=[SimpleNamespace(tools=[
+            SimpleNamespace(name="get_project_desk", available=True, allowed_for_agent=True, risk="read", apex_family="projects"),
             SimpleNamespace(name="search_gmail", available=True, allowed_for_agent=True, risk="read", apex_family="mail"),
             SimpleNamespace(name="get_gmail_message", available=False, allowed_for_agent=True, risk="read", apex_family="mail"),
             SimpleNamespace(name="send_email", available=True, allowed_for_agent=True, risk="write", apex_family="mail"),
             SimpleNamespace(name="list_microsoft_todo_lists", available=True, allowed_for_agent=True, risk="read", apex_family="microsoft_todo"),
             SimpleNamespace(name="list_microsoft_todo_tasks", available=True, allowed_for_agent=True, risk="read", apex_family="microsoft_todo"),
-            SimpleNamespace(name="get_active_reminders", available=True, allowed_for_agent=True, risk="read", apex_family="schedule"),
+            SimpleNamespace(name="get_upcoming_calendar_events", available=True, allowed_for_agent=True, risk="read", apex_family="schedule"),
             SimpleNamespace(name="brave_brave_web_search", available=True, allowed_for_agent=True, risk="read", apex_family="web_search"),
             SimpleNamespace(name="search_activity_reports", available=True, allowed_for_agent=True, risk="read", apex_family="reports"),
             SimpleNamespace(name="get_activity_report", available=True, allowed_for_agent=True, risk="read", apex_family="reports"),
             SimpleNamespace(name="brave_" + "x" * 64, available=True, allowed_for_agent=True, risk="read", apex_family="web_search"),
         ])])
         descriptors = tuple(_capability(name) for name in (
-            "search_gmail", "brave_brave_web_search", "list_microsoft_todo_lists",
-            "list_microsoft_todo_tasks", "get_active_reminders"
+            "get_upcoming_calendar_events", "brave_brave_web_search",
         ))
         resolved = SimpleNamespace(
             descriptors=descriptors,
@@ -278,7 +199,7 @@ class DeepBriefingTests(unittest.TestCase):
         )
         evidence = [
             BriefingEvidence(
-                source="email", source_id="mail-1", trust="observed", content="A changed unread message.",
+                source="calendar", source_id="event-1", trust="observed", content="A changed meeting.",
                 comparison_role="current", change_kind="changed",
             ),
             BriefingEvidence(
@@ -298,19 +219,19 @@ class DeepBriefingTests(unittest.TestCase):
                 configuration=_configuration(),
                 partition="production",
                 evidence=evidence,
-                coverage=[BriefingCoverage(source="email", scope="mail", status="complete")],
+                coverage=[BriefingCoverage(source="calendar", scope="selected events", status="complete")],
             )
             eligible = _eligible_read_catalog_tools("openrouter/test-model", "production")
 
         self.assertEqual(selected.names, (
-            "search_gmail", "brave_brave_web_search", "list_microsoft_todo_lists",
-            "list_microsoft_todo_tasks", "get_active_reminders",
+            "get_upcoming_calendar_events", "brave_brave_web_search",
         ))
         self.assertNotIn("get_gmail_message", selected.names)
         self.assertNotIn("send_email", selected.names)
         self.assertEqual(resolve.call_args.args[1], list(selected.names))
         self.assertNotIn("tool_profile_id", resolve.call_args.kwargs)
-        self.assertIn("search_gmail", eligible)
+        self.assertNotIn("search_gmail", eligible)
+        self.assertNotIn("get_project_desk", eligible)
         self.assertNotIn("brave_" + "x" * 64, eligible)
         self.assertNotIn("get_gmail_message", eligible)
         self.assertNotIn("send_email", eligible)
@@ -334,9 +255,9 @@ class DeepBriefingTests(unittest.TestCase):
             ),
         ]
         plan = _ToolPlan(
-            names=("get_active_reminders",),
-            descriptors=(_capability("get_active_reminders"),),
-            diagnostics=ToolSelectionDiagnostics(offered_tool_names=["get_active_reminders"]),
+            names=("get_upcoming_calendar_events",),
+            descriptors=(_capability("get_upcoming_calendar_events"),),
+            diagnostics=ToolSelectionDiagnostics(offered_tool_names=["get_upcoming_calendar_events"]),
         )
         captured: dict[str, str] = {}
 
@@ -420,13 +341,13 @@ class DeepBriefingTests(unittest.TestCase):
         self.assertEqual(raised.exception.category, CapabilityErrorCategory.UNAVAILABLE)
 
     def test_investigation_bounds_tools_and_captures_only_untrusted_results(self) -> None:
-        descriptor = _capability("get_active_reminders")
+        descriptor = _capability("get_upcoming_calendar_events")
         plan = _ToolPlan(
-            names=("get_active_reminders",),
+            names=("get_upcoming_calendar_events",),
             descriptors=(descriptor,),
             diagnostics=ToolSelectionDiagnostics(
-                requested_tool_names=["get_active_reminders"],
-                offered_tool_names=["get_active_reminders"],
+                requested_tool_names=["get_upcoming_calendar_events"],
+                offered_tool_names=["get_upcoming_calendar_events"],
                 selected_schema_tokens=64,
             ),
         )
@@ -435,13 +356,13 @@ class DeepBriefingTests(unittest.TestCase):
         def fake_loop(_request, _provider, profile, **kwargs):
             captured["profile"] = profile
             kwargs["activity_observer"]("model.started", {"turn": 2})
-            output = kwargs["tools_dispatcher"]("get_active_reminders", {})
+            output = kwargs["tools_dispatcher"]("get_upcoming_calendar_events", {})
             return AgentQueryResponse(
                 answer="This answer must not be saved.",
                 agent_used={},
-                tool_trace=[{"name": "get_active_reminders", "status": "ok"}],
+                tool_trace=[{"name": "get_upcoming_calendar_events", "status": "ok"}],
                 tool_outputs=[{
-                    "name": "get_active_reminders",
+                    "name": "get_upcoming_calendar_events",
                     "status": "ok",
                     "output": output,
                 }],
@@ -478,18 +399,18 @@ class DeepBriefingTests(unittest.TestCase):
         self.assertEqual(result.metadata.tool_calls_used, 1)
         self.assertEqual(result.metadata.result_count, 1)
         self.assertEqual(result.metadata.status, "limited")
-        self.assertEqual(result.evidence[0].source, "get_active_reminders")
+        self.assertEqual(result.evidence[0].source, "get_upcoming_calendar_events")
         self.assertEqual(result.evidence[0].trust, "untrusted")
         self.assertIn("captured ", result.evidence[0].content or "")
         self.assertIn("read results were truncated", " ".join(result.metadata.limitations))
         self.assertNotIn("This answer must not be saved", result.evidence[0].content or "")
 
     def test_display_policy_drift_after_read_keeps_the_captured_read_result(self) -> None:
-        descriptor = _capability("get_active_reminders")
+        descriptor = _capability("get_upcoming_calendar_events")
         plan = _ToolPlan(
-            names=("get_active_reminders",),
+            names=("get_upcoming_calendar_events",),
             descriptors=(descriptor,),
-            diagnostics=ToolSelectionDiagnostics(offered_tool_names=["get_active_reminders"]),
+            diagnostics=ToolSelectionDiagnostics(offered_tool_names=["get_upcoming_calendar_events"]),
         )
 
         class Provider:
@@ -502,7 +423,7 @@ class DeepBriefingTests(unittest.TestCase):
                 self.output_token_limits.append(_kwargs.get("output_token_limit"))
                 if self.calls == 1:
                     message = AgentMessage(role="agent", tool_calls=[ToolCall(
-                        id="read-1", name="get_active_reminders", arguments={},
+                        id="read-1", name="get_upcoming_calendar_events", arguments={},
                     )])
                 else:
                     message = AgentMessage(role="agent", content="The reminder result is useful.")
@@ -531,9 +452,9 @@ class DeepBriefingTests(unittest.TestCase):
 
     def test_model_can_choose_no_read_and_global_stops_are_not_downgraded(self) -> None:
         plan = _ToolPlan(
-            names=("get_active_reminders",),
-            descriptors=(_capability("get_active_reminders"),),
-            diagnostics=ToolSelectionDiagnostics(offered_tool_names=["get_active_reminders"]),
+            names=("get_upcoming_calendar_events",),
+            descriptors=(_capability("get_upcoming_calendar_events"),),
+            diagnostics=ToolSelectionDiagnostics(offered_tool_names=["get_upcoming_calendar_events"]),
         )
         base_patches = (
             patch("core.briefings.investigation._build_agent_profile", return_value=_FakeAgentProfile()),

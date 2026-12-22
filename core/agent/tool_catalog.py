@@ -193,11 +193,11 @@ def _mcp_availability(
 
 
 def _native_availability(name: str) -> tuple[bool, str | None]:
-    """Resolve native availability from local configuration and cached health.
+    """Resolve native availability from local configuration and retrieval status.
 
     Catalog construction must stay read-only: this function only inspects
-    environment/configuration, persisted credential markers, and the latest
-    in-memory connector snapshot. It never authenticates or calls a provider.
+    environment/configuration, persisted credential markers, and local
+    retrieval status. It never authenticates or calls a provider.
     """
     if name == "get_upcoming_calendar_events":
         from core.settings import get_settings_store
@@ -220,20 +220,6 @@ def _native_availability(name: str) -> tuple[bool, str | None]:
             return False, "Local retrieval is unavailable."
 
     if name == "get_upcoming_calendar_events":
-        try:
-            from core.telemetry.service import get_telemetry_service
-
-            snapshot = get_telemetry_service().latest()
-            health = (
-                snapshot.modules.get("calendar") if snapshot is not None else None
-            )
-        except Exception:
-            health = None
-        if health is not None and health.status in {"unavailable", "disabled"}:
-            reason = health.reason_code.replace("_", " ").strip()
-            if reason and reason != "ok":
-                return False, f"Calendar is unavailable ({reason})."
-
         paths = get_runtime_paths()
         credentials_path = paths.google_credentials_path
         token_path = paths.google_token_path

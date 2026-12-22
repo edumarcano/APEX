@@ -20,25 +20,10 @@ initialize_environment()
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from clients.microsoft_todo_client import MicrosoftTodoClient, set_microsoft_todo_client
 from clients.github_client import GitHubClient
-from clients.http_sessions import ConnectorHttpSessions, set_connector_http_sessions
-
-from clients.microsoft_auth import MicrosoftTodoAuthenticationService, set_microsoft_auth_service
 from core.actions import ActionService, set_action_service
 from core.activity import ActivityService, ActivityStore, set_activity_service
-from core.activity.report_folder import (
-    ActivityReportFolder,
-    run_activity_report_folder_poller,
-    set_activity_report_folder,
-)
-from core.actions.microsoft_todo import (
-    CreateMicrosoftTodoTaskExecutor,
-    CreateMicrosoftTodoTaskVerifier,
-    MicrosoftTodoTaskMutationExecutor,
-    MicrosoftTodoTaskMutationVerifier,
-)
-from core.api.routers import activity, actions, cortex, briefings, market, mcp, microsoft_todo, portfolio, reminders, system, telemetry, voice
+from core.api.routers import actions, briefings, cortex, mcp, portfolio, system
 from core.config import (
     CORTEX_CONVERSATIONS_ARCHIVED_RETENTION_DAYS,
     CORTEX_RUNS_MAX_CONCURRENT_RUNS,
@@ -52,7 +37,7 @@ from core.device_context import DeviceContextService, set_device_context_service
 from core.agent.local_runtime.coordinator import check_idle_local_models_loop
 from core.agent.local_runtime.registry import any_local_runtime_enabled
 from core.agent.providers.llama_cpp_supervisor import get_llama_cpp_server_supervisor
-from core import database, speaker
+from core import database
 from core.conversations import ConversationService, ConversationStore, set_conversation_service
 from core.conversations.retention import purge_expired_archived_conversations
 from core.runs import CortexRunCoordinator, RunService, RunStore, set_run_coordinator, set_run_service
@@ -64,7 +49,6 @@ from core.briefings.service import (
     set_briefing_service,
     set_briefing_session_queries,
 )
-from core.briefings.speech import BriefingSpeechService, set_briefing_speech_service
 from core.briefings.store import BriefingSessionStore
 from core.knowledge import KnowledgeService, KnowledgeStore, set_knowledge_service
 from core.context_vault.runtime import ContextVaultRuntime, set_context_vault_runtime
@@ -82,7 +66,6 @@ from core.portfolio.store import PortfolioStore
 from core.mcp import load_mcp_config, set_mcp_manager
 from core.mcp.manager import MCPClientManager
 from core.runtime_logging import configure_logging
-from core.reminders import ReminderService, set_reminder_service
 from core.settings.store import get_settings_store
 from core.tracing import get_tracing_service
 
@@ -204,14 +187,10 @@ async def _run_optional_resource_idle_maintenance(
         if stop_event.is_set():
             return
 
-        for label, release in (
-            ("embedding", retrieval_service.release_if_idle),
-            ("Kokoro", speaker.release_kokoro_if_idle),
-        ):
-            try:
-                await asyncio.to_thread(release)
-            except Exception:
-                _LOGGER.exception("%s idle resource release failed", label)
+        try:
+            await asyncio.to_thread(retrieval_service.release_if_idle)
+        except Exception:
+            _LOGGER.exception("Embedding idle resource release failed")
 
 
 def _ensure_host_context(_app: FastAPI):
@@ -252,15 +231,11 @@ async def _app_lifespan(_app: FastAPI):
     idle_resource_stop: asyncio.Event | None = None
     startup_tasks: list[asyncio.Task[None]] = []
     mcp_manager: MCPClientManager | None = None
-    microsoft_auth: MicrosoftTodoAuthenticationService | None = None
-    microsoft_todo_client: MicrosoftTodoClient | None = None
-    connector_sessions: ConnectorHttpSessions | None = None
     demo_db: sqlite3.Connection | None = None
     demo_db_lock: threading.RLock | None = None
     conversation_store: ConversationStore | None = None
     run_store: RunStore | None = None
     briefing_session_store: BriefingSessionStore | None = None
-    briefing_speech_service: BriefingSpeechService | None = None
     run_coordinator: CortexRunCoordinator | None = None
     retrieval_store: RetrievalStore | None = None
     retrieval_service: RetrievalService | None = None
@@ -268,9 +243,6 @@ async def _app_lifespan(_app: FastAPI):
     activity_store: ActivityStore | None = None
     portfolio_store: PortfolioStore | None = None
     portfolio_refresh: PortfolioRefreshService | None = None
-    activity_report_folder: ActivityReportFolder | None = None
-    activity_report_folder_stop: asyncio.Event | None = None
-    activity_report_folder_task: asyncio.Task[None] | None = None
     context_vault_runtime: ContextVaultRuntime | None = None
     conversation_retention_stop: asyncio.Event | None = None
     llama_supervisor = None
@@ -300,12 +272,6 @@ async def _app_lifespan(_app: FastAPI):
             connection=demo_db,
             include_actions=not DEMO_MODE,
         )
-        if not DEMO_MODE:
-            microsoft_auth = MicrosoftTodoAuthenticationService()
-            await microsoft_auth.initialize()
-            microsoft_todo_client = MicrosoftTodoClient(microsoft_auth)
-            set_microsoft_auth_service(microsoft_auth)
-            set_microsoft_todo_client(microsoft_todo_client)
         database.initialize_db(
             include_actions=not DEMO_MODE,
             connection=demo_db if DEMO_MODE else None,
@@ -403,20 +369,7 @@ async def _app_lifespan(_app: FastAPI):
             demo_mode=DEMO_MODE,
         )
         set_activity_service(activity_service)
-        activity_report_folder = ActivityReportFolder(
-            activity_service,
-            settings_getter=lambda: get_settings_store().get_snapshot().activity_report_folder,
-            partition_getter=conversation_service.partition,
-            demo_mode=DEMO_MODE,
-        )
-        set_activity_report_folder(activity_report_folder)
-        activity_report_folder_stop = asyncio.Event()
-        activity_report_folder_task = asyncio.create_task(
-            run_activity_report_folder_poller(activity_report_folder, activity_report_folder_stop),
-            name="activity-report-folder-poller",
-        )
         if not DEMO_MODE:
-            assert microsoft_todo_client is not None
             action_service = ActionService()
             action_service.register_handler(
                 CAPABILITY_NAME,
@@ -428,32 +381,8 @@ async def _app_lifespan(_app: FastAPI):
                 executor=ContextReconciliationExecutor(knowledge_store),
                 verifier=ContextReconciliationVerifier(knowledge_store),
             )
-            action_service.register_handler(
-                "create_microsoft_todo_task",
-                executor=CreateMicrosoftTodoTaskExecutor(microsoft_todo_client),
-                verifier=CreateMicrosoftTodoTaskVerifier(microsoft_todo_client),
-            )
-            for capability_name in (
-                "update_microsoft_todo_task",
-                "complete_microsoft_todo_task",
-                "reopen_microsoft_todo_task",
-                "delete_microsoft_todo_task",
-            ):
-                action_service.register_handler(
-                    capability_name,
-                    executor=MicrosoftTodoTaskMutationExecutor(
-                        microsoft_todo_client, capability_name
-                    ),
-                    verifier=MicrosoftTodoTaskMutationVerifier(
-                        microsoft_todo_client, capability_name
-                    ),
-                )
             action_service.recover_interrupted()
             set_action_service(action_service)
-            reminder_service = ReminderService(microsoft_todo_client, action_service)
-            reminder_service.reconcile()
-            set_reminder_service(reminder_service)
-        get_settings_store()
         assert briefing_session_store is not None
         assert conversation_store is not None
         assert run_coordinator is not None
@@ -468,11 +397,6 @@ async def _app_lifespan(_app: FastAPI):
                 execute_generation=generate_briefing_generation,
             )
         )
-        briefing_speech_service = BriefingSpeechService(
-            briefing_session_store,
-            partition_getter=conversation_service.partition,
-        )
-        set_briefing_speech_service(briefing_speech_service)
         if not DEMO_MODE:
             assert conversation_store is not None
             conversation_retention_stop = asyncio.Event()
@@ -521,7 +445,6 @@ async def _app_lifespan(_app: FastAPI):
             )
             set_context_vault_runtime(context_vault_runtime)
             startup_tasks.append(context_vault_runtime.start())
-        speaker.initialize()
 
         idle_resource_stop = asyncio.Event()
         idle_resource_task = asyncio.create_task(
@@ -542,8 +465,6 @@ async def _app_lifespan(_app: FastAPI):
         if mcp_config.enabled:
             _LOGGER.info("Started MCP client runtime")
 
-        connector_sessions = ConnectorHttpSessions()
-        set_connector_http_sessions(connector_sessions)
         _app.state.lifecycle_established = True
         yield
     except BaseException as exc:
@@ -577,8 +498,6 @@ async def _app_lifespan(_app: FastAPI):
         def _remaining_shutdown_seconds() -> float:
             return max(0.0, shutdown_deadline - asyncio.get_running_loop().time())
 
-        if briefing_speech_service is not None:
-            await asyncio.to_thread(briefing_speech_service.request_shutdown)
         if run_coordinator is not None:
             try:
                 runs_drained = await asyncio.to_thread(
@@ -598,8 +517,6 @@ async def _app_lifespan(_app: FastAPI):
             idle_model_stop.set()
         if idle_resource_stop is not None:
             idle_resource_stop.set()
-        if activity_report_folder_stop is not None:
-            activity_report_folder_stop.set()
         if conversation_retention_stop is not None:
             conversation_retention_stop.set()
         if context_vault_runtime is not None:
@@ -609,8 +526,6 @@ async def _app_lifespan(_app: FastAPI):
         )
         if idle_resource_task is not None:
             application_tasks.append(idle_resource_task)
-        if activity_report_folder_task is not None:
-            application_tasks.append(activity_report_folder_task)
         if not await _drain_application_tasks(
             application_tasks,
             timeout_seconds=_remaining_shutdown_seconds(),
@@ -618,21 +533,6 @@ async def _app_lifespan(_app: FastAPI):
             raise RuntimeError(
                 "Application task shutdown drain timed out; dependencies remain open."
             )
-        if activity_report_folder is not None and not await activity_report_folder.wait_for_idle(
-            _remaining_shutdown_seconds()
-        ):
-            raise RuntimeError(
-                "Activity report folder shutdown drain timed out; dependencies remain open."
-            )
-        if briefing_speech_service is not None:
-            speech_drained = await asyncio.to_thread(
-                briefing_speech_service.close,
-                timeout_seconds=_remaining_shutdown_seconds(),
-            )
-            if speech_drained is not True:
-                raise RuntimeError(
-                    "Briefing speech shutdown drain timed out; application dependencies remain open."
-                )
         if _HTTP_REQUEST_TRACKER.active or getattr(
             _app.state, "http_shutdown_timed_out", False
         ):
@@ -657,15 +557,6 @@ async def _app_lifespan(_app: FastAPI):
                 raise RuntimeError(
                     "Retrieval shutdown timed out; application dependencies remain open."
                 )
-        kokoro_closed = await asyncio.to_thread(
-            speaker.close_kokoro,
-            _remaining_shutdown_seconds(),
-        )
-        if kokoro_closed is not True:
-            raise RuntimeError(
-                "Kokoro shutdown timed out; application dependencies remain open."
-            )
-        await _cleanup("stopping speech runtime", speaker.shutdown)
         if mcp_manager is not None:
             await _cleanup("stopping MCP client runtime", mcp_manager.shutdown)
             set_mcp_manager(None)
@@ -675,23 +566,11 @@ async def _app_lifespan(_app: FastAPI):
                 "stopping owned llama.cpp process",
                 lambda: asyncio.to_thread(llama_supervisor.shutdown_owned),
             )
-        if microsoft_auth is not None:
-            await _cleanup("stopping Microsoft authentication", microsoft_auth.shutdown)
-        if microsoft_todo_client is not None:
-            await _cleanup("closing Microsoft To Do client", microsoft_todo_client.close)
-        if connector_sessions is not None:
-            await _cleanup("closing connector HTTP sessions", connector_sessions.close)
-
-        set_connector_http_sessions(None)
-        set_microsoft_todo_client(None)
-        set_microsoft_auth_service(None)
         set_action_service(None)
-        set_reminder_service(None)
         set_conversation_service(None)
         set_run_service(None)
         set_run_coordinator(None)
         set_briefing_service(None)
-        set_briefing_speech_service(None)
         set_briefing_session_queries(None)
         set_retrieval_service(None)
         set_knowledge_service(None)
@@ -699,7 +578,6 @@ async def _app_lifespan(_app: FastAPI):
             knowledge_store.set_context_vault_change_callback(None)
         set_context_vault_runtime(None)
         set_activity_service(None)
-        set_activity_report_folder(None)
         if conversation_store is not None:
             await _cleanup("closing conversation store", conversation_store.close)
         if briefing_session_store is not None:
@@ -769,16 +647,10 @@ app.add_middleware(
 
 app.include_router(system.router)
 app.include_router(portfolio.router)
-app.include_router(activity.router)
 app.include_router(briefings.router)
-app.include_router(reminders.router)
 app.include_router(actions.router)
 app.include_router(cortex.router)
-app.include_router(market.router)
 app.include_router(mcp.router)
-app.include_router(microsoft_todo.router)
-app.include_router(telemetry.router)
-app.include_router(voice.router)
 
 
 def main() -> None:

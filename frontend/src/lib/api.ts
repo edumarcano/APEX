@@ -21,7 +21,6 @@ export const API_ENDPOINTS = {
   },
   cortexRunCancel: (runId: string) => `${API_BASE}/api/v1/cortex/runs/${encodeURIComponent(runId)}/cancel`,
   cortexRunEvents: (runId: string) => `${API_BASE}/api/v1/cortex/runs/${encodeURIComponent(runId)}/events`,
-  activityReportFolderStatus: `${API_BASE}/api/v1/activity/report-folder/status`,
   briefingSessions: (params?: { limit?: number; offset?: number }) => {
     const query = new URLSearchParams()
     if (params?.limit) query.set('limit', String(params.limit))
@@ -36,6 +35,5 @@ export const API_ENDPOINTS = {
   googleCalendarCalendars: `${API_BASE}/api/v1/google-calendar/calendars`,
   mcpStatus: `${API_BASE}/api/v1/mcp/status`,
   llamaCppStatus: `${API_BASE}/api/v1/llama-cpp/status`,
-  microsoftTodoStatus: `${API_BASE}/api/v1/microsoft-todo/status`,
   settings: `${API_BASE}/api/v1/settings`,
 } as const

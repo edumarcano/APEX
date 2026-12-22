@@ -59,6 +59,25 @@ class DistributionWorkspaceTests(unittest.TestCase):
 
 
 class DistributionSmokeCliImportTests(unittest.TestCase):
+    def test_installed_webview_command_is_accepted_by_desktop_controller(self) -> None:
+        from scripts import smoke_desktop_shell as desktop
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = SimpleNamespace(driver=root / "driver.exe", native_driver=root / "native.exe")
+            report = SimpleNamespace(result="passed", checks=[], as_dict=lambda: {"result": "passed"})
+
+            def run(command, **kwargs):
+                self.assertEqual(command[1], "--desktop-smoke-suite")
+                return subprocess.CompletedProcess(command, desktop.main(command[2:]))
+
+            with patch.object(distribution, "_run", side_effect=run), patch.object(
+                desktop, "_run_smoke", return_value=report,
+            ) as launch:
+                distribution._run_installed_ui_checks(root / "probe.exe", root, root, args, suffix="fresh")
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.kwargs["application"], (root / "apex-desktop.exe").resolve())
+
     def test_installed_host_lazy_import_works_from_unrelated_directory(self) -> None:
         script = Path(distribution.__file__).resolve()
         with tempfile.TemporaryDirectory() as temporary:

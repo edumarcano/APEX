@@ -38,7 +38,6 @@ from core.briefings.models import (
     build_canonical_artifact,
 )
 from core.briefings.runtime import resolve_briefing_configuration
-from core.briefings.speech import BriefingSpeechService
 from core.briefings.service import (
     BriefingGenerationOutput,
     BriefingSessionQueries,
@@ -75,19 +74,6 @@ class BriefingSessionApiTests(unittest.TestCase):
         self.queries = BriefingSessionQueries(
             self.session_store, lambda: self.partition
         )
-        self.voice_settings = ("manual", "pyttsx3", "female")
-        self.user_designation = ""
-        self.speech_service = BriefingSpeechService(
-            self.session_store,
-            partition_getter=lambda: self.partition,
-            voice_settings_reader=lambda: self.voice_settings,
-            user_designation_reader=lambda: self.user_designation,
-        )
-        self.speech_patch = patch(
-            "core.api.routers.briefings.get_briefing_speech_service",
-            return_value=self.speech_service,
-        )
-        self.speech_patch.start()
         self.query_patch = patch(
             "core.api.routers.briefings.get_briefing_session_queries",
             return_value=self.queries,
@@ -99,8 +85,6 @@ class BriefingSessionApiTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.query_patch.stop()
-        self.speech_patch.stop()
-        self.speech_service.close(timeout_seconds=2)
         self.coordinator.close(timeout_seconds=2)
         self.session_store.close()
         self.run_store.close()
@@ -197,10 +181,10 @@ class BriefingSessionApiTests(unittest.TestCase):
         profile = SimpleNamespace(maximum_context_window=16_384)
         with ExitStack() as stack:
             stack.enter_context(
-                patch("core.briefings.daily._collect_snapshot", return_value=(None, None))
+                patch("core.briefings.daily.collect_calendar", return_value=(None, None))
             )
             stack.enter_context(
-                patch("core.briefings.daily._telemetry_inputs", return_value=(coverage, [evidence]))
+                patch("core.briefings.daily._calendar_inputs", return_value=(coverage, [evidence]))
             )
             stack.enter_context(
                 patch("core.briefings.daily._personal_inputs", return_value=([], []))
@@ -248,7 +232,7 @@ class BriefingSessionApiTests(unittest.TestCase):
             patch("core.settings.get_settings_store") as preferences,
             patch("core.api.routers.briefings.get_briefing_service", return_value=service),
             patch("core.briefings.daily.execute_single_call", return_value=result) as model,
-            patch("core.briefings.daily._collect_snapshot") as telemetry,
+            patch("core.briefings.daily.collect_calendar") as telemetry,
             patch("core.briefings.daily._personal_inputs") as personal,
         ):
             preferences.return_value.get_snapshot.return_value.ask_apex = settings
@@ -279,7 +263,7 @@ class BriefingSessionApiTests(unittest.TestCase):
             for other in ({}, {"project_scope": "all"}, {**query, "project_id": b.id}):
                 with self.subTest(other=other):
                     self.assertNotIn(str(session.id), self.client.get(root, params=other).text)
-                    for path in (url, evidence_url, url + "/speech"):
+                    for path in (url, evidence_url):
                         self.assertEqual(self.client.get(path, params=other).status_code, 404)
                     self.assertEqual(self.client.post(url + "/presented", params=other).status_code, 404)
             with bind_project(access):
@@ -296,8 +280,6 @@ class BriefingSessionApiTests(unittest.TestCase):
             with bind_project(access):
                 comparison = self.queries.get(second.session.id).artifact.comparison
                 self.assertEqual(comparison.sources[0].baseline_session_id, session.id)
-            settings.allow_project_cloud = False
-            self.assertEqual(self.client.post(url + "/speech/prepare", params=query).status_code, 403)
             for invalid in ({"project_id": a.id}, {"project_scope": "project"}, {**query, "project_scope": "all"}):
                 self.assertEqual(self.client.get(root, params=invalid).status_code, 422)
 
@@ -390,7 +372,7 @@ class BriefingSessionApiTests(unittest.TestCase):
             patch("core.config.DEMO_MODE", True),
             patch("core.briefings.runtime.DEMO_MODE", True),
             patch("core.briefings.daily.execute_single_call") as model,
-            patch("core.briefings.daily._collect_snapshot") as telemetry,
+            patch("core.briefings.daily.collect_calendar") as telemetry,
             patch("core.portfolio.lynx.get_project_activity", side_effect=sqlite3.OperationalError("private")),
         ):
             access = admit_project(scope, store)

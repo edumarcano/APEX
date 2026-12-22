@@ -6,8 +6,6 @@ import json
 import sqlite3
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest import mock
 from uuid import uuid4
 
 from core.activity.models import ActivityReportContent
@@ -15,7 +13,6 @@ from core.activity.review import ActivityContextReviewService
 from core.activity.service import ActivityService
 from core.activity.store import ActivityStore
 from core.actions import ActionService, ActionStore
-from core.api.routers import activity as activity_router
 from core.knowledge import KnowledgeService, KnowledgeStore
 from core.knowledge.capture import CAPABILITY_NAME, ContextCaptureExecutor, ContextCaptureVerifier
 from core.knowledge.store import KnowledgeConflictError
@@ -37,7 +34,6 @@ class ActivityReviewRefreshTests(unittest.TestCase):
         self.activity_store.initialize()
         self.activity = ActivityService(self.activity_store)
         self.actions = ActionService(ActionStore(self.path))
-        conversations = SimpleNamespace()
         self.actions.register_handler(
             CAPABILITY_NAME,
             executor=ContextCaptureExecutor(self.knowledge_store),
@@ -73,17 +69,9 @@ class ActivityReviewRefreshTests(unittest.TestCase):
             "predicate": "status", "object_entity": None, "object_value": "active", "effective_at": None,
         }
 
-    def _list_activity_reviews(self, report_id, *, partition: str = "production"):
-        with (
-            mock.patch.object(activity_router, "get_activity_service", return_value=self.activity),
-            mock.patch.object(activity_router, "get_knowledge_service", return_value=self.knowledge),
-            mock.patch.object(activity_router, "get_action_service", return_value=self.actions),
-            mock.patch.object(
-                activity_router, "get_conversation_service",
-                return_value=SimpleNamespace(partition=lambda: partition),
-            ),
-        ):
-            return activity_router.list_activity_context_reviews(report_id)
+    def _linked_review(self, report_id):
+        [link] = self.activity.context_review_links(report_id, partition="production")
+        return self.reviews.resolve_linked_review(link, partition="production")
 
     def _remove_activity_proposal_hash(self, review_id) -> None:
         """Model evidence written by an earlier beta.4 build."""
@@ -102,7 +90,7 @@ class ActivityReviewRefreshTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_inbox_and_identical_retry_follow_refreshed_review_through_acceptance(self) -> None:
+    def test_linked_review_and_identical_retry_follow_refreshed_review_through_acceptance(self) -> None:
         report = self._report()
         capture = self._capture()
         stale = self.reviews.propose(
@@ -139,9 +127,8 @@ class ActivityReviewRefreshTests(unittest.TestCase):
             },
         )
 
-        inbox_reviews = self._list_activity_reviews(report.id)
-        self.assertEqual(len(inbox_reviews), 1)
-        self.assertEqual((inbox_reviews[0].review.id, inbox_reviews[0].review.decision), (str(replacement.id), "pending"))
+        review = self._linked_review(report.id)
+        self.assertEqual((review.id, review.decision), (replacement.id, "pending"))
         link = self.activity_store.context_review_link(
             report_id=report.id, partition="production", finding_reference="/findings/0",
             proposal_hash=self.reviews._proposal_hash(
@@ -183,9 +170,9 @@ class ActivityReviewRefreshTests(unittest.TestCase):
             expected_revisions={}, reason_codes=("external_activity", "refresh_revalidated"),
         )
 
-        inbox_reviews = self._list_activity_reviews(report.id, partition="production")
-        self.assertEqual([item.review.id for item in inbox_reviews], [str(linked.id)])
-        self.assertEqual(inbox_reviews[0].review.partition, "production")
+        review = self._linked_review(report.id)
+        self.assertEqual(review.id, linked.id)
+        self.assertEqual(review.partition, "production")
 
     def test_corrected_proposal_retry_matches_after_refresh_updates_expected_record_revision(self) -> None:
         original, _source, _outcome = self.knowledge_store.apply_capture(

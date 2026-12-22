@@ -1,4 +1,4 @@
-"""Regression coverage for lifecycle-owned synchronous connector sessions."""
+"""Regression coverage for application lifespan and HTTP request shutdown."""
 
 from __future__ import annotations
 
@@ -13,159 +13,10 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from tests.support import LOOPBACK_API_BASE_URL
-from clients import market_client, sports_client, weather_client
-from clients.http_sessions import (
-    ConnectorHttpSessions,
-    get_connector_http_session,
-    reset_connector_http_sessions_for_tests,
-    set_connector_http_sessions,
-)
 from core.runtime_paths import RuntimePaths
 
 
-class _Response:
-    def __init__(self, payload: object, status_code: int = 200) -> None:
-        self.payload = payload
-        self.status_code = status_code
-
-    def json(self) -> object:
-        return self.payload
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
-
-
-class _Session:
-    def __init__(self, response: _Response | list[_Response]) -> None:
-        self.response = response
-        self.calls: list[tuple[str, dict[str, object]]] = []
-        self.close_calls = 0
-
-    def get(self, url: str, **kwargs: object) -> _Response:
-        self.calls.append((url, kwargs))
-        if isinstance(self.response, list):
-            return self.response.pop(0)
-        return self.response
-
-    def close(self) -> None:
-        self.close_calls += 1
-
-
-class ConnectorHttpSessionsTests(unittest.TestCase):
-    def tearDown(self) -> None:
-        reset_connector_http_sessions_for_tests()
-
-    def test_creates_one_session_per_provider_and_closes_each_once(self) -> None:
-        sessions: list[_Session] = []
-
-        def factory() -> _Session:
-            session = _Session(_Response({}))
-            sessions.append(session)
-            return session
-
-        registry = ConnectorHttpSessions(session_factory=factory)
-        self.assertEqual(len(sessions), 3)
-        self.assertIsNot(registry.for_connector("market"), registry.for_connector("weather"))
-
-        registry.close()
-        registry.close()
-
-        self.assertEqual([session.close_calls for session in sessions], [1, 1, 1])
-
-    def test_installed_registry_is_available_and_can_be_cleared(self) -> None:
-        registry = ConnectorHttpSessions(
-            session_factory=lambda: _Session(_Response({}))
-        )
-        set_connector_http_sessions(registry)
-
-        self.assertIsNotNone(get_connector_http_session("market"))
-
-        reset_connector_http_sessions_for_tests()
-        self.assertIsNone(get_connector_http_session("market"))
-        registry.close()
-
-    def test_market_uses_installed_session_and_falls_back_without_one(self) -> None:
-        response = _Response({"Time Series (Daily)": {}})
-        session = _Session(response)
-        with mock.patch.object(
-            market_client, "get_connector_http_session", return_value=session
-        ), mock.patch.object(market_client.requests, "get") as top_level_get:
-            market_client._alpha_vantage_get({"symbol": "SPY"})
-
-        self.assertEqual(len(session.calls), 1)
-        top_level_get.assert_not_called()
-
-        with mock.patch.object(
-            market_client, "get_connector_http_session", return_value=None
-        ), mock.patch.object(
-            market_client.requests, "get", return_value=response
-        ) as top_level_get:
-            market_client._alpha_vantage_get({"symbol": "SPY"})
-        top_level_get.assert_called_once()
-
-    def test_weather_and_sports_use_installed_sessions(self) -> None:
-        weather_session = _Session(
-            [
-                _Response({"results": [{"latitude": 42.36, "longitude": -71.06}]}),
-                _Response({"current": {"temperature_2m": 70, "weather_code": 0}}),
-            ]
-        )
-        with mock.patch.dict(
-            "os.environ",
-            {"TARGET_LOCATION": "Boston"},
-            clear=False,
-        ), mock.patch.object(
-            weather_client, "get_connector_http_session", return_value=weather_session
-        ):
-            result = weather_client.collect_weather()
-        self.assertEqual(result.status, "healthy")
-        self.assertEqual(len(weather_session.calls), 2)
-
-        fallback_responses = [
-            _Response({"results": [{"latitude": 42.36, "longitude": -71.06}]}),
-            _Response({"current": {"temperature_2m": 70, "weather_code": 0}}),
-        ]
-        with mock.patch.dict(
-            "os.environ",
-            {"TARGET_LOCATION": "Boston"},
-            clear=False,
-        ), mock.patch.object(
-            weather_client, "get_connector_http_session", return_value=None
-        ), mock.patch.object(
-            weather_client.requests, "get", side_effect=fallback_responses
-        ) as weather_get:
-            weather_client.collect_weather()
-        self.assertEqual(weather_get.call_count, 2)
-
-        sports_session = _Session(
-            _Response(
-                {
-                    "MRData": {
-                        "RaceTable": {
-                            "season": "2026",
-                            "Races": [],
-                        }
-                    }
-                }
-            )
-        )
-        with mock.patch.object(
-            sports_client, "get_connector_http_session", return_value=sports_session
-        ):
-            sports_client.fetch_f1_season_calendar()
-        self.assertEqual(len(sports_session.calls), 1)
-
-        with mock.patch.object(
-            sports_client, "get_connector_http_session", return_value=None
-        ), mock.patch.object(
-            sports_client.requests, "get", return_value=sports_session.response
-        ) as sports_get:
-            sports_client.fetch_f1_season_calendar()
-        sports_get.assert_called_once()
-
-
-class AppHttpSessionLifecycleTests(unittest.TestCase):
+class AppLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         from core import database
 
@@ -217,7 +68,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         coordinator: mock.Mock,
         expected_error: str,
         task_drain: mock.AsyncMock | None = None,
-        speech_service: mock.Mock | None = None,
         http_timeout: bool = False,
     ) -> None:
         from core.api.app import app
@@ -230,13 +80,10 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         knowledge_store = mock.Mock()
         activity_store = mock.Mock()
         portfolio_store = mock.Mock()
-        speech_service = speech_service or mock.Mock()
-        registry = mock.Mock()
         tracing = mock.Mock()
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
-        speech_service.close.return_value = True
         demo_db = mock.Mock()
 
         with ExitStack() as stack:
@@ -263,12 +110,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
                 )
             )
             stack.enter_context(
-                mock.patch(
-                    "core.api.app.BriefingSpeechService",
-                    return_value=speech_service,
-                )
-            )
-            stack.enter_context(
                 mock.patch("core.api.app.CortexRunCoordinator", return_value=coordinator)
             )
             stack.enter_context(
@@ -286,10 +127,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.ActivityStore", return_value=activity_store))
             stack.enter_context(mock.patch("core.api.app.ActivityService", return_value=mock.Mock()))
             stack.enter_context(mock.patch("core.api.app.get_settings_store"))
-            stack.enter_context(mock.patch("core.api.app.speaker.initialize"))
-            speaker_shutdown = stack.enter_context(
-                mock.patch("core.api.app.speaker.shutdown")
-            )
             stack.enter_context(
                 mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=mock.Mock())
             )
@@ -301,9 +138,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
                 )
             )
             stack.enter_context(mock.patch("core.api.app.MCPClientManager", return_value=manager))
-            stack.enter_context(
-                mock.patch("core.api.app.ConnectorHttpSessions", return_value=registry)
-            )
             if task_drain is not None:
                 stack.enter_context(
                     mock.patch("core.api.app._drain_application_tasks", task_drain)
@@ -312,11 +146,9 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
                 "set_action_service",
                 "set_activity_service",
                 "set_briefing_session_queries",
-                "set_connector_http_sessions",
                 "set_conversation_service",
                 "set_knowledge_service",
                 "set_mcp_manager",
-                "set_reminder_service",
                 "set_retrieval_service",
                 "set_run_coordinator",
                 "set_run_service",
@@ -332,16 +164,10 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         conversation_store.close.assert_not_called()
         run_store.close.assert_not_called()
         briefing_session_store.close.assert_not_called()
-        if http_timeout:
-            speech_service.close.assert_called_once()
-            speaker_shutdown.assert_not_called()
-        else:
-            speech_service.close.assert_not_called()
         retrieval_store.close.assert_not_called()
         knowledge_store.close.assert_not_called()
         activity_store.close.assert_not_called()
         portfolio_store.close.assert_not_called()
-        registry.close.assert_not_called()
         manager.shutdown.assert_not_awaited()
         tracing.shutdown.assert_not_called()
 
@@ -358,9 +184,9 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
 
         task_drain.assert_awaited_once()
         drained_tasks = task_drain.await_args.args[0]
-        self.assertEqual(len(drained_tasks), 2)
-        self.assertIn("activity-report-folder-poller", {task.get_name() for task in drained_tasks})
-        self.assertIn("optional-resource-idle-maintenance", {task.get_name() for task in drained_tasks})
+        names = {task.get_name() for task in drained_tasks}
+        self.assertNotIn("activity-report-folder-poller", names)
+        self.assertIn("optional-resource-idle-maintenance", names)
 
     def test_http_grace_timeout_preserves_dependencies_after_request_task_cancellation(self) -> None:
         call_order: list[str] = []
@@ -371,11 +197,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
             return True
 
         coordinator.close.side_effect = drain_runs
-        speech_service = mock.Mock()
-        speech_service.close.return_value = True
-        speech_service.request_shutdown.side_effect = lambda: call_order.append(
-            "speech_cancel"
-        )
 
         async def drain_application_tasks(*_args, **_kwargs) -> bool:
             call_order.append("application_tasks")
@@ -387,15 +208,12 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
             expected_error="HTTP request shutdown drain timed out",
             http_timeout=True,
             task_drain=task_drain,
-            speech_service=speech_service,
         )
         coordinator.close.assert_called_once()
         task_drain.assert_awaited_once()
-        speech_service.request_shutdown.assert_called_once()
-        speech_service.close.assert_called_once()
         self.assertEqual(
             call_order,
-            ["speech_cancel", "runs", "application_tasks"],
+            ["runs", "application_tasks"],
         )
 
     def test_request_tracker_keeps_a_blocked_handler_active_until_it_finishes(self) -> None:
@@ -435,30 +253,20 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
             call_order.append("run_drain")
             raise RuntimeError("drain failed")
 
-        speech_service = mock.Mock()
-        speech_service.request_shutdown.side_effect = lambda: call_order.append(
-            "speech_cancel"
-        )
         coordinator = mock.Mock()
         coordinator.close.side_effect = fail_run_drain
         self._assert_lifespan_preserves_dependencies_on_drain_failure(
             coordinator=coordinator,
             expected_error="Cortex run shutdown drain failed",
-            speech_service=speech_service,
         )
 
         coordinator.close.assert_called_once()
-        self.assertEqual(call_order, ["speech_cancel", "run_drain"])
-        speech_service.request_shutdown.assert_called_once()
+        self.assertEqual(call_order, ["run_drain"])
 
     def test_lifespan_registers_action_handlers_before_recovery_and_publication(self) -> None:
         from core.api.app import app
         from core.mcp.models import McpRuntimeConfig
 
-        auth = mock.Mock()
-        auth.initialize = mock.AsyncMock()
-        auth.shutdown = mock.AsyncMock()
-        todo_client = mock.Mock()
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
@@ -466,19 +274,16 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         activity_store = mock.Mock()
 
         with mock.patch("core.api.app.DEMO_MODE", False), mock.patch(
-            "core.api.app.MicrosoftTodoAuthenticationService", return_value=auth
-        ), mock.patch("core.api.app.MicrosoftTodoClient", return_value=todo_client), mock.patch(
             "core.api.app.ActionService", return_value=action_service
         ), mock.patch("core.api.app.set_action_service") as set_action_service, mock.patch(
             "core.api.app.get_llama_cpp_server_supervisor", return_value=mock.Mock()
         ), mock.patch("core.api.app.any_local_runtime_enabled", return_value=False), mock.patch(
             "core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={})
         ), mock.patch("core.api.app.MCPClientManager", return_value=manager), mock.patch(
-            "core.api.app.ConnectorHttpSessions", return_value=mock.Mock()
-        ), mock.patch("core.api.app.ReminderService"
-        ), mock.patch("core.api.app.configure_logging"), mock.patch(
+            "core.api.app.configure_logging"
+        ), mock.patch(
             "core.api.app.database.initialize_db"
-        ), mock.patch("core.api.app.get_settings_store"), mock.patch("core.api.app.speaker.initialize"), mock.patch(
+        ), mock.patch("core.api.app.get_settings_store"), mock.patch(
             "core.api.app.ActivityStore", return_value=activity_store
         ), mock.patch("core.api.app.ActivityService"), mock.patch("core.api.app.set_activity_service"):
             with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
@@ -489,15 +294,10 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
             [
                 "remember_personal_context",
                 "reconcile_personal_context",
-                "create_microsoft_todo_task",
-                "update_microsoft_todo_task",
-                "complete_microsoft_todo_task",
-                "reopen_microsoft_todo_task",
-                "delete_microsoft_todo_task",
             ],
         )
         self.assertEqual(
-            action_service.mock_calls[:8],
+            action_service.mock_calls[:3],
             [
                 mock.call.register_handler(
                     name, executor=mock.ANY, verifier=mock.ANY
@@ -505,11 +305,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
                 for name in (
                     "remember_personal_context",
                     "reconcile_personal_context",
-                    "create_microsoft_todo_task",
-                    "update_microsoft_todo_task",
-                    "complete_microsoft_todo_task",
-                    "reopen_microsoft_todo_task",
-                    "delete_microsoft_todo_task",
                 )
             ]
             + [mock.call.recover_interrupted()],
@@ -523,29 +318,22 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         from core.api.app import app
         from core.mcp.models import McpRuntimeConfig
 
-        auth = mock.Mock()
-        auth.initialize = mock.AsyncMock()
-        auth.shutdown = mock.AsyncMock()
-        todo_client = mock.Mock()
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
         activity_store = mock.Mock()
 
         with mock.patch("core.api.app.DEMO_MODE", True), mock.patch(
-            "core.api.app.MicrosoftTodoAuthenticationService", return_value=auth
-        ), mock.patch("core.api.app.MicrosoftTodoClient", return_value=todo_client), mock.patch(
             "core.api.app.ActionService", side_effect=AssertionError("action ledger accessed")
         ), mock.patch("core.api.app.set_action_service") as set_action_service, mock.patch(
             "core.api.app.get_llama_cpp_server_supervisor", return_value=mock.Mock()
         ), mock.patch("core.api.app.any_local_runtime_enabled", return_value=False), mock.patch(
             "core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={})
         ), mock.patch("core.api.app.MCPClientManager", return_value=manager), mock.patch(
-            "core.api.app.ConnectorHttpSessions", return_value=mock.Mock()
-        ), mock.patch("core.api.app.ReminderService", side_effect=AssertionError("reminder service accessed")
-        ), mock.patch("core.api.app.configure_logging"), mock.patch(
+            "core.api.app.configure_logging"
+        ), mock.patch(
             "core.api.app.database.initialize_db"
-        ), mock.patch("core.api.app.get_settings_store"), mock.patch("core.api.app.speaker.initialize"), mock.patch(
+        ), mock.patch("core.api.app.get_settings_store"), mock.patch(
             "core.api.app.ActivityStore", return_value=activity_store
         ), mock.patch("core.api.app.ActivityService"), mock.patch("core.api.app.set_activity_service"):
             with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
@@ -553,76 +341,16 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
 
         self.assertEqual(set_action_service.call_args_list, [mock.call(None)])
 
-    def test_lifespan_creates_installs_closes_and_clears_registry(self) -> None:
+    def test_lifespan_stops_owned_models_when_mcp_shutdown_fails(self) -> None:
         from core.api.app import app
         from core.mcp.models import McpRuntimeConfig
 
-        registry = mock.Mock()
         supervisor = mock.Mock()
-        auth = mock.Mock()
-        auth.initialize = mock.AsyncMock()
-        auth.shutdown = mock.AsyncMock()
-        todo_client = mock.Mock()
-        manager = mock.Mock()
-        manager.start = mock.AsyncMock()
-        manager.shutdown = mock.AsyncMock()
-
-        with mock.patch("core.api.app.ConnectorHttpSessions", return_value=registry) as factory, mock.patch(
-            "core.api.app.set_connector_http_sessions"
-        ) as set_sessions, mock.patch(
-            "core.api.app.MicrosoftTodoAuthenticationService", return_value=auth
-        ), mock.patch(
-            "core.api.app.MicrosoftTodoClient", return_value=todo_client
-        ), mock.patch(
-            "core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor
-        ), mock.patch(
-            "core.api.app.any_local_runtime_enabled", return_value=False
-        ), mock.patch(
-            "core.api.app.load_mcp_config",
-            return_value=McpRuntimeConfig(enabled=False, servers={}),
-        ), mock.patch(
-            "core.api.app.MCPClientManager", return_value=manager
-        ), mock.patch("core.api.app.ReminderService"
-        ), mock.patch("core.api.app.configure_logging"), mock.patch(
-            "core.api.app.database.initialize_db"
-        ), mock.patch(
-            "core.api.app.get_settings_store"
-        ), mock.patch("core.api.app.ActivityStore"), mock.patch("core.api.app.ActivityService"), mock.patch(
-            "core.api.app.set_activity_service"
-        ):
-            with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
-                factory.assert_called_once_with()
-                set_sessions.assert_called_once_with(registry)
-                auth.initialize.assert_awaited_once_with()
-
-        registry.close.assert_called_once_with()
-        self.assertEqual(
-            set_sessions.call_args_list,
-            [mock.call(registry), mock.call(None)],
-        )
-        supervisor.ensure_ready.assert_not_called()
-
-    def test_lifespan_closes_sessions_when_mcp_shutdown_fails(self) -> None:
-        from core.api.app import app
-        from core.mcp.models import McpRuntimeConfig
-
-        registry = mock.Mock()
-        supervisor = mock.Mock()
-        auth = mock.Mock()
-        auth.initialize = mock.AsyncMock()
-        auth.shutdown = mock.AsyncMock()
-        todo_client = mock.Mock()
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock(side_effect=RuntimeError("shutdown failed"))
 
-        with mock.patch("core.api.app.ConnectorHttpSessions", return_value=registry), mock.patch(
-            "core.api.app.set_connector_http_sessions"
-        ) as set_sessions, mock.patch(
-            "core.api.app.MicrosoftTodoAuthenticationService", return_value=auth
-        ), mock.patch(
-            "core.api.app.MicrosoftTodoClient", return_value=todo_client
-        ), mock.patch(
+        with mock.patch(
             "core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor
         ), mock.patch(
             "core.api.app.any_local_runtime_enabled", return_value=False
@@ -631,7 +359,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
             return_value=McpRuntimeConfig(enabled=False, servers={}),
         ), mock.patch(
             "core.api.app.MCPClientManager", return_value=manager
-        ), mock.patch("core.api.app.ReminderService"
         ), mock.patch("core.api.app.configure_logging"), mock.patch(
             "core.api.app.database.initialize_db"
         ), mock.patch(
@@ -639,12 +366,11 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         ), mock.patch("core.api.app.ActivityStore"), mock.patch("core.api.app.ActivityService"), mock.patch(
             "core.api.app.set_activity_service"
         ):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "shutdown failed"):
                 with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
                     pass
 
-        registry.close.assert_called_once_with()
-        self.assertEqual(set_sessions.call_args_list[-1], mock.call(None))
+        supervisor.shutdown_owned.assert_called_once_with()
 
     def test_partial_lifespan_startup_closes_acquired_run_resources(self) -> None:
         from core.api.app import app
@@ -705,19 +431,6 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.ActivityService", return_value=mock.Mock()))
             stack.enter_context(mock.patch("core.api.app.set_activity_service"))
             stack.enter_context(mock.patch("core.api.app.get_settings_store"))
-            stack.enter_context(mock.patch("core.api.app.speaker.initialize"))
-            stack.enter_context(
-                mock.patch(
-                    "core.api.app.speaker.shutdown",
-                    side_effect=lambda: call_order.append("speaker_shutdown"),
-                )
-            )
-            stack.enter_context(
-                mock.patch(
-                    "core.api.app.speaker.close_kokoro",
-                    side_effect=lambda _timeout: call_order.append("kokoro_close") or True,
-                )
-            )
             stack.enter_context(
                 mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor)
             )
@@ -743,9 +456,7 @@ class AppHttpSessionLifecycleTests(unittest.TestCase):
         portfolio_store.close.assert_called_once_with()
         tracing.shutdown.assert_called_once_with()
         retrieval_service.close.assert_called_once_with(timeout_seconds=mock.ANY)
-        self.assertLess(call_order.index("retrieval_close"), call_order.index("kokoro_close"))
-        self.assertLess(call_order.index("kokoro_close"), call_order.index("speaker_shutdown"))
-        self.assertLess(call_order.index("speaker_shutdown"), call_order.index("conversation_store_close"))
+        self.assertLess(call_order.index("retrieval_close"), call_order.index("conversation_store_close"))
 
 
 class ApplicationTaskDrainTests(unittest.IsolatedAsyncioTestCase):
@@ -765,7 +476,7 @@ class ApplicationTaskDrainTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OptionalResourceIdleMaintenanceTests(unittest.IsolatedAsyncioTestCase):
-    async def test_sweep_runs_after_idle_interval_and_offloads_both_releases(self) -> None:
+    async def test_sweep_runs_after_idle_interval_and_offloads_embedding_release(self) -> None:
         from core.api.app import (
             OPTIONAL_RESOURCE_IDLE_SWEEP_SECONDS,
             _run_optional_resource_idle_maintenance,
@@ -777,10 +488,6 @@ class OptionalResourceIdleMaintenanceTests(unittest.IsolatedAsyncioTestCase):
         loop_thread = threading.get_ident()
 
         def release_retrieval() -> bool:
-            release_threads.append(threading.get_ident())
-            return True
-
-        def release_speaker() -> bool:
             release_threads.append(threading.get_ident())
             return True
 
@@ -801,9 +508,7 @@ class OptionalResourceIdleMaintenanceTests(unittest.IsolatedAsyncioTestCase):
             _run_optional_resource_idle_maintenance(retrieval, stop_event)
         )
         try:
-            with mock.patch("core.api.app.asyncio.wait_for", side_effect=advance_fake_clock), mock.patch(
-                "core.api.app.speaker.release_kokoro_if_idle", side_effect=release_speaker
-            ):
+            with mock.patch("core.api.app.asyncio.wait_for", side_effect=advance_fake_clock):
                 await task
         finally:
             if not task.done():
@@ -812,7 +517,7 @@ class OptionalResourceIdleMaintenanceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(wait_calls, 2)
         retrieval.release_if_idle.assert_called_once_with()
-        self.assertEqual(len(release_threads), 2)
+        self.assertEqual(len(release_threads), 1)
         self.assertTrue(all(thread_id != loop_thread for thread_id in release_threads))
 
 

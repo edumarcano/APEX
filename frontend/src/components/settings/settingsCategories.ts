@@ -66,7 +66,7 @@ export function getCategoryDirtyMap(
     projects: false,
     intelligence: Boolean(patch.user_designation !== undefined || patch.agent_display_name !== undefined ||
       patch.ask_apex || patch.llama_cpp),
-    integrations: Boolean(patch.features || patch.calendar || patch.mcp || patch.activity_report_folder),
+    integrations: Boolean(patch.features || patch.calendar || patch.mcp),
     desktop: Boolean(patch.desktop || patch.ui),
     system_status: false,
   }

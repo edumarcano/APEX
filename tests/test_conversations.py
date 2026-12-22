@@ -105,7 +105,7 @@ class ConversationStoreTests(unittest.TestCase):
                     ))
                 return ProviderTurnResult(message=AgentMessage(role="agent", content="Weather checked."))
 
-        with mock.patch("clients.weather_client.resolve_weather_location") as resolve:
+        with mock.patch("core.device_context.resolve_weather_location") as resolve:
             response = run_agent_loop(
                 AgentQueryRequest(prompt="Check the weather", agent="apex"),
                 Provider(),
