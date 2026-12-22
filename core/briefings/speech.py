@@ -17,6 +17,8 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from core import speaker
+from core.project_scope import bind_project, current_access
+from core.briefings.runtime import require_briefing_model
 from core.briefings.execution import ProviderFactory, execute_single_call
 from core.briefings.models import (
     BriefingGenerationConfiguration,
@@ -25,7 +27,12 @@ from core.briefings.models import (
     CanonicalBriefingArtifact,
     SpeechDeliveryStatus,
 )
-from core.briefings.store import BriefingSessionConflictError, BriefingSessionNotFoundError, BriefingSessionStore
+from core.briefings.store import (
+    BriefingSessionConflictError,
+    BriefingSessionNotFoundError,
+    BriefingSessionStore,
+    briefing_partition,
+)
 from core.config import (
     CORTEX_RUNS_SHUTDOWN_DRAIN_SECONDS,
     DEMO_MODE,
@@ -521,6 +528,7 @@ def _generate_speech_script(
     user_designation: str = "",
 ) -> BriefingSpeechScript:
     """Write and validate a script using only the session's selected model."""
+    require_briefing_model(configuration)
     speech_configuration = configuration.model_copy(update={
         "model": configuration.model.model_copy(update={
             "max_elapsed_seconds": min(MAX_SPEECH_SECONDS, configuration.model.max_elapsed_seconds),
@@ -545,6 +553,7 @@ def _generate_speech_script(
         last_parsed = None
         control.check_cancelled()
         if attempt:
+            require_briefing_model(configuration)
             prompt = _speech_prompt(
                 artifact,
                 previous_output=previous,
@@ -720,7 +729,7 @@ class BriefingSpeechService:
         return record
 
     def status(self, session_id: UUID) -> BriefingSpeechStatusResponse:
-        partition = self._partition_getter()
+        partition = briefing_partition(self._partition_getter)
         record = self._session(session_id, partition)
         assert record.artifact is not None
         artifact_hash = canonical_artifact_sha256(record.artifact)
@@ -767,7 +776,7 @@ class BriefingSpeechService:
         *,
         force: bool = False,
     ) -> tuple[BriefingSpeechStatusResponse, bool]:
-        partition = self._partition_getter()
+        partition = briefing_partition(self._partition_getter)
         record = self._session(session_id, partition)
         engine, gender = self._require_voice_enabled()
         assert record.artifact is not None
@@ -782,6 +791,15 @@ class BriefingSpeechService:
         ):
             return self.status(session_id), True
 
+        access = current_access()
+        if access:
+            try:
+                if record.configuration.execution_kind == "model":
+                    require_briefing_model(record.configuration)
+                if engine == "google":
+                    access.require_model("cloud")
+            except (PermissionError, ValueError):
+                raise BriefingSpeechNotAllowedError("project_speech_denied") from None
         user_designation = self._user_designation()
         job = _SpeechJob(
             id=uuid4(),
@@ -815,7 +833,7 @@ class BriefingSpeechService:
             self._active = job
             try:
                 job.future = self._executor.submit(
-                    self._prepare_worker,
+                    bind_project(access)(self._prepare_worker),
                     job,
                     record,
                     engine,
@@ -859,6 +877,8 @@ class BriefingSpeechService:
             if job.cancel_event.is_set():
                 raise BriefingSpeechCancelledError("speech_cancelled")
             self._require_voice_enabled()
+            if access := current_access():
+                access.require_model("cloud" if engine == "google" else "local")
             chunks, resolved_engine = speaker.synthesize_audio(
                 script.render(),
                 tts_override=engine,
@@ -956,7 +976,7 @@ class BriefingSpeechService:
             return
 
     def play(self, session_id: UUID) -> BriefingSpeechStatusResponse:
-        partition = self._partition_getter()
+        partition = briefing_partition(self._partition_getter)
         record = self._session(session_id, partition)
         self._require_voice_enabled()
         assert record.artifact is not None
@@ -989,7 +1009,9 @@ class BriefingSpeechService:
             )
             self._active = job
             try:
-                job.future = self._executor.submit(self._play_worker, job, saved["chunks"])
+                job.future = self._executor.submit(
+                    bind_project(current_access())(self._play_worker), job, saved["chunks"]
+                )
             except Exception:
                 self._active = None
                 self.store.set_speech_playback_error(
@@ -1036,7 +1058,7 @@ class BriefingSpeechService:
             )
 
     def stop(self, session_id: UUID) -> BriefingSpeechStatusResponse:
-        partition = self._partition_getter()
+        partition = briefing_partition(self._partition_getter)
         record = self._session(session_id, partition)
         assert record.artifact is not None
         artifact_hash = canonical_artifact_sha256(record.artifact)

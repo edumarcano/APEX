@@ -1,0 +1,233 @@
+"""Project consent at the model and network boundaries."""
+
+import unittest
+from itertools import product
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from fastapi import HTTPException
+from openai import APIConnectionError
+from requests import HTTPError
+
+from core.agent.capabilities import CapabilityDescriptor
+from core.agent.loop import run_agent_loop
+from core.agent.providers.gemini import GeminiProvider
+from core.agent.providers.gemini_models import GeminiModelProfile
+from core.agent.providers.llama_cpp import LlamaCppProvider
+from core.agent.providers.openrouter import OpenRouterProvider
+from core.agent.types import AgentMessage, AgentQueryRequest
+from core.api.cortex import query_agent
+from core.project_scope import ProjectScope, admit_project, bind_project
+from tests.support.agent_fixtures import GEMINI_FLASH_MODEL, build_cloud_profile, build_local_profile
+
+
+class ProjectProviderPrivacyTests(unittest.TestCase):
+    def setUp(self):
+        store = self.enterContext(patch("core.settings.get_settings_store"))
+        self.enterContext(patch("core.agent.providers.project_access.get_settings_store", store))
+        self.settings = store.return_value.get_snapshot.return_value.ask_apex
+        self.settings.sandbox_mode = False
+        self.settings.cloud.hosted_tools.google_search = True
+        self.settings.cloud.hosted_tools.google_maps = True
+        self.messages = [AgentMessage(role="user", content="private pin")]
+        self.search = CapabilityDescriptor(
+            name="demo_echo", title="Echo", description="Echo", origin="mcp",
+            risk="read", input_schema={"type": "object", "properties": {}},
+            expose_to_agent=True, expose_to_mcp_server=False, expose_to_client_display=False,
+        )
+        self.gemini = GeminiModelProfile(
+            display_name="Gemini", api_model="gemini", thinking_level="low",
+            system_instruction="", hosted_tools=frozenset({"google_search", "google_maps"}),
+        )
+
+    def scope(self, cloud, search):
+        self.settings.allow_project_cloud = cloud
+        self.settings.allow_project_search = search
+        return bind_project(admit_project(ProjectScope(kind="all"), Mock()))
+
+    def test_query_rejects_cloud_before_preparing_history(self):
+        with (
+            self.scope(False, True),
+            patch("core.api.cortex.get_settings_store") as settings,
+            patch("core.api.cortex._prepare_agent_payload") as prepare,
+            patch("core.api.cortex.model_has_credentials", return_value=True),
+            patch("core.api.cortex._execute_agent_turn") as execute,
+        ):
+            settings.return_value.get_snapshot.return_value.agent_display_name = "Lynx"
+            with self.assertRaises(PermissionError):
+                query_agent(AgentQueryRequest(
+                    model_id=GEMINI_FLASH_MODEL, prompt="continue", history=self.messages,
+                ))
+            prepare.assert_not_called()
+            execute.assert_not_called()
+
+    def test_scoped_provider_payloads(self):
+        local = build_local_profile()
+        router = build_cloud_profile()
+        for cloud, search in product((False, True), repeat=2):
+            with (
+                self.subTest(cloud=cloud, search=search),
+                self.scope(cloud, search),
+                patch("core.agent.providers.llama_cpp.get_http_session") as session,
+                patch("core.agent.providers.llama_cpp.register_local_activity"),
+                patch("core.agent.providers.gemini.genai.Client") as gemini,
+                patch("core.agent.providers.openrouter.OpenAI") as openai,
+            ):
+                post = session.return_value.post
+                post.return_value.iter_lines.return_value = [
+                    'data: {"choices":[{"delta":{"content":"ok"}}]}', "data: [DONE]",
+                ]
+                tools = [self.search, self.search.model_copy(update={"name": "demo_write", "risk": "write"})]
+                LlamaCppProvider().generate_turn(self.messages, tools, local)
+                payload = post.call_args.kwargs["json"]
+                self.assertIn("private pin", str(payload["messages"]))
+                expected = ["demo_echo"] if search else []
+                self.assertEqual([t["function"]["name"] for t in payload.get("tools", [])], expected)
+
+                stream = gemini.return_value.models.generate_content_stream
+                create = openai.return_value.chat.completions.create
+                part = SimpleNamespace(text="ok", function_call=None)
+                stream.return_value = [SimpleNamespace(candidates=[
+                    SimpleNamespace(content=SimpleNamespace(parts=[part]))
+                ])]
+                create.return_value = [{"choices": [{"delta": {"content": "ok"}}]}]
+                if not cloud:
+                    with self.assertRaises(PermissionError):
+                        GeminiProvider("fixture").generate_turn(self.messages, tools, self.gemini)
+                    with self.assertRaises(PermissionError):
+                        OpenRouterProvider("fixture").generate_turn(self.messages, tools, router)
+                    stream.assert_not_called()
+                    create.assert_not_called()
+                    continue
+
+                GeminiProvider("fixture").generate_turn(self.messages, tools, self.gemini)
+                self.assertIn("private pin", str(stream.call_args.kwargs["contents"]))
+                offered = stream.call_args.kwargs["config"].tools or []
+                self.assertEqual(any(t.google_search is not None for t in offered), search)
+                self.assertEqual(any(t.google_maps is not None for t in offered), search)
+                self.assertEqual([f.name for t in offered for f in t.function_declarations or []], expected)
+                OpenRouterProvider("fixture").generate_turn(self.messages, tools, router)
+                request = create.call_args.kwargs
+                self.assertIn("private pin", str(request["messages"]))
+                self.assertEqual([t["function"]["name"] for t in request.get("tools", [])], expected)
+
+    def test_unscoped_query_rejects_project_tool_selection(self):
+        with (
+            bind_project(None),
+            patch("core.api.cortex.get_settings_store") as store,
+            patch("core.api.cortex._execute_agent_turn") as execute,
+        ):
+            store.return_value.get_snapshot.return_value.agent_display_name = "Lynx"
+            with self.assertRaises(HTTPException) as rejected:
+                query_agent(AgentQueryRequest(
+                    model_id=GEMINI_FLASH_MODEL, prompt="read", selected_tool_names=["get_project_desk"],
+                ))
+            self.assertEqual(rejected.exception.status_code, 400)
+            execute.assert_not_called()
+
+    def test_gemini_search_revocation_blocks_unary_fallback(self):
+        def empty_stream(**kwargs):
+            self.settings.allow_project_search = False
+            part = SimpleNamespace(text="", function_call=None)
+            return [SimpleNamespace(candidates=[SimpleNamespace(
+                content=SimpleNamespace(parts=[part]), finish_reason=SimpleNamespace(name="STOP"),
+            )])]
+
+        with self.scope(True, True), patch("core.agent.providers.gemini.genai.Client") as client:
+            models = client.return_value.models
+            models.generate_content_stream.side_effect = empty_stream
+            with self.assertRaises(PermissionError):
+                GeminiProvider("fixture").generate_turn(self.messages, [], self.gemini)
+            models.generate_content_stream.assert_called_once()
+            models.generate_content.assert_not_called()
+
+    def test_openrouter_rechecks_cloud_after_retry_wait(self):
+        control = Mock()
+        control.remaining_seconds.return_value = 60
+        control.wait_retry.side_effect = lambda delay: setattr(self.settings, "allow_project_cloud", False)
+        with self.scope(True, False), patch("core.agent.providers.openrouter.OpenAI") as client:
+            create = client.return_value.chat.completions.create
+            create.side_effect = APIConnectionError(request=Mock())
+            with self.assertRaises(PermissionError):
+                OpenRouterProvider("fixture").generate_turn(
+                    self.messages, [], build_cloud_profile(), execution_control=control,
+                )
+            control.wait_retry.assert_called_once()
+            create.assert_called_once()
+
+    def test_cloud_revocation_after_tool_result_prevents_followup(self):
+        def dispatch(name, arguments):
+            self.settings.allow_project_cloud = False
+            return "private tool result"
+
+        with self.scope(True, True), patch("core.agent.providers.openrouter.OpenAI") as client:
+            create = client.return_value.chat.completions.create
+            create.return_value = [{"choices": [{"delta": {"tool_calls": [{
+                "index": 0, "id": "read", "function": {"name": self.search.name, "arguments": "{}"},
+            }]}}]}]
+            response = run_agent_loop(
+                AgentQueryRequest(prompt="search"), OpenRouterProvider("fixture"),
+                build_cloud_profile(), selected_tools=[self.search], tools_dispatcher=dispatch,
+            )
+            self.assertFalse(self.settings.allow_project_cloud)
+            self.assertTrue(response.error)
+            create.assert_called_once()
+
+    def test_search_consent_cannot_enable_disabled_gemini_tools(self):
+        with self.scope(True, True), patch("core.agent.providers.gemini.genai.Client") as client:
+            self.settings.cloud.hosted_tools.google_maps = False
+            stream = client.return_value.models.generate_content_stream
+            part = SimpleNamespace(text="ok", function_call=None)
+            stream.return_value = [SimpleNamespace(candidates=[
+                SimpleNamespace(content=SimpleNamespace(parts=[part]))
+            ])]
+            GeminiProvider("fixture").generate_turn(self.messages, [], self.gemini)
+            offered = stream.call_args.kwargs["config"].tools
+            self.assertTrue(any(t.google_search is not None for t in offered))
+            self.assertFalse(any(t.google_maps is not None for t in offered))
+
+    def test_local_overflow_retry_checks_search_again(self):
+        with self.scope(False, True), patch("core.agent.providers.llama_cpp.get_http_session") as session:
+            post = session.return_value.post
+            post.return_value.status_code = 400
+            post.return_value.json.return_value = {"error": {"message": "context length exceeded"}}
+            post.return_value.raise_for_status.side_effect = HTTPError(response=post.return_value)
+            control = Mock()
+            control.remaining_seconds.return_value = 30
+            control.before_retry.side_effect = lambda attempt: setattr(self.settings, "allow_project_search", False)
+            with self.assertRaises(PermissionError):
+                LlamaCppProvider().generate_turn(
+                    [*self.messages, AgentMessage(role="user", content="continue")],
+                    [self.search], build_local_profile(), execution_control=control,
+                )
+            control.before_retry.assert_called_once()
+            post.assert_called_once()
+
+    def test_cloud_only_query_sends_history_without_hosted_tool_instructions(self):
+        with (
+            self.scope(True, False),
+            patch("core.api.cortex.get_settings_store") as store,
+            patch("core.api.cortex.model_has_credentials", return_value=True),
+            patch("core.api.cortex.record_cloud_request_success"),
+            patch("core.api.cortex.DEMO_MODE", False),
+            patch("core.agent.providers.gemini.genai.Client") as client,
+        ):
+            snapshot = store.return_value.get_snapshot.return_value
+            snapshot.ask_apex = self.settings
+            snapshot.agent_display_name = "Lynx"
+            snapshot.user_designation = ""
+            stream = client.return_value.models.generate_content_stream
+            part = SimpleNamespace(text="ok", function_call=None)
+            stream.return_value = [SimpleNamespace(candidates=[
+                SimpleNamespace(content=SimpleNamespace(parts=[part]))
+            ])]
+            result = query_agent(AgentQueryRequest(
+                model_id=GEMINI_FLASH_MODEL, prompt="continue", history=self.messages,
+                selected_tool_names=[],
+            ))
+            self.assertIsNone(result.error)
+            request = stream.call_args.kwargs
+            self.assertIn("private pin", str(request["contents"]))
+            self.assertFalse(request["config"].tools)
+            self.assertNotIn("google_search", request["config"].system_instruction)
+            self.assertNotIn("google_maps", request["config"].system_instruction)

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from core.project_scope import ProjectScope
 from core.agent.types import AgentKey, ApexEffort, LocalReasoningMode
 
 ConversationPartition = Literal["production", "sandbox"]
@@ -27,6 +28,7 @@ def normalize_title(value: str) -> str:
 
 class ConversationCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    project_scope: ProjectScope | None = None
 
     title: str | None = None
     origin: ConversationOrigin = "hud"
@@ -42,6 +44,7 @@ class ConversationCreateRequest(BaseModel):
 
 class ConversationPatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    project_scope: ProjectScope | None = None
 
     title: str | None = None
     archived: bool | None = None
@@ -58,6 +61,7 @@ class ConversationPatchRequest(BaseModel):
 
 class ConversationTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    project_scope: ProjectScope | None = None
 
     user_message_id: UUID
     agent_message_id: UUID

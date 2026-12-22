@@ -281,7 +281,7 @@ class NormalizeRunConstraintTests(unittest.TestCase):
 
         with closing(sqlite3.connect(self.database)) as conn, conn:
             conn.execute(
-                "UPDATE schema_versions SET version=2 WHERE domain='cortex_runs'"
+                "UPDATE schema_versions SET version=3 WHERE domain='cortex_runs'"
             )
             conn.execute(
                 "UPDATE cortex_runs SET stop_reason='max_total_tokens' WHERE id=?",
@@ -343,7 +343,7 @@ class NormalizeRunConstraintTests(unittest.TestCase):
     def test_unrecognized_schema_fails_without_mutation(self) -> None:
         with closing(sqlite3.connect(self.database)) as conn, conn:
             conn.execute(
-                "UPDATE schema_versions SET version=2 WHERE domain='cortex_runs'"
+                "UPDATE schema_versions SET version=3 WHERE domain='cortex_runs'"
             )
             sql = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='cortex_runs'"

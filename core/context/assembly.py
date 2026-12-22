@@ -61,7 +61,10 @@ class ContextPolicy:
 
     @property
     def permits_retrieval(self) -> bool:
-        return self.partition == "production" and self.personal_context_enabled
+        from core.project_scope import current_access
+
+        # The personal index has no project boundary, even for All projects.
+        return self.partition == "production" and self.personal_context_enabled and current_access() is None
 
     @classmethod
     def from_settings(

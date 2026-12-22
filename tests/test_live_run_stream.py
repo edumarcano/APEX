@@ -411,7 +411,7 @@ class LiveRunStreamTests(unittest.TestCase):
         registry.complete(record.id, record)
 
         class Service:
-            def get_run(self, run_id):
+            def get_run(self, run_id, *, project_access=None):
                 self.assertEqual(run_id, record.id)
                 return record
 
@@ -424,7 +424,7 @@ class LiveRunStreamTests(unittest.TestCase):
         request = Request({"type": "http", "headers": []})
 
         async def collect() -> tuple[object, list[str]]:
-            response = await stream_cortex_run_events(record.id, request)
+            response = await stream_cortex_run_events(record.id, request, project_access=None)
             chunks = [chunk async for chunk in response.body_iterator]
             return response, chunks
 

@@ -9,7 +9,7 @@ from concurrent.futures import Future
 from dataclasses import replace
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from core.agent.catalog import AGENT_SPECS, resolve_effort
@@ -79,6 +79,7 @@ from core.knowledge.capture import CAPABILITY_NAME, ContextCaptureError, reject_
 from core.knowledge.reconciliation import CAPABILITY_NAME as RECONCILIATION_CAPABILITY_NAME
 from core.knowledge.store import KnowledgeConflictError, KnowledgeNotFoundError, KnowledgeStoreError
 from core.context import ContextAssembler, ContextPolicy
+from core.project_scope import ProjectAccess, ProjectScope, admit_project, bind_project
 from core.briefings.context import combine_context_bundles, saved_briefing_followup_context
 from core.briefings.service import get_briefing_session_queries_optional
 from core.knowledge import get_knowledge_service
@@ -746,15 +747,39 @@ def tool_catalog(model_id: str | None = None) -> ToolCatalogResponse:
     return build_tool_catalog("apex", model_id=model_id)
 
 
+def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess | None:
+    try:
+        return admit_project(scope, getattr(request.app.state, "portfolio_store", None))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Project access denied.") from exc
+
+
+def _query_access(
+    request: Request, project_scope: str | None = None, project_id: str | None = None
+) -> ProjectAccess | None:
+    if project_scope is None and project_id is None:
+        return None
+    try:
+        if any(len(request.query_params.getlist(key)) > 1 for key in ("project_scope", "project_id")):
+            raise ValueError
+        scope = ProjectScope.model_validate({"kind": project_scope, "project_id": project_id})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid project scope.") from exc
+    return _admit_scope(request, scope)
+
+
 @router.post(
     "/api/v1/cortex/tool-preflight",
     response_model=ToolPreflightResponse,
 )
-def tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse:
+def tool_preflight(request: Request, payload: ToolPreflightRequest) -> ToolPreflightResponse:
     """Estimate the next request using model-facing selected tool schemas."""
     _ensure_agent_api_access(payload.agent)
     try:
-        return build_tool_preflight(payload)
+        with bind_project(_admit_scope(request, payload.project_scope)):
+            return build_tool_preflight(payload)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Project model access denied.") from exc
     except ConversationNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -790,8 +815,8 @@ def retrieval_prepare() -> RetrievalPrepareResponse:
 
 
 @router.get("/api/v1/cortex/conversations", response_model=list[ConversationSummary])
-def list_conversations(archived: bool = False) -> list[ConversationSummary]:
-    return get_conversation_service().list(archived)
+def list_conversations(archived: bool = False, project_access: ProjectAccess | None = Depends(_query_access)) -> list[ConversationSummary]:
+    return get_conversation_service().list(archived, project_access=project_access)
 
 
 @router.post(
@@ -799,19 +824,19 @@ def list_conversations(archived: bool = False) -> list[ConversationSummary]:
     response_model=ConversationSummary,
     status_code=status.HTTP_201_CREATED,
 )
-def create_conversation(payload: ConversationCreateRequest) -> ConversationSummary:
-    return get_conversation_service().create(payload)
+def create_conversation(request: Request, payload: ConversationCreateRequest) -> ConversationSummary:
+    return get_conversation_service().create(payload, project_access=_admit_scope(request, payload.project_scope))
 
 
 @router.get(
     "/api/v1/cortex/conversations/{conversation_id}",
     response_model=ConversationDetail,
 )
-def get_conversation(conversation_id: str) -> ConversationDetail:
+def get_conversation(conversation_id: str, project_access: ProjectAccess | None = Depends(_query_access)) -> ConversationDetail:
     from uuid import UUID
 
     try:
-        return get_conversation_service().detail(UUID(conversation_id))
+        return get_conversation_service().detail(UUID(conversation_id), project_access=project_access)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation was not found.") from exc
     except (ConversationNotFoundError, ConversationConflictError) as exc:
@@ -822,11 +847,11 @@ def get_conversation(conversation_id: str) -> ConversationDetail:
     "/api/v1/cortex/conversations/{conversation_id}",
     response_model=ConversationSummary,
 )
-def patch_conversation(conversation_id: str, payload: ConversationPatchRequest) -> ConversationSummary:
+def patch_conversation(request: Request, conversation_id: str, payload: ConversationPatchRequest) -> ConversationSummary:
     from uuid import UUID
 
     try:
-        return get_conversation_service().patch(UUID(conversation_id), payload)
+        return get_conversation_service().patch(UUID(conversation_id), payload, project_access=_admit_scope(request, payload.project_scope))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation was not found.") from exc
     except (ConversationNotFoundError, ConversationConflictError) as exc:
@@ -837,11 +862,11 @@ def patch_conversation(conversation_id: str, payload: ConversationPatchRequest) 
     "/api/v1/cortex/conversations/{conversation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-def delete_conversation(conversation_id: str) -> None:
+def delete_conversation(conversation_id: str, project_access: ProjectAccess | None = Depends(_query_access)) -> None:
     from uuid import UUID
 
     try:
-        get_conversation_service().delete(UUID(conversation_id))
+        get_conversation_service().delete(UUID(conversation_id), project_access=project_access)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation was not found.") from exc
     except (ConversationNotFoundError, ConversationConflictError) as exc:
@@ -883,18 +908,24 @@ def _turn_result(conversation_id, user, agent) -> ConversationTurnResult:
     "/api/v1/cortex/conversations/{conversation_id}/turns",
     response_model=ConversationTurnResult,
 )
-def conversation_turn(conversation_id: str, payload: ConversationTurnRequest) -> ConversationTurnResult:
+def conversation_turn(request: Request, conversation_id: str, payload: ConversationTurnRequest) -> ConversationTurnResult:
     try:
         parsed_id = UUID(conversation_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation was not found.") from exc
-    _record, future = _submit_run(parsed_id, payload)
+    project_access = _admit_scope(request, payload.project_scope)
+    _record, future = _submit_run(parsed_id, payload, project_access=project_access)
     if future is not None:
         try:
             future.result()
         except RunHttpError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    return _turn_result_for_message(parsed_id, payload.agent_message_id)
+    if project_access is not None:
+        try:
+            project_access.validate()
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail="Project access denied.") from exc
+    return _turn_result_for_message(parsed_id, payload.agent_message_id, project_access=project_access)
 
 
 @router.post(
@@ -902,53 +933,59 @@ def conversation_turn(conversation_id: str, payload: ConversationTurnRequest) ->
     response_model=RunRecord,
     status_code=status.HTTP_202_ACCEPTED,
 )
-def create_conversation_run(conversation_id: str, payload: ConversationTurnRequest) -> RunRecord:
+def create_conversation_run(request: Request, conversation_id: str, payload: ConversationTurnRequest) -> RunRecord:
     try:
         parsed_id = UUID(conversation_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation was not found.") from exc
-    record, _ = _submit_run(parsed_id, payload)
+    record, _ = _submit_run(parsed_id, payload, project_access=_admit_scope(request, payload.project_scope))
     return record
 
 
 @router.get("/api/v1/cortex/runs", response_model=list[RunRecord])
 def list_cortex_runs(
+    project_access: ProjectAccess | None = Depends(_query_access),
     status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=25, ge=1, le=100),
 ) -> list[RunRecord]:
     valid_statuses = {"queued", "running", "cancelling", "completed", "failed", "cancelled", "interrupted"}
     if status_filter is not None and status_filter not in valid_statuses:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid run status.")
-    return get_run_service().list_runs(status=status_filter, limit=limit)  # type: ignore[arg-type]
+    return get_run_service().list_runs(status=status_filter, limit=limit, project_access=project_access)  # type: ignore[arg-type]
 
 
 @router.get("/api/v1/cortex/runs/{run_id}", response_model=RunRecord)
-def get_cortex_run(run_id: UUID) -> RunRecord:
+def get_cortex_run(run_id: UUID, project_access: ProjectAccess | None = Depends(_query_access)) -> RunRecord:
     try:
-        return get_run_service().get_run(run_id)
+        return get_run_service().get_run(run_id, project_access=project_access)
     except RunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run was not found.") from exc
 
 
 @router.post("/api/v1/cortex/runs/{run_id}/cancel", response_model=RunRecord)
-def cancel_cortex_run(run_id: UUID) -> RunRecord:
+def cancel_cortex_run(run_id: UUID, project_access: ProjectAccess | None = Depends(_query_access)) -> RunRecord:
     try:
-        return get_run_coordinator().cancel(run_id)
+        return get_run_coordinator().cancel(run_id, project_access=project_access)
     except RunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run was not found.") from exc
 
 
 @router.get("/api/v1/cortex/runs/{run_id}/events")
-async def stream_cortex_run_events(run_id: UUID, request: Request) -> StreamingResponse:
+async def stream_cortex_run_events(run_id: UUID, request: Request, project_access: ProjectAccess | None = Depends(_query_access)) -> StreamingResponse:
     """Stream replayable, process-local activity for one partition-bound run."""
     last_event_id = _parse_last_event_id(request.headers.get("last-event-id"))
     try:
-        record = get_run_service().get_run(run_id)
+        record = await asyncio.to_thread(get_run_service().get_run, run_id, project_access=project_access)
     except RunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run was not found.") from exc
     buffer = get_run_coordinator().events.get(run_id)
 
     async def generate():
+        if project_access is not None:
+            try:
+                await asyncio.to_thread(project_access.validate)
+            except PermissionError:
+                return
         if buffer is None:
             yield _format_sse(RunEventRegistry.durable_snapshot(record))
             return
@@ -968,6 +1005,11 @@ async def stream_cortex_run_events(run_id: UUID, request: Request) -> StreamingR
 
         while not await request.is_disconnected():
             events, gap, terminal = await asyncio.to_thread(buffer.wait_for, cursor, 15.0)
+            if project_access is not None:
+                try:
+                    await asyncio.to_thread(project_access.validate)
+                except PermissionError:
+                    return
             if gap:
                 snapshot = buffer.snapshot()
                 yield _format_sse(snapshot)
@@ -1009,13 +1051,21 @@ def _format_sse(event: RunEvent) -> str:
     return f"id: {event.sequence}\nevent: {event.type}\ndata: {data}\n\n"
 
 
-def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tuple[RunRecord, Future[object] | None]:
+def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, project_access: ProjectAccess | None = None) -> tuple[RunRecord, Future[object] | None]:
     """Prepare durable messages and submit one run through the shared coordinator."""
     service = get_conversation_service()
     coordinator = get_run_coordinator()
+    if payload.project_scope and (not project_access or project_access.scope != payload.project_scope):
+        raise HTTPException(status_code=403, detail="Project scope was not admitted.")
     admitted = False
     try:
-        detail = service.detail(conversation_id)
+        resolved = _resolved_turn_metadata(payload)
+        if project_access is not None:
+            try:
+                project_access.require_model(str(resolved["runtime"]))
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail="Project model access denied.") from exc
+        detail = service.detail(conversation_id, project_access=project_access)
         partition = detail.partition
         agent_key = payload.agent or detail.agent
         selected_tools = (
@@ -1034,10 +1084,10 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
             "selected_tool_names": selected_tools,
             "tool_profile_id": tool_profile_id,
             "snapshot_id": payload.snapshot_id,
-            **_resolved_turn_metadata(payload),
+            **resolved,
         }
         existing = coordinator.admit(
-            conversation_id=conversation_id, agent_message_id=payload.agent_message_id
+            conversation_id=conversation_id, agent_message_id=payload.agent_message_id, project_access=project_access
         )
         if existing is not None:
             _validate_replayed_turn(
@@ -1051,6 +1101,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
         admitted = True
         user, agent_message, history, replayed = service.begin_turn(
             conversation_id,
+            project_access=project_access,
             user_id=payload.user_message_id,
             agent_id=payload.agent_message_id,
             parent_id=payload.parent_message_id,
@@ -1063,7 +1114,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
         )
         if replayed:
             coordinator.abandon_admission(payload.agent_message_id)
-            existing = get_run_service().get_run_by_agent_message_id(payload.agent_message_id)
+            existing = get_run_service().get_run_by_agent_message_id(payload.agent_message_id, project_access=project_access)
             if existing is not None:
                 return existing, coordinator.future_for(existing.id)
             raise ConversationConflictError("Turn was completed before a run could be created.")
@@ -1098,45 +1149,54 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
     execution_payload = AgentQueryRequest(
         **execution_kwargs,
     )
-    context_policy = ContextPolicy.from_settings(
-        agent=agent_key,
-        partition=partition,
-        settings=get_settings_store().get_snapshot(),
-        model_id=str(request_metadata["resolved_model"]),
-    )
     try:
-        briefing_queries = get_briefing_session_queries_optional()
-        briefing_record = (
-            briefing_queries.store.find_by_conversation(conversation_id, partition)
-            if briefing_queries is not None else None
-        )
-        saved_evidence = saved_briefing_followup_context(
-            briefing_record, prompt=payload.prompt, policy=context_policy
-        )
-        remaining_policy = replace(
-            context_policy,
-            max_retrieved_tokens=max(
-                0, context_policy.max_retrieved_tokens - saved_evidence.estimated_tokens
-            ),
-        )
-        retrieved_context = ContextAssembler(
-            get_retrieval_service(), get_knowledge_service()
-        ).assemble(
-            prompt=payload.prompt,
-            conversation_id=conversation_id,
-            policy=remaining_policy,
-        )
-        context_bundle = (
-            combine_context_bundles(retrieved_context, saved_evidence)
-            if saved_evidence.enabled else retrieved_context
-        )
-    except Exception:
+        with bind_project(project_access):
+            if project_access is not None:
+                project_access.require_model(str(request_metadata["runtime"]))
+            context_policy = ContextPolicy.from_settings(
+                agent=agent_key,
+                partition=partition,
+                settings=get_settings_store().get_snapshot(),
+                model_id=str(request_metadata["resolved_model"]),
+            )
+            briefing_queries = get_briefing_session_queries_optional()
+            briefing_record = (
+                briefing_queries.store.find_by_conversation(conversation_id, partition)
+                if briefing_queries is not None else None
+            )
+            saved_evidence = saved_briefing_followup_context(
+                briefing_record, prompt=payload.prompt, policy=context_policy
+            )
+        if project_access is not None:
+            context_bundle = saved_evidence
+        else:
+            remaining_policy = replace(
+                context_policy,
+                max_retrieved_tokens=max(
+                    0, context_policy.max_retrieved_tokens - saved_evidence.estimated_tokens
+                ),
+            )
+            retrieved_context = ContextAssembler(
+                get_retrieval_service(), get_knowledge_service()
+            ).assemble(
+                prompt=payload.prompt,
+                conversation_id=conversation_id,
+                policy=remaining_policy,
+            )
+            context_bundle = (
+                combine_context_bundles(retrieved_context, saved_evidence)
+                if saved_evidence.enabled else retrieved_context
+            )
+    except Exception as exc:
         _compensate_submission_failure(
             service=service,
             coordinator=coordinator,
+            project_access=project_access,
             conversation_id=conversation_id,
             agent_message_id=agent_message.id,
         )
+        if isinstance(exc, PermissionError):
+            raise HTTPException(status_code=403, detail="Project access denied.") from exc
         raise
     limit_snapshot = RunLimitSnapshot(
         max_elapsed_seconds=CORTEX_RUNS_MAX_ELAPSED_SECONDS,
@@ -1150,18 +1210,26 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
             run_id=uuid4(), conversation_id=conversation_id, user_message_id=user.id,
             agent_message_id=agent_message.id, requested_model=str(metadata["resolved_model"]),
             limit_snapshot=limit_snapshot,
+            project_access=project_access,
             partition=partition,
         )
     except Exception:
         _compensate_submission_failure(
             service=service,
             coordinator=coordinator,
+            project_access=project_access,
             conversation_id=conversation_id,
             agent_message_id=agent_message.id,
         )
         raise
 
     def execute(control):
+        with bind_project(project_access):
+            if project_access is not None:
+                project_access.require_model(str(metadata["runtime"]))
+            return execute_query(control)
+
+    def execute_query(control):
         try:
             return query_agent(
                 execution_payload,
@@ -1193,11 +1261,12 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
         completed = service.finalize(
             conversation_id,
             agent_message.id,
+            project_access=project_access,
             answer="" if response is None else response.answer,
             status=message_status,
             response_metadata=response_data,
         )
-        if completed.status == "completed":
+        if project_access is None and completed.status == "completed":
             try:
                 get_retrieval_service().index_turn(user, completed, partition=partition)
             except Exception:
@@ -1212,6 +1281,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
         _compensate_submission_failure(
             service=service,
             coordinator=coordinator,
+            project_access=project_access,
             conversation_id=conversation_id,
             agent_message_id=agent_message.id,
             handle=handle,
@@ -1224,6 +1294,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest) -> tupl
         _compensate_submission_failure(
             service=service,
             coordinator=coordinator,
+            project_access=project_access,
             conversation_id=conversation_id,
             agent_message_id=agent_message.id,
             handle=handle,
@@ -1267,12 +1338,14 @@ def _compensate_submission_failure(
     conversation_id: UUID,
     agent_message_id: UUID,
     handle=None,
+    project_access: ProjectAccess | None = None,
 ) -> None:
     """Terminalize durable work and always return the pre-admitted worker slot."""
     try:
         service.finalize(
             conversation_id,
             agent_message_id,
+            project_access=project_access,
             answer="",
             status="failed",
             response_metadata={"error": "internal_error"},
@@ -1290,8 +1363,8 @@ def _compensate_submission_failure(
             coordinator.abandon_admission(agent_message_id)
 
 
-def _turn_result_for_message(conversation_id: UUID, agent_message_id: UUID) -> ConversationTurnResult:
-    detail = get_conversation_service().detail(conversation_id)
+def _turn_result_for_message(conversation_id: UUID, agent_message_id: UUID, *, project_access: ProjectAccess | None = None) -> ConversationTurnResult:
+    detail = get_conversation_service().detail(conversation_id, project_access=project_access)
     agent = next(message for message in detail.messages if message.id == agent_message_id)
     user = next(message for message in detail.messages if message.id == agent.parent_message_id)
     return _turn_result(conversation_id, user, agent)

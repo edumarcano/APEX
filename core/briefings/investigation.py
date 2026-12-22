@@ -35,7 +35,8 @@ from core.briefings.models import (
     BriefingGenerationConfiguration,
     BriefingInvestigationMetadata,
 )
-from core.briefings.runtime import get_visible_model_profile
+from core.briefings.runtime import get_visible_model_profile, require_briefing_model
+from core.project_scope import current_access
 from core.mcp import load_mcp_config
 from core.runs.coordinator import RunExecutionControl
 
@@ -141,6 +142,7 @@ def validate_deep_preflight(
     """Reject before run admission when Deep cannot offer a bounded read loop."""
     if configuration.execution_kind != "model" or configuration.profile.id != "deep":
         return
+    require_briefing_model(configuration)
     agent_profile = _build_agent_profile(configuration)
     turns = min(
         3,
@@ -191,6 +193,7 @@ def investigate_deep(
     partition: Literal["production", "sandbox"],
 ) -> DeepInvestigationResult:
     """Run the selected model through the shared Agent loop with read tools only."""
+    require_briefing_model(configuration)
     agent_profile = _build_agent_profile(configuration)
     turn_limit = min(
         3,
@@ -278,6 +281,7 @@ def investigate_deep(
     def dispatcher(name: str, arguments: dict[str, Any]) -> Any:
         nonlocal omitted_read_results
         control.check_cancelled()
+        require_briefing_model(configuration)
         _recheck_read_permission(
             name,
             model_id=configuration.model.model_id,
@@ -336,7 +340,7 @@ def investigate_deep(
                 activity_observer=observe_activity,
                 output_token_limit=_deep_output_token_limit(configuration),
             )
-    except ExecutionStopped:
+    except (ExecutionStopped, PermissionError):
         raise
     except Exception as exc:
         # A stage-local deadline preserves the coordinator's reserved synthesis
@@ -483,6 +487,13 @@ def _eligible_read_catalog_tools(model_id: str, partition: str) -> dict[str, Any
         model_id=model_id,
         execution_partition=partition,  # type: ignore[arg-type]
     )
+    access = current_access()
+    if access:
+        families = {"projects"}
+        if access.search_allowed():
+            families.add("web_search")
+    else:
+        families = set(_FAMILY_ORDER)
     tools: dict[str, Any] = {}
     for group in catalog.groups:
         for tool in group.tools:
@@ -491,7 +502,7 @@ def _eligible_read_catalog_tools(model_id: str, partition: str) -> dict[str, Any
                 and tool.allowed_for_agent
                 and tool.risk == "read"
                 and len(tool.name) <= 64
-                and tool.apex_family in {*_FAMILY_ORDER, "formula_1"}
+                and tool.apex_family in families
             ):
                 tools[tool.name] = tool
     return tools
@@ -537,7 +548,7 @@ def _select_deep_tools(
     if not ordered_names:
         # Relevant evidence may come only from accepted context, reviews, or
         # actions. Public web search remains a useful, bounded read source.
-        for family in _FAMILY_ORDER:
+        for family in (("projects", "web_search") if current_access() else _FAMILY_ORDER):
             for name in _family_tool_names(family, available):
                 if name not in ordered_names:
                     ordered_names.append(name)
@@ -553,7 +564,8 @@ def _select_deep_tools(
         descriptor
         for descriptor in selection.descriptors
         if (
-            descriptor.risk == "read"
+            descriptor.name in selected_names
+            and descriptor.risk == "read"
             and descriptor.expose_to_client_display
             and len(descriptor.name) <= 64
         )

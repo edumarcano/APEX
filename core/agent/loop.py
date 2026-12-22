@@ -26,6 +26,8 @@ from core.agent.providers.contract import (
     resolve_inference_provider,
 )
 from core.agent.providers.gemini_models import GeminiModelProfile
+from core.agent.providers.project_access import model_tools
+from core.project_scope import current_access
 from core.agent.local_runtime.contract import LocalModelProfile
 from core.agent.types import (
     AgentMessage,
@@ -205,6 +207,9 @@ def run_agent_loop(
     output_schema: dict[str, Any] | None = None,
     output_token_limit: int | None = None,
 ) -> AgentQueryResponse:
+    is_local = is_local_profile(profile)
+    runtime = "local" if is_local else "cloud"
+    resolved_tools, _ = model_tools(runtime, list(selected_tools or []))
     history: list[AgentMessage] = list(request.history)
     history.append(AgentMessage(role="user", content=request.prompt))
 
@@ -216,8 +221,6 @@ def run_agent_loop(
     provider_tool_events: list[ProviderToolEvent] = []
     total_tool_executions = 0
     last_model_content: str | None = None
-    is_local = is_local_profile(profile)
-    resolved_tools = list(selected_tools or [])
     allowed_tools = {tool.name for tool in resolved_tools}
     descriptors_by_name = {tool.name: tool for tool in resolved_tools}
     if tool_selection is None:
@@ -302,7 +305,7 @@ def run_agent_loop(
         for _turn in range(profile.max_tool_turns):
             if execution_control is not None:
                 execution_control.before_model_turn()
-            turn_tools: list[CapabilityDescriptor] = list(resolved_tools)
+            turn_tools, _ = model_tools(runtime, list(resolved_tools))
 
             # Withhold tools on the last permitted turn so every provider must
             # use its final model request to answer from the results already
@@ -678,6 +681,11 @@ def run_agent_loop(
     except ExecutionStopped:
         raise
     except Exception as exc:
+        if isinstance(exc, PermissionError) and current_access() is not None:
+            return response(
+                answer="Project access changed. Check the project and its privacy settings.",
+                error="Project access denied.",
+            )
         _LOGGER.exception(
             "Bounded Agent loop failed for model configuration %s",
             profile.api_model,

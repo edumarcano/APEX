@@ -5,16 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from core.agent.capabilities import CapabilityDescriptor
+from core.agent.tools import PROJECT_TOOL_NAMES
+from core.project_scope import current_access
 
-_SANDBOX_NATIVE_TOOLS = frozenset(
-    {
-        "get_weather_forecast",
-        "get_f1_driver_standings",
-        "get_f1_season_calendar",
-        "search_apex_docs",
-    }
-)
-_SANDBOX_MCP_PREFIXES = ("brave_", "alphavantage_")
+_SCOPED_TOOLS = frozenset({"get_briefing_history", *PROJECT_TOOL_NAMES})
+_SANDBOX_MCP_PREFIXES = ("brave_",)
 
 
 def is_sandbox_active(*, sandbox_mode: bool, dev_mode: bool) -> bool:
@@ -35,4 +30,6 @@ def filter_sandbox_capabilities(
 
 def is_sandbox_capability_allowed(name: str) -> bool:
     """Return whether a capability name is safe for sandbox-mode queries."""
-    return name in _SANDBOX_NATIVE_TOOLS or name.startswith(_SANDBOX_MCP_PREFIXES)
+    if name in _SCOPED_TOOLS:
+        return current_access() is not None
+    return name == "search_apex_docs" or name.startswith(_SANDBOX_MCP_PREFIXES)

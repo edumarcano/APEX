@@ -24,52 +24,8 @@ from core.actions.microsoft_todo import (
     MicrosoftTodoTaskMutationExecutor,
     MicrosoftTodoTaskMutationVerifier,
 )
-from core.agent.capabilities import CapabilityError, get_capability_descriptor, invoke_capability, validate_capability_arguments
-from core.agent.catalog import build_provider_profile
-from core.agent.loop import run_agent_loop
-from core.agent.providers.contract import ProviderTurnResult
-from core.agent.tool_profiles import get_tool_profile
-from core.agent.types import AgentMessage, AgentQueryRequest, ToolCall
-
-
-class _ProposalProvider:
-    def __init__(self, capability: str, arguments: dict[str, object]) -> None:
-        self._capability = capability
-        self._arguments = arguments
-        self._calls = 0
-
-    def generate_turn(
-        self,
-        _messages,
-        _tools,
-        _profile,
-        system_instruction_override=None,
-        *,
-        execution_control=None,
-        stream_observer=None,
-        output_schema=None,
-    ):
-        del (
-            system_instruction_override,
-            execution_control,
-            stream_observer,
-            output_schema,
-        )
-        self._calls += 1
-        if self._calls == 1:
-            return ProviderTurnResult(
-                message=AgentMessage(
-                    role="agent",
-                    tool_calls=[
-                        ToolCall(
-                            id="mutation-call",
-                            name=self._capability,
-                            arguments=self._arguments,
-                        )
-                    ],
-                )
-            )
-        return ProviderTurnResult(message=AgentMessage(role="agent", content="Proposed."))
+from core.agent.capabilities import CapabilityError, invoke_capability
+from core.agent.tool_selection import resolve_selected_tools
 
 
 def _task(**changes: object) -> TodoTask:
@@ -136,56 +92,20 @@ class MicrosoftTodoTaskMutationTests(unittest.TestCase):
             verifier=MicrosoftTodoTaskMutationVerifier(client, capability),
         )
 
-    def test_capability_contracts_direct_rejection_and_profiles(self) -> None:
-        target = {"list_id": "list-1", "task_id": "task-1", "last_modified_at": "2026-08-13T12:00:00Z"}
-        for name in (
-            "update_microsoft_todo_task",
-            "complete_microsoft_todo_task",
-            "reopen_microsoft_todo_task",
-            "delete_microsoft_todo_task",
-        ):
-            with self.assertRaises(CapabilityError):
-                invoke_capability(name, target | ({"title": "New"} if name.startswith("update") else {}))
-            for profile in ("personal_ops", "daily_planning"):
-                self.assertIn(name, get_tool_profile(profile).tool_names)
-        self.assertEqual(
-            validate_capability_arguments("update_microsoft_todo_task", target | {"due": None})["due"], None
-        )
-        for invalid in (target, target | {"due": {}}, target | {"title": " "}, target | {"extra": True}):
-            with self.assertRaises(CapabilityError):
-                validate_capability_arguments("update_microsoft_todo_task", invalid)
-
-    def test_agent_loop_proposes_update_without_contacting_graph(self) -> None:
-        capability = "update_microsoft_todo_task"
+    def test_registered_executors_cannot_restore_agent_mutations(self) -> None:
         client = _Client()
-        self._register(client, capability)
         set_action_service(self.service)
-        descriptor = get_capability_descriptor(capability)
-        provider = _ProposalProvider(
-            capability,
-            {
-                "list_id": "list-1",
-                "task_id": "task-1",
-                "last_modified_at": "2026-08-13T12:00:00Z",
-                "title": "Read",
-            },
-        )
-
-        response = run_agent_loop(
-            AgentQueryRequest(
-                prompt="Rename my task",
-                agent="apex",
-                selected_tool_names=[capability],
-            ),
-            provider,
-            build_provider_profile(native_effort=None),
-            selected_tools=[descriptor],
-            agent_key="apex",
-        )
-
-        output = response.tool_outputs[0]["output"]
-        self.assertEqual(output["status"], "proposed")
-        self.assertEqual(self.service.get(output["action_id"]).status, "proposed")
+        names = [
+            "update_microsoft_todo_task", "complete_microsoft_todo_task",
+            "reopen_microsoft_todo_task", "delete_microsoft_todo_task",
+        ]
+        for name in names:
+            self._register(client, name)
+            with self.assertRaises(CapabilityError):
+                invoke_capability(name, {"list_id": "list-1", "task_id": "task-1"})
+        selection = resolve_selected_tools("apex", names)
+        self.assertEqual(selection.descriptors, ())
+        self.assertEqual(selection.diagnostics.rejected_tool_names, names)
         self.assertEqual(client.calls, [])
 
     def test_update_prechecks_then_patches_once_and_verifies_requested_fields(self) -> None:

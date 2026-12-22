@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from core.agent.catalog import local_reasoning_modes_for_model
+from core.project_scope import current_access
 from core.agent.local_runtime.registry import get_local_runtime_backend
 from core.agent.model_catalog import (
     ModelProfile,
@@ -72,6 +73,8 @@ def resolve_briefing_configuration(
         raise BriefingModelConfigurationError(
             "The selected model is not available in the current environment."
         )
+    if access := current_access():
+        access.require_model(profile.runtime)
     if not model_has_credentials(profile):
         raise BriefingModelConfigurationError(
             f"Configure {profile.credential_env} before using the selected model."
@@ -199,3 +202,13 @@ def get_visible_model_profile(model_id: str) -> ModelProfile:
     raise BriefingModelConfigurationError(
         "The selected model is not available in the current environment."
     )
+
+
+def require_briefing_model(configuration: BriefingGenerationConfiguration) -> None:
+    """Check the effective catalog runtime before constructing a project prompt."""
+    access = current_access()
+    if access:
+        profile = get_visible_model_profile(configuration.model.model_id)
+        access.require_model(profile.runtime)
+        if profile.runtime != configuration.model.runtime or profile.provider != configuration.model.provider:
+            raise PermissionError("Briefing model changed.")

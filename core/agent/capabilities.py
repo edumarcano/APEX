@@ -292,7 +292,7 @@ def _run_handler(
                 ) from exc
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(asyncio.run, _async_call())
+            future = pool.submit(contextvars.copy_context().run, asyncio.run, _async_call())
             try:
                 return future.result(timeout=timeout_seconds + 1.0)
             except concurrent.futures.TimeoutError as exc:
@@ -522,17 +522,19 @@ class CapabilityRegistry:
 
 _REGISTRY = CapabilityRegistry()
 _NATIVE_LOAD_LOCK = threading.RLock()
+_NATIVE_LOADED = False
 
 
 def _ensure_native_capabilities_loaded() -> None:
-    """Import and register native tools when the registry is empty."""
+    global _NATIVE_LOADED
     with _NATIVE_LOAD_LOCK:
-        if _REGISTRY.contains("get_weather_forecast"):
+        if _NATIVE_LOADED:
             return
         # Local import avoids an import cycle with core.agent.tools.
-        from core.agent.tools import register_native_capabilities
+        from core.agent.tools import _register_native_capabilities
 
-        register_native_capabilities()
+        _register_native_capabilities()
+        _NATIVE_LOADED = True
 
 
 def register_capability(
@@ -569,10 +571,19 @@ def list_agent_capabilities() -> list[CapabilityDescriptor]:
     _ensure_native_capabilities_loaded()
     from core.settings import get_settings_store
 
-    descriptors = _REGISTRY.list_agent_capabilities()
-    if not get_settings_store().get_snapshot().features.calendar:
-        return [item for item in descriptors if item.name != "get_upcoming_calendar_events"]
-    return descriptors
+    from core.agent.tools import PROJECT_TOOL_NAMES
+    from core.project_scope import current_access
+
+    access = current_access()
+    allow_mcp = access is None or access.search_allowed()
+    calendar = get_settings_store().get_snapshot().features.calendar
+    return [
+        item for item in _REGISTRY.list_agent_capabilities()
+        if item.risk == "read"
+        and (calendar or item.name != "get_upcoming_calendar_events")
+        and (access is not None or item.name not in PROJECT_TOOL_NAMES)
+        and (allow_mcp or item.origin != "mcp")
+    ]
 
 
 def is_client_display_enabled(name: str) -> bool:
@@ -616,4 +627,7 @@ def validate_capability_arguments(
 
 def clear_capability_registry_for_tests() -> None:
     """Remove all registered capabilities. Test helper only."""
-    _REGISTRY.clear()
+    global _NATIVE_LOADED
+    with _NATIVE_LOAD_LOCK:
+        _REGISTRY.clear()
+        _NATIVE_LOADED = False

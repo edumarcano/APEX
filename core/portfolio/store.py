@@ -450,6 +450,7 @@ _VISIBLE_ITEMS = f"""
         FROM portfolio_projects p
         JOIN portfolio_repositories r ON r.partition = p.partition AND r.project_id = p.id
         WHERE p.partition = :scope AND (:include_inactive OR p.tracked)
+          AND (:project_id IS NULL OR p.id = :project_id)
     ),
     events AS (
         SELECT i.partition, i.id, i.published_at AS event_at FROM repositories r
@@ -1767,7 +1768,8 @@ class PortfolioStore:
         with self._transaction() as conn:
             for row in conn.execute(
                 _VISIBLE_ITEMS,
-                {"scope": scope, "include_inactive": include_inactive, "start": start.isoformat(), "end": end.isoformat()},
+                {"scope": scope, "include_inactive": include_inactive, "project_id": None,
+                 "start": start.isoformat(), "end": end.isoformat()},
             ):
                 item = dict(row)
                 project_id = item.pop("project_id")

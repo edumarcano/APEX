@@ -88,31 +88,9 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertEqual(stored_agent.response_metadata, {"tool_outputs": [{"name": "example"}]})
         self.assertEqual(second_user.parent_message_id, agent.id)
 
-    def test_device_weather_tool_output_stays_coordinate_free_in_durable_response_metadata(self) -> None:
-        from clients import weather_client
-
-        marker = (12.3456, 98.7654)
-        provider_response = mock.Mock(status_code=200)
-        provider_response.json.return_value = {
-            "latitude": marker[0],
-            "longitude": marker[1],
-            "current": {"temperature_2m": 72, "weather_code": 0},
-            "daily": {
-                "time": ["2026-08-10"],
-                "temperature_2m_max": [81],
-                "temperature_2m_min": [65],
-                "weather_code": [0],
-            },
-        }
-        session = mock.Mock()
-        session.get.return_value = provider_response
-        resolved = mock.Mock(
-            location="Current area",
-            source="device",
-            coordinates=marker,
-            revision=3,
-        )
+    def test_stale_weather_request_is_rejected_before_location_access_and_persisted_as_error(self) -> None:
         register_native_capabilities()
+        self.assertIsNone(get_capability_descriptor("get_weather_forecast"))
 
         class Provider:
             def __init__(self) -> None:
@@ -127,17 +105,14 @@ class ConversationStoreTests(unittest.TestCase):
                     ))
                 return ProviderTurnResult(message=AgentMessage(role="agent", content="Weather checked."))
 
-        with mock.patch(
-            "clients.weather_client.resolve_weather_location", return_value=resolved
-        ), mock.patch.object(
-            weather_client, "get_connector_http_session", return_value=session
-        ):
+        with mock.patch("clients.weather_client.resolve_weather_location") as resolve:
             response = run_agent_loop(
                 AgentQueryRequest(prompt="Check the weather", agent="apex"),
                 Provider(),
                 build_cloud_profile(model=GEMINI_FLASH_MODEL),
-                selected_tools=[get_capability_descriptor("get_weather_forecast")],
+                selected_tools=[],
             )
+        resolve.assert_not_called()
 
         user, agent, _, _ = self._begin()
         self.store.finalize(
@@ -149,13 +124,10 @@ class ConversationStoreTests(unittest.TestCase):
         )
         detail = self.store.detail(self.conversation_id, "production")
         stored_agent = next(message for message in detail.messages if message.id == agent.id)
-        serialized = json.dumps(stored_agent.response_metadata)
         self.assertEqual(user.id, stored_agent.parent_message_id)
-        self.assertNotIn(str(marker[0]), serialized)
-        self.assertNotIn(str(marker[1]), serialized)
-        self.assertEqual(
-            response.tool_outputs[0]["output"]["location_source"], "device"
-        )
+        output, = stored_agent.response_metadata["tool_outputs"]
+        self.assertEqual(output["status"], "error")
+        self.assertNotIn("location_source", output["output"])
 
     def test_exact_replay_does_not_create_a_second_message(self) -> None:
         user_id, agent_id = uuid4(), uuid4()

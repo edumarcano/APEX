@@ -10,11 +10,12 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from uuid import UUID
 
 from core.connectors.models import utc_now_iso
-from core.persistence_schema import validate_versioned_schema
+from core.persistence_schema import validate_table_columns, validate_versioned_schema
+from core.project_scope import current_access
 from core.runs.models import SAFE_ERROR_MESSAGES
 from core.briefings.models import (
     BriefingComparison,
@@ -27,6 +28,19 @@ from core.briefings.models import (
     CanonicalBriefingArtifact,
     validate_snapshot_size,
 )
+
+
+def briefing_partition(partition_getter: Callable[[], str]) -> str:
+    access = current_access()
+    if access:
+        access.validate()
+        return access.partition
+    return partition_getter()
+
+
+def _scope_key() -> str | None:
+    access = current_access()
+    return access.key if access else None
 
 
 class BriefingSessionStoreError(RuntimeError):
@@ -110,8 +124,11 @@ class BriefingSessionStore:
 
     def initialize(self) -> None:
         with self._connection() as conn, conn:
-            self.validate_schema(conn)
-            conn.execute("BEGIN")
+            conn.execute("BEGIN IMMEDIATE")
+            version = self.validate_schema(conn)
+            if version == 2:
+                conn.execute("ALTER TABLE briefing_sessions ADD COLUMN project_scope_key TEXT")
+                conn.execute("DROP INDEX IF EXISTS idx_briefing_sessions_partition_created")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_versions ("
                 "domain TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL CHECK(version >= 1))"
@@ -121,6 +138,7 @@ class BriefingSessionStore:
                 CREATE TABLE IF NOT EXISTS briefing_sessions (
                     id TEXT PRIMARY KEY NOT NULL,
                     partition TEXT NOT NULL CHECK(partition IN ('production', 'sandbox')),
+                    project_scope_key TEXT,
                     idempotency_key TEXT NOT NULL,
                     conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
                     opening_message_id TEXT NOT NULL UNIQUE
@@ -139,11 +157,11 @@ class BriefingSessionStore:
                 """
             )
             conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_briefing_sessions_partition_created "
-                "ON briefing_sessions(partition, created_at DESC)"
+                "CREATE INDEX IF NOT EXISTS idx_briefing_sessions_scope_created "
+                "ON briefing_sessions(partition, project_scope_key, created_at DESC)"
             )
             conn.execute(
-                "INSERT INTO schema_versions(domain, version) VALUES ('briefing_sessions', 2) "
+                "INSERT INTO schema_versions(domain, version) VALUES ('briefing_sessions', 3) "
                 "ON CONFLICT(domain) DO UPDATE SET version = excluded.version"
             )
             conn.execute(
@@ -189,11 +207,12 @@ class BriefingSessionStore:
             )
 
     @staticmethod
-    def validate_schema(conn: sqlite3.Connection) -> None:
-        validate_versioned_schema(
+    def validate_schema(conn: sqlite3.Connection) -> int | None:
+        version = validate_versioned_schema(
             conn,
             domain="briefing_sessions",
-            version=2,
+            version=3,
+            legacy_versions=frozenset({2}),
             tables={"briefing_sessions": (
                 "id", "partition", "idempotency_key", "conversation_id", "opening_message_id",
                 "run_id", "profile_id", "created_at", "presented_at", "request_json",
@@ -201,6 +220,11 @@ class BriefingSessionStore:
             )},
             error_type=BriefingSessionStoreError,
         )
+        if version == 3:
+            validate_table_columns(
+                conn, table="briefing_sessions", columns=("project_scope_key",),
+                error_type=BriefingSessionStoreError,
+            )
         validate_versioned_schema(
             conn,
             domain="briefing_speech",
@@ -218,6 +242,8 @@ class BriefingSessionStore:
             error_type=BriefingSessionStoreError,
         )
 
+        return version
+
     @staticmethod
     def _speech_artifact_hash(raw_artifact: str) -> str:
         artifact = CanonicalBriefingArtifact.model_validate_json(raw_artifact)
@@ -234,8 +260,8 @@ class BriefingSessionStore:
     ) -> sqlite3.Row:
         row = connection.execute(
             "SELECT s.artifact_json, r.status AS run_status FROM briefing_sessions s "
-            "JOIN cortex_runs r ON r.id = s.run_id WHERE s.id = ? AND s.partition = ?",
-            (str(session_id), partition),
+            "JOIN cortex_runs r ON r.id = s.run_id WHERE s.id = ? AND s.partition = ? AND s.project_scope_key IS ?",
+            (str(session_id), partition, _scope_key()),
         ).fetchone()
         if row is None:
             raise BriefingSessionNotFoundError("Briefing session was not found.")
@@ -457,8 +483,8 @@ class BriefingSessionStore:
     def get_speech_status(self, session_id: UUID, partition: str) -> dict[str, Any]:
         with self._connection() as conn:
             session = conn.execute(
-                "SELECT 1 FROM briefing_sessions WHERE id = ? AND partition = ?",
-                (str(session_id), partition),
+                "SELECT 1 FROM briefing_sessions WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                (str(session_id), partition, _scope_key()),
             ).fetchone()
             if session is None:
                 raise BriefingSessionNotFoundError("Briefing session was not found.")
@@ -482,8 +508,8 @@ class BriefingSessionStore:
     def get_speech_audio(self, session_id: UUID, partition: str) -> dict[str, Any] | None:
         with self._connection() as conn:
             session = conn.execute(
-                "SELECT 1 FROM briefing_sessions WHERE id = ? AND partition = ?",
-                (str(session_id), partition),
+                "SELECT 1 FROM briefing_sessions WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                (str(session_id), partition, _scope_key()),
             ).fetchone()
             if session is None:
                 raise BriefingSessionNotFoundError("Briefing session was not found.")
@@ -540,13 +566,13 @@ class BriefingSessionStore:
             SELECT s.id
             FROM briefing_sessions s
             JOIN cortex_runs r ON r.id = s.run_id
-            WHERE s.partition = ? AND s.presented_at IS NOT NULL
+            WHERE s.partition = ? AND s.project_scope_key IS ? AND s.presented_at IS NOT NULL
                 AND r.status = 'completed'
                 AND s.artifact_json IS NOT NULL
             ORDER BY s.created_at DESC, s.rowid DESC
             LIMIT 100
             """,
-            (partition,),
+            (partition, _scope_key()),
         ).fetchall()
         return BriefingHistorySelection(
             captured_at=datetime.fromisoformat(utc_now_iso().replace("Z", "+00:00")),
@@ -559,7 +585,9 @@ class BriefingSessionStore:
 
     @staticmethod
     def request_json(request: BriefingGenerationRequest) -> str:
-        return _json(request.model_dump(mode="json"))
+        # Preserve the canonical JSON used by existing idempotency keys.
+        exclude = {"project_scope"} if request.project_scope is None else set()
+        return _json(request.model_dump(mode="json", exclude=exclude))
 
     def lookup_idempotency(
         self,
@@ -579,7 +607,7 @@ class BriefingSessionStore:
         ).fetchone()
         if row is None:
             return None
-        if row["request_json"] != self.request_json(request):
+        if row["project_scope_key"] != _scope_key() or row["request_json"] != self.request_json(request):
             raise BriefingSessionConflictError(
                 "Idempotency key was already used for a different briefing request."
             )
@@ -604,13 +632,13 @@ class BriefingSessionStore:
             connection.execute(
                 """
                 INSERT INTO briefing_sessions (
-                    id, partition, idempotency_key, conversation_id, opening_message_id,
+                    id, partition, project_scope_key, idempotency_key, conversation_id, opening_message_id,
                     run_id, profile_id, created_at, presented_at, request_json,
                     configuration_json, history_json, artifact_json, evidence_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL)
                 """,
                 (
-                    str(session_id), partition, str(request.idempotency_key),
+                    str(session_id), partition, _scope_key(), str(request.idempotency_key),
                     str(conversation_id), str(opening_message_id), str(run_id),
                     request.profile_id, now, self.request_json(request),
                     _json(configuration.model_dump(mode="json")),
@@ -646,9 +674,9 @@ class BriefingSessionStore:
             """
             SELECT s.artifact_json, s.history_json, r.status AS run_status
             FROM briefing_sessions s JOIN cortex_runs r ON r.id = s.run_id
-            WHERE s.id = ? AND s.partition = ?
+            WHERE s.id = ? AND s.partition = ? AND s.project_scope_key IS ?
             """,
-            (str(session_id), partition),
+            (str(session_id), partition, _scope_key()),
         ).fetchone()
         if session is None:
             raise BriefingSessionNotFoundError("Briefing session was not found.")
@@ -685,8 +713,8 @@ class BriefingSessionStore:
             row = conn.execute(
                 "SELECT s.*, r.status AS run_status, r.error_code AS run_error_code FROM briefing_sessions s "
                 "JOIN cortex_runs r ON r.id = s.run_id "
-                "WHERE s.id = ? AND s.partition = ?",
-                (str(session_id), partition),
+                "WHERE s.id = ? AND s.partition = ? AND s.project_scope_key IS ?",
+                (str(session_id), partition, _scope_key()),
             ).fetchone()
         if row is None:
             raise BriefingSessionNotFoundError("Briefing session was not found.")
@@ -700,8 +728,8 @@ class BriefingSessionStore:
             row = conn.execute(
                 "SELECT s.*, r.status AS run_status, r.error_code AS run_error_code FROM briefing_sessions s "
                 "JOIN cortex_runs r ON r.id = s.run_id "
-                "WHERE s.conversation_id = ? AND s.partition = ?",
-                (str(conversation_id), partition),
+                "WHERE s.conversation_id = ? AND s.partition = ? AND s.project_scope_key IS ?",
+                (str(conversation_id), partition, _scope_key()),
             ).fetchone()
         return self._record(row) if row is not None else None
 
@@ -715,10 +743,10 @@ class BriefingSessionStore:
                 "SELECT s.*, r.status AS run_status, r.error_code AS run_error_code FROM briefing_sessions s "
                 "JOIN cortex_runs r ON r.id = s.run_id "
                 "JOIN conversations c ON c.id = s.conversation_id AND c.partition = s.partition "
-                "WHERE s.partition = ? AND c.archived_at IS NULL "
+                "WHERE s.partition = ? AND s.project_scope_key IS ? AND c.archived_at IS NULL "
                 "ORDER BY s.created_at DESC, s.rowid DESC "
                 "LIMIT ? OFFSET ?",
-                (partition, bounded_limit, bounded_offset),
+                (partition, _scope_key(), bounded_limit, bounded_offset),
             ).fetchall()
         return [self._record(row) for row in rows]
 
@@ -729,10 +757,10 @@ class BriefingSessionStore:
             rows = conn.execute(
                 "SELECT s.*, r.status AS run_status, r.error_code AS run_error_code "
                 "FROM briefing_sessions s JOIN cortex_runs r ON r.id = s.run_id "
-                "WHERE s.partition = ? AND r.status = 'completed' "
+                "WHERE s.partition = ? AND s.project_scope_key IS ? AND r.status = 'completed' "
                 "AND s.artifact_json IS NOT NULL "
                 "ORDER BY s.created_at DESC, s.rowid DESC LIMIT ?",
-                (partition, bounded_limit),
+                (partition, _scope_key(), bounded_limit),
             ).fetchall()
         return [self._record(row) for row in rows]
 
@@ -754,8 +782,8 @@ class BriefingSessionStore:
         rows = connection.execute(
             "SELECT s.*, r.status AS run_status, r.error_code AS run_error_code "
             "FROM briefing_sessions s JOIN cortex_runs r ON r.id = s.run_id "
-            f"WHERE s.partition = ? AND s.id IN ({placeholders})",
-            (partition, *(str(session_id) for session_id in unique_ids)),
+            f"WHERE s.partition = ? AND s.project_scope_key IS ? AND s.id IN ({placeholders})",
+            (partition, _scope_key(), *(str(session_id) for session_id in unique_ids)),
         ).fetchall()
         return {
             UUID(row["id"]): self._record(row)
@@ -770,8 +798,8 @@ class BriefingSessionStore:
             row = conn.execute(
                 "SELECT s.*, r.status AS run_status, r.error_code AS run_error_code "
                 "FROM briefing_sessions s JOIN cortex_runs r ON r.id = s.run_id "
-                "WHERE s.id = ? AND s.partition = ?",
-                (str(session_id), partition),
+                "WHERE s.id = ? AND s.partition = ? AND s.project_scope_key IS ?",
+                (str(session_id), partition, _scope_key()),
             ).fetchone()
             if row is None:
                 raise BriefingSessionNotFoundError("Briefing session was not found.")
@@ -806,8 +834,8 @@ class BriefingSessionStore:
             row = conn.execute(
                 "SELECT s.artifact_json, s.presented_at, r.status AS run_status "
                 "FROM briefing_sessions s JOIN cortex_runs r ON r.id = s.run_id "
-                "WHERE s.id = ? AND s.partition = ?",
-                (str(session_id), partition),
+                "WHERE s.id = ? AND s.partition = ? AND s.project_scope_key IS ?",
+                (str(session_id), partition, _scope_key()),
             ).fetchone()
             if row is None:
                 raise BriefingSessionNotFoundError("Briefing session was not found.")
@@ -839,6 +867,7 @@ class BriefingSessionStore:
         return BriefingSessionRecord(
             id=UUID(row["id"]),
             partition=row["partition"],
+            project_scope_key=row["project_scope_key"],
             idempotency_key=UUID(row["idempotency_key"]),
             conversation_id=UUID(row["conversation_id"]),
             opening_message_id=UUID(row["opening_message_id"]),

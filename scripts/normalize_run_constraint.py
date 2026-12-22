@@ -76,10 +76,11 @@ def _inspect(conn: sqlite3.Connection) -> tuple[str, bool, int]:
     from core.persistence_schema import validate_versioned_schema
 
     try:
-        validate_versioned_schema(
+        version = validate_versioned_schema(
             conn,
             domain="cortex_runs",
-            version=2,
+            version=3,
+            legacy_versions=frozenset({2}),
             tables={
                 "cortex_runs": tuple(sorted(_REQUIRED_COLUMNS)),
             },
@@ -94,9 +95,10 @@ def _inspect(conn: sqlite3.Connection) -> tuple[str, bool, int]:
         row[1]: row for row in conn.execute("PRAGMA table_info(cortex_runs)")
     }
     columns = set(column_info)
-    optional_columns = columns - _REQUIRED_COLUMNS
+    required = _REQUIRED_COLUMNS | {"project_scope_key"} if version == 3 else _REQUIRED_COLUMNS
+    optional_columns = columns - required
     if (
-        not _REQUIRED_COLUMNS.issubset(columns)
+        not required.issubset(columns)
         or not optional_columns.issubset(_OPTIONAL_BETA6_COLUMNS)
     ):
         raise ConstraintCleanupError("cortex_runs has an unsupported column shape")

@@ -30,6 +30,7 @@ from core.briefings.models import (
 from core.briefings.store import (
     BriefingSessionConflictError,
     BriefingSessionStore,
+    briefing_partition,
 )
 from core.conversations.store import ConversationStore
 from core.runs.coordinator import (
@@ -45,6 +46,7 @@ from core.runs.models import (
     RunStopReason,
 )
 from core.runs.service import RunService
+from core.project_scope import ProjectAccess, bind_project, current_access
 
 
 class BriefingHistoryContext(BaseModel):
@@ -112,12 +114,22 @@ class BriefingService:
         self._resolve_configuration = resolve_configuration
         self._execute_generation = execute_generation
 
-    def start(self, request: BriefingGenerationRequest) -> BriefingStartResult:
+    def start(
+        self, request: BriefingGenerationRequest, *, project_access: ProjectAccess | None = None,
+    ) -> BriefingStartResult:
+        if request.project_scope != (project_access.scope if project_access else None):
+            raise PermissionError("Briefing project scope does not match admission.")
+        with bind_project(project_access):
+            return self._start(request)
+
+    def _start(self, request: BriefingGenerationRequest) -> BriefingStartResult:
         """Admit a new request or return its idempotent session replay."""
-        partition = self._partition_getter()
+        partition = briefing_partition(self._partition_getter)
         if partition not in {"production", "sandbox"}:
             raise ValueError("Briefing partition is invalid.")
 
+        access = current_access()
+        scope_key = access.key if access else None
         existing = self.store.lookup_idempotency(partition, request)
         if existing is not None:
             return BriefingStartResult(
@@ -128,6 +140,8 @@ class BriefingService:
 
         configuration = self._resolve_configuration(request)
         self._validate_configuration(request, configuration)
+        if access and configuration.execution_kind == "model":
+            access.require_model(configuration.model.runtime)
         if request.profile_id == "deep":
             from core.briefings.investigation import validate_deep_preflight
 
@@ -161,6 +175,7 @@ class BriefingService:
                         connection=connection,
                         conversation_id=conversation_id,
                         partition=partition,
+                        project_scope_key=scope_key,
                         origin=request.origin,
                         title=f"{profile.label} briefing",
                         user_id=user_message_id,
@@ -181,6 +196,7 @@ class BriefingService:
                         agent_message_id=opening_message_id,
                         requested_model=request.model_id,
                         limit_snapshot=limits,
+                        project_access=access,
                         partition=partition,  # type: ignore[arg-type]
                         connection=connection,
                     )
@@ -215,8 +231,14 @@ class BriefingService:
 
         active_control: list[RunExecutionControl | None] = [None]
 
+        @bind_project(access)
         def execute(control: RunExecutionControl) -> BriefingExecutionResult:
             active_control[0] = control
+            if access:
+                if configuration.execution_kind == "model":
+                    access.require_model(configuration.model.runtime)
+                else:
+                    access.validate()
             if history_selection is None:
                 raise BriefingSessionConflictError(
                     "Admitted briefing has no frozen history selection."
@@ -254,6 +276,7 @@ class BriefingService:
                 evidence=tuple(generated.evidence),
             )
 
+        @bind_project(access)
         def finalize(
             handle,
             response: object | None,
@@ -296,6 +319,7 @@ class BriefingService:
                 self.conversations.finalize(
                     conversation_id=conversation_id,
                     agent_id=opening_message_id,
+                    project_scope_key=scope_key,
                     answer=answer,
                     status=conversation_status,
                     response_metadata=response_metadata,
@@ -445,16 +469,16 @@ class BriefingSessionQueries:
                 presented_at=record.presented_at,
             )
             for record in self.store.list(
-                self._partition_getter(), limit=limit, offset=offset
+                briefing_partition(self._partition_getter), limit=limit, offset=offset
             )
         ]
 
     def completed_history(self, *, limit: int = 5) -> list[BriefingSessionRecord]:
         """Read completed artifact history using the active account partition."""
-        return self.store.list_completed(self._partition_getter(), limit=limit)
+        return self.store.list_completed(briefing_partition(self._partition_getter), limit=limit)
 
     def get(self, session_id: UUID) -> BriefingSessionDetail:
-        partition = self._partition_getter()
+        partition = briefing_partition(self._partition_getter)
         record = self.store.get(session_id, partition)
         speech_status = (
             self.store.get_speech_status(session_id, partition)["status"]
@@ -468,10 +492,10 @@ class BriefingSessionQueries:
         )
 
     def evidence(self, session_id: UUID, evidence_id: UUID) -> BriefingEvidence:
-        return self.store.evidence(session_id, self._partition_getter(), evidence_id)
+        return self.store.evidence(session_id, briefing_partition(self._partition_getter), evidence_id)
 
     def mark_presented(self, session_id: UUID) -> BriefingSessionDetail:
-        partition = self._partition_getter()
+        partition = briefing_partition(self._partition_getter)
         record = self.store.mark_presented(session_id, partition)
         speech_status = self.store.get_speech_status(session_id, partition)["status"]
         return self._detail(

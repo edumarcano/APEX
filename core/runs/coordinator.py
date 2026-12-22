@@ -17,6 +17,7 @@ from core.config import (
     CORTEX_RUNS_SHUTDOWN_DRAIN_SECONDS,
 )
 from core.runs.events import RunEventRegistry
+from core.project_scope import ProjectAccess
 from core.runs.models import (
     RunCompletionEvidence,
     RunError,
@@ -394,17 +395,17 @@ class CortexRunCoordinator:
         )
         return False
 
-    def admit(self, *, conversation_id: UUID, agent_message_id: UUID) -> RunRecord | None:
+    def admit(self, *, conversation_id: UUID, agent_message_id: UUID, project_access: ProjectAccess | None = None) -> RunRecord | None:
         """Reserve capacity before durable conversation mutation, or return a replay."""
         with self._lock:
             if self._closing:
                 raise RunCoordinatorClosingError()
-            existing = self.service.get_run_by_agent_message_id(agent_message_id)
+            existing = self.service.get_run_by_agent_message_id(agent_message_id, project_access=project_access)
             if existing is not None:
                 return existing
-            if conversation_id in (active.conversation_id for active in self._active.values()):
+            if agent_message_id in self._active or conversation_id in (active.conversation_id for active in self._active.values()):
                 raise ActiveConversationRunError()
-            if self.service.has_active_runs(conversation_id):
+            if self.service.has_active_runs(conversation_id, project_access=project_access):
                 raise ActiveConversationRunError()
             if not self._slots.acquire(blocking=False):
                 raise RunCapacityError()
@@ -466,9 +467,9 @@ class CortexRunCoordinator:
             active.future = future
             return future
 
-    def cancel(self, run_id: UUID) -> RunRecord:
+    def cancel(self, run_id: UUID, *, project_access: ProjectAccess | None = None) -> RunRecord:
         with self._lock:
-            handle = self.service.get_handle(run_id)
+            handle = self.service.get_handle(run_id, project_access=project_access)
             record = handle.set_cancelling()
             self.events.publish(
                 run_id,

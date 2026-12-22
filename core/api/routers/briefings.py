@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from starlette.concurrency import run_in_threadpool
 
+from core.project_scope import ProjectScope, admit_project, bind_project
 from core.config import DEMO_MODE
 from core.briefings import models as briefing_models
 from core.briefings.models import (
     BriefingEvidence,
     BriefingGenerationRequest,
     BriefingProfileSummary,
-    BriefingSessionGenerateRequest,
     BriefingSessionDetail,
     BriefingSessionSummary,
 )
@@ -38,6 +41,34 @@ from core.runs.coordinator import (
 router = APIRouter(tags=["briefings"])
 
 
+async def _session_scope(
+    request: Request,
+    project_scope: Literal["all", "project"] | None = None,
+    project_id: str | None = None,
+) -> AsyncIterator[None]:
+    # Bind in the request task so the sync handler inherits the admitted scope.
+    try:
+        scope = None
+        if any(len(request.query_params.getlist(key)) > 1 for key in ("project_scope", "project_id")):
+            raise ValueError
+        if project_scope is None and project_id is not None:
+            raise ValueError
+        if project_scope is not None:
+            scope = ProjectScope(kind=project_scope, project_id=project_id)
+        access = await run_in_threadpool(
+            admit_project, scope, getattr(request.app.state, "portfolio_store", None)
+        )
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid project scope.") from None
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Project unavailable.") from None
+    with bind_project(access):
+        try:
+            yield
+        except PermissionError:
+            raise HTTPException(status_code=403, detail="Project unavailable.") from None
+
+
 @router.get(
     "/api/v1/briefing-profiles",
     response_model=list[BriefingProfileSummary],
@@ -55,6 +86,7 @@ def list_briefing_profiles() -> list[BriefingProfileSummary]:
     summary="Generate a saved briefing session for an available profile",
 )
 def generate_briefing_session(
+    request: Request,
     body: BriefingGenerationRequest,
     response: Response,
 ) -> BriefingSessionSummary:
@@ -65,8 +97,10 @@ def generate_briefing_session(
             detail=briefing_models.UNAVAILABLE_BRIEFING_PROFILE_REASON,
         )
     try:
-        request = body
-        result = get_briefing_service().start(request)
+        access = admit_project(body.project_scope, getattr(request.app.state, "portfolio_store", None))
+        result = get_briefing_service().start(body, project_access=access)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Project briefing access denied.") from None
     except BriefingModelConfigurationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except RunCapacityError:
@@ -110,6 +144,7 @@ def generate_briefing_session(
 
 @router.get(
     "/api/v1/briefing-sessions",
+    dependencies=[Depends(_session_scope)],
     response_model=list[BriefingSessionSummary],
     summary="List saved briefing sessions",
 )
@@ -123,6 +158,7 @@ def list_briefing_sessions(
 
 @router.get(
     "/api/v1/briefing-sessions/{session_id}",
+    dependencies=[Depends(_session_scope)],
     response_model=BriefingSessionDetail,
     summary="Get a saved briefing session",
 )
@@ -136,6 +172,7 @@ def get_briefing_session(session_id: UUID) -> BriefingSessionDetail:
 
 @router.get(
     "/api/v1/briefing-sessions/{session_id}/evidence/{evidence_id}",
+    dependencies=[Depends(_session_scope)],
     response_model=BriefingEvidence,
     summary="Get saved briefing evidence",
 )
@@ -154,6 +191,7 @@ def get_briefing_evidence(session_id: UUID, evidence_id: UUID) -> BriefingEviden
 
 @router.post(
     "/api/v1/briefing-sessions/{session_id}/presented",
+    dependencies=[Depends(_session_scope)],
     response_model=BriefingSessionDetail,
     summary="Acknowledge a presented briefing",
 )
@@ -186,6 +224,7 @@ def _briefing_speech_error(exc: Exception) -> HTTPException:
 
 @router.get(
     "/api/v1/briefing-sessions/{session_id}/speech",
+    dependencies=[Depends(_session_scope)],
     response_model=BriefingSpeechStatusResponse,
     summary="Get saved speech preparation status for a briefing",
 )
@@ -204,6 +243,7 @@ def get_briefing_speech_status(session_id: UUID) -> BriefingSpeechStatusResponse
 
 @router.post(
     "/api/v1/briefing-sessions/{session_id}/speech/prepare",
+    dependencies=[Depends(_session_scope)],
     response_model=BriefingSpeechStatusResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Prepare grounded speech for a saved briefing",
@@ -236,6 +276,7 @@ def prepare_briefing_speech(
 
 @router.post(
     "/api/v1/briefing-sessions/{session_id}/speech/play",
+    dependencies=[Depends(_session_scope)],
     response_model=BriefingSpeechStatusResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Play cached speech for a saved briefing",
@@ -256,6 +297,7 @@ def play_briefing_speech(session_id: UUID) -> BriefingSpeechStatusResponse:
 
 @router.post(
     "/api/v1/briefing-sessions/{session_id}/speech/stop",
+    dependencies=[Depends(_session_scope)],
     response_model=BriefingSpeechStatusResponse,
     summary="Stop speech preparation or playback for a saved briefing",
 )

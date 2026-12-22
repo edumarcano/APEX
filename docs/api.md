@@ -443,6 +443,14 @@ Warnings can cover configured-network mismatch, battery use, rapid refresh, and 
 
 Calling an operation endpoint directly skips advisory acknowledgement; operation-specific hard failures still apply.
 
+## Project scope for Lynx
+
+Conversation creation, conversation updates, turns, runs, tool preflight and briefing creation accept an optional `project_scope` field in the JSON body. Use `{"kind":"project","project_id":"<tracked-id>"}` for one tracked project or `{"kind":"all"}` for All projects. The server selects the runtime mode. Omitting the field selects the legacy context without project access.
+
+Repeat the same scope on subsequent requests. For list and detail reads, conversation deletion, run events and cancellation, and existing briefing resources, use `?project_scope=project&project_id=<tracked-id>` or `?project_scope=all`. A missing or different scope cannot retrieve a scoped resource. Duplicate scope parameters are invalid. Switching scopes requires a separate conversation.
+
+Project turns can use five read-only tools for project lists, Desk, Library search, item details and Activity. A project-specific list returns only the selected project. Saved profiles cannot grant project access. See [Lynx and project data](privacy.md#lynx-and-project-data) for cloud and external search requirements.
+
 ## Briefing sessions
 
 Briefings use the saved-session API. Each session records its built-in profile, selected APEX Agent model, active partition, canonical artifact, evidence, presentation state, and linked Cortex conversation. Session creation is asynchronous; callers read its detail until it reaches a terminal state. There are no legacy trigger, transcript-history, or fixed-target routes.

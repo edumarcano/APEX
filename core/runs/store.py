@@ -13,7 +13,7 @@ from typing import Any, Iterator
 from uuid import UUID
 
 from core.connectors.models import utc_now_iso
-from core.persistence_schema import validate_versioned_schema
+from core.persistence_schema import validate_table_columns, validate_versioned_schema
 from core.runs.models import (
     RunCompletionEvidence,
     RunError,
@@ -26,7 +26,7 @@ from core.runs.models import (
     UsageQuality,
 )
 
-_RUN_SCHEMA_VERSION = 2
+_RUN_SCHEMA_VERSION = 3
 _TRACE_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -126,8 +126,10 @@ class RunStore:
     def initialize(self) -> None:
         """Initialize the cortex_runs schema domain in apex_memory.db."""
         with self._connection() as conn, conn:
-            self.validate_schema(conn)
-            conn.execute("BEGIN")
+            conn.execute("BEGIN IMMEDIATE")
+            version = self.validate_schema(conn)
+            if version == 2:
+                conn.execute("ALTER TABLE cortex_runs ADD COLUMN project_scope_key TEXT")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_versions ("
                 "domain TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL CHECK(version >= 1))"
@@ -140,9 +142,10 @@ class RunStore:
             )
 
     @staticmethod
-    def validate_schema(conn: sqlite3.Connection) -> None:
-        validate_versioned_schema(
+    def validate_schema(conn: sqlite3.Connection) -> int | None:
+        version = validate_versioned_schema(
             conn,
+            legacy_versions=frozenset({2}),
             domain="cortex_runs",
             version=_RUN_SCHEMA_VERSION,
             tables={"cortex_runs": (
@@ -156,6 +159,9 @@ class RunStore:
             )},
             error_type=RunStoreError,
         )
+        if version == 3:
+            validate_table_columns(conn, table="cortex_runs", columns=("project_scope_key",), error_type=RunStoreError)
+        return version
 
     @staticmethod
     def _create_schema(conn: sqlite3.Connection) -> None:
@@ -165,6 +171,7 @@ class RunStore:
             CREATE TABLE IF NOT EXISTS cortex_runs (
                 id TEXT PRIMARY KEY NOT NULL,
                 conversation_id TEXT NOT NULL,
+                project_scope_key TEXT,
                 partition TEXT NOT NULL CHECK(partition IN ('production', 'sandbox')),
                 user_message_id TEXT NOT NULL,
                 agent_message_id TEXT NOT NULL UNIQUE,
@@ -204,8 +211,8 @@ class RunStore:
             """
         )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_cortex_runs_partition_created "
-            "ON cortex_runs(partition, created_at DESC)"
+            "CREATE INDEX IF NOT EXISTS idx_cortex_runs_scope_created "
+            "ON cortex_runs(partition, project_scope_key, created_at DESC)"
         )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_cortex_runs_partition_status "
@@ -268,6 +275,7 @@ class RunStore:
         run_id: UUID,
         conversation_id: UUID,
         partition: RunPartition,
+        project_scope_key: str | None = None,
         user_message_id: UUID,
         agent_message_id: UUID,
         requested_model: str,
@@ -291,6 +299,7 @@ class RunStore:
                 run_id=run_id,
                 conversation_id=conversation_id,
                 partition=partition,
+                project_scope_key=project_scope_key,
                 user_message_id=user_message_id,
                 agent_message_id=agent_message_id,
                 requested_model=requested_model,
@@ -303,6 +312,7 @@ class RunStore:
                 run_id=run_id,
                 conversation_id=conversation_id,
                 partition=partition,
+                project_scope_key=project_scope_key,
                 user_message_id=user_message_id,
                 agent_message_id=agent_message_id,
                 requested_model=requested_model,
@@ -317,6 +327,7 @@ class RunStore:
         run_id: UUID,
         conversation_id: UUID,
         partition: RunPartition,
+        project_scope_key: str | None = None,
         user_message_id: UUID,
         agent_message_id: UUID,
         requested_model: str,
@@ -332,8 +343,8 @@ class RunStore:
         now = utc_now_iso()
         snapshot_json = _json(limit_snapshot.model_dump(exclude_none=True))
         conv_row = connection.execute(
-            "SELECT archived_at FROM conversations WHERE id = ? AND partition = ?",
-            (str(conversation_id), partition),
+            "SELECT archived_at FROM conversations WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+            (str(conversation_id), partition, project_scope_key),
         ).fetchone()
         if conv_row is None:
             raise RunNotFoundError("Conversation was not found in partition.")
@@ -368,6 +379,7 @@ class RunStore:
                 or record.user_message_id != user_message_id
                 or record.requested_model != requested_model
                 or record.partition != partition
+                or existing["project_scope_key"] != project_scope_key
             ):
                 raise RunConflictError(
                     "Agent message ID cannot be reused with conflicting run parameters."
@@ -381,16 +393,16 @@ class RunStore:
                 created_at, started_at, completed_at, updated_at, limit_snapshot_json,
                 turns_count, tool_calls_count, retries_count, total_tokens, elapsed_seconds,
                 usage_quality, runtime_measurements_json, final_message_status,
-                answer_persisted, tool_outcome_counts_json, action_ids_json, trace_id, error_code
+                answer_persisted, tool_outcome_counts_json, action_ids_json, trace_id, error_code, project_scope_key
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 'queued', NULL,
                 ?, NULL, NULL, ?, ?, 0, 0, 0, 0, 0.0, 'unavailable', NULL, NULL,
-                0, NULL, NULL, ?, NULL
+                0, NULL, NULL, ?, NULL, ?
             )
             """,
             (
                 str(run_id), str(conversation_id), partition, str(user_message_id),
-                str(agent_message_id), requested_model, now, now, snapshot_json, trace_id,
+                str(agent_message_id), requested_model, now, now, snapshot_json, trace_id, project_scope_key,
             ),
         )
         created = connection.execute(
@@ -399,25 +411,25 @@ class RunStore:
         assert created is not None
         return self._record(created), False
 
-    def get_run(self, run_id: UUID, partition: str) -> RunRecord:
+    def get_run(self, run_id: UUID, partition: str, project_scope_key: str | None = None) -> RunRecord:
         """Fetch run record by ID within a specific partition."""
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT * FROM cortex_runs WHERE id = ? AND partition = ?",
-                (str(run_id), partition),
+                "SELECT * FROM cortex_runs WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                (str(run_id), partition, project_scope_key),
             ).fetchone()
             if row is None:
                 raise RunNotFoundError(f"Run {run_id} not found in partition {partition}.")
             return self._record(row)
 
     def get_run_by_agent_message_id(
-        self, agent_message_id: UUID, partition: str
+        self, agent_message_id: UUID, partition: str, *, project_scope_key: str | None = None
     ) -> RunRecord | None:
         """Fetch run record by agent_message_id within a partition."""
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT * FROM cortex_runs WHERE agent_message_id = ? AND partition = ?",
-                (str(agent_message_id), partition),
+                "SELECT * FROM cortex_runs WHERE agent_message_id = ? AND partition = ? AND project_scope_key IS ?",
+                (str(agent_message_id), partition, project_scope_key),
             ).fetchone()
             return self._record(row) if row is not None else None
 
@@ -425,6 +437,7 @@ class RunStore:
         self,
         partition: str,
         *,
+        project_scope_key: str | None = None,
         status: RunStatus | None = None,
         conversation_id: UUID | None = None,
         limit: int = 25,
@@ -437,8 +450,8 @@ class RunStore:
         bounded_limit = max(1, min(100, limit))
         bounded_offset = max(0, offset)
 
-        clauses = ["partition = ?"]
-        params: list[Any] = [partition]
+        clauses = ["partition = ?", "project_scope_key IS ?"]
+        params: list[Any] = [partition, project_scope_key]
 
         if status is not None:
             if status not in _VALID_STATUSES:
@@ -466,6 +479,7 @@ class RunStore:
         run_id: UUID,
         *,
         partition: str,
+        project_scope_key: str | None = None,
         resolved_model: str,
         provider: str,
         runtime: str,
@@ -482,14 +496,14 @@ class RunStore:
                 SET status = 'running', resolved_model = ?, provider = ?, runtime = ?,
                     started_at = COALESCE(started_at, ?), updated_at = ?,
                     trace_id = COALESCE(?, trace_id)
-                WHERE id = ? AND partition = ? AND status = 'queued'
+                WHERE id = ? AND partition = ? AND project_scope_key IS ? AND status = 'queued'
                 """,
-                (resolved_model, provider, runtime, now, now, trace_id, str(run_id), partition),
+                (resolved_model, provider, runtime, now, now, trace_id, str(run_id), partition, project_scope_key),
             )
             if res.rowcount != 1:
                 row = conn.execute(
-                    "SELECT status FROM cortex_runs WHERE id = ? AND partition = ?",
-                    (str(run_id), partition),
+                    "SELECT status FROM cortex_runs WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                    (str(run_id), partition, project_scope_key),
                 ).fetchone()
                 if row is None:
                     raise RunNotFoundError(f"Run {run_id} was not found.")
@@ -508,6 +522,7 @@ class RunStore:
         run_id: UUID,
         *,
         partition: str,
+        project_scope_key: str | None = None,
         turns_count: int | None = None,
         tool_calls_count: int | None = None,
         retries_count: int | None = None,
@@ -549,23 +564,23 @@ class RunStore:
             params.append(_json(measurements_obj.model_dump(exclude_unset=True)))
 
         if not updates:
-            return self.get_run(run_id, partition)
+            return self.get_run(run_id, partition, project_scope_key=project_scope_key)
 
         now = utc_now_iso()
         updates.append("updated_at = ?")
         params.append(now)
-        params.extend([str(run_id), partition])
+        params.extend([str(run_id), partition, project_scope_key])
 
         with self._connection() as conn, conn:
             set_clause = ", ".join(updates)
             res = conn.execute(
-                f"UPDATE cortex_runs SET {set_clause} WHERE id = ? AND partition = ? AND status IN ('running', 'cancelling')",
+                f"UPDATE cortex_runs SET {set_clause} WHERE id = ? AND partition = ? AND project_scope_key IS ? AND status IN ('running', 'cancelling')",
                 params,
             )
             if res.rowcount != 1:
                 row = conn.execute(
-                    "SELECT status FROM cortex_runs WHERE id = ? AND partition = ?",
-                    (str(run_id), partition),
+                    "SELECT status FROM cortex_runs WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                    (str(run_id), partition, project_scope_key),
                 ).fetchone()
                 if row is None:
                     raise RunNotFoundError(f"Run {run_id} was not found in partition {partition}.")
@@ -579,7 +594,7 @@ class RunStore:
             assert row is not None
             return self._record(row)
 
-    def set_cancelling(self, run_id: UUID, *, partition: str) -> RunRecord:
+    def set_cancelling(self, run_id: UUID, *, partition: str, project_scope_key: str | None = None) -> RunRecord:
         """Mark an active run as cancelling."""
         now = utc_now_iso()
         with self._connection() as conn, conn:
@@ -587,14 +602,14 @@ class RunStore:
                 """
                 UPDATE cortex_runs
                 SET status = 'cancelling', updated_at = ?
-                WHERE id = ? AND partition = ? AND status IN ('queued', 'running')
+                WHERE id = ? AND partition = ? AND project_scope_key IS ? AND status IN ('queued', 'running')
                 """,
-                (now, str(run_id), partition),
+                (now, str(run_id), partition, project_scope_key),
             )
             if res.rowcount != 1:
                 row = conn.execute(
-                    "SELECT status FROM cortex_runs WHERE id = ? AND partition = ?",
-                    (str(run_id), partition),
+                    "SELECT status FROM cortex_runs WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                    (str(run_id), partition, project_scope_key),
                 ).fetchone()
                 if row is None:
                     raise RunNotFoundError(f"Run {run_id} was not found.")
@@ -611,6 +626,7 @@ class RunStore:
         run_id: UUID,
         *,
         partition: str,
+        project_scope_key: str | None = None,
         status: RunStatus,
         stop_reason: RunStopReason,
         evidence: RunCompletionEvidence,
@@ -623,6 +639,7 @@ class RunStore:
                 connection,
                 run_id,
                 partition=partition,
+                project_scope_key=project_scope_key,
                 status=status,
                 stop_reason=stop_reason,
                 evidence=evidence,
@@ -633,6 +650,7 @@ class RunStore:
                 conn,
                 run_id,
                 partition=partition,
+                project_scope_key=project_scope_key,
                 status=status,
                 stop_reason=stop_reason,
                 evidence=evidence,
@@ -645,6 +663,7 @@ class RunStore:
         run_id: UUID,
         *,
         partition: str,
+        project_scope_key: str | None = None,
         status: RunStatus,
         stop_reason: RunStopReason,
         evidence: RunCompletionEvidence,
@@ -666,19 +685,19 @@ class RunStore:
             SET status = ?, stop_reason = ?, completed_at = ?, updated_at = ?,
                 final_message_status = ?, answer_persisted = ?,
                 tool_outcome_counts_json = ?, action_ids_json = ?, error_code = ?
-            WHERE id = ? AND partition = ? AND status IN ('queued', 'running', 'cancelling')
+            WHERE id = ? AND partition = ? AND project_scope_key IS ? AND status IN ('queued', 'running', 'cancelling')
               AND (? != 'completed' OR status IN ('queued', 'running'))
             """,
             (
                 status, stop_reason, now, now, evidence.final_message_status, persisted,
                 tool_outcomes, action_ids, error.code if error else None,
-                str(run_id), partition, status,
+                str(run_id), partition, project_scope_key, status,
             ),
         )
         if result.rowcount != 1:
             row = connection.execute(
-                "SELECT status FROM cortex_runs WHERE id = ? AND partition = ?",
-                (str(run_id), partition),
+                "SELECT status FROM cortex_runs WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                (str(run_id), partition, project_scope_key),
             ).fetchone()
             if row is None:
                 raise RunNotFoundError(f"Run {run_id} was not found in partition {partition}.")
@@ -716,15 +735,16 @@ class RunStore:
             )
             return res.rowcount
 
-    def has_active_runs(self, conversation_id: UUID) -> bool:
+    def has_active_runs(self, conversation_id: UUID, *, partition: str, project_scope_key: str | None = None) -> bool:
         """Check whether a conversation has any run currently queued, running, or cancelling."""
         with self._connection() as conn:
             row = conn.execute(
                 """
                 SELECT 1 FROM cortex_runs
-                WHERE conversation_id = ? AND status IN ('queued', 'running', 'cancelling')
+                WHERE conversation_id = ? AND partition = ? AND project_scope_key IS ?
+                  AND status IN ('queued', 'running', 'cancelling')
                 LIMIT 1
                 """,
-                (str(conversation_id),),
+                (str(conversation_id), partition, project_scope_key),
             ).fetchone()
             return row is not None

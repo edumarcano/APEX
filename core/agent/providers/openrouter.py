@@ -16,6 +16,7 @@ from core.agent.providers.contract import (
     ProviderStreamEvent,
     ProviderStreamObserver,
 )
+from core.agent.providers.project_access import model_tools, require_model_attempt
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
@@ -100,6 +101,7 @@ class OpenRouterProvider:
         output_schema: dict[str, Any] | None = None,
         output_token_limit: int | None = None,
     ) -> ProviderTurnResult:
+        tools, _ = model_tools("cloud", tools)
         request: dict[str, Any] = {
             "model": profile.api_model,
             "messages": _messages_to_chat(messages, system_instruction_override or profile.system_instruction),
@@ -132,6 +134,7 @@ class OpenRouterProvider:
                     OPENROUTER_REQUEST_TIMEOUT_SECONDS,
                     max(0.1, execution_control.remaining_seconds()),
                 )
+            require_model_attempt("cloud", tools)
             return self.client.chat.completions.create(
                 **call_request, stream=True, stream_options={"include_usage": True}
             )

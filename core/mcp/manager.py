@@ -33,6 +33,7 @@ from core.mcp.models import (
     McpStatusResponse,
     empty_mcp_status,
 )
+from core.project_scope import current_access
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -303,6 +304,11 @@ class MCPClientManager:
                     f"MCP capability '{capability_name}' is unavailable.",
                 )
             client = runtime.client
+            if runtime.config.tool_risks.get(remote_name) != "read":
+                raise CapabilityError(
+                    CapabilityErrorCategory.UNAVAILABLE,
+                    "Agent tools must be read-only.",
+                )
 
         coro = self._call_tool(
             server_id, client, remote_name, arguments, timeout_seconds
@@ -729,6 +735,17 @@ class MCPClientManager:
         arguments: dict[str, Any],
         timeout_seconds: float,
     ) -> Any:
+        access = current_access()
+        if access is not None:
+            try:
+                allowed = await asyncio.to_thread(access.search_allowed)
+            except PermissionError:
+                allowed = False
+            if not allowed or not self._is_active_client(server_id, client):
+                raise CapabilityError(
+                    CapabilityErrorCategory.UNAVAILABLE,
+                    "Project search is unavailable.",
+                )
         try:
             result = await asyncio.wait_for(
                 client.call_tool(remote_name, arguments or {}, raise_on_error=False),

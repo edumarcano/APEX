@@ -232,6 +232,7 @@ class SandboxPolicyTests(unittest.TestCase):
         filtered = filter_agent_capabilities(
             "apex",
             [
+                descriptor("search_apex_docs"),
                 descriptor("get_weather_forecast"),
                 descriptor("get_active_reminders"),
                 descriptor("brave_brave_web_search"),
@@ -244,9 +245,8 @@ class SandboxPolicyTests(unittest.TestCase):
         self.assertEqual(
             [item.name for item in filtered],
             [
-                "get_weather_forecast",
+                "search_apex_docs",
                 "brave_brave_web_search",
-                "alphavantage_quote",
             ],
         )
 

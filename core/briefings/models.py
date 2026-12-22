@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from core.project_scope import ProjectScope
 from core.runs.models import RunErrorCode
 
 BriefingProfileId = Literal["daily", "catch_up", "deep"]
@@ -134,6 +135,7 @@ class BriefingGenerationRequest(BaseModel):
     context_window: int | None = Field(default=None, ge=1)
     local_reasoning_mode: Literal["none", "focused"] | None = None
     origin: BriefingOrigin = "hud"
+    project_scope: ProjectScope | None = None
 
 
 class BriefingModelConfiguration(BaseModel):
@@ -400,6 +402,7 @@ class BriefingSessionRecord(BaseModel):
 
     id: UUID
     partition: Literal["production", "sandbox"]
+    project_scope_key: str | None = None
     idempotency_key: UUID
     conversation_id: UUID
     opening_message_id: UUID

@@ -37,6 +37,7 @@ from core.mcp.manager import (
     _safe_exception_detail,
 )
 from core.mcp.models import McpRuntimeConfig, McpServerConfig
+from core.project_scope import ProjectScope, admit_project, bind_project
 from tests.support import LOOPBACK_API_BASE_URL
 
 _SLOW_TOOL_STARTED = threading.Event()
@@ -145,7 +146,7 @@ class CapabilityUnregisterTests(unittest.TestCase):
         removed = unregister_capabilities_by_origin("mcp")
         self.assertEqual(removed, ["demo_echo"])
         self.assertIsNone(get_capability_descriptor("demo_echo"))
-        self.assertIsNotNone(get_capability_descriptor("get_weather_forecast"))
+        self.assertIsNotNone(get_capability_descriptor("get_briefing_history"))
 
     def test_registry_reads_wait_for_concurrent_mutation_lock(self) -> None:
         from core.agent import capabilities
@@ -428,11 +429,8 @@ class McpClientRuntimeTests(unittest.IsolatedAsyncioTestCase):
             store.return_value.get_snapshot.return_value.features.calendar = True
             names = {cap.name for cap in list_agent_capabilities()}
         self.assertTrue(names.issuperset({
-            "get_weather_forecast",
-            "get_f1_driver_standings",
-            "get_f1_season_calendar",
+            "search_apex_docs",
             "get_upcoming_calendar_events",
-            "get_active_reminders",
             "get_briefing_history",
         }))
         self.assertFalse(any(name.startswith("demo_") for name in names))
@@ -653,6 +651,24 @@ class McpClientRuntimeTests(unittest.IsolatedAsyncioTestCase):
         descriptor = get_capability_descriptor("demo_echo")
         assert descriptor is not None
         self.assertEqual(descriptor.risk, "write")
+
+    async def test_unscoped_invocation_rechecks_live_risk_after_reconfigure(self) -> None:
+        server = McpServerConfig(
+            enabled=True, transport="http", url="https://example.invalid/mcp",
+            tool_allowlist=["echo"], tool_risks={"echo": "read"},
+        )
+        manager = await self._start_manager(McpRuntimeConfig(enabled=True, servers={"demo": server}))
+        selected = get_capability_descriptor("demo_echo")
+        self.assertEqual(selected.risk, "read")
+        changed = server.model_copy(update={"tool_risks": {"echo": "write"}})
+        with self._patch_inmemory_client():
+            await manager.reconfigure(McpRuntimeConfig(enabled=True, servers={"demo": changed}))
+            await manager._wait_for_discovery()
+        client = manager._servers["demo"].client
+        with patch.object(client, "call_tool", wraps=client.call_tool) as outbound:
+            with self.assertRaises(CapabilityError):
+                await asyncio.to_thread(invoke_capability, selected.name, {"msg": "blocked"})
+            outbound.assert_not_called()
 
     async def test_empty_allowlist_registers_nothing(self) -> None:
         config = McpRuntimeConfig(
@@ -891,6 +907,48 @@ class McpClientRuntimeTests(unittest.IsolatedAsyncioTestCase):
         serialized = json.dumps(result, default=str)
         self.assertIn("chief", serialized)
 
+    async def test_project_mcp_invocation_requires_current_search_consent_and_read_risk(self):
+        manager = await self._start_manager(McpRuntimeConfig(
+            enabled=True,
+            servers={"demo": McpServerConfig(
+                enabled=True, transport="http", url="https://example.invalid/mcp",
+                tool_allowlist=["echo", "secret_tool"],
+                tool_risks={"echo": "read", "secret_tool": "write"},
+            )},
+        ))
+        client = manager._servers["demo"].client
+        with (
+            patch.object(client, "call_tool", wraps=client.call_tool) as outbound,
+            patch("core.settings.get_settings_store") as settings,
+        ):
+            agent = settings.return_value.get_snapshot.return_value.ask_apex
+            agent.sandbox_mode = False
+            for cloud in (False, True):
+                for search in (False, True):
+                    agent.allow_project_cloud = cloud
+                    agent.allow_project_search = search
+                    access = admit_project(ProjectScope(kind="all"), Mock())
+                    with self.subTest(cloud=cloud, search=search), bind_project(access):
+                        outbound.reset_mock()
+                        if search:
+                            result = await asyncio.to_thread(
+                                invoke_capability, "demo_echo", {"msg": "probe"},
+                            )
+                            self.assertIn("probe", str(result))
+                            outbound.assert_awaited_once()
+                            outbound.reset_mock()
+                        with self.assertRaises(CapabilityError):
+                            await asyncio.to_thread(
+                                manager.invoke_tool_sync, "demo", "demo_secret_tool", {}, 5,
+                            )
+                        agent.allow_project_search = not search
+                        with self.assertRaises(CapabilityError):
+                            await asyncio.to_thread(
+                                manager.invoke_tool_sync, "demo", "demo_echo", {"msg": "blocked"}, 5,
+                            )
+                        outbound.assert_not_awaited()
+        self.assertEqual(manager.status_snapshot().status, "connected")
+
     async def test_shutdown_unregisters_mcp_capabilities(self) -> None:
         config = McpRuntimeConfig(
             enabled=True,
@@ -909,7 +967,7 @@ class McpClientRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await manager.shutdown()
         self._manager = None
         self.assertIsNone(get_capability_descriptor("demo_echo"))
-        self.assertIsNotNone(get_capability_descriptor("get_weather_forecast"))
+        self.assertIsNotNone(get_capability_descriptor("get_briefing_history"))
 
     async def test_status_payload_never_includes_secrets(self) -> None:
         config = McpRuntimeConfig(

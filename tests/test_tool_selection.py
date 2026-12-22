@@ -11,7 +11,8 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 
-from core.agent.capabilities import CapabilityDescriptor
+from core.agent.capabilities import CapabilityDescriptor, register_capability, unregister_capability
+from core.project_scope import ProjectAccess, ProjectScope, bind_project
 from core.agent.catalog import build_provider_profile
 from core.agent.loop import run_agent_loop
 from core.agent.providers.contract import ProviderTurnResult
@@ -133,6 +134,14 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             self.assertEqual({item.name for item in selected.diagnostics.rejected_tools}, hidden)
             auth.assert_not_called()
 
+    def test_retired_cloud_default_does_not_expand_to_all_tools(self) -> None:
+        self.store.apply_patch(SettingsPatch(tool_profiles=ToolProfilesPatch(
+            default_profile_by_runtime={"cloud": "daily_planning"},
+        )))
+        catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
+        self.assertEqual(catalog.default_profile_id, "no_tools")
+        self.assertFalse(catalog.default_selected_tool_names)
+
     def test_catalog_groups_native_and_configured_mcp_tools(self) -> None:
         catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
         self.assertEqual(catalog.default_profile_id, "all_allowed")
@@ -147,7 +156,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         cloud_default = ToolProfile(
             id="cloud_default",
             name="Cloud default",
-            tool_names=("get_active_reminders",),
+            tool_names=("get_briefing_history",),
         )
         self.store.apply_patch(
             SettingsPatch(
@@ -165,7 +174,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
 
         with patch("core.api.cortex.DEMO_MODE", True):
             cloud_response = query_agent(
-                AgentQueryRequest(prompt="reminders", model_id="z-ai/glm-5.3-flash")
+                AgentQueryRequest(prompt="history", model_id="z-ai/glm-5.3-flash")
             )
         self.assertEqual(cloud_response.agent_used["runtime"], "cloud")
         self.assertEqual(
@@ -174,13 +183,13 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         )
         self.assertEqual(
             cloud_response.resolved_tool_selection.offered_tool_names,
-            ["get_active_reminders"],
+            ["get_briefing_history"],
         )
         cloud_preflight = build_tool_preflight(
             ToolPreflightRequest(
                 agent="apex",
                 model_id="z-ai/glm-5.3-flash",
-                prompt="reminders",
+                prompt="history",
             )
         )
         self.assertEqual(cloud_preflight.selection.active_profile_id, "cloud_default")
@@ -190,7 +199,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         )
         with patch("core.api.cortex.DEMO_MODE", True):
             local_response = query_agent(
-                AgentQueryRequest(prompt="reminders", model_id="gemma-4-E2B-Q4_K_M.gguf")
+                AgentQueryRequest(prompt="history", model_id="gemma-4-E2B-Q4_K_M.gguf")
             )
         self.assertEqual(local_response.agent_used["runtime"], "local")
         self.assertEqual(local_response.resolved_tool_selection.active_profile_id, "no_tools")
@@ -199,7 +208,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             ToolPreflightRequest(
                 agent="apex",
                 model_id="gemma-4-E2B-Q4_K_M.gguf",
-                prompt="reminders",
+                prompt="history",
             )
         )
         self.assertEqual(local_preflight.selection.active_profile_id, "no_tools")
@@ -210,31 +219,40 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         )
         self.assertEqual(prepared.model_id, "gemma-4-E2B-Q4_K_M.gguf")
 
-    def test_microsoft_todo_actions_are_in_the_todo_family(self) -> None:
-        catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
-        groups_by_id = {group.id: group for group in catalog.groups}
-        todo_tools = {
-            tool.name for tool in groups_by_id["family:microsoft_todo"].tools
-        }
-        self.assertTrue(
-            {
-                "list_microsoft_todo_lists",
-                "list_microsoft_todo_tasks",
-                "create_microsoft_todo_task",
-                "update_microsoft_todo_task",
-                "complete_microsoft_todo_task",
-                "reopen_microsoft_todo_task",
-                "delete_microsoft_todo_task",
-            }.issubset(todo_tools)
-        )
-        self.assertFalse(
-            any(
-                tool.name == "create_microsoft_todo_task"
-                for group in catalog.groups
-                if group.id != "family:microsoft_todo"
-                for tool in group.tools
-            )
-        )
+    def test_saved_project_tool_cannot_restore_scope(self) -> None:
+        profile = ToolProfile(id="saved", name="Saved", tool_names=("get_project_desk",))
+        self.store.apply_patch(SettingsPatch(tool_profiles=ToolProfilesPatch(
+            custom_profiles=(profile,), default_profile_by_runtime={"cloud": "saved"},
+        )))
+        for selection in (
+            resolve_selected_tools("apex", model_id="z-ai/glm-5.3-flash"),
+            resolve_selected_tools("apex", tool_profile_id="saved"),
+            resolve_selected_tools("apex", ["get_project_desk"]),
+        ):
+            self.assertEqual(selection.descriptors, ())
+            self.assertNotIn("get_project_desk", {tool.name for tool in selection.catalog.tools})
+
+    def test_scoped_search_requires_admission_and_live_consent(self) -> None:
+        descriptor = _brave_descriptor()
+        register_capability(descriptor, lambda **kwargs: {})
+        self.addCleanup(unregister_capability, descriptor.name)
+        profile = ToolProfile(id="saved", name="Saved", tool_names=(descriptor.name, "get_project_desk"))
+        self.store.apply_patch(SettingsPatch(tool_profiles=ToolProfilesPatch(custom_profiles=(profile,))))
+        for admitted in (False, True):
+            for live in (False, True):
+                self.store.apply_patch(SettingsPatch(ask_apex={"allow_project_search": live}))
+                access = ProjectAccess(ProjectScope(kind="all"), "production", MagicMock(), allow_search=admitted)
+                with self.subTest(admitted=admitted, live=live), bind_project(access), patch(
+                    "core.project_scope._mode_for", return_value="production"
+                ), patch("core.settings.get_settings_store", return_value=self.store), patch(
+                    "core.agent.tool_catalog._mcp_availability", return_value=(True, None)
+                ):
+                    selection = resolve_selected_tools(
+                        "apex", tool_profile_id="saved", model_id="gemma-4-E2B-Q4_K_M.gguf"
+                    )
+                    offered = selection.diagnostics.offered_tool_names
+                    self.assertIn("get_project_desk", offered)
+                    self.assertEqual(descriptor.name in offered, admitted and live)
 
     def test_catalog_groups_render_each_capability_once_without_duplicate_mcp_families(
         self,
@@ -269,10 +287,10 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             "core.agent.tool_catalog._native_availability",
             return_value=(True, None),
         ):
-            selection = resolve_selected_tools("apex", ["get_weather_forecast"], model_id="gemma-4-E2B-Q4_K_M.gguf")
+            selection = resolve_selected_tools("apex", ["search_apex_docs"], model_id="gemma-4-E2B-Q4_K_M.gguf")
         self.assertEqual(
             selection.diagnostics.offered_tool_names,
-            ["get_weather_forecast"],
+            ["search_apex_docs"],
         )
         self.assertEqual(selection.diagnostics.rejected_tools, [])
 
@@ -295,7 +313,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             "core.agent.tool_catalog.is_dev_mode", return_value=True
         ):
             store.return_value.get_snapshot.return_value = snapshot
-            selection = resolve_selected_tools("apex", ["get_active_reminders"], model_id="z-ai/glm-5.3-flash")
+            selection = resolve_selected_tools("apex", ["get_briefing_history"], model_id="z-ai/glm-5.3-flash")
         self.assertEqual(selection.descriptors, ())
         self.assertEqual(selection.diagnostics.rejected_tools[0].code, "policy")
 
@@ -313,13 +331,13 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         ):
             selection = resolve_selected_tools(
                 "apex",
-                ["get_active_reminders"],
+                ["get_briefing_history"],
                 model_id="z-ai/glm-5.3-flash",
                 execution_partition=accepted_partition,
             )
 
         self.assertEqual(selection.descriptors, ())
-        self.assertEqual(selection.diagnostics.rejected_tool_names, ["get_active_reminders"])
+        self.assertEqual(selection.diagnostics.rejected_tool_names, ["get_briefing_history"])
         self.assertEqual(selection.diagnostics.rejected_tools[0].code, "policy")
 
     def test_sandbox_catalog_disables_personal_native_tools(self) -> None:
@@ -335,12 +353,12 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             store.return_value.get_snapshot.return_value = snapshot
             catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
 
-        reminders = next(
-            tool for tool in catalog.tools if tool.name == "get_active_reminders"
+        history = next(
+            tool for tool in catalog.tools if tool.name == "get_briefing_history"
         )
-        self.assertFalse(reminders.available)
-        self.assertFalse(reminders.allowed_for_agent)
-        self.assertIn("selected Agent policy", reminders.unavailable_reason or "")
+        self.assertFalse(history.available)
+        self.assertFalse(history.allowed_for_agent)
+        self.assertIn("selected Agent policy", history.unavailable_reason or "")
 
     def test_sandbox_allows_local_documentation_search(self) -> None:
         self.assertTrue(is_sandbox_capability_allowed("search_apex_docs"))
@@ -416,22 +434,22 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             "core.agent.tool_catalog._native_availability",
             return_value=(True, None),
         ):
-            selection = resolve_selected_tools("apex", ["get_weather_forecast"], model_id="gemma-4-E2B-Q4_K_M.gguf")
+            selection = resolve_selected_tools("apex", ["search_apex_docs"], model_id="gemma-4-E2B-Q4_K_M.gguf")
             response = run_agent_loop(
                 AgentQueryRequest(
                     prompt="Forecast",
                     agent="apex",
-                    selected_tool_names=["get_weather_forecast"],
+                    selected_tool_names=["search_apex_docs"],
                 ),
                 provider,
                 build_provider_profile(native_effort=None, model_id="gemma-4-E2B-Q4_K_M.gguf"),
                 selected_tools=list(selection.descriptors),
                 tool_selection=selection.diagnostics,
             )
-        self.assertEqual(provider.tool_names, [["get_weather_forecast"]])
+        self.assertEqual(provider.tool_names, [["search_apex_docs"]])
         self.assertEqual(
             response.resolved_tool_selection.offered_tool_names,
-            ["get_weather_forecast"],
+            ["search_apex_docs"],
         )
 
     def test_preflight_uses_selected_schema_estimate_and_local_capacity(self) -> None:
@@ -446,7 +464,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                     agent="apex",
                     model_id="gemma-4-E2B-Q4_K_M.gguf",
                     prompt="Give me a short answer.",
-                    selected_tool_names=["get_weather_forecast"],
+                    selected_tool_names=["search_apex_docs"],
                 )
             )
         self.assertTrue(result.breakdown.is_estimate)
@@ -545,95 +563,6 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         self.assertTrue(all(group_id.startswith(("family:", "mcp:")) for group_id in group_ids))
         self.assertEqual(len(group_ids), len(catalog.groups))
 
-    def test_native_catalog_uses_configuration_without_authenticating(self) -> None:
-        with patch.dict("os.environ", {"TARGET_LOCATION": ""}, clear=False), patch(
-            "core.device_context.default_weather_available", return_value=False
-        ), patch(
-            "core.device_context.weather_location_eligible", return_value=False
-        ):
-            catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
-        weather = next(
-            tool for tool in catalog.tools if tool.name == "get_weather_forecast"
-        )
-        self.assertFalse(weather.available)
-        self.assertIn("not configured", weather.unavailable_reason or "")
-
-    def test_weather_catalog_allows_eligible_device_location_without_acquiring_it(self) -> None:
-        unavailable_snapshot = SimpleNamespace(
-            modules={
-                "weather": SimpleNamespace(
-                    status="unavailable", reason_code="missing_credentials"
-                ),
-            }
-        )
-        with patch.dict("os.environ", {"TARGET_LOCATION": ""}, clear=False), patch(
-            "core.device_context.weather_location_eligible", return_value=True
-        ), patch(
-            "core.device_context.default_weather_available", return_value=True
-        ), patch(
-            "core.telemetry.service.get_telemetry_service"
-        ) as get_service, patch(
-            "core.device_context.resolve_weather_location",
-            side_effect=AssertionError("catalog must not acquire device location"),
-        ):
-            get_service.return_value.latest.return_value = unavailable_snapshot
-            catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
-
-        weather = next(
-            tool for tool in catalog.tools if tool.name == "get_weather_forecast"
-        )
-        self.assertTrue(weather.available)
-
-    def test_weather_catalog_preserves_disabled_and_provider_error_statuses(self) -> None:
-        for status, reason in (("disabled", "disabled"), ("unavailable", "provider_error")):
-            with self.subTest(status=status, reason=reason):
-                snapshot = SimpleNamespace(
-                    modules={
-                        "weather": SimpleNamespace(status=status, reason_code=reason),
-                    }
-                )
-                with patch.dict(
-                    "os.environ", {"TARGET_LOCATION": ""}, clear=False
-                ), patch(
-                    "core.device_context.weather_location_eligible", return_value=True
-                ), patch(
-                    "core.device_context.default_weather_available", return_value=True
-                ), patch(
-                    "core.telemetry.service.get_telemetry_service"
-                ) as get_service:
-                    get_service.return_value.latest.return_value = snapshot
-                    catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
-
-                weather = next(
-                    tool for tool in catalog.tools if tool.name == "get_weather_forecast"
-                )
-                self.assertFalse(weather.available)
-
-    def test_weather_is_selectable_with_configured_healthy_cached_availability(
-        self,
-    ) -> None:
-        healthy_snapshot = SimpleNamespace(
-            modules={
-                "weather": SimpleNamespace(status="healthy", reason_code="ok"),
-            }
-        )
-        with (
-            patch.dict(
-                "os.environ",
-                {"TARGET_LOCATION": "Boston"},
-                clear=False,
-            ),
-            patch("core.telemetry.service.get_telemetry_service") as get_service,
-        ):
-            get_service.return_value.latest.return_value = healthy_snapshot
-            selection = resolve_selected_tools("apex", ["get_weather_forecast"], model_id="gemma-4-E2B-Q4_K_M.gguf")
-
-        self.assertEqual(
-            selection.diagnostics.offered_tool_names,
-            ["get_weather_forecast"],
-        )
-        self.assertEqual(selection.diagnostics.rejected_tools, [])
-
     def test_custom_profile_persists_explicit_stale_references(self) -> None:
         with tempfile.TemporaryDirectory(prefix="apex_tool_profiles_") as directory:
             root = Path(directory)
@@ -678,7 +607,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             profile = ToolProfile(
                 id="stale_custom",
                 name="Stale Custom",
-                tool_names=("get_active_reminders", "missing_mcp_tool"),
+                tool_names=("get_briefing_history", "missing_mcp_tool"),
             )
             store.apply_patch(
                 SettingsPatch(
@@ -699,7 +628,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             selection.diagnostics.active_profile_id,
             "stale_custom",
         )
-        self.assertIn("get_active_reminders", selection.diagnostics.offered_tool_names)
+        self.assertIn("get_briefing_history", selection.diagnostics.offered_tool_names)
         self.assertEqual(selection.diagnostics.rejected_tool_names, ["missing_mcp_tool"])
 
     def test_profile_routes_edit_default_and_delete_saved_profiles(self) -> None:
@@ -775,21 +704,21 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                     ToolProfileCreateRequest(
                         id="explicit_one",
                         name="  Shared   Display   Name  ",
-                        tool_names=[" get_active_reminders ", "get_active_reminders", ""],
+                        tool_names=[" get_briefing_history ", "get_briefing_history", ""],
                     )
                 )
                 second = create_tool_profile(
                     ToolProfileCreateRequest(
                         id="explicit_two",
                         name="Shared Display Name",
-                        tool_names=["get_weather_forecast"],
+                        tool_names=["search_apex_docs"],
                     )
                 )
                 resolved_dynamic_names = resolve_profile_names(
                     "all_allowed",
                     available_names={
-                        "get_active_reminders",
-                        "get_weather_forecast",
+                        "get_briefing_history",
+                        "search_apex_docs",
                     },
                 )
                 dynamic_snapshot = create_tool_profile(
@@ -837,7 +766,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                     "explicit_one",
                     ToolProfileUpdateRequest(
                         name="  Updated   Name ",
-                        tool_names=[" get_active_reminders ", "missing_tool"],
+                        tool_names=[" get_briefing_history ", "missing_tool"],
                     ),
                 )
                 self.assertEqual(updated.affected_profile_id, "explicit_one")
@@ -849,7 +778,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                 self.assertEqual(updated_profile.name, "Updated Name")
                 self.assertEqual(
                     updated_profile.tool_names,
-                    ["get_active_reminders", "missing_tool"],
+                    ["get_briefing_history", "missing_tool"],
                 )
 
                 with self.assertRaises(HTTPException) as blank_update:

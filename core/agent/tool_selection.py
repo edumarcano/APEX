@@ -5,10 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from core.actions.runtime import get_action_service
 from core.agent.capabilities import CapabilityDescriptor, get_capability_descriptor
 from core.agent.tool_catalog import build_tool_catalog
-from core.config import DEMO_MODE
 from core.agent.tool_profiles import get_tool_profile, resolve_profile_names
 from core.agent.tool_schemas import (
     descriptor_to_openai_schema,
@@ -169,6 +167,14 @@ def resolve_selected_tools(
     for name in requested:
         catalog_tool = catalog_by_name.get(name)
         if catalog_tool is None:
+            descriptor = get_capability_descriptor(name)
+            if descriptor is not None and descriptor.expose_to_agent and descriptor.risk != "read":
+                failures.append(ToolSelectionFailure(
+                    name=name,
+                    code="risk-rejected",
+                    reason="This tool risk is not permitted for Agent turns.",
+                ))
+                continue
             failures.append(
                 ToolSelectionFailure(
                     name=name,
@@ -213,9 +219,7 @@ def resolve_selected_tools(
                 )
             )
             continue
-        if descriptor.risk != "read" and (
-            descriptor.origin == "mcp" or DEMO_MODE
-        ):
+        if descriptor.risk != "read":
             failures.append(
                 ToolSelectionFailure(
                     name=name,
@@ -224,17 +228,6 @@ def resolve_selected_tools(
                 )
             )
             continue
-        if descriptor.risk != "read":
-            action_service = get_action_service()
-            if action_service is None or not action_service.supports(descriptor.name):
-                failures.append(
-                    ToolSelectionFailure(
-                        name=name,
-                        code="unavailable",
-                        reason="This action capability is not available.",
-                    )
-                )
-                continue
         from core.agent.catalog import resolve_selected_model_profile
         resolved_model_id = model_id or resolve_selected_model_profile().model_id
         descriptors.append(project_descriptor_for_model(resolved_model_id, descriptor))
