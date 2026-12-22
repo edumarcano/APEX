@@ -21,6 +21,8 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 try:
     import winreg
 except ImportError:  # Keep report/unit-test imports available on non-Windows hosts.
@@ -560,6 +562,19 @@ def _validate_previous_build(manifest: dict[str, Any], build_info: dict[str, Any
         or build_info.get("build_id") != manifest.get("backend_build_id")
     ):
         raise DistributionError("synthetic previous payload does not match its fixture commit, version, and bundle build ID")
+
+
+def _previous_probe(previous: Path, manifest: dict[str, Any], version: str) -> Path:
+    root = previous.parent / "previous-probe"
+    probe = root / "apex-bundle-probe.exe"
+    if (
+        not probe.is_file()
+        or probe.resolve() != probe
+        or _sha256(probe) != manifest.get("previous_probe_sha256")
+    ):
+        raise DistributionError("previous profile probe is missing or differs from its fixture receipt")
+    _validate_previous_build(manifest, _bundle_build_info(root), version)
+    return probe
 
 
 def _data_root_fingerprint(path: Path) -> str:
@@ -1437,6 +1452,52 @@ def _click_for_driver(driver: Any, label: str, timeout: float) -> bool:
     return _click_button(driver, label, timeout)
 
 
+@contextmanager
+def _record_failures(report: Report) -> Iterator[None]:
+    try:
+        yield
+    except (RuntimeError, OSError, ValueError) as exc:
+        if isinstance(exc, DistributionError):
+            detail = str(exc)[:2048]
+        else:
+            # Never publish paths, protocol payloads, or captured stderr.
+            frame = exc.__traceback__
+            locations = []
+            while frame:
+                code = frame.tb_frame.f_code
+                if code.co_filename == __file__ and code.co_name != "_record_failures":
+                    locations.append(f"{code.co_name}:{frame.tb_lineno}")
+                frame = frame.tb_next
+            detail = f"{type(exc).__name__}: operation failed at {', '.join(locations[-2:])}"
+            if isinstance(exc, OSError) and getattr(exc, "winerror", None) is not None:
+                detail += f" (WinError {exc.winerror})"
+        report.add("distribution_lifecycle", "failed", detail)
+        install = _owned_install
+        if install is not None:
+            try:
+                _cleanup_owned_install()
+            except (RuntimeError, OSError, ValueError) as cleanup_error:
+                summary = {
+                    "error_class": type(cleanup_error).__name__,
+                    "failure_categories": _cleanup_failure_codes(cleanup_error),
+                    "leftovers": _owned_install_snapshot(install),
+                }
+                report.add(
+                    "owned_install_cleanup",
+                    "failed",
+                    json.dumps(summary, sort_keys=True, separators=(",", ":")),
+                )
+
+
+@contextmanager
+def _distribution_workspace(report: Report) -> Iterator[Path]:
+    # Windows locks a running child's cwd. Record the primary failure and
+    # release the owned host before TemporaryDirectory attempts removal.
+    with tempfile.TemporaryDirectory(prefix="apex-distribution-smoke-") as temporary:
+        with _record_failures(report):
+            yield Path(temporary).resolve()
+
+
 def _run_distribution(args: argparse.Namespace, report: Report) -> None:
     global _owned_install
     _windows_only()
@@ -1491,10 +1552,10 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         or not manifest.get("backend_build_id")
     ):
         raise DistributionError("previous installer provenance does not bind this synthetic 2.0.0 fixture")
+    previous_probe = _previous_probe(previous, manifest, args.previous_version)
     report.add("synthetic_previous_installer_provenance", "passed")
 
-    with tempfile.TemporaryDirectory(prefix="apex-distribution-smoke-") as temporary:
-        cwd = Path(temporary).resolve()
+    with _distribution_workspace(report) as cwd:
         _owned_install = install
         old = _installer(previous, ["/S"], cwd=cwd)
         report.add("silent_install_previous", "passed")
@@ -1508,8 +1569,10 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         _validate_previous_build(manifest, previous_build_info, args.previous_version)
 
         _, data, _desktop, _bundle = _installed_paths(profile)
-        expected = _verify_fixture(probe, "seed", data, cwd)
-        baseline = _verify_fixture(probe, "verify", data, cwd)
+        # Seed through the previous stores. Current schemas can be unreadable
+        # by the previous backend even before the upgrade is attempted.
+        _verify_fixture(previous_probe, "seed", data, cwd)
+        baseline = _verify_fixture(previous_probe, "verify", data, cwd)
         preserved_files = _preservation_fingerprints(data)
         sentinel = data / "distribution-smoke-sentinel.json"
         sentinel_bytes = json.dumps({"token": "synthetic-only", "created": "distribution-smoke"}, sort_keys=True).encode()
@@ -1536,7 +1599,7 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
             report.add("requested_effective_preferences_and_toast_history", "unverified", "interactive Windows mode is required")
             report.add("hidden_autostart_and_tray_recovery", "unverified", "interactive Windows mode is required")
 
-        _, backend, cli = _locate_installed_executables(install)
+        _, backend, _ = _locate_installed_executables(install)
         old_backend_hash = _sha256(backend)
         host = _installed_host(backend, data, cwd, args.previous_version)
         before = _process_inventory()
@@ -1559,8 +1622,18 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
         registration = _registry_uninstall()
         if not registration or registration.get("DisplayVersion") != args.expected_version:
             raise DistributionError("upgrade did not register the expected current version")
-        _locate_installed_executables(install)
         _validate_registration(profile, install, args.expected_version, expected_startup=args.mode == "interactive")
+        # Installing replaces files. The new backend owns schema migration
+        # on first startup, before the current probe reads domain records.
+        _, backend, cli = _locate_installed_executables(install)
+        host = _installed_host(backend, data, cwd, args.expected_version)
+        cli_result = _run([str(cli), "status"], cwd=cwd, timeout=60)
+        if cli_result.returncode != 0:
+            raise DistributionError("installed CLI status failed from an unrelated working directory")
+        report.add("installed_cli_from_unrelated_cwd", "passed")
+        _stop_installed_host(host)
+        report.add("installed_headless_backend_from_unrelated_cwd", "passed")
+
         _assert_preservation(probe, data, baseline, cwd)
         if _preservation_fingerprints(data) != preserved_files:
             raise DistributionError("upgrade changed a settings, credential, model, cache, or vault sentinel")
@@ -1625,16 +1698,6 @@ def _run_distribution(args: argparse.Namespace, report: Report) -> None:
             _assert_preservation(probe, data, baseline, cwd)
             _run_installed_ui_checks(probe, install, cwd, args, suffix="current")
             report.add("installed_webview_tray_and_foreground_location", "passed")
-
-        # Verify the installed CLI from an unrelated working directory and
-        # launch a real frozen managed backend against the installed data root.
-        host = _installed_host(backend, data, cwd, args.expected_version)
-        cli_result = _run([str(cli), "status"], cwd=cwd, timeout=60)
-        if cli_result.returncode != 0:
-            raise DistributionError("installed CLI status failed from an unrelated working directory")
-        report.add("installed_cli_from_unrelated_cwd", "passed")
-        _stop_installed_host(host)
-        report.add("installed_headless_backend_from_unrelated_cwd", "passed")
 
         registration = _registry_uninstall()
         assert registration is not None
@@ -1713,44 +1776,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     report = Report()
-    try:
+    with _record_failures(report):
         _run_distribution(args, report)
-    except DistributionError as exc:
-        report.add("distribution_lifecycle", "failed", str(exc)[:2048])
-        if _owned_install is not None:
-            install = _owned_install
-            try:
-                _cleanup_owned_install()
-            except DistributionError as cleanup_error:
-                summary = {
-                    "error_class": type(cleanup_error).__name__,
-                    "failure_categories": _cleanup_failure_codes(cleanup_error),
-                    "leftovers": _owned_install_snapshot(install),
-                }
-                report.add(
-                    "owned_install_cleanup",
-                    "failed",
-                    json.dumps(summary, sort_keys=True, separators=(",", ":")),
-                )
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        # Filesystem and JSON exceptions commonly embed absolute user paths or
-        # data snippets. Keep the public report useful without exposing them.
-        report.add("distribution_lifecycle", "failed", f"{type(exc).__name__}: operation failed")
-        if _owned_install is not None:
-            install = _owned_install
-            try:
-                _cleanup_owned_install()
-            except DistributionError as cleanup_error:
-                summary = {
-                    "error_class": type(cleanup_error).__name__,
-                    "failure_categories": _cleanup_failure_codes(cleanup_error),
-                    "leftovers": _owned_install_snapshot(install),
-                }
-                report.add(
-                    "owned_install_cleanup",
-                    "failed",
-                    json.dumps(summary, sort_keys=True, separators=(",", ":")),
-                )
     result = report.as_dict(mode=args.mode)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")

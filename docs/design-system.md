@@ -23,54 +23,11 @@ Home and the project workspaces share four color roles in [the HUD stylesheet](.
 
 Use muted emerald for open pull requests and rose for destructive hover feedback. Apply `hud-pill` with the active, waiting, Lynx or open modifier when a short label needs emphasis. Use `hud-button` for secondary actions and add `hud-primary`, `hud-ghost` or `hud-destructive` for the other action levels. Underline the active project view and use obsidian pills for choices within that view.
 
-### Classic color families
-
-Classic retains its domain-specific colors for telemetry, operational states and workspace identity.
-
-| Family | Representative colors | Primary meaning |
-| --- | --- | --- |
-| Blue | `#082F7A`, `#0F4DB8`, `#1F6FE5`, `#6EA8FF`, `#7EB3FF` | Platform identity, navigation, controls, selected content, and active attention |
-| Emerald | `#047857`, `#10B981`, `#39FF88`, `#6EE7B7` | Processing, data collection, live status, and healthy availability |
-| Purple | `#7E22CE`, `#A855F7`, `#C084FC`, `#D8B4FE` | Briefing investigation and synthesis, Agent reasoning, queries, and tool execution |
-| Gold | `#D97706`, `#FBBF24`, `#FFD166`, `#FFF3B0` | Briefing persistence and prepared output, important highlights, and stale-data warning |
-| Rust | `#C2410C`, `#F97316`, `#FB923C`, `#FDBA74` | Local-model loading and loaded local-runtime state |
-| Cyan | `#22D3EE`, `#A5F3FC` | Active speech, voice waveform, and developer-mode indication |
-| Platinum | `#94A3B8`, `#CBD5E1`, `#F8FAFC` | Reports workspace (audit ledger, findings, and external records) |
-| Red | `#991B1B`, `#DC2626`, `#F87171` | Errors, failed operations, and unavailable services |
-| Bronze | `#451A03`, `#78350F`, `#92400E`, `#B45309` | Dormant identity core and inactive energy |
-| Neutral | Near-black, zinc, slate, white alpha, and `#52525B` | Surfaces, secondary text, separators, pending state, and unknown module status |
-
-Use established CSS properties, shared utilities, and semantic classes before introducing repeated raw values. Component-local colors remain appropriate for gradients, weather, charts, market movement, and other domain-specific visualization where a global token would obscure meaning.
-
 ## State Semantics
 
 Color meaning depends on the state system in which it appears. Do not assume one color has a single meaning across every component.
 
-### Session and activity
-
-| State | Visual family |
-| --- | --- |
-| Before a usable telemetry snapshot is available in the current app session | Filled blue shell with a dormant core while idle |
-| Telemetry refresh, or a briefing in preparation/collection | Emerald |
-| Briefing investigation, synthesis, or Agent working | Purple |
-| Briefing persistence or prepared output | Gold |
-| Local model loading | Rust |
-| Resident local model | Rust logo glow and nebula |
-| Spoken-highlight playback | Cyan waveform and atmospheric glow over the gold core |
-| Failure | Red |
-
-### Module health
-
-| State | Visual family |
-| --- | --- |
-| Live or available | Emerald |
-| Stale | Gold |
-| Loading or unknown | Neutral gray |
-| Error or unavailable | Red |
-
 Pair state color with text, icons, shape, motion, or an accessible label. Never rely on color alone.
-
-On Launch, Overview, Briefing, and in the compact Cortex header, the shared logo uses the same app-wide reactive state. Briefing preparation and collection use a dim gold core between emerald surges, selection uses a steady emerald core, investigation and synthesis use a dim bronze core between purple surges, and persistence and completion use a steady gold core. Active stages use a traveling blue shell wave except investigation, which keeps the shell steady. The nebula and logo glow follow the core during active work; completed briefings return both glows to blue. Spoken-highlight preparation uses the purple surge and blue wave. During playback the core stays gold, the shell stays steady blue, and the glyph waveform and nebula glow cyan. Actual model loading temporarily adds an orange shell wave and orange glows while keeping the current core stage visible. A loaded local model keeps both the logo glow and nebula orange until the model is unloaded. Telemetry collection shares the dim gold core between emerald surges and traveling blue wave. Reduced motion keeps the stage colors without running the surges or waves.
 
 ## Material System
 
@@ -112,16 +69,6 @@ APEX uses a recurring mission-control vocabulary:
 
 Reuse these established primitives instead of creating competing panel chrome.
 
-### Briefing and voice controls
-
-- Keep briefing controls in the Briefing rail. “Set up briefing” opens a responsive dialog with Daily, Catch Up, and Deep profile cards and one Agent control that shows the configured APEX Agent display name (Lynx by default). Its closed state keeps Model and Effort as separate segments showing the chosen model, provider, pricing, reasoning choice, and any developer-mode badge. Each segment opens its own choices directly: Model lists Cloud/Local models with prices, while Effort lists the selected model’s supported reasoning options. Draft choices stay local until Generate. For model-backed runs, the footer Generate action saves the selected APEX Agent model and reasoning settings before admitting a session; an error keeps the setup available for correction. Demo runs continue to use fixtures without saving a fixture model as the Agent selection. Cancel, saved sessions, source coverage, the resident local-model unload control, and speech controls stay in the rail. Saved sessions exclude archived Cortex conversations. “Repeat last briefing” uses the newest visible session and repeats its captured profile, model, and reasoning configuration against fresh context.
-- Launch is the initial screen and contains the APEX identity, four workspace buttons, Settings, and an optional DEMO/DEVELOPER indicator. Launch uses the APEX hero mark and a gold APEX wordmark. Its workspace buttons stay neutral glass with zinc labels; only each button’s icon uses the peer accent (Overview blue, Briefing gold, Cortex purple, Reports platinum); Settings stays neutral. The APEX badge in workspace chrome returns to Launch without resetting app-level activity. Navigation never collects telemetry or requests a cue. Overview before collection shows its centered identity card and **Collect Telemetry** (emerald). The Overview identity mark is slightly smaller than Launch before and after collection. Its glyph scales with the logo width; the logo, glyph, and status form a centered group with a separate gap before the action. Preflight cancellation leaves that card in place. After preflight proceeds, telemetry card shells appear with pending attention curtains; collection and briefing data gathering share the **Collecting data** glyph label. Reduced motion makes those reveals immediate. A usable snapshot opens the grid; failures without usable data show a centered error or no-data state with retry. A later refresh failure leaves an existing grid visible. The Briefing tab opens setup and generation without activation. Speech starts only after an explicit Prepare or Play action and never autoplays or regenerates on replay.
-- Render a completed artifact as the opening message in the Briefing thread. Its heading marks the briefing as presented only after it has been visible.
-- Summarize routine tool results compactly in the Briefing and Cortex threads. Errors, action approvals, and trust labels always render in full.
-- Share telemetry domain components between Overview cards and the Briefing telemetry rail rather than maintaining separate renderings. The rail is one bordered glass scroll panel; each domain renders as an internal section with extra vertical padding and hairline separators, without its own card chrome. Before a usable snapshot is available, the Briefing rail shows Collect Telemetry with progress or retry state and keeps database-backed Reminders below it. Reminders report loading while their source is pending and offer a retry when unavailable. Overview cards retain their existing chrome and compact layout.
-- Collapse the artifact's other captured evidence into a closed disclosure that shows its count, matching the per-item Evidence disclosures.
-- Present generation failures as red text with an accessible status role, and keep detailed local-model lifecycle information in Cortex.
-
 ## Attention and Disclosure
 
 Telemetry surfaces use four attention states:
@@ -135,7 +82,6 @@ dormant -> pending -> active -> complete
 - **Active:** Apply blue catch-light and reveal the body as the surface becomes relevant.
 - **Complete:** Return to settled glass while preserving completed content.
 
-Use staggered transitions when a workspace opens to guide attention. Telemetry, briefing generation, Cortex, and speech can progress independently; keep the shell spatially stable as their own status changes.
 
 ## Atmospheric Layering
 
@@ -146,7 +92,7 @@ The decorative sky stays behind the interface and ignores pointer input and assi
 | Home | Center a cobalt nebula and a small amber glow behind the mark. Hovering or focusing a star adds a local glow for Waiting, Start here or neutral status, in that order. |
 | Workspace | Move the nebula to the top at 9% opacity and reduce star opacity to 45%. Put dense content on L1 glass. |
 | Lynx open | The `lynxOpen` input adds violet light at the right edge. |
-| Classic | Launch uses the Home sky. Workspaces use the quieter sky and retain the operational glow. |
+
 
 Only transform and opacity transition. Reduced motion disables transitions and parallax. Hidden presentations stop responding to pointer movement.
 
@@ -169,14 +115,12 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 - Preserve intentional internal scrolling for panels, trays, and telemetry streams.
 - Use fixed pixel values when appropriate for borders, icons, focus rings, minimum interaction targets, deliberate maximum widths, and other bounded primitives.
 - Avoid arbitrary fixed structural dimensions that prevent content from adapting.
-- Workspace chrome shows four peer buttons in order: Overview, Briefing, Cortex, and Reports. Each uses its peer accent when selected (Overview blue, Briefing gold, Cortex purple, Reports platinum); on Launch, those buttons stay neutral glass with peer-colored icons only while header tabs still use the accent when selected, and Settings stays neutral. Launch also uses a gold APEX wordmark and the hero-sized APEX identity mark. The APEX name returns to Launch. On Launch, Settings and the optional mode indicator remain visible without diagnostics chrome. In workspaces, the left header flank collapses CPU and RAM into one expandable system pill (disk appears only when expanded); connector health keeps the same hover, click, and pin inspector. Overview uses three columns sized about 38% / 24% / 38%. The left column stacks Events over Market; the right stacks Email over Reminders. The four side cards share equal desktop dimensions and aligned row boundaries. The center places Weather in its upper third and a larger identity card in the lower two-thirds. After collection, the identity card places status beneath the glyph and a Set up briefing button below it; before collection, Collect Telemetry or Retry Telemetry occupies that action position. At widths below 1280px or heights below 821px, Overview uses natural-height, vertically scrollable cards ordered identity, Weather, Events, Email, Market, Reminders; identity and Weather span both columns until the 768px breakpoint, below which cards stack. Briefing shows profile and selected-model controls, the current or saved session with its linked conversation, and the telemetry rail in three columns. Before an artifact exists, the conversation area shows the session state; after completion, it renders the canonical artifact and supports follow-up. Below the compact breakpoint, Briefing stacks the conversation and exposes controls and telemetry through toggles.
-- Overview and Briefing layout transitions use a short enter animation that is disabled under `prefers-reduced-motion`.
 
 ### Home and project workspaces
 
 Keep the sticky header on one row. Anchor Lynx, the sync indicator and Settings at the right edge in every view. Use violet for Lynx. Its 460 px drawer overlays the inspector without resizing the workspace. Add a violet wash along the right edge while the drawer is open. Show the collapsible conversation rail in expanded view. The sync dot uses slate when idle, blue during a read or update and amber when sync needs attention. Keep the right controls visible while the project navigation scrolls horizontally on narrow screens.
 
-Open Settings in one centered dialog across Home, project views, and Classic. **Manage projects** selects the Projects tab. Below 1024 px, wrap the five tabs above the content and keep the selected tab visible during keyboard navigation.
+Open Settings in one centered dialog across Home and project views. **Manage projects** selects the Projects tab. Below 1024 px, wrap the five tabs above the content and keep the selected tab visible during keyboard navigation.
 
 Place **All projects** at the left of Home and leave the center open. In a project, show the small APEX mark, **Home** and the project switcher on the left. Center the **Desk**, **Library** and **Activity** tabs in an elevated glass capsule. Underline the current view in blue. Place **New pin** and its **N** shortcut beside the right controls.
 
@@ -206,31 +150,9 @@ Keep Timeline readable without horizontal scrolling while the shared inspector i
 
 Put coverage next to the work it describes. **Manage projects** is available in **All projects** for enrollment, project focus, tracking, refresh, and collection details. Return focus to the opening control when the dialog closes.
 
-## Domain-Specific Color
+## Lynx controls
 
-### Unified Tools selector
-
-The Tools control belongs to APEX Agent and is scoped to the selected runtime. Its collapsed state shows the active profile or `Custom`, selected-tool count, and cumulative estimated schema tokens. Its expanded surface provides profile selection, search, APEX-family and MCP-server toggles, individual tool overrides, disabled availability reasons, group subtotals, select-all/clear actions, and the estimated next-request breakdown. Selection changes only which tools are offered to the Agent; MCP settings remain a separate permission boundary.
-
-The local context meter uses monospace tabular numerals and displays used/available tokens. Neutral text is the default; amber is reserved for at least 80% utilization. Token estimates are diagnostics, not progress animation, and must remain readable without color.
-
-### Cortex Agent and model selector
-
-Cortex shows the APEX Agent (as Lynx by default, or a custom display name when set) with one model selector grouped by Cloud and Local. Model-supported controls appear below the selected model. The Agent card can show provider or local runtime, availability, and compact pricing, while the catalog stays in the model selector. Provider and runtime are information derived from the model, not separate routing controls.
-
-Keep the Cortex heading visible when opening a conversation. The conversation rail keeps its heading, New Conversation button, and Active/Archived tabs in place while the list scrolls independently; the compact panel bounds that list rather than stretching the workspace. Programmatic message scrolling stays within the chat viewport.
-
-The selected model determines which reasoning controls, hosted tools, local context options, and lifecycle controls make sense. The Briefing follow-up composer may expose its tool selector plus the selected model and supported reasoning choice. Its model menu groups Cloud and Local entries with their marks, availability, and pricing, while reasoning opens as a separate selector. Detailed runtime, context, and lifecycle controls stay in Cortex.
-
-Treat `Configured` as credentials present but not provider-verified. Display verification and runtime-failure states with text and iconography, not color alone. `Verify access` remains a secondary action for the selected cloud model and must not be nested inside its model-selection button.
-
-Weather conditions, market trends, provider badges, tool-result cards, demo/developer indicators, and data visualizations may use local palettes beyond the global state families.
-
-- Keep local colors subordinate to global operational state.
-- Do not reuse a global state treatment when the domain meaning conflicts with it.
-- Use green and red for market movement only within an explicit financial context.
-- Preserve sufficient contrast and provide text or iconographic meaning alongside domain color.
-- Do not promote every local shade into a global design token.
+Keep the model selector and supported reasoning options beside the composer. Show the active scope above the conversation. Group source links with each briefing observation and keep coverage limits available in a disclosure.
 
 ## Motion and Accessibility
 

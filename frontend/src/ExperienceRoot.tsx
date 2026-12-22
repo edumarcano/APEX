@@ -3,17 +3,13 @@ import { useEffect, useState } from 'react'
 import { DeferredPresentation } from './components/DeferredPresentation'
 import { applyDisplayPreferences } from './lib/display'
 import { API_ENDPOINTS } from './lib/api'
-import { parseBootConfig, type ClassicBootSettings } from './lib/bootConfig'
+import { isBootConfig } from './lib/bootConfig'
 
-const loadClassic = () => boundedImport(import('./App'))
 const loadPortfolio = () => boundedImport(import('./portfolio/PortfolioApp'))
 const BOOT_TIMEOUT_MS = 5_000
 const buttonClass = 'rounded border border-blue-400/50 px-4 py-2 text-blue-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300'
 
-type BootState =
-  | { phase: 'loading' }
-  | { phase: 'failed' }
-  | { phase: 'unified' | 'classic'; config: ClassicBootSettings }
+type BootState = 'loading' | 'failed' | 'ready'
 
 async function boundedImport<T>(loading: Promise<T>): Promise<T> {
   let timeout = 0
@@ -33,7 +29,7 @@ export default function ExperienceRoot() {
 }
 
 function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
-  const [state, setState] = useState<BootState>({ phase: 'loading' })
+  const [state, setState] = useState<BootState>('loading')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -44,14 +40,13 @@ function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
         const response = await fetch(API_ENDPOINTS.config, { signal: controller.signal, cache: 'no-store' })
         if (!response.ok) throw new Error('Boot configuration unavailable')
         const body = await response.json()
-        const config = parseBootConfig(body)
-        if (!config) throw new Error('Invalid boot configuration')
+        if (!isBootConfig(body)) throw new Error('Invalid boot configuration')
         if (active && !controller.signal.aborted) {
           applyDisplayPreferences(body)
-          setState({ phase: 'unified', config })
+          setState('ready')
         }
       } catch {
-        if (active) setState({ phase: 'failed' })
+        if (active) setState('failed')
       } finally {
         window.clearTimeout(timeout)
       }
@@ -63,25 +58,19 @@ function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
     }
   }, [])
 
-  if (state.phase === 'loading') return <StartupStatus message="Opening APEX…" />
-  if (state.phase === 'failed') return <main className="items-center justify-center gap-5 p-6 text-center">
+  if (state === 'loading') return <StartupStatus message="Opening APEX…" />
+  if (state === 'failed') return <main className="items-center justify-center gap-5 p-6 text-center">
     <h1>APEX could not load startup settings</h1>
-    <div className="flex flex-wrap justify-center gap-3">
-      <button className={buttonClass} onClick={onRetry}>Retry</button>
-      <button className={buttonClass} onClick={() => setState({ phase: 'classic', config: {} })}>Open Classic</button>
-    </div>
+    <button className={buttonClass} onClick={onRetry}>Retry</button>
   </main>
 
   return <DeferredPresentation
-    key={state.phase}
-    load={state.phase === 'unified' ? loadPortfolio : loadClassic}
-    componentProps={{ bootConfig: state.config }}
+    load={loadPortfolio}
+    componentProps={{}}
     fallback={<StartupStatus message="Opening your workspace…" />}
     renderError={(retry) => <main className="items-center justify-center gap-5 p-6 text-center">
       <h1>Your workspace could not load</h1>
       <button className={buttonClass} onClick={retry}>Retry workspace</button>
-      {state.phase === 'unified' && <button className={buttonClass}
-        onClick={() => setState({ phase: 'classic', config: state.config })}>Open Classic</button>}
       <button className={buttonClass} onClick={() => window.location.reload()}>Reload APEX</button>
     </main>}
   />

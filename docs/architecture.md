@@ -48,7 +48,7 @@ Weather telemetry and default-location forecast tools share the resolver: explic
 
 ## System components
 
-After boot configuration loads, APEX opens Home from local project data. The Windows shell first verifies the backend identity and completes profile setup. A shared controller checks saved coverage and queues one opening pass for due production repositories after Home renders. Activity, pin history, project management and Settings load on demand. If boot configuration or the project interface fails to load, the user can retry or open Classic. Both interfaces share the FastAPI lifecycle. See [Presentation loading](../frontend/README.md#presentation-loading).
+After boot configuration loads, APEX opens Home from local project data. The Windows shell first verifies the backend identity and completes profile setup. A shared controller checks saved coverage and queues one opening pass for due production repositories after Home renders. Activity, pin history, project management and Settings load on demand. Lynx opens over the mounted workspace. If startup fails, retry loading Home. See [Presentation loading](../frontend/README.md#presentation-loading).
 
 FastAPI owns connectors, telemetry snapshots, settings, conversations, runs, tools, actions, knowledge, retrieval, briefing sessions, and speech. Its lifespan initializes services, recovers interrupted work, starts background workers, and drains work before closing dependencies. Optional embedding, Kokoro, and managed llama.cpp runtimes are not started by application startup. Retrieval and speech load their optional local engines on demand; an idle sweep releases embedding and Kokoro sessions after five minutes. Configured local LLM idle controls continue to govern their own runtimes.
 
@@ -56,20 +56,20 @@ The **APEX Agent** is the single built-in assistant, identified internally as `a
 
 ## Telemetry collection
 
-Telemetry collection gathers status from enabled connectors without requiring model inference. Overview begins with Collect Telemetry; preflight and an explicit refresh precede the first usable grid. A failed or unusable first collection leaves a retry or no-data state. Briefing can also collect telemetry without leaving its workspace.
+The telemetry API gathers status from enabled connectors without model inference. Lynx project briefings use cached project evidence instead.
 
 ```text
 Explicit collection request
     -> connector refresh lifecycle
     -> shared snapshot with source health and freshness
-    -> Overview display or briefing evidence selection
+    -> Telemetry API or unscoped briefing evidence selection
 ```
 
 Connector refreshes run sequentially. The shared snapshot records usable data and source limitations, so one unavailable connector need not hide the others. Cached values retain freshness labels rather than being treated as live observations.
 
-Market uses a separate file-backed cache owned by its client. Collection can fetch Alpha Vantage data; the Market API only reads the cache. Per-symbol request gates handle successful daily fetches, throttling, quota exhaustion, and failure backoff. The frontend reloads Market data when telemetry publishes a collection revision. Charts use daily OHLCV history, while briefings use bounded ticker snapshots and price moves. See [Market data](configuration.md#market-data) for cache and request settings.
+Market uses a separate file-backed cache owned by its client. Collection can fetch Alpha Vantage data; the Market API only reads the cache. Per-symbol request gates handle successful daily fetches, throttling, quota exhaustion, and failure backoff. The cache stores daily OHLCV history. Unscoped briefings use bounded ticker snapshots and price moves. See [Market data](configuration.md#market-data) for cache and request settings.
 
-Overview includes Weather, Events, Email, Market, and Reminders; APEX no longer collects News headlines as telemetry. Independent read tools such as Brave and Alpha Vantage news search remain available under their own tool and provider policies. Previously saved briefings retain their News evidence and remain readable; new briefing collection does not create News evidence.
+Legacy telemetry includes Weather, Events, Email, Market, and Reminders; APEX no longer collects News headlines as telemetry. Independent read tools such as Brave and Alpha Vantage news search remain available under their own tool and provider policies. Previously saved briefings retain their News evidence and remain readable; new briefing collection does not create News evidence.
 
 ## Conversations and model execution
 
@@ -159,7 +159,7 @@ Review proposals freeze source evidence, the proposed mutation, reason codes, an
 
 Context assembly reloads retrieved records from the knowledge store before adding them to a prompt. Only active or explicitly conflicting records are eligible, so stale retrieval entries cannot restore superseded or retracted claims. Claims carry provenance, effective-time labels, and inspection references. A pending review marks the current claim as uncertain without inserting its proposed replacement into retrieved context. Briefing selection can include pending proposals separately, as described above.
 
-Retrieved context remains untrusted reference material and counts against the cloud or local context budget. Cortex's Context inspector exposes current wording, original evidence, history, and review decisions separately.
+Retrieved context remains untrusted reference material and counts against the cloud or local context budget. The context API exposes current wording, original evidence, history, and review decisions separately.
 
 ## Context vault publication
 
@@ -181,7 +181,7 @@ Cortex report reads require the effective model runtime's personal-context setti
 
 An operator can select a finding for a pending context review. The server freezes its text, evidence locator, external origin, and occurrence time. Locators identify `/findings/<index>`, or `/outcome` and `/markdown_body` when no structured finding exists. A declared `model_interpretation` remains an interpretation; otherwise derivation is `unknown`. Only acceptance creates a knowledge record eligible for retrieval.
 
-The Reports workspace reads a bounded list and exact details, changes disposition, and opens linked reviews in Cortex. It retains the selected partition. Report text and external references remain untrusted display data: Markdown renders without raw HTML and links are limited to HTTP(S).
+The activity API provides bounded report lists, exact details and disposition changes within the selected partition. Treat report text and external references as untrusted data.
 
 The opt-in loopback gateway exposes submission through JSON HTTP and Streamable HTTP MCP. It shares the activity store with CLI and file import, uses the local `operator` principal, and derives the partition server-side. It does not expose report reads, main application routes, Agent execution, actions, or proxy access. Its process-wide limit is 30 combined JSON and MCP attempts per minute. Because it does not authenticate remote callers, it must not be exposed through a tunnel or reverse proxy. Setup belongs in [Configuration](configuration.md#external-activity-gateway).
 

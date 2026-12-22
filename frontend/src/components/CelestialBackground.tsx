@@ -5,8 +5,6 @@ export interface CelestialBackgroundProps {
   mode: 'home' | 'workspace'
   hoverHalo?: HTMLElement | null
   lynxOpen?: boolean
-  /** Classic workspaces retain their operational glow. */
-  atmosphereGlowColor?: string
 }
 
 function mulberry32(seed: number): () => number {
@@ -33,7 +31,7 @@ const far = starPlane(0x41504558, 90, 0.45)
 const near = starPlane(0x53544152, 36, 0.85)
 
 export const CelestialBackground = memo(function CelestialBackground({
-  mode, hoverHalo, lynxOpen = false, atmosphereGlowColor,
+  mode, hoverHalo, lynxOpen = false,
 }: CelestialBackgroundProps) {
   const halo = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -101,8 +99,6 @@ export const CelestialBackground = memo(function CelestialBackground({
   return <div aria-hidden="true" className="celestial" data-mode={mode} data-lynx-open={lynxOpen}>
     <div className="celestial-nebula" />
     {hoverHalo && <div ref={halo} className="hoverHalo" />}
-    {atmosphereGlowColor && <div className="celestial-classic"
-      style={{ background: `radial-gradient(ellipse, rgba(${atmosphereGlowColor}, 0.18), transparent 68%)` }} />}
     <svg ref={distant} focusable="false">{far}</svg>
     <svg ref={nearby} focusable="false">{near}</svg>
   </div>

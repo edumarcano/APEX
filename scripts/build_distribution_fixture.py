@@ -250,6 +250,7 @@ def _fixture_sidecar(
     backend_build_id: str,
     installer_name: str,
     installer_sha256: str,
+    previous_probe_sha256: str,
 ) -> dict[str, Any]:
     return {
         "schema_version": 1,
@@ -261,6 +262,7 @@ def _fixture_sidecar(
         "backend_build_id": backend_build_id,
         "installer_name": installer_name,
         "installer_sha256": installer_sha256,
+        "previous_probe_sha256": previous_probe_sha256,
     }
 
 
@@ -326,7 +328,7 @@ def build_fixture(*, base_ref: str, output: Path) -> dict[str, Any]:
             _run(
                 [
                     "uv", "run", "--locked", "--all-extras", "--python", "3.14.7",
-                    "python", "scripts/build_backend_bundle.py",
+                    "python", "scripts/build_backend_bundle.py", "--with-smoke-probe",
                 ],
                 cwd=worktree,
                 timeout=3600,
@@ -356,6 +358,8 @@ def build_fixture(*, base_ref: str, output: Path) -> dict[str, Any]:
             staged_output.mkdir()
             output_installer = staged_output / installer.name
             shutil.copyfile(installer, output_installer)
+            previous_probe = staged_output / "previous-probe"
+            shutil.copytree(worktree / "build/backend-bundle/smoke-probe", previous_probe)
             sidecar = _fixture_sidecar(
                 base_commit=base_ref,
                 fixture_commit=fixture_commit,
@@ -363,6 +367,7 @@ def build_fixture(*, base_ref: str, output: Path) -> dict[str, Any]:
                 backend_build_id=backend_build_id,
                 installer_name=installer.name,
                 installer_sha256=_sha256(output_installer),
+                previous_probe_sha256=_sha256(previous_probe / "apex-bundle-probe.exe"),
             )
             if sidecar["installer_sha256"] != manifest["installer_sha256"]:
                 raise FixtureBuildError("Copied fixture installer checksum differs from its build manifest.")

@@ -359,7 +359,7 @@ Briefing profile selection is per session and does not add a Runtime Settings fi
 
 The boolean fields `ask_apex.allow_project_cloud` and `ask_apex.allow_project_search` default to false and can be updated independently. Display preferences use `ui.reduced_motion` and `ui.show_backdrop`.
 
-Use `ui.experience` to select Classic or Portfolio. A partial `ui.project_layout` patch updates only the supplied [desktop layout preferences](configuration.md#project-layout) in the selected profile.
+The API accepts both legacy `ui.experience` values. Both open Home. A partial `ui.project_layout` patch updates only the supplied [desktop layout preferences](configuration.md#project-layout) in the selected profile.
 
 Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, tool profiles, voice, desktop launch and completion-notification preferences, device-location enablement, llama.cpp enablement, loopback host, optional managed-server paths, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing. Prefer the dedicated Cortex tool-profile routes for profile creation, editing, deletion, and default assignment.
 
@@ -397,7 +397,7 @@ Returns current CPU, memory, disk, and network diagnostics for the interface. Th
 
 ### GET `/api/v1/telemetry/latest`
 
-Returns the current process-local `TelemetrySnapshot`. Each module reports typed status, freshness, reason, observation time, display text, and structured data. `failed_connectors` identifies unavailable modules by their canonical names, including independent `f1` and `football` entries. The Overview workspace combines those two modules for the Sports status row.
+Returns the current process-local `TelemetrySnapshot`. Each module reports typed status, freshness, reason, observation time, display text, and structured data. `failed_connectors` identifies unavailable modules by their canonical names, including independent `f1` and `football` entries.
 
 Returns `404` before the first successful snapshot or after a process restart.
 
@@ -618,7 +618,7 @@ Returns the main backend's local report-folder settings state, configured-folder
 
 ### POST `/api/v1/activity/report-folder/scan`
 
-Scans the folder from Runtime Settings and waits for the result. Each top-level JSON file must be an `ActivitySubmissionRequest` envelope with `client_id` and `report`; bare report objects are rejected. The request takes no body or path; callers cannot choose a directory. Concurrent manual and scheduled scans share one in-progress scan. The route is available only on the main loopback service, not the narrow activity gateway. A failed or partial scan returns status and an error while leaving existing Reports workspace entries available for the caller to reload. See [Optional local report folder](configuration.md#optional-local-report-folder) for file format, size, attribution, and retry behavior.
+Scans the folder from Runtime Settings and waits for the result. Each top-level JSON file must be an `ActivitySubmissionRequest` envelope with `client_id` and `report`; bare report objects are rejected. The request takes no body or path; callers cannot choose a directory. Concurrent manual and scheduled scans share one in-progress scan. The route is available only on the main loopback service, not the narrow activity gateway. A failed or partial scan returns status and an error while leaving existing reports available for the caller to reload. See [Optional local report folder](configuration.md#optional-local-report-folder) for file format, size, attribution, and retry behavior.
 
 ### GET `/api/v1/activity/reports/{report_id}`
 

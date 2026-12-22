@@ -79,40 +79,17 @@ Device location has a separate opt-in in Runtime Settings > Desktop and an expli
 
 ## Source organization
 
-`ExperienceRoot.tsx` reads boot configuration and loads Home (`portfolio/PortfolioApp.tsx`). Classic (`App.tsx`) is a recovery option if startup fails. Components own presentation, hooks own focused state and API workflows, and `lib/` holds API endpoints and parsing or presentation helpers. Shared contracts live in `types/`; `test/` supplies test setup and fixtures. `index.css` defines tokens, materials, layout, and motion, while `main.tsx` starts the application.
+Home and project workspaces live in `src/portfolio/`. The shared drawer lives in `src/components/LynxDrawer.tsx`. Keep presentation in components, lifecycle and request state in hooks, and API boundaries in `src/lib/`.
 
 ## State ownership
 
-Keep state with the owner that manages its lifecycle. `App.tsx` coordinates those owners without duplicating their state machines. `useApexData` accepts the admitted boot settings and handles reminders inside Classic. Its standalone component/test path can still fetch boot configuration.
-
-`PortfolioApp` opens Home through the local project projection. Desk, Library and Activity share a project header and retain per-project session state. The app-level `usePortfolio` controller owns the cached activity projection, inactive projects, and refresh operations across navigation. After the home renders, it uses the cached projection to check which production repositories are due for one opening pass. Project references share the controller's repository link revisions. Project detail reads private pin history on demand, and Workspace requests more cached open work when the user expands a feed.
-
-Workspace shows Recent shipping until the first catch-up. It then highlights unseen releases and merges in the displayed eight-week window, keeps the latest release named, and puts earlier acknowledged work in a disclosure. The project’s catch-up control submits the IDs represented by its named entries and counted groups in batches of up to 100. A retry submits the unconfirmed IDs from the previous attempt that still appear in the window. `usePortfolio` applies confirmed IDs to the displayed cache and preserves them across overlapping refresh reads.
-
-| Area | Owners and responsibilities |
-|---|---|
-| Telemetry | `useTelemetryCollectionState` tracks whether collection has started in the app session. `useTelemetrySnapshot` owns snapshots and refresh requests; usable data is separate from the collection latch. `useMarketData` reloads cached Market data when a collection revision changes. |
-| Conversations | `ApexAssistantRuntime` owns thread history, drafts, submission, streaming, tool traces, and outputs. It renders live and saved activity. `useCortexRuns` owns the recent run list, selection, polling, and cancellation. |
-| Models and tools | `useCortex` owns Agent status, the model catalog, cloud verification, and local-model lifecycle requests. `useToolCatalog` owns tool selection and profile application; `useToolPreflight` estimates the next request's token use. |
-| Briefings | `useBriefingSessions` owns profiles, generation, session selection, evidence, and presentation state. `useBriefingSpeech` owns preparation, playback, and stop requests. `useBriefingPresentation` acknowledges an artifact after it becomes visible. |
-| Context and actions | `useContextInspector` owns record inspection and review workflows. `useActions` owns action lists, audit detail, polling, and versioned controls. `useContextVault` owns vault settings, preview, status, refresh, and copy removal. |
-| Reports | `useActivityReports` owns report lists and details, filters, dispositions, context proposals, and linked-review refresh. |
-
-Supporting hooks handle preflight dialogs, host diagnostics, and MCP status. `useWorkspaceView` resolves the Overview or Briefing presentation and owns the selected briefing profile; shared layout hooks handle presentation breakpoints.
-
-App-level owners survive workspace navigation. Hooks mounted inside a workspace retain that workspace's mount lifecycle; deferring its code does not move its state into the shared runtime.
+The portfolio session owns navigation, project selection and drawer visibility. Opening Lynx preserves the mounted workspace. `useLynxThread` manages the active conversation and run. `useLynxModel` saves model preferences. Settings uses `useCortex` to refresh the model catalog when the runtime controls open. Changing scope replaces the conversation state. The server checks scope and mode before returning saved records.
 
 ## Presentation loading
 
-The browser reads boot configuration with a five-second timeout. Windows performs this step after native admission. APEX loads the unified interface for existing profiles, including those with a saved Classic preference. Only one root mounts at a time. A backend replacement remounts the selector and reloads its boot configuration.
+Windows verifies the managed backend before opening the workspace. Both browser and desktop start on Home regardless of the saved experience preference. Settings and Lynx load on demand.
 
-Within Classic, Launch and Overview load with its shell. Settings loads on its first open; Cortex, Reports, and Briefing load when selected. These boundaries defer presentation code while `ApexAssistantRuntime` and app-level state owners stay mounted. Navigating between workspaces or returning to Launch preserves conversation drafts, history, and active work.
-
-Loading and failure states stay within the requested presentation, leaving workspace navigation available. Settings supplies a focus-trapped dialog while its code loads and restores focus on close. Retry starts a fresh loading attempt without resetting the shared runtime. If an asset remains unavailable, explicit page reload is available; it discards unsent text.
-
-The runtime's default assistant-message Markdown renderer loads separately. Its loading and failure fallback shows escaped plain text so the answer, composer, and activity remain usable. Cortex, Briefing, and Reports retain their own rendering rules inside their deferred presentations.
-
-The production build writes a Vite manifest and a sanitized module report under the repository's `dist/.vite/`. `npm run check:loading` follows static imports and HTML module preloads, verifies that deferred presentations and Markdown dependencies stay outside the initial graph, checks the Portfolio static import closure for Classic and assistant dependencies, confirms native admission and Tauri API code stay out of browser startup imports, and reports entry, initial, deferred, and total JavaScript sizes. Gzip totals sum the compressed sizes of individual assets.
+The production build writes a Vite manifest and module report under `dist/.vite/`. Run `npm run check:loading` to check the startup import graph and deferred presentations.
 
 Its optional `--baseline` argument accepts an absolute directory containing an earlier build and manifest:
 
@@ -126,11 +103,11 @@ Compare builds made with the same lockfile and options. Byte reductions alone do
 
 `src/lib/api.ts` centralizes the FastAPI base URL at `http://127.0.0.1:8000`. The frontend receives configuration and runtime state through HTTP; it does not read `.env`, `config.json`, or `config.local.json` directly.
 
-The browser owns presentation state such as the active workspace. `ApexAssistantRuntime` manages conversation interaction, while FastAPI and SQLite own durable history and other application records. Connectors, settings, telemetry collection, model execution, tools, context, actions, and speech run on the backend. Audio plays on the APEX host. See [API](../docs/api.md) for request behavior.
+The browser owns presentation state such as the active workspace. FastAPI and SQLite own saved conversations, briefing evidence and project records. See [API](../docs/api.md) for request behavior.
 
 ## Frontend rules
 
-- Preserve Launch, explicit collection, development mode, and demo mode behavior.
+- Preserve Home, offline access, development mode and demo mode.
 - Keep independent flows usable when another path is degraded.
 - Parse external JSON defensively before storing it in typed state.
 - Preserve keyboard access, focus handling, semantic labels, and reduced-motion behavior.

@@ -22,26 +22,19 @@ The word *apex* adds the food-chain imagery: the top of a pyramid and the positi
 
 **Lynx** is the default name of the **APEX Agent**, the application's single built-in assistant. The animal connects its name to the predator theme of the pyramid, while the northern constellation connects it to APEX's deep-space aesthetic. Introduced by Johannes Hevelius, the constellation was named for the keen eyesight needed to discern its faint stars. Observation is the link between the two references.
 
-The Agent works with briefings, trusted personal context, connected services, and actions. Overview, Briefing, and Cortex provide access to the same assistant, with Cortex offering its full conversation workspace.
+The Lynx drawer gives the Agent access to conversations and briefings within the selected project scope.
 
 A local display name preference (`agent_display_name`) can replace Lynx in the interface and the name the assistant uses for itself. Its role remains APEX Agent, with the internal key `apex`.
 
 The selected **model** determines how the Agent runs, including its provider or local runtime, reasoning controls, context limits, and available model capabilities. Changing the model does not select a different Agent. The assistant role and APEX's safety rules remain the same.
 
-**Cortex Engine** names the backend that runs Agent turns and coordinates context, tools, model providers, and local inference. It is distinct from the Cortex workspace, which is part of the interface.
+**Cortex Engine** names the backend that runs Agent turns and coordinates context, tools, model providers, and local inference.
 
 ## Screens and workspaces
 
 APEX opens on **Home**, where the owner's shortlist shows **Start here** and **Waiting** choices. **All projects** opens the project list. Inside a project, **Desk** organizes current work and **Library** holds saved items. **Activity** shows releases and merges in **Feed** and groups repository events by local calendar week in **Timeline**.
 
-**Classic** remains available if startup fails. Its **Launch** screen opens four workspaces.
-
-| Name | Purpose |
-|---|---|
-| **Overview** | Collect telemetry, check connector health and freshness, and manage reminders |
-| **Briefing** | Choose a briefing profile, generate briefings, revisit saved sessions, and follow up in linked conversations |
-| **Cortex** | Talk with the Agent, choose models and tools, manage personal context, and review actions |
-| **Reports** | Read external activity reports and review findings that might belong in personal context |
+**Lynx** opens over the workspace. Use **Catch me up** for a scoped comparison and **Portfolio brief** for a saved summary across projects.
 
 **Portfolio** names the project data model and API. See [frontend experience settings](configuration.md#frontend-experience) for compatibility with existing profiles.
 
@@ -61,6 +54,6 @@ These are briefing profiles, not separate Agents or models. See [Configuration](
 
 - Use **APEX** for the application as a whole.
 - Use **APEX Agent** when referring to the built-in assistant role, and **Lynx** when referring to its default name.
-- Use **Cortex workspace** for the user interface and **Cortex Engine** for backend execution.
+- Use **Lynx drawer** for the user interface and **Cortex Engine** for backend execution.
 - Use model, provider, and runtime names directly; do not turn them into Agent identities.
 - Use **Daily**, **Catch Up**, and **Deep** only for briefing profiles.

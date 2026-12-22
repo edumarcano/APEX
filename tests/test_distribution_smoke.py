@@ -15,6 +15,49 @@ from scripts import provision_distribution_smoke_assets as assets
 from scripts import smoke_distribution as distribution
 
 
+class DistributionWorkspaceTests(unittest.TestCase):
+    def test_managed_host_failure_keeps_stderr_out_of_report(self) -> None:
+        report = distribution.Report()
+        with distribution._distribution_workspace(report):
+            raise RuntimeError("managed host failed; stderr tail: private-output")
+        result = report.as_dict(mode="ci")
+        self.assertEqual(result["result"], "failed")
+        self.assertIn("RuntimeError", report.checks[0].detail)
+        self.assertNotIn("private-output", json.dumps(result))
+
+    def test_failure_stops_owned_child_before_removing_its_working_directory(self) -> None:
+        report = distribution.Report()
+        with patch.object(distribution, "_owned_install", None), patch.object(
+            distribution, "_cleanup_owned_install",
+        ) as cleanup:
+            child = None
+            try:
+                with distribution._distribution_workspace(report) as cwd:
+                    distribution._owned_install = cwd / "absent-install"
+                    child = subprocess.Popen(
+                        [sys.executable, "-c", "print(1, flush=True); input()"],
+                        cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    )
+                    self.assertEqual(child.stdout.readline().strip(), b"1")
+                    cleanup.side_effect = lambda: child.communicate(b"\n", timeout=10)
+                    raise distribution.DistributionError("primary failure")
+            finally:
+                if child is not None and child.poll() is None:
+                    child.kill()
+                    child.communicate()
+        cleanup.assert_called_once()
+        self.assertFalse(cwd.exists())
+        self.assertEqual(report.checks[0].detail, "primary failure")
+
+    def test_controller_error_reports_location_without_private_output(self) -> None:
+        report = distribution.Report()
+        with distribution._distribution_workspace(report) as cwd:
+            distribution._sha256(cwd / "private-profile-name")
+        self.assertEqual(report.as_dict(mode="ci")["result"], "failed")
+        self.assertIn("_sha256", report.checks[0].detail)
+        self.assertNotIn("private-profile-name", report.checks[0].detail)
+
+
 class DistributionSmokeCliImportTests(unittest.TestCase):
     def test_installed_host_lazy_import_works_from_unrelated_directory(self) -> None:
         script = Path(distribution.__file__).resolve()
@@ -568,6 +611,26 @@ class DistributionSmokeGuardTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "the current-account SID is a Windows API check")
     def test_current_sid_comes_from_windows_identity(self) -> None:
         self.assertRegex(distribution._current_sid(), r"^S-1-[0-9-]+$")
+
+    def test_previous_probe_must_match_fixture_executable_and_build(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            previous = root / "previous-setup.exe"
+            probe = root / "previous-probe" / "apex-bundle-probe.exe"
+            (probe.parent / "_internal").mkdir(parents=True)
+            probe.write_bytes(b"previous")
+            metadata = {"build_id": "previous", "application_version": "2.0.0", "commit": "a" * 40}
+            (probe.parent / "_internal" / "build-info.json").write_text(json.dumps(metadata), encoding="utf-8")
+            receipt = {
+                "fixture_commit": metadata["commit"], "backend_build_id": metadata["build_id"],
+                "previous_probe_sha256": hashlib.sha256(probe.read_bytes()).hexdigest(),
+            }
+            self.assertEqual(distribution._previous_probe(previous, receipt, "2.0.0"), probe)
+            with self.assertRaises(distribution.DistributionError):
+                distribution._previous_probe(previous, {**receipt, "backend_build_id": "other"}, "2.0.0")
+            probe.write_bytes(b"replacement")
+            with self.assertRaises(distribution.DistributionError):
+                distribution._previous_probe(previous, receipt, "2.0.0")
 
     def test_installed_backend_metadata_is_read_from_pyinstaller_internal_root(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

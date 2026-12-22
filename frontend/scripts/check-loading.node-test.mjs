@@ -9,10 +9,7 @@ import test from 'node:test'
 const script = fileURLToPath(new URL('./check-loading.mjs', import.meta.url))
 const sourceBoundaries = [
   'src/components/SettingsPanel.tsx',
-  'src/components/CortexWorkspace.tsx',
-  'src/components/ActivityReportsWorkspace.tsx',
-  'src/components/briefing/BriefingView.tsx',
-  'src/components/briefing/BriefingSpeechControl.tsx',
+  'src/portfolio/ProjectFileContent.tsx',
 ]
 
 test('counts preloaded static imports once and resolves baseline manifest import keys', async () => {
@@ -67,16 +64,47 @@ test('rejects Tauri desktop code pulled into the browser startup graph', async (
   }
 })
 
-test('rejects a Classic dependency in the selected Portfolio closure', async () => {
+test('rejects a disconnected workspace even when all its chunks exist', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
   try {
     const report = reportFixture()
-    report.chunks.find((chunk) => chunk.fileName === 'assets/portfolio.js').imports.push('assets/classic.js')
+    report.chunks.find((chunk) => chunk.fileName === 'assets/main.js').dynamicImports = ['assets/deferred.js']
+    await createDist(root, { report })
+    const result = run(['--dist', root])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /does not load the Projects workspace on demand/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects Lynx pulled into the Projects Home closure', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
+  try {
+    const report = reportFixture()
+    report.chunks.find((chunk) => chunk.fileName === 'assets/portfolio.js').imports.push('assets/lynx.js')
     const dist = path.join(root, 'dist')
     await createDist(dist, { report })
     const result = run(['--dist', dist])
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /Classic module is in the Portfolio static import closure/)
+    assert.match(result.stderr, /Projects Home static import closure: .*LynxDrawer/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects a Desk dependency on Lynx through shared icons', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'apex-loading-'))
+  try {
+    const report = reportFixture()
+    report.chunks.find(chunk => chunk.modules.includes('src/portfolio/ProjectDesk.tsx')).imports.push('assets/icons.js')
+    report.chunks.find(chunk => chunk.fileName === 'assets/lynx.js').imports.push('assets/icons.js')
+    report.chunks.push({ fileName: 'assets/icons.js', imports: ['assets/lynx.js'], dynamicImports: [], modules: ['node_modules/lucide-react/index.js'] })
+    await createDist(root, { report })
+    await writeFile(path.join(root, 'assets/icons.js'), 'icons')
+    const result = run(['--dist', root])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Lynx must load independently of .*ProjectDesk/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -91,7 +119,7 @@ test('rejects activity pulled into the Projects home static import closure', asy
     await createDist(dist, { report })
     const result = run(['--dist', dist])
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /Portfolio activity is in the Projects home static import closure/)
+    assert.match(result.stderr, /Projects Home static import closure: .*PortfolioActivity/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -171,7 +199,7 @@ async function createDist(root, { report }) {
   await writeFile(path.join(root, 'assets/main.js'), 'main')
   await writeFile(path.join(root, 'assets/shared.js'), 'shared')
   await writeFile(path.join(root, 'assets/deferred.js'), 'deferred')
-  await writeFile(path.join(root, 'assets/classic.js'), 'classic')
+  await writeFile(path.join(root, 'assets/lynx.js'), 'lynx')
   await writeFile(path.join(root, 'assets/portfolio.js'), 'portfolio')
   await writeFile(path.join(root, '.vite/manifest.json'), JSON.stringify({
     'src/main.ts': { file: 'assets/main.js', imports: ['src/shared.ts'], dynamicImports: ['src/deferred.ts'], isEntry: true },
@@ -184,9 +212,9 @@ async function createDist(root, { report }) {
 function reportFixture() {
   return {
     chunks: [
-      { fileName: 'assets/classic.js', imports: ['assets/shared.js'], dynamicImports: [], modules: ['src/App.tsx', 'src/components/ApexAssistantRuntime.tsx'] },
-      { fileName: 'assets/portfolio.js', imports: ['assets/shared.js'], dynamicImports: [], modules: ['src/portfolio/PortfolioApp.tsx'] },
-      { fileName: 'assets/main.js', imports: ['assets/shared.js'], dynamicImports: ['assets/deferred.js'], modules: ['src/ExperienceRoot.tsx'] },
+      { fileName: 'assets/lynx.js', imports: ['assets/shared.js'], dynamicImports: [], modules: ['src/components/LynxDrawer.tsx'] },
+      { fileName: 'assets/portfolio.js', imports: ['assets/shared.js'], dynamicImports: [], modules: ['src/portfolio/PortfolioApp.tsx', 'src/portfolio/ProjectsHome.tsx'] },
+      { fileName: 'assets/main.js', imports: ['assets/shared.js'], dynamicImports: ['assets/portfolio.js', 'assets/deferred.js'], modules: ['src/ExperienceRoot.tsx'] },
       { fileName: 'assets/shared.js', imports: [], dynamicImports: [], modules: [] },
       { fileName: 'assets/deferred.js', imports: [], dynamicImports: [], modules: [
         'src/platform/DesktopAdmission.tsx',
@@ -196,7 +224,6 @@ function reportFixture() {
         'node_modules/@tauri-apps/api/core.js',
         ...sourceBoundaries,
         'node_modules/react-markdown/index.js',
-        'node_modules/remark-gfm/index.js',
       ] },
     ],
   }

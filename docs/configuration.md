@@ -8,7 +8,7 @@ APEX opens Home in the browser and Windows desktop app. If your profile has no p
 
 The settings API retains `ui.experience` for compatibility. It accepts `portfolio` (the default) and `classic`. Both values open Home. Startup leaves the saved value and your project choices unchanged.
 
-If APEX cannot read startup settings or load the workspace, you can retry or select **Open Classic** for that session. Reloading APEX tries Home again.
+If startup fails, retry loading Home.
 
 Windows desktop project attachments use the selected profile's native file bindings under `%LOCALAPPDATA%\com.edumarcano.apex\project-file-bindings`. Profile import transfers the saved filename with the reference. Use **Relink file** in the destination profile to choose the original or a replacement. [Attachment privacy](privacy.md#local-storage-and-credentials)
 
@@ -123,7 +123,7 @@ The default model mapping is `apex` -> `z-ai/glm-5.3-flash`; `selected_model` ch
 
 Optional `user_designation` and `agent_display_name` are machine-local personalization fields stored only in `config.local.json`. An empty `agent_display_name` keeps the default visible name Lynx.
 
-Overview collects telemetry without running a model. Briefing follow-ups use the selected model and its saved reasoning and context controls. Per-turn overrides do not change saved preferences.
+Briefing follow-ups use the selected model and its saved reasoning and context controls. Per-turn overrides do not change saved preferences.
 
 The packaged Windows desktop shell also has two opt-in preferences, both off by default:
 
@@ -224,7 +224,7 @@ Enable only the services you intend to use. Disabled telemetry connectors do not
 
 The tracked MCP presets cover GitHub, Brave Search, and Alpha Vantage. GitHub uses `GITHUB_PERSONAL_ACCESS_TOKEN`, Brave uses `BRAVE_API_KEY`, and Alpha Vantage MCP uses browser OAuth. Alpha Vantage market telemetry uses the separate API key described below.
 
-APEX no longer collects headlines through a News telemetry connector, so `GNEWS_API_KEY` is not required. Existing copies of that variable have no effect. News search tools available through Brave Search or Alpha Vantage are separate from Overview telemetry.
+APEX no longer collects headlines through a News telemetry connector, so `GNEWS_API_KEY` is not required. Existing copies of that variable have no effect. News search tools available through Brave Search or Alpha Vantage are separate from telemetry collection.
 
 ## Google Calendar selection
 
@@ -252,7 +252,7 @@ APEX keeps unavailable saved IDs so they can be removed deliberately. It reads s
 Enable `features.market`, add one to eight `market.symbols`, and place `ALPHA_VANTAGE_API_KEY` in `.env`. Market reads daily closing data, and each symbol can contact Alpha Vantage at most once per UTC calendar day after a successful response. A successful response remains fresh cached data for that UTC day even when the latest close came from an earlier trading day. Temporary provider throttling retries after a short same-day cooldown, and daily quota exhaustion waits for the next UTC day. Other failed symbols retry on a later date with exponential backoff. An enabled connector without symbols or an API key reports unavailable in Sync Health but does not prevent APEX activation.
 ## Context vault selection
 
-Context vault export is disabled by default, with no selected records. Set `APEX_CONTEXT_VAULT_PATH` in `.env` to an absolute destination directory, then use Cortex → Context → Vault to choose records and enable export.
+Context vault export is disabled by default, with no selected records. Set `APEX_CONTEXT_VAULT_PATH` in `.env` to an absolute destination directory, then use the settings API to choose records and enable export.
 
 `context_vault.enabled` controls publication. Each scope has a name, enable flag, selected entity and record IDs, excluded record IDs, and an `include_sensitive` opt-in. Only active production records without pending challenges are eligible; sensitive records require that scope's explicit opt-in.
 
@@ -316,7 +316,7 @@ Place only completed, top-level `.json` files in the folder; the extension is ca
 
 The `report` object uses the same version-one fields described in [the API activity contract](api.md#external-activity-reports); a bare report object is invalid here. Write to a temporary filename and rename it to a `.json` filename only after the file is complete. APEX leaves source files in place; identical reports reuse the original receipt, while changed content with the same source ID and key follows the normal conflict behavior.
 
-The envelope's `client_id` is the source label claimed by the file producer; the `report` cannot choose a partition or principal. Report-folder intake enters the same untrusted Reports workspace as CLI, JSON/MCP gateway, and API submissions. The report folder uses no provider API and adds no remote endpoint.
+The envelope's `client_id` is the source label claimed by the file producer; the `report` cannot choose a partition or principal. Report-folder intake enters the same untrusted report store as CLI, JSON/MCP gateway, and API submissions. The report folder uses no provider API and adds no remote endpoint.
 
 ## External activity gateway
 

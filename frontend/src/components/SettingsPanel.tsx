@@ -43,7 +43,6 @@ import type { RuntimeSettings, SettingsResponse } from '../types/settings'
 import '../portfolio/portfolio.css'
 
 interface SettingsPanelProps {
-  classicMode?: Portfolio['mode']
   portfolio?: ReturnType<typeof usePortfolio>
   manageProjects?: boolean
   focusTarget?: string
@@ -64,13 +63,11 @@ interface SettingsPanelProps {
 }
 
 export default function SettingsPanel(props: SettingsPanelProps): ReactElement | null {
-  // Classic keeps the lazy bundle mounted between openings. Never reuse a previous
-  // partition's settings envelope or project snapshot while the next read resolves.
   if (!props.open && !props.manageProjects) return null
-  return <SettingsSession key={props.classicMode} {...props} />
+  return <SettingsSession {...props} />
 }
 
-function ClassicProjects({ mode, onConflict, children }: {
+function SettingsProjects({ mode, onConflict, children }: {
   mode: Portfolio['mode']
   onConflict: () => void
   children: (projects: ReturnType<typeof usePortfolio>) => ReactElement
@@ -80,7 +77,6 @@ function ClassicProjects({ mode, onConflict, children }: {
 }
 
 function SettingsSession({
-  classicMode,
   open,
   portfolio,
   manageProjects,
@@ -326,7 +322,6 @@ function SettingsSession({
 
   const savedMode = envelope && (envelope.demo_mode_active ? 'demo' :
     resolveHistoryPartition(envelope.dev_mode_active, envelope.settings.ask_apex.sandbox_mode))
-  const invalidMode = modeConflict || (classicMode && savedMode && classicMode !== savedMode)
   const projectViews = (projects: ReturnType<typeof usePortfolio>) => <>
     <div hidden={activeTab !== 'projects'}>
       <ProjectManagement actions={projects} visible={open && activeTab === 'projects'} />
@@ -460,11 +455,11 @@ function SettingsSession({
             className="flex-1 min-w-0 min-h-0 overflow-y-auto pr-1 sm:pr-2 scrollbar-thin focus-visible:outline-none"
           >
             {portfolio ? projectViews(portfolio) : projectsRequested && savedMode && (
-              invalidMode ? (activeTab === 'projects' || activeTab === 'system_status') &&
+              modeConflict ? (activeTab === 'projects' || activeTab === 'system_status') &&
                 <p role="alert">The project mode changed. Close and reopen Settings to reload projects.</p> :
-                <ClassicProjects key={savedMode} mode={savedMode} onConflict={() => setModeConflict(true)}>
+                <SettingsProjects key={savedMode} mode={savedMode} onConflict={() => setModeConflict(true)}>
                   {projectViews}
-                </ClassicProjects>
+                </SettingsProjects>
             )}
             {(!portfolio || activeTab !== 'projects') && (loadStatus === 'loading' || loadStatus === 'idle') ? (
               <div className="space-y-3 py-6" aria-busy="true" aria-live="polite">
