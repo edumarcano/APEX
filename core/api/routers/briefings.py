@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from starlette.concurrency import run_in_threadpool
 
-from core.project_scope import ProjectScope, admit_project, bind_project
+from core.project_scope import ProjectAccess, ProjectScope, admit_project, bind_project, current_mode
 from core.config import DEMO_MODE
 from core.briefings import models as briefing_models
 from core.briefings.models import (
@@ -41,6 +41,19 @@ from core.runs.coordinator import (
 router = APIRouter(tags=["briefings"])
 
 
+def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess | None:
+    if scope is None:
+        return None
+    displayed = request.headers.getlist("X-APEX-Portfolio-Mode")
+    # Check before looking up a project that may only exist in the previous mode.
+    if displayed and displayed != [current_mode()]:
+        raise HTTPException(status_code=412, detail="Portfolio mode changed. Reload projects.")
+    access = admit_project(scope, getattr(request.app.state, "portfolio_store", None))
+    if displayed and access and displayed != [access.mode]:
+        raise HTTPException(status_code=412, detail="Portfolio mode changed. Reload projects.")
+    return access
+
+
 async def _session_scope(
     request: Request,
     project_scope: Literal["all", "project"] | None = None,
@@ -55,9 +68,7 @@ async def _session_scope(
             raise ValueError
         if project_scope is not None:
             scope = ProjectScope(kind=project_scope, project_id=project_id)
-        access = await run_in_threadpool(
-            admit_project, scope, getattr(request.app.state, "portfolio_store", None)
-        )
+        access = await run_in_threadpool(_admit_scope, request, scope)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid project scope.") from None
     except PermissionError:
@@ -97,7 +108,7 @@ def generate_briefing_session(
             detail=briefing_models.UNAVAILABLE_BRIEFING_PROFILE_REASON,
         )
     try:
-        access = admit_project(body.project_scope, getattr(request.app.state, "portfolio_store", None))
+        access = _admit_scope(request, body.project_scope)
         result = get_briefing_service().start(body, project_access=access)
     except PermissionError:
         raise HTTPException(status_code=403, detail="Project briefing access denied.") from None

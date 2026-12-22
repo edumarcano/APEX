@@ -1,13 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { LibraryCollection, type LibrarySession } from './LibraryCollection'
+import { useLynx } from './lynxContext'
 import { RelatedItems } from './ProjectBrowse'
 import { InspectorNavigation } from './ProjectInspector'
 import { ProjectSplit } from './ProjectSplit'
-import type { DeskSource, ProjectReference } from './projectChoices'
+import { parseProjectReferences, projectChoiceUrls, type DeskSource, type ProjectReference, type WaitingChoice } from './projectChoices'
 import type { ProjectLibraryQuery, ProjectLibraryRow } from './projectLibrary'
 import { useLibraryResults, type LibraryScope } from './useLibraryResults'
 import type { useProjectLayout } from './useProjectLayout'
+import { useProjectSnapshot } from './useProjectSnapshot'
 
 type Key = ProjectLibraryRow['key']
 export type LibraryVisit = {
@@ -25,6 +27,8 @@ type Props = LibraryScope & {
   layout: ReturnType<typeof useProjectLayout>
   busy: boolean
   items: ProjectReference[]
+  startHereId?: string | null
+  waiting?: WaitingChoice | null
   searchRequest: number
   onBatch: (sources: DeskSource[]) => Promise<boolean>
   onLibrary: () => void
@@ -36,8 +40,39 @@ function identity(key: Key) {
   return key.kind + ':' + key.id
 }
 
+function backingKey(reference?: ProjectReference): Key | undefined {
+  const source = reference?.source
+  if (source?.kind === 'github') return { kind: 'github', id: source.item_id }
+  if (source?.kind === 'pin') return { kind: 'pin', id: source.pin_id }
+}
+
+function itemQuery(key: Key): ProjectLibraryQuery {
+  return { key, source: key.kind === 'pin' ? 'pins' : key.kind === 'github' ? 'github' : undefined }
+}
+
+// A saved briefing can outlive a Desk placement. An empty reference query
+// can still identify a saved alias through the project's references.
+function SavedAlias({ scope, id, inspect }: {
+  scope: LibraryScope; id: string; inspect: (row: ProjectLibraryRow) => ReactNode
+}) {
+  const { projectId, mode, linkPolicy } = scope
+  const read = useProjectSnapshot(projectChoiceUrls(projectId).references, mode,
+    value => parseProjectReferences(value, projectId, mode, linkPolicy))
+  const reference = read.snapshot?.references.find(item => item.id === id)
+  const key = reference?.available && backingKey(reference)
+  const result = useLibraryResults(scope, key ? itemQuery(key) : null, 1)
+  if (read.pending || result.pending) return <p role="status">Loading item…</p>
+  const row = result.page?.rows[0]
+  if (row) return inspect({ ...row, reference_id: id, in_focus: false, start_here: false, waiting: false })
+  return <p role="status">Item unavailable
+    {read.problem || result.failed ? <button onClick={() => read.reload()}>Retry item</button> : null}
+  </p>
+}
+
 export function LibraryWorkspace(props: Props) {
   const { visit, layout, busy, searchRequest } = props
+  const { citation, acknowledge } = useLynx()
+  const [cited, setCited] = useState<{ requestId: number; path: Key[] }>()
   const [rows, setRows] = useState<ProjectLibraryRow[] | null>(null)
   const [path, setPath] = useState<Key[]>(visit.path ?? [])
   const [collapsed, setCollapsed] = useState(visit.collapsed ?? false)
@@ -53,16 +88,43 @@ export function LibraryWorkspace(props: Props) {
   const scope = { ...props, version: props.version + ':' + revision }
   const index = rows?.findIndex(row => path[0] && identity(row.key) === identity(path[0])) ?? -1
   const first = rows?.[index] ?? rows?.[0]
-  const open = compact === false ? !collapsed && !!first : mobile
-  const selected = path.length > 1 && index >= 0 ? path.at(-1) : undefined
-  const external = useLibraryResults(scope, !props.managing && open && selected
-    ? { key: selected, source: selected.kind === 'pin' ? 'pins' : 'github' } : null, 1)
-  const current = selected ? external.page?.rows.find(row => identity(row.key) === identity(selected)) : first
+  const open = !!cited || (compact === false ? !collapsed && !!first : mobile)
+  const activePath = cited?.path ?? path
+  const rootKey = cited?.path[0]
+  const reference = rootKey?.kind === 'reference' ? props.items.find(item => item.id === rootKey.id) : undefined
+  const backing = backingKey(reference)
+  const highlighted = backing ?? rootKey ?? first?.key
+  const selected = cited && activePath.length === 1 ? highlighted :
+    cited || (path.length > 1 && index >= 0) ? activePath.at(-1) : undefined
+  const external = useLibraryResults(cited ? { ...scope, version: scope.version + ':citation:' + cited.requestId } : scope,
+    !props.managing && open && selected ? itemQuery(selected) : null, 1)
+  const found = selected ? external.page?.rows.find(row => identity(row.key) === identity(selected)) : first
+  const current = reference && backing && activePath.length === 1
+    ? reference.available && found && { ...found, reference_id: reference.id, in_focus: true,
+      start_here: props.startHereId === reference.id, waiting: props.waiting?.reference_id === reference.id }
+    : found
 
   if (handled !== searchRequest) {
     setHandled(searchRequest)
     setMobile(false)
+    setCited(undefined)
   }
+
+  // A citation may be outside the filtered collection or on a later page.
+  // Keep its drill-down separate so collection refreshes cannot replace the target.
+  if (!props.managing && citation && citation.project_id === props.projectId &&
+      citation.item_kind !== 'project' && citation.requestId !== cited?.requestId) {
+    setCited({ requestId: citation.requestId, path: [{ kind: citation.item_kind, id: citation.item_id }] })
+  }
+
+  const acknowledged = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!cited || acknowledged.current === cited.requestId) return
+    acknowledged.current = cited.requestId
+    advanceFrom.current = null
+    backButton.current?.focus()
+    acknowledge(cited.requestId)
+  }, [cited, acknowledge])
 
   useLayoutEffect(() => {
     Object.assign(visit, { collapsed, path, mobile })
@@ -103,6 +165,7 @@ export function LibraryWorkspace(props: Props) {
   function inspect(next: Key[]) {
     advanceFrom.current = null
     focusPanel.current = true
+    setCited(undefined)
     setPath(next)
     if (compact) setMobile(true)
     else setCollapsed(false)
@@ -110,9 +173,10 @@ export function LibraryWorkspace(props: Props) {
 
   function close() {
     advanceFrom.current = null
+    setCited(undefined)
     if (compact) setMobile(false)
     else setCollapsed(true)
-    const key = first && identity(first.key)
+    const key = highlighted && identity(highlighted)
     requestAnimationFrame(() => {
       const buttons = root.current?.querySelectorAll<HTMLButtonElement>('[data-library-key]')
       const target = Array.from(buttons ?? []).find(button => button.dataset.libraryKey === key)
@@ -122,8 +186,14 @@ export function LibraryWorkspace(props: Props) {
     })
   }
 
+  function drill(next: Key[]) {
+    if (!cited) return inspect(next)
+    focusPanel.current = true
+    setCited({ ...cited, path: next })
+  }
+
   function back() {
-    if (path.length > 1) inspect(path.slice(0, -1))
+    if (activePath.length > 1) drill(activePath.slice(0, -1))
     else close()
   }
 
@@ -149,28 +219,34 @@ export function LibraryWorkspace(props: Props) {
     return () => window.removeEventListener('keydown', shortcut)
   })
 
+  function inspector(row: ProjectLibraryRow) {
+    return <div className="browse-scroll" key={identity(row.key)}>
+      {props.renderInspector(row, denied)}
+      <RelatedItems row={row} scope={scope} onInspect={key => drill([...activePath, key])} />
+    </div>
+  }
+
   return <section ref={root} className="library-workspace">
     <ProjectSplit width={layout.libraryWidth} defaultWidth={37} onWidth={libraryWidth => layout.save({ libraryWidth })}
       open={open} onCompact={setCompact} busy={busy}
       main={<LibraryCollection {...scope} session={visit.session} initialQuery={visit.query}
         presentation={layout.presentation} onPresentation={presentation => layout.save({ presentation })}
-        selectedKey={open && first ? identity(first.key) : undefined} onResults={results}
+        selectedKey={open && highlighted ? identity(highlighted) : undefined} onResults={results}
         onInspect={row => inspect([row.key])} onManage={() => props.onLibrary()} />}
       panel={open && <section className="project-browse" aria-label="Library inspector">
-        <InspectorNavigation focusRef={backButton} onBack={selected ? back : undefined} onClose={close}
-          onPrevious={rows && index > 0 ? () => inspect([rows[index - 1].key]) : undefined}
-          onNext={rows && index >= 0 && (index + 1 < rows.length || visit.session.hasMore) ? () => {
+        <InspectorNavigation focusRef={backButton} onBack={selected && activePath.length > 1 ? back : undefined} onClose={close}
+          onPrevious={!cited && rows && index > 0 ? () => inspect([rows[index - 1].key]) : undefined}
+          onNext={!cited && rows && index >= 0 && (index + 1 < rows.length || visit.session.hasMore) ? () => {
             if (rows[index + 1]) inspect([rows[index + 1].key])
             else {
               advanceFrom.current = identity(rows[index].key)
               visit.session.more?.()
             }
           } : undefined} />
-        {current ? <div className="browse-scroll" key={identity(current.key)}>
-          {props.renderInspector(current, denied)}
-          <RelatedItems row={current} scope={scope} onInspect={key => inspect([...path, key])} />
-        </div> : external.failed ? <button onClick={external.retry}>Retry item</button> :
-          <p role="status">{external.pending || !rows ? 'Loading item…' : 'Item unavailable'}</p>}
+        {current ? inspector(current) : external.failed ? <button onClick={external.retry}>Retry item</button> :
+          cited && selected?.kind === 'reference' && !reference && external.page ?
+            <SavedAlias key={scope.version + ':' + cited.requestId} scope={scope} id={selected.id} inspect={inspector} /> :
+          <p role="status">{external.pending || (!selected && !rows) ? 'Loading item…' : 'Item unavailable'}</p>}
       </section>} />
   </section>
 }

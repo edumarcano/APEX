@@ -449,6 +449,10 @@ Conversation creation, conversation updates, turns, runs, tool preflight and bri
 
 Repeat the same scope on subsequent requests. For list and detail reads, conversation deletion, run events and cancellation, and existing briefing resources, use `?project_scope=project&project_id=<tracked-id>` or `?project_scope=all`. A missing or different scope cannot retrieve a scoped resource. Duplicate scope parameters are invalid. Switching scopes requires a separate conversation.
 
+The drawer sends a single `X-APEX-Portfolio-Mode` header with the displayed mode (`production`, `sandbox` or `demo`). On a mode mismatch, discard the open workspace and reload the current mode after HTTP 412. The header cannot select the server mode.
+
+Scoped `catch_up` and `daily` briefing sessions use cached project evidence. Detailed reads cover up to eight projects. Check source coverage before interpreting a missing item as closed or resolved. Citations identify the project and the item by kind and ID. A saved citation can outlive its source.
+
 Project turns can use five read-only tools for project lists, Desk, Library search, item details and Activity. A project-specific list returns only the selected project. Saved profiles cannot grant project access. See [Lynx and project data](privacy.md#lynx-and-project-data) for cloud and external search requirements.
 
 ## Briefing sessions

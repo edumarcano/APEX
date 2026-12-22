@@ -8,6 +8,7 @@ import os
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -198,13 +199,18 @@ class RuntimeSettingsStore:
             del next_raw, next_local, next_issues
             return next_snapshot
 
-    def apply_patch(self, patch: SettingsPatch) -> RuntimeSettingsSnapshot:
+    def apply_patch(
+        self, patch: SettingsPatch, *, check_precondition: Callable[[], None] | None = None
+    ) -> RuntimeSettingsSnapshot:
         """
         Merge dirty fields, validate, persist to ``config.local.json``, then publish.
 
+        The optional precondition can reject the write under the same lock as the merge.
         On permanent persistence failure the prior snapshot remains active.
         """
         with self._lock:
+            if check_precondition is not None:
+                check_precondition()
             current = self._snapshot
 
             computed = self._compute_patch(patch)

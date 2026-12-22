@@ -6,7 +6,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from core.agent.providers.contract import ProviderStreamEvent
 from core.briefings.daily_inputs import (
@@ -44,7 +44,8 @@ from core.briefings.models import (
     ExistingRecordReference,
 )
 from core.briefings.runtime import get_visible_model_profile, require_briefing_model
-from core.project_scope import ProjectAccess, current_access
+from core.briefings.project_inputs import project_inputs
+from core.project_scope import current_access
 from core.briefings.service import BriefingGenerationOutput, BriefingHistoryContext
 from core.config import is_dev_mode
 from core.context import ContextPolicy
@@ -145,14 +146,14 @@ def generate_briefing_generation(
             selection=BriefingHistorySelection(captured_at=now),
             sessions=(),
         )
-    if configuration.execution_kind == "demo":
+    if configuration.execution_kind == "demo" and request.project_scope is None:
         return _demo_output(session_id, request, control, history, now=now)
-    return _generate_model_briefing(
+    return _generate_snapshot_briefing(
         session_id, request, configuration, control, history, now=now
     )
 
 
-def _generate_model_briefing(
+def _generate_snapshot_briefing(
     session_id: UUID,
     request: BriefingGenerationRequest,
     configuration: BriefingGenerationConfiguration,
@@ -168,12 +169,13 @@ def _generate_model_briefing(
         access = current_access()
         if request.project_scope != (access.scope if access else None):
             raise PermissionError("Briefing project scope changed.")
-        require_briefing_model(configuration)
+        if configuration.execution_kind == "model":
+            require_briefing_model(configuration)
         partition = control.handle.get_record().partition
         current_stage = "collecting"
         _stage(control, "collecting", "started")
         if access:
-            coverage, observed = _project_inputs(access, now)
+            coverage, observed = project_inputs(access, now)
         else:
             dev_mode = is_dev_mode()
             snapshot, refresh_problem = _collect_snapshot(control)
@@ -220,13 +222,14 @@ def _generate_model_briefing(
             synthesis_candidates, comparison = _catch_up_candidates(
                 current_evidence, comparison
             )
-        elif profile_id == "daily":
+        elif profile_id == "daily" and not access:
             synthesis_candidates = [
                 item for item in current_evidence
                 if not (item.change_kind == "unchanged" and item.previously_included)
             ]
 
-        if (
+        no_project_data = access is not None and profile_id != "deep" and not current_evidence
+        if no_project_data or (
             profile_id == "catch_up"
             and comparison.outcome != "initial"
             and comparison.material_change_count == 0
@@ -295,17 +298,31 @@ def _generate_model_briefing(
 
         current_stage = "synthesizing"
         _stage(control, "synthesizing", "started")
-        draft, included_evidence, comparison = _synthesize(
-            session_id=session_id,
-            evidence=persisted_evidence,
-            synthesis_evidence=synthesis_evidence,
-            coverage=coverage,
-            comparison=comparison,
-            configuration=configuration,
-            control=control,
-            now=now,
-            synthesis_limits=synthesis_limits,
-        )
+        if configuration.execution_kind == "demo":
+            included_evidence = synthesis_evidence
+            items = [
+                BriefingItemDraft(
+                    category="observation", title=item.source.capitalize(),
+                    body=item.content, evidence_ids=[item.id],
+                )
+                for item in included_evidence if item.comparison_role == "current" and item.content
+            ]
+            sections = [BriefingSectionDraft(title="Projects", items=items)] if items else []
+            draft = _host_limitations(
+                BriefingDraft(sections=sections), coverage, persisted_evidence, synthesis_limits,
+            )
+        else:
+            draft, included_evidence, comparison = _synthesize(
+                session_id=session_id,
+                evidence=persisted_evidence,
+                synthesis_evidence=synthesis_evidence,
+                coverage=coverage,
+                comparison=comparison,
+                configuration=configuration,
+                control=control,
+                now=now,
+                synthesis_limits=synthesis_limits,
+            )
         if draft_limitations:
             draft = draft.model_copy(update={
                 "limitations": list(dict.fromkeys([*draft.limitations, *draft_limitations]))[:24],
@@ -323,34 +340,6 @@ def _generate_model_briefing(
     except Exception:
         _stage(control, current_stage, "failed")
         raise
-
-
-def _project_inputs(
-    access: ProjectAccess, now: datetime,
-) -> tuple[list[BriefingCoverage], list[BriefingEvidence]]:
-    """Use the same bounded, locator-free summary as the portfolio read tool."""
-    from core.portfolio.lynx import list_portfolio_projects
-
-    snapshot = list_portfolio_projects(access)
-    if snapshot.get("available") is False:
-        return [BriefingCoverage(
-            source="projects", scope="Tracked project summaries", status="unavailable",
-            reason="Project summary exceeded the read limit.", observed_at=now,
-        )], []
-    observed = []
-    truncated = snapshot["truncated"]
-    for project in snapshot["projects"]:
-        content = json.dumps(project, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        truncated |= len(content) > 2000
-        observed.append(_evidence(
-            source="projects", source_id=project["project_id"], identity_kind="provider",
-            content=content, observed_at=now, semantic_fingerprint=_content_hash(content),
-        ))
-    return [BriefingCoverage(
-        source="projects", scope="Tracked project summaries", scope_key=access.key,
-        normalization_version=NORMALIZATION_VERSION, observed_at=now,
-        status="partial" if truncated else "complete", truncated=truncated,
-    )], observed
 
 
 def _collect_snapshot(
@@ -824,6 +813,14 @@ def _build_prompt(
             "Prepare a concise Daily briefing answering: What matters today? Use current evidence and its comparison "
             "metadata. Avoid repeating unchanged items already included in the most recent presented briefing unless "
             "they have become time-sensitive."
+        )
+    if any(item.source == "projects" for item in coverage):
+        if profile_id == "daily":
+            objective = "Prepare a current portfolio brief. Include ongoing priorities even if unchanged."
+        objective += (
+            " Group by project. Highlight Start here, waiting reasons, open work and recent activity. "
+            "Use cached evidence only. Overlapping Desk, Library and Activity records may describe "
+            "the same work. Missing records do not establish completion."
         )
     output_contract = (
         "Return exactly one JSON object with this shape and no Markdown or prose:\n"

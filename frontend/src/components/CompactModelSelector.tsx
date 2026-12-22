@@ -36,6 +36,7 @@ import { useBrowserOnline } from '../hooks/useBrowserOnline'
 import { ModelMark } from './ModelMark'
 
 export interface CompactModelSelectorProps {
+  portalTarget?: HTMLElement | null
   selectedModelId: string
   onModelChange: (modelId: string) => void
   catalog: ModelCatalogEntry[]
@@ -109,6 +110,7 @@ function dropdownPosition(trigger: HTMLButtonElement): CSSProperties {
 }
 
 export function CompactModelSelector({
+  portalTarget,
   selectedModelId,
   onModelChange,
   catalog,
@@ -299,6 +301,12 @@ export function CompactModelSelector({
       {open && position && typeof document !== 'undefined' ? createPortal(
         <div
           ref={dropdownRef}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              close(true)
+            }
+          }}
           style={position}
           className="hud-corner-brackets hud-glass hud-glass-solid fixed z-[100] flex max-h-[26rem] flex-col rounded-xl border border-white/10 p-2 shadow-2xl"
         >
@@ -309,7 +317,7 @@ export function CompactModelSelector({
               Model Selection
             </p>
             <p className="mt-1 text-[10px] text-zinc-500">
-              Select an operational model for Overview and Briefing queries.
+              Choose the model for your next request.
             </p>
           </div>
 
@@ -456,7 +464,7 @@ export function CompactModelSelector({
             </div> : null}
           </div>
         </div>,
-        document.body,
+        portalTarget ?? document.body,
       ) : null}
     </div>
   )

@@ -5,6 +5,7 @@ import { useBriefingPresentation } from '../../hooks/useBriefingPresentation'
 import { formatBriefingTime } from '../../lib/briefingFormat'
 import type { BriefingComparison, BriefingSessionDetail, BriefingSpeechState } from '../../types/briefings'
 import {
+  BriefingCitations,
   BriefingCoverage,
   BriefingEvidenceRecords,
   BriefingItemTrustLabels,
@@ -94,6 +95,7 @@ export function BriefingArtifactMessage({ session, isLoadingSession, evidence, o
         <h4 className="text-xs font-medium text-zinc-100">{item.title}</h4>
         <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-zinc-300">{item.body}</p>
         <BriefingItemTrustLabels item={item} />
+        <BriefingCitations item={item} state={evidenceState} />
         <details className="mt-2 border-t border-white/5 pt-2">
           <summary className="cursor-pointer font-mono text-[9px] uppercase tracking-wider text-zinc-400">Evidence ({item.evidence_ids.length})</summary>
           <BriefingEvidenceRecords evidenceIds={item.evidence_ids} state={evidenceState} isCitedInArtifact />

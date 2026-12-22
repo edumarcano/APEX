@@ -102,7 +102,7 @@ from core.api.models import (
     ToolPreflightRequest,
 )
 from core.config import DEMO_MODE, is_dev_mode
-from core.project_scope import current_access
+from core.project_scope import ProjectAccess, current_access
 from core.settings import get_settings_store
 from core.context import ContextBundle, ContextPolicy
 from core.sanitization import sanitize_fact
@@ -994,6 +994,14 @@ def _estimate_agent_request(
     )
 
 
+def authorize_project_turn(access: ProjectAccess, runtime: str) -> None:
+    """Demo turns use a local fixture even when the saved model is hosted."""
+    if DEMO_MODE and access.mode == "demo":
+        access.validate()
+    else:
+        access.require_model(runtime)
+
+
 def _resolve_and_validate_model_profile(
     agent_key: str,
     model_id: str | None,
@@ -1014,7 +1022,7 @@ def _resolve_and_validate_model_profile(
         model_profile = resolve_selected_model_profile()
     access = current_access()
     if access is not None:
-        access.require_model(model_profile.runtime)
+        authorize_project_turn(access, model_profile.runtime)
     return model_profile
 
 

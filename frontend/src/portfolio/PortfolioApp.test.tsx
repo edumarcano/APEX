@@ -329,7 +329,7 @@ it('offers first enrollment directly and management through All projects on an e
   render(<UnifiedApp />)
   expect(await screen.findByRole('button', { name: 'Enroll your first project' })).toBeEnabled()
   const header = screen.getByRole('banner')
-  expect(within(header).getByRole('button', { name: 'Lynx' })).toBeDisabled()
+  expect(within(header).getByRole('button', { name: 'Lynx' })).toBeEnabled()
   expect(within(header).getByRole('button', { name: 'Settings' })).toBeEnabled()
   expect(within(header).getByRole('img', { name: /Sync/ })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Manage projects' })).toBeNull()

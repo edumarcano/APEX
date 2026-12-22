@@ -185,6 +185,9 @@ class BriefingEvidence(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     source: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")]
     source_id: OpaqueSourceId
+    project_id: OpaqueSourceId | None = None
+    item_kind: Literal["project", "github", "pin", "reference"] | None = None
+    item_id: OpaqueSourceId | None = None
     identity_kind: EvidenceIdentityKind = "provider"
     revision: str | None = Field(default=None, max_length=512)
     revision_kind: EvidenceRevisionKind = "none"
@@ -212,6 +215,11 @@ class BriefingEvidence(BaseModel):
 
     @model_validator(mode="after")
     def _validate_availability(self) -> BriefingEvidence:
+        citation = (self.project_id, self.item_kind, self.item_id)
+        if any(citation) and not all(citation):
+            raise ValueError("Project evidence requires a complete citation.")
+        if self.item_kind == "project" and self.item_id != self.project_id:
+            raise ValueError("A project summary must cite its own project.")
         if self.available and self.content is None and self.record_reference is None:
             raise ValueError("Available evidence must retain content or a typed record reference.")
         if not self.available and not self.unavailable_reason:

@@ -78,6 +78,12 @@ For keyboard or touch, open the project's options. Choose **Bring into focus** t
 
 Select a star to open its **Desk**. When you first upgrade from a version without Desks, existing projects bring in **Start here**, the **Waiting** reference and all **Next up** pins, newest pin first. New projects start empty. The Desk remembers your arrangement, even if you clear every slot.
 
+Select **Lynx** or press **Ctrl+K** to open a conversation over your workspace. Home starts in **All projects**. Desk, Library and Activity start in the current project. Select **Ask Lynx** in the inspector to include the selected item. Changing scope switches conversations. Expand the drawer to browse conversation history.
+
+Choose **Catch me up** for a saved comparison in the current scope. **Portfolio brief** is available in **All projects**. **What's blocked** and **Open PRs** stay in the conversation. Select an evidence chip to open an item in Library or a project summary on Desk. If an item is gone, Library reports it as unavailable. Expand **Source coverage and limits** to check which cached records the briefing used.
+
+The composer remembers your model and reasoning preferences. Review [project data permissions](privacy.md#lynx-and-project-data) before using a cloud model or external search.
+
 Use the project header to switch between **Desk**, **Library** and **Activity**. Select the project name to switch projects or choose **Home** to return to your shortlist.
 
 Press **N** or choose **New pin** in any project view to write a private note on Desk. Press **Enter** to save or **Shift+Enter** for a new line. To attach a note to an issue or pull request, select its title in Browse and write the note in the inspector. APEX keeps separate drafts for the project and each item in memory during the session.

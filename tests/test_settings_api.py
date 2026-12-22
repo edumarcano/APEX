@@ -197,6 +197,50 @@ class SettingsApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
         self.assertFalse(self.local_path.exists())
 
+    def test_stale_drawer_cannot_save_model_preferences_in_another_mode(self) -> None:
+        with mock.patch("core.config.DEMO_MODE", False), mock.patch("core.config.is_dev_mode", return_value=False):
+            response = self.client.patch(
+                "/api/v1/settings", headers={"X-APEX-Portfolio-Mode": "sandbox"},
+                json={"ask_apex": {"allow_project_search": True}},
+            )
+        self.assertEqual(response.status_code, 412)
+        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_search)
+        self.assertFalse(self.local_path.exists())
+
+    def test_sandbox_patch_rechecks_mode_when_production_wins_before_merge(self) -> None:
+        apply = self.store.apply_patch
+        apply(SettingsPatch.model_validate({"ask_apex": {"sandbox_mode": True}}))
+
+        def switch_then_apply(payload, **kwargs):
+            apply(SettingsPatch.model_validate({"ask_apex": {"sandbox_mode": False}}))
+            return apply(payload, **kwargs)
+
+        with (
+            mock.patch("core.config.DEMO_MODE", False),
+            mock.patch("core.config.is_dev_mode", return_value=True),
+            mock.patch("core.settings.get_settings_store", return_value=self.store),
+            mock.patch.object(self.store, "apply_patch", side_effect=switch_then_apply),
+        ):
+            response = self.client.patch(
+                "/api/v1/settings", headers={"X-APEX-Portfolio-Mode": "sandbox"},
+                json={"ask_apex": {"allow_project_search": True}},
+            )
+        self.assertEqual(response.status_code, 412)
+        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_search)
+        saved = self.store.reload().ask_apex
+        self.assertFalse(saved.sandbox_mode)
+        self.assertFalse(saved.allow_project_search)
+
+    def test_duplicate_mode_headers_reject_settings_write(self) -> None:
+        from core.project_scope import current_mode
+
+        response = self.client.patch(
+            "/api/v1/settings", headers=[("X-APEX-Portfolio-Mode", current_mode())] * 2,
+            json={"ask_apex": {"allow_project_search": True}},
+        )
+        self.assertEqual(response.status_code, 412)
+        self.assertFalse(self.local_path.exists())
+
     def test_patch_football_and_market_symbol_lists(self) -> None:
         response = self.client.patch(
             "/api/v1/settings",

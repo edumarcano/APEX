@@ -2,6 +2,7 @@ import { API_ENDPOINTS } from './api'
 import type { RunEvent, RunEventType } from '../types/runs'
 
 export interface ConsumeRunStreamOptions {
+  fetchEvents?: (url: string, init: RequestInit) => Promise<Response>
   signal?: AbortSignal
   lastEventId?: number
   maxReconnectAttempts?: number
@@ -91,7 +92,7 @@ export async function* streamRunEvents(
         headers['Last-Event-ID'] = String(lastEventId)
       }
 
-      const response = await fetch(API_ENDPOINTS.cortexRunEvents(runId), {
+      const response = await (options.fetchEvents ?? fetch)(API_ENDPOINTS.cortexRunEvents(runId), {
         headers,
         signal,
       })

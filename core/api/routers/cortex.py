@@ -38,6 +38,7 @@ from core.config import (
     is_dev_mode,
 )
 from core.api.cortex import (
+    authorize_project_turn,
     build_tool_catalog,
     build_tool_preflight,
     load_local_model_endpoint,
@@ -79,7 +80,7 @@ from core.knowledge.capture import CAPABILITY_NAME, ContextCaptureError, reject_
 from core.knowledge.reconciliation import CAPABILITY_NAME as RECONCILIATION_CAPABILITY_NAME
 from core.knowledge.store import KnowledgeConflictError, KnowledgeNotFoundError, KnowledgeStoreError
 from core.context import ContextAssembler, ContextPolicy
-from core.project_scope import ProjectAccess, ProjectScope, admit_project, bind_project
+from core.project_scope import ProjectAccess, ProjectScope, admit_project, bind_project, current_mode
 from core.briefings.context import combine_context_bundles, saved_briefing_followup_context
 from core.briefings.service import get_briefing_session_queries_optional
 from core.knowledge import get_knowledge_service
@@ -748,10 +749,16 @@ def tool_catalog(model_id: str | None = None) -> ToolCatalogResponse:
 
 
 def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess | None:
+    displayed = request.headers.getlist("X-APEX-Portfolio-Mode")
+    if scope and displayed and displayed != [current_mode()]:
+        raise HTTPException(status_code=412, detail="Project mode changed.")
     try:
-        return admit_project(scope, getattr(request.app.state, "portfolio_store", None))
+        access = admit_project(scope, getattr(request.app.state, "portfolio_store", None))
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="Project access denied.") from exc
+    if access and displayed and displayed != [access.mode]:
+        raise HTTPException(status_code=412, detail="Project mode changed.")
+    return access
 
 
 def _query_access(
@@ -1062,7 +1069,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         resolved = _resolved_turn_metadata(payload)
         if project_access is not None:
             try:
-                project_access.require_model(str(resolved["runtime"]))
+                authorize_project_turn(project_access, str(resolved["runtime"]))
             except PermissionError as exc:
                 raise HTTPException(status_code=403, detail="Project model access denied.") from exc
         detail = service.detail(conversation_id, project_access=project_access)
@@ -1152,7 +1159,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
     try:
         with bind_project(project_access):
             if project_access is not None:
-                project_access.require_model(str(request_metadata["runtime"]))
+                authorize_project_turn(project_access, str(request_metadata["runtime"]))
             context_policy = ContextPolicy.from_settings(
                 agent=agent_key,
                 partition=partition,
@@ -1226,7 +1233,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
     def execute(control):
         with bind_project(project_access):
             if project_access is not None:
-                project_access.require_model(str(metadata["runtime"]))
+                authorize_project_turn(project_access, str(metadata["runtime"]))
             return execute_query(control)
 
     def execute_query(control):

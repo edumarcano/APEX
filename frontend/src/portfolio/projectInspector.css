@@ -31,12 +31,12 @@
   text-decoration: none;
 }
 .project-inspector .inspector-github:hover { border-color: var(--hud-active); color: var(--hud-active); }
-.project-inspector button.projects-lynx:disabled {
+.project-inspector button.projects-lynx {
   color: var(--hud-lynx-text);
   border-color: color-mix(in srgb, var(--hud-lynx) 50%, transparent);
   background: color-mix(in srgb, var(--hud-lynx) 10%, transparent);
-  opacity: 1;
 }
+.project-inspector button.projects-lynx:hover { border-color: var(--hud-lynx); }
 .project-inspector h3 { font-size: 1.125rem; font-weight: 600; }
 .project-inspector .projects-issue { flex-basis: 100%; min-width: 0; }
 .project-inspector .projects-issue > * + * { margin-block-start: 0.5rem; }

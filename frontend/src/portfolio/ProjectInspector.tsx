@@ -5,6 +5,7 @@ import { safeExternalUrl } from '../lib/externalLinks'
 import { sameRepositoryLink } from './data'
 import type { DeskLibrary } from './DeskLibrary'
 import { IssueAction } from './IssueAction'
+import { useLynx } from './lynxContext'
 import { parseNotion } from './notion'
 import { PinComposer } from './PinComposer'
 import { LocalTime } from './PortfolioTime'
@@ -43,10 +44,6 @@ export function InspectorNavigation({ focusRef, onBack, onClose, onPrevious, onN
   </nav>
 }
 
-function AskLynx() {
-  return <button type="button" className="hud-button projects-lynx" disabled title="Lynx is not available yet">Ask Lynx</button>
-}
-
 const kinds = { issue: 'Issue', pull_request: 'Pull request', release: 'Release' }
 
 function currentRepository({ row, linkPolicy, mode }: ProjectInspectorProps) {
@@ -57,10 +54,13 @@ function currentRepository({ row, linkPolicy, mode }: ProjectInspectorProps) {
   return repo
 }
 
-function FocusActions({ row, busy, onPlace, onStart }: ProjectInspectorProps) {
+function FocusActions({ projectId, row, busy, onPlace, onStart }: ProjectInspectorProps) {
+  const { open } = useLynx()
   const { kind, id } = row.key
   if (kind === 'notion') return null
-  if (row.state === 'done') return <p>Reopen this pin before adding it to focus.</p>
+  const ask = <button type="button" className="hud-button projects-lynx"
+    onClick={() => open({ project_id: projectId, item_kind: kind, item_id: id })}>Ask Lynx</button>
+  if (row.state === 'done') return <><p>Reopen this pin before adding it to focus.</p>{ask}</>
   const source = row.reference_id ? { kind: 'reference' as const, id: row.reference_id } : { kind, id }
   return <div className="projects-actions">
     <button className="hud-button hud-primary" disabled={busy} onClick={() => onPlace(source)}>{row.in_focus ? 'Locate on Desk' : 'Add to focus'}</button>
@@ -69,7 +69,7 @@ function FocusActions({ row, busy, onPlace, onStart }: ProjectInspectorProps) {
       : <button disabled={busy} onClick={() => onPlace(source, 'start_here')}>Set as Start here</button>}
     {row.waiting ? <span>Waiting</span>
       : <button disabled={busy} onClick={() => onPlace(source, 'waiting')}>Set as Waiting</button>}
-    <AskLynx />
+    {ask}
   </div>
 }
 
@@ -121,7 +121,6 @@ function PendingNote({ projectId, mode, row, onSearch, search, onLibrary, busy, 
         onSearch({ ...search, section: 'notion', queries: { saved: '', ...search?.queries, notion: '' } })
         onLibrary()
       }}>Review in Library</button>
-      <AskLynx />
     </div>
   </>
 }

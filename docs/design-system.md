@@ -174,7 +174,7 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 
 ### Home and project workspaces
 
-Keep the sticky header on one row. Anchor Lynx, the sync indicator and Settings at the right edge in every view. Use violet for the disabled Lynx control. The sync dot uses slate when idle, blue during a read or update and amber when sync needs attention. Keep the right controls visible while the project navigation scrolls horizontally on narrow screens.
+Keep the sticky header on one row. Anchor Lynx, the sync indicator and Settings at the right edge in every view. Use violet for Lynx. Its 460 px drawer overlays the inspector without resizing the workspace. Add a violet wash along the right edge while the drawer is open. Show the collapsible conversation rail in expanded view. The sync dot uses slate when idle, blue during a read or update and amber when sync needs attention. Keep the right controls visible while the project navigation scrolls horizontally on narrow screens.
 
 Open Settings in one centered dialog across Home, project views, and Classic. **Manage projects** selects the Projects tab. Below 1024 px, wrap the five tabs above the content and keep the selected tab visible during keyboard navigation.
 

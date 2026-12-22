@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
+import { useLynx } from './lynxContext'
 import type { usePortfolio } from './usePortfolio'
 import { HeaderTools, type SyncState } from './HeaderTools'
 import { inverseMove, type OrbitUndo } from './orbitUndo'
@@ -40,7 +41,8 @@ export type HomePosition = {
 }
 export type OpenProjectView = (entry: ActivityEntry, mode: Portfolio['mode'], position: HomePosition, repairId?: string) => void
 
-export function ProjectsHome({ portfolio, projectSettings, requestPortfolio, onHalo, onOpen, returnPosition, linkPolicy, onHomeReady, sync = 'idle' }: {
+export function ProjectsHome({ portfolio, projectSettings, requestPortfolio, onHalo, onOpen, returnPosition, linkPolicy, onHomeReady, positionRef, sync = 'idle' }: {
+  positionRef?: { current: ((trigger: string) => HomePosition | undefined) | null }
   portfolio?: Portfolio
   projectSettings?: ReturnType<typeof usePortfolio>
   requestPortfolio?: () => void
@@ -120,14 +122,24 @@ export function ProjectsHome({ portfolio, projectSettings, requestPortfolio, onH
     }
   }, [pending, snapshot, showing, mode])
 
-  function open(entry: ActivityEntry, trigger: string, repairId?: string) {
-    if (!snapshot || blocked) return
-    onOpen(entry, snapshot.mode, {
+  function positionFor(trigger: string): HomePosition | undefined {
+    if (!snapshot) return
+    return {
       mode: snapshot.mode, trigger, undo: currentUndo,
       drawer: showing ? drawer : null,
       top: header.current?.closest('.projects-shell')?.scrollTop ?? 0,
       deck: deck.current?.scrollLeft ?? 0, more: more.current?.scrollLeft ?? 0, drawerTop: body.current?.scrollTop ?? 0,
-    }, repairId)
+    }
+  }
+  useLayoutEffect(() => {
+    if (!positionRef) return
+    positionRef.current = positionFor
+    return () => { positionRef.current = null }
+  })
+
+  function open(entry: ActivityEntry, trigger: string, repairId?: string) {
+    const position = positionFor(trigger)
+    if (position && !blocked) onOpen(entry, position.mode, position, repairId)
   }
 
   function closeDrawer() {
@@ -342,6 +354,7 @@ function OrbitProject({ lit, counts, project, mode, blocked, rank, shortlist, re
   linkPolicy?: ReferenceLinkPolicy
 }) {
   const [editingWait, setEditingWait] = useState(false)
+  const lynx = useLynx()
   const { id, name, focus, shortlist_position: position, start_here: start, next_up: next, waiting, waiting_reference: waitRef } = project
   const editing = surface === 'drawer' || surface === 'options'
   const prefix = editing ? 'drawer' : 'project'
@@ -436,7 +449,8 @@ function OrbitProject({ lit, counts, project, mode, blocked, rank, shortlist, re
         <OpenCounts project={counts} />
         <div className="projects-actions">
           <button type="button" onClick={() => open()} aria-disabled={blocked}>Open Desk</button>
-          <button type="button" className="projects-lynx" disabled title="Lynx is not available yet">Ask Lynx</button>
+          <button type="button" className="projects-lynx" aria-haspopup="dialog" disabled={blocked}
+            onClick={() => lynx.open({ project_id: id, item_kind: 'project', item_id: id })}>Ask Lynx</button>
         </div>
       </div>}
     </>}

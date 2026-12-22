@@ -59,6 +59,9 @@ export type BriefingSessionSummary = {
 }
 
 export type BriefingEvidence = {
+  project_id?: string | null
+  item_kind?: 'project' | 'github' | 'pin' | 'reference' | null
+  item_id?: string | null
   id: string
   source: string
   source_id: string
