@@ -279,7 +279,7 @@ function ProjectView({ destination, requestPortfolio, portfolio, onBack, navigat
       <div className="projects-navigation">
         <div className="projects-identity">
           <button type="button" onClick={onBack} aria-label="Home" title="Home">
-            <span className="projects-mark" aria-hidden="true"><ApexLogo status="idle" /></span>
+            <span className="projects-mark" aria-hidden="true"><ApexLogo status="success" /></span>
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
               <path d="M10 3 5 8l5 5" stroke="currentColor" strokeWidth="1.5" fill="none" />
             </svg><span>Home</span>

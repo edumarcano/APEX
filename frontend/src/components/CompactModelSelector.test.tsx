@@ -12,7 +12,7 @@ const catalog: ModelCatalogEntry[] = [
 ]
 
 describe('CompactModelSelector', () => {
-  it('exposes Ember retention and billing terms during keyboard selection', async () => {
+  it('supports keyboard selection of Ember without account notices', async () => {
     const user = userEvent.setup()
     const ember: ModelCatalogEntry = {
       ...catalog[1], model_id: 'meta/muse-ember-1.1', display_name: 'Muse Ember 1.1',
@@ -26,7 +26,7 @@ describe('CompactModelSelector', () => {
     await user.keyboard('{ArrowDown}')
     const option = screen.getByRole('option', { name: /Muse Ember/ })
     expect(option).toHaveFocus()
-    expect(option).toHaveAccessibleName(/Safety Retention.*abuse prevention.*OpenRouter.*BYOK/i)
+    expect(option).not.toHaveAccessibleName(/Safety Retention|BYOK/i)
     await user.keyboard('{Enter}')
     expect(select).toHaveBeenCalledWith(ember.model_id)
   })

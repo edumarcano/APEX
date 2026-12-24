@@ -270,7 +270,7 @@ export function ProjectsHome({ portfolio, projectSettings, requestPortfolio, onH
     {snapshot && <>
       <section className="orbit-field" aria-labelledby="orbit-heading">
         <h2 id="orbit-heading" {...drag.dropZone('enter')}>In focus</h2>
-        <span className="orbit-core" aria-hidden="true"><ApexLogo status="idle" /></span>
+        <span className="orbit-core" aria-hidden="true"><ApexLogo status="success" /></span>
         {shortlist.length ? <ol className="orbit-stars">{stars.map((project) => item(project, 'star'))}</ol> :
           projects.length ? <button className="orbit-empty" {...drag.dropZone('enter')} type="button" id="projects-choose" aria-haspopup="dialog"
             onClick={() => setDrawer({ trigger: 'projects-choose', query: '', mode: snapshot.mode })}>Choose a project</button> :

@@ -331,7 +331,7 @@ it('offers first enrollment directly and management through All projects on an e
   const header = screen.getByRole('banner')
   expect(within(header).getByRole('button', { name: 'Lynx' })).toBeEnabled()
   expect(within(header).getByRole('button', { name: 'Settings' })).toBeEnabled()
-  expect(within(header).getByRole('img', { name: /Sync/ })).toBeVisible()
+  expect(within(header).queryByRole('img', { name: /Sync/ })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Manage projects' })).toBeNull()
   fireEvent.click(within(header).getByRole('button', { name: 'All projects' }))
   fireEvent.click(screen.getByRole('button', { name: 'Manage projects' }))

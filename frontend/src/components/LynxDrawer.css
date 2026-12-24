@@ -39,7 +39,14 @@
 .lynx-panel button { cursor: pointer; }
 .lynx-panel button:disabled { opacity: .5; cursor: default; }
 .lynx-panel :focus-visible { outline: 2px solid #d5bdff; outline-offset: -2px; }
-.lynx-head button, .lynx-send { display: grid; place-items: center; width: 36px; height: 36px; border-radius: .65rem; }
+.lynx-panel :is(.lynx-head button, .lynx-send) {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: .65rem;
+}
 .lynx-head button { color: #d4cee7; }
 .lynx-scope {
   flex-wrap: wrap;
