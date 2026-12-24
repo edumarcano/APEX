@@ -38,6 +38,23 @@ class BenchmarkUtilityTests(unittest.TestCase):
         for case in cases["tool_cases"]:
             self.assertTrue(case["prompt"].strip())
             self.assertTrue(set(case["expected_tools"]).issubset(case["tools"]))
+            self.assertEqual(
+                set(case["tools"]),
+                set(case["fixtures"]) | set(case.get("fixture_errors", {})),
+                case["id"],
+            )
+
+    def test_runner_accepts_shipped_tools_without_loading_a_model(self) -> None:
+        benchmark.BenchmarkRunner([], benchmark.load_benchmark_cases())
+
+    def test_runner_identifies_unknown_tool_and_case(self) -> None:
+        cases = benchmark.load_benchmark_cases()
+        case = cases["tool_cases"][0]
+        case["id"] = "invalid_case"
+        case["tools"] = ["missing_capability"]
+
+        with self.assertRaisesRegex(ValueError, "invalid_case.*unknown.*missing_capability"):
+            benchmark.BenchmarkRunner([], cases)
 
     def test_context_change_requires_reload_but_reasoning_change_does_not(self) -> None:
         same_alias = LocalModelRef(provider="llama_cpp", model="gemma-4-e4b-16k")
@@ -294,28 +311,23 @@ class BenchmarkUtilityTests(unittest.TestCase):
         self.assertEqual(record["sample_count"], 2)
 
     def test_expected_fixture_error_counts_as_completed_tool(self) -> None:
+        name = "get_upcoming_calendar_events"
         case = {
             "id": "fixture_error_recovery",
             "category": "recovery",
-            "expected_tools": ["get_weather_forecast"],
+            "expected_tools": [name],
             "required_answer_facts": ["service unavailable"],
-            "fixture_errors": {"get_weather_forecast": "upstream"},
+            "fixture_errors": {name: "upstream"},
         }
-        dispatcher = SimpleNamespace(
-            descriptors={"get_weather_forecast": object()},
-            invocations=[
-                benchmark.FixtureInvocation(
-                    name="get_weather_forecast",
-                    arguments={"location": "Synthetic City"},
-                    schema_valid=True,
-                    expected_error=True,
-                )
-            ],
-        )
+        descriptor = benchmark.get_capability_descriptor(name)
+        self.assertIsNotNone(descriptor)
+        dispatcher = benchmark.FixtureDispatcher(case, [descriptor])
+        with self.assertRaises(benchmark.CapabilityError):
+            dispatcher(name, {"days": 1})
         response = AgentQueryResponse(
-            answer="The weather service unavailable, so I cannot check the forecast.",
+            answer="Calendar service unavailable.",
             agent_used={},
-            tool_trace=[{"name": "get_weather_forecast", "status": "error"}],
+            tool_trace=[{"name": name, "status": "error"}],
         )
 
         result = benchmark.score_tool_case(case, response, dispatcher, 0.1)
@@ -434,6 +446,10 @@ class BenchmarkUtilityTests(unittest.TestCase):
             result = runner.run()
 
         self.assertFalse(result["aborted"])
+        suite = Path(__file__).resolve().parents[1] / "benchmarks" / "cases.json"
+        version = json.loads(suite.read_text(encoding="utf-8"))["version"]
+        self.assertEqual(result["benchmark_version"], version)
+        self.assertIn(f"v{version}", benchmark.render_terminal_summary(result).splitlines()[0])
         run = result["runs"][0]
         self.assertEqual(run["performance"]["measured_requests"], 6)
         self.assertEqual(len(calls), 7)
@@ -458,7 +474,7 @@ class BenchmarkUtilityTests(unittest.TestCase):
             )
 
             self.assertEqual(json.loads(json_path.read_text(encoding="utf-8")), result)
-            self.assertIn("APEX Local Model Benchmark", markdown_path.read_text())
+            self.assertIn("APEX Local Model Benchmark v0", markdown_path.read_text())
 
 
 if __name__ == "__main__":

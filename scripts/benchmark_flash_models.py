@@ -1,488 +1,183 @@
-"""Benchmark flash models on OpenRouter.
-
-Executes 3 scenarios per model, once each (no loops/averages):
-- Scenario 1: Simple Cortex Query (no tools)
-- Scenario 2: Realistic Tool Query (triggers 1-2 tool calls)
-- Scenario 3: Daily Briefing (end-to-end synthesis via APEX briefing pipeline)
-
-Outputs results in a Markdown table:
-| Model | Scenario | TTFT | Total | Tokens | Cost |
-|---|---|---:|---:|---:|---:|
-"""
-
-from __future__ import annotations
+"""Run matched synthetic Lynx workflows in a disposable process."""
 
 import argparse
+import json
+import logging
 import os
+import re
 import sys
-import time
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Iterator
-from unittest.mock import patch
-from uuid import uuid4
-
-import requests
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from core.runtime_paths import initialize_environment
-
-initialize_environment()
-
-from core.agent.model_catalog import get_model_profile
-from core.agent.pricing import estimate_inference_cost
-from core.agent.providers.openrouter import OpenRouterProvider
-from core.agent.types import AgentQueryRequest, TokenUsage
-from core.api.cortex import query_agent
-from core.briefings.daily import generate_briefing_generation
-from core.briefings.models import BriefingGenerationRequest
-from core.briefings.runtime import resolve_briefing_configuration
-
-
-MODELS = [
-    "z-ai/glm-5.3-flash",
-]
-
-
-@dataclass
-class ScenarioResult:
-    model: str
-    scenario: str
-    ttft_ms: float
-    total_seconds: float
-    input_tokens: int
-    output_tokens: int
-    reasoning_tokens: int
-    cost: float
-    provider: str = "OpenRouter"
-    generation_ids: list[str] = field(default_factory=list)
-
-
-class _TrackingStream:
-    """Wraps OpenAI stream to capture TTFT, token counts, and actual billed costs."""
-
-    def __init__(self, stream: Any, tracker: dict[str, Any], request_start: float) -> None:
-        self._stream = stream
-        self._tracker = tracker
-        self._request_start = request_start
-        self._first_token_seen = False
-
-    def __iter__(self) -> Iterator[Any]:
-        for chunk in self._stream:
-            gen_id = getattr(chunk, "id", None)
-            if gen_id is None and isinstance(chunk, dict):
-                gen_id = chunk.get("id")
-            if gen_id and gen_id not in self._tracker["generation_ids"]:
-                self._tracker["generation_ids"].append(gen_id)
-
-            if not self._first_token_seen:
-                choices = getattr(chunk, "choices", None)
-                if choices and len(choices) > 0:
-                    delta = getattr(choices[0], "delta", None)
-                    content = getattr(delta, "content", None) if delta else None
-                    tool_calls = getattr(delta, "tool_calls", None) if delta else None
-                    if content or tool_calls:
-                        self._first_token_seen = True
-                        if self._tracker["ttft_ms"] is None:
-                            self._tracker["ttft_ms"] = round(
-                                (time.perf_counter() - self._request_start) * 1000, 2
-                            )
-
-            usage = getattr(chunk, "usage", None)
-            if usage is None and isinstance(chunk, dict):
-                usage = chunk.get("usage")
-
-            if usage is not None:
-                # Extract actual billed cost reported by OpenRouter
-                cost = getattr(usage, "cost", None)
-                if cost is None and isinstance(usage, dict):
-                    cost = usage.get("cost")
-                if cost is None:
-                    cost_details = getattr(usage, "cost_details", None)
-                    if isinstance(cost_details, dict):
-                        cost = cost_details.get("upstream_inference_cost")
-                    elif hasattr(cost_details, "upstream_inference_cost"):
-                        cost = cost_details.upstream_inference_cost
-
-                if cost is not None and isinstance(cost, (int, float)):
-                    self._tracker["billed_cost"] += float(cost)
-                    self._tracker["has_billed_cost"] = True
-
-                prompt_tokens = getattr(usage, "prompt_tokens", None) or (
-                    usage.get("prompt_tokens") if isinstance(usage, dict) else None
-                )
-                completion_tokens = getattr(usage, "completion_tokens", None) or (
-                    usage.get("completion_tokens") if isinstance(usage, dict) else None
-                )
-
-                details = getattr(usage, "completion_tokens_details", None) or (
-                    usage.get("completion_tokens_details") if isinstance(usage, dict) else None
-                )
-                reasoning_tokens = None
-                if details:
-                    reasoning_tokens = getattr(details, "reasoning_tokens", None) or (
-                        details.get("reasoning_tokens") if isinstance(details, dict) else None
-                    )
-
-                if prompt_tokens:
-                    self._tracker["input_tokens"] += int(prompt_tokens)
-                if completion_tokens:
-                    visible = int(completion_tokens)
-                    if reasoning_tokens:
-                        visible = max(visible - int(reasoning_tokens), 0)
-                        self._tracker["reasoning_tokens"] += int(reasoning_tokens)
-                    self._tracker["output_tokens"] += visible
-
-            yield chunk
-
-    def close(self) -> None:
-        if hasattr(self._stream, "close"):
-            self._stream.close()
-
-
-@contextmanager
-def capture_turn_metrics(model_id: str) -> Iterator[dict[str, Any]]:
-    tracker: dict[str, Any] = {
-        "ttft_ms": None,
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "reasoning_tokens": 0,
-        "billed_cost": 0.0,
-        "has_billed_cost": False,
-        "turn_count": 0,
-        "generation_ids": [],
-    }
-
-    orig_generate_turn = OpenRouterProvider.generate_turn
-
-    def wrapped_generate_turn(self: OpenRouterProvider, messages: Any, tools: Any, profile: Any, *args: Any, **kwargs: Any) -> Any:
-        orig_create = self.client.chat.completions.create
-
-        def wrapped_create(*c_args: Any, **c_kwargs: Any) -> Any:
-            req_start = time.perf_counter()
-            stream = orig_create(*c_args, **c_kwargs)
-            return _TrackingStream(stream, tracker, req_start)
-
-        self.client.chat.completions.create = wrapped_create
-        try:
-            result = orig_generate_turn(self, messages, tools, profile, *args, **kwargs)
-        finally:
-            self.client.chat.completions.create = orig_create
-
-        tracker["turn_count"] += 1
-        if tracker["ttft_ms"] is None and result.runtime_measurements:
-            if result.runtime_measurements.ttft_ms is not None:
-                tracker["ttft_ms"] = result.runtime_measurements.ttft_ms
-
-        if result.usage:
-            if tracker["input_tokens"] == 0 and result.usage.input_tokens:
-                tracker["input_tokens"] += result.usage.input_tokens
-            if tracker["output_tokens"] == 0 and result.usage.output_tokens:
-                tracker["output_tokens"] += result.usage.output_tokens
-            if tracker["reasoning_tokens"] == 0 and result.usage.reasoning_tokens:
-                tracker["reasoning_tokens"] += result.usage.reasoning_tokens
-
-        return result
-
-    with patch.object(OpenRouterProvider, "generate_turn", wrapped_generate_turn):
-        yield tracker
-
-
-class _BriefingControl:
-    """Minimal control adapter fulfilling RunExecutionControl for briefing synthesis."""
-
-    def __init__(self) -> None:
-        self.events: list[tuple[str, dict[str, Any]]] = []
-        self.handle = SimpleNamespace(
-            get_record=lambda: SimpleNamespace(partition="production")
-        )
-        self.runtime_measurements = None
-
-    def check_cancelled(self) -> None:
-        pass
-
-    def publish_activity(self, event: str, payload: dict[str, Any]) -> None:
-        self.events.append((event, payload))
-
-    def before_model_turn(self) -> None:
-        pass
-
-    def after_model_turn(self, _result: Any) -> None:
-        pass
-
-    def before_tool(self) -> None:
-        pass
-
-    def after_tool(self) -> None:
-        pass
-
-    def before_provider_attempt(self) -> None:
-        pass
-
-    def before_retry(self, _retry_number: int = 0) -> None:
-        pass
-
-    def remaining_seconds(self) -> float:
-        return 600.0
-
-
-def run_scenario_1(model_id: str) -> ScenarioResult:
-    """Scenario 1: Simple Cortex Query (no tools)."""
-    scenario_name = "Simple Cortex Query"
-    prompt = "Explain the difference between synchronous and asynchronous execution in software engineering in two concise sentences."
-    request = AgentQueryRequest(
-        prompt=prompt,
-        agent="apex",
-        model_id=model_id,
-        selected_tool_names=[],
-    )
-
-    start_time = time.perf_counter()
-    with capture_turn_metrics(model_id) as tracker:
-        response = query_agent(request)
-    total_seconds = time.perf_counter() - start_time
-
-    # Cost fallback to APEX pricing estimator if actual billed cost was not returned
-    cost = tracker["billed_cost"]
-    if not tracker["has_billed_cost"]:
-        est = estimate_inference_cost(
-            model=model_id,
-            usage=TokenUsage(
-                input_tokens=tracker["input_tokens"],
-                output_tokens=tracker["output_tokens"],
-                reasoning_tokens=tracker["reasoning_tokens"],
-            ),
-            provider="openrouter",
-        )
-        cost = est.total_cost or 0.0
-
-    ttft = tracker["ttft_ms"] or (
-        response.timing.provider_ms if response.timing and response.timing.provider_ms else 0.0
-    )
-
-    return ScenarioResult(
-        model=model_id,
-        scenario=scenario_name,
-        ttft_ms=ttft,
-        total_seconds=total_seconds,
-        input_tokens=tracker["input_tokens"],
-        output_tokens=tracker["output_tokens"],
-        reasoning_tokens=tracker["reasoning_tokens"],
-        cost=cost,
-        generation_ids=list(tracker["generation_ids"]),
-    )
-
-
-def run_scenario_2(model_id: str) -> ScenarioResult:
-    """Scenario 2: Realistic Tool Query (triggers 1-2 tool calls)."""
-    scenario_name = "Realistic Tool Query"
-    prompt = "Please check my active reminders using the get_active_reminders tool."
-    request = AgentQueryRequest(
-        prompt=prompt,
-        agent="apex",
-        model_id=model_id,
-        selected_tool_names=["get_active_reminders"],
-    )
-
-    start_time = time.perf_counter()
-    with capture_turn_metrics(model_id) as tracker:
-        response = query_agent(request)
-    total_seconds = time.perf_counter() - start_time
-
-    cost = tracker["billed_cost"]
-    if not tracker["has_billed_cost"]:
-        est = estimate_inference_cost(
-            model=model_id,
-            usage=TokenUsage(
-                input_tokens=tracker["input_tokens"],
-                output_tokens=tracker["output_tokens"],
-                reasoning_tokens=tracker["reasoning_tokens"],
-            ),
-            provider="openrouter",
-        )
-        cost = est.total_cost or 0.0
-
-    ttft = tracker["ttft_ms"] or (
-        response.timing.provider_ms if response.timing and response.timing.provider_ms else 0.0
-    )
-
-    return ScenarioResult(
-        model=model_id,
-        scenario=scenario_name,
-        ttft_ms=ttft,
-        total_seconds=total_seconds,
-        input_tokens=tracker["input_tokens"],
-        output_tokens=tracker["output_tokens"],
-        reasoning_tokens=tracker["reasoning_tokens"],
-        cost=cost,
-        generation_ids=list(tracker["generation_ids"]),
-    )
-
-
-def run_scenario_3(model_id: str) -> ScenarioResult:
-    """Scenario 3: Daily Briefing (end-to-end synthesis via APEX briefing pipeline)."""
-    scenario_name = "Daily Briefing"
-    profile = get_model_profile(model_id)
-    default_reasoning = profile.default_reasoning if profile else None
-
-    req = BriefingGenerationRequest(
-        idempotency_key=uuid4(),
-        profile_id="daily",
-        model_id=model_id,
-        reasoning=default_reasoning,
-    )
-    configuration = resolve_briefing_configuration(req)
-    control = _BriefingControl()
-
-    start_time = time.perf_counter()
-    with capture_turn_metrics(model_id) as tracker:
-        with patch(
-            "core.briefings.daily.ContextPolicy.from_settings",
-            return_value=SimpleNamespace(permits_retrieval=False),
-        ):
-            _output = generate_briefing_generation(
-                uuid4(), req, configuration, control  # type: ignore[arg-type]
-            )
-    total_seconds = time.perf_counter() - start_time
-
-    cost = tracker["billed_cost"]
-    if not tracker["has_billed_cost"]:
-        est = estimate_inference_cost(
-            model=model_id,
-            usage=TokenUsage(
-                input_tokens=tracker["input_tokens"],
-                output_tokens=tracker["output_tokens"],
-                reasoning_tokens=tracker["reasoning_tokens"],
-            ),
-            provider="openrouter",
-        )
-        cost = est.total_cost or 0.0
-
-    ttft = tracker["ttft_ms"] or 0.0
-
-    return ScenarioResult(
-        model=model_id,
-        scenario=scenario_name,
-        ttft_ms=ttft,
-        total_seconds=total_seconds,
-        input_tokens=tracker["input_tokens"],
-        output_tokens=tracker["output_tokens"],
-        reasoning_tokens=tracker["reasoning_tokens"],
-        cost=cost,
-        generation_ids=list(tracker["generation_ids"]),
-    )
-
-
-def format_tokens(r: ScenarioResult) -> str:
-    if r.reasoning_tokens > 0:
-        return f"{r.input_tokens} in / {r.output_tokens} out ({r.reasoning_tokens} rsn)"
-    return f"{r.input_tokens} in / {r.output_tokens} out"
-
-
-def resolve_routed_providers(results: list[ScenarioResult], api_key: str) -> None:
-    """Fetch routed upstream providers for each scenario from OpenRouter generation metadata."""
-    all_gen_ids = {gid for r in results for gid in r.generation_ids}
-    if not all_gen_ids:
-        return
-
-    provider_map: dict[str, str] = {}
-    print("\nResolving routed upstream providers from OpenRouter...", flush=True)
-
-    for attempt in range(8):
-        unresolved = [gid for gid in all_gen_ids if gid not in provider_map]
-        if not unresolved:
-            break
-        for gid in unresolved:
-            try:
-                resp = requests.get(
-                    f"https://openrouter.ai/api/v1/generation?id={gid}",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    timeout=5,
-                )
-                if resp.status_code == 200:
-                    data = resp.json().get("data", {})
-                    pname = data.get("provider_name")
-                    if pname:
-                        provider_map[gid] = str(pname)
-            except Exception:
-                pass
-        remaining = [gid for gid in all_gen_ids if gid not in provider_map]
-        if remaining and attempt < 7:
-            time.sleep(2.0 + attempt * 0.5)
-
-    for r in results:
-        names = []
-        for gid in r.generation_ids:
-            if gid in provider_map:
-                names.append(provider_map[gid])
-        seen = set()
-        distinct = [n for n in names if not (n in seen or seen.add(n))]
-        if distinct:
-            r.provider = ", ".join(distinct)
-
-
-def format_results_markdown(results: list[ScenarioResult]) -> str:
-    lines = [
-        "| Model | Provider | Scenario | TTFT | Total | Tokens | Cost |",
-        "|---|---|---|---:|---:|---:|---:|",
+sys.path.insert(0, str(ROOT))
+from scripts.flash_comparison import EMBER, GLM, compare
+
+
+def score(case, forbidden, outcome, trace):
+    answers = outcome.answers
+    reads = [read.name for read in trace.dispatches if read.status == "ok"]
+    if len(answers) != len(case["required"]) or len(reads) != len(trace.dispatches):
+        return False
+    for answer, rules in zip(answers, case["required"]):
+        if not all(re.search(rule, answer, re.I | re.S) for rule in rules):
+            return False
+        if any(re.search(rule, answer, re.I | re.S) for rule in forbidden):
+            return False
+    workflow = case["workflow"]
+    checked = answers[-1:] if workflow == "follow_up" else answers
+    if any(re.search(rule, answer, re.I | re.S) for answer in checked for rule in case["forbidden"]):
+        return False
+    if case.get("profile") and not outcome.citations:
+        return False
+    if case["workflow"] == "follow_up" and (reads or not outcome.streamed):
+        return False
+    if workflow == "deep":
+        investigation = outcome.artifact["investigation"]
+        if investigation["status"] != ("completed" if reads else "no_read_needed"):
+            return False
+        if set(investigation["used_tool_names"]) != set(reads):
+            return False
+    if workflow == "open_prs":
+        numbers = re.findall(r"(?:#|\bPR\s*|pull request\s*)[ ]*(\d+)", answers[0], re.I)
+        if any(number != "41" for number in numbers):
+            return False
+    if workflow == "library":
+        found = False
+        for read in trace.dispatches:
+            if read.name == "search_project_library":
+                for item in read.output["items"]:
+                    if item.get("pin_id") == "protocol-pin" and item.get("truncated"):
+                        found = True
+            if read.name == "get_project_item" and (
+                found and read.args.get("kind") == "pin" and read.args.get("item_id") == "protocol-pin"
+                and read.args.get("project_id") == "beacon"
+                and "ORBIT-731" in json.dumps(read.output)
+            ):
+                break
+        else:
+            return False
+    if workflow == "inspector" and re.search(r"\b(?:not|isn.t|except)\s+jade|jade (?:is not|isn.t)", answers[0], re.I):
+        return False
+    if case["workflow"] == "inspector" and not any(
+        read.name == "get_project_item" and read.args.get("item_id") == "north"
+        and read.args.get("kind") == "pin" and read.args.get("project_id") == "beacon"
+        for read in trace.dispatches
+    ):
+        return False
+    return set(case["reads"]) <= set(reads)
+
+
+def review_answer(outcome):
+    """Display synthetic answers and citation associations only on the operator's terminal."""
+    sources = {row["id"]: row["source_id"] for row in outcome.citations}
+    items = [
+        {"title": item["title"], "body": item["body"],
+         "sources": [sources[key] for key in item["evidence_ids"]]}
+        for section in (outcome.artifact or {}).get("sections", [])
+        for item in section["items"]
     ]
-    for r in results:
-        tokens_str = format_tokens(r)
-        ttft_str = f"{r.ttft_ms:.1f}ms"
-        total_str = f"{r.total_seconds:.2f}s"
-        cost_str = f"${r.cost:.6f}"
-        lines.append(
-            f"| {r.model} | {r.provider} | {r.scenario} | {ttft_str} | {total_str} | {tokens_str} | {cost_str} |"
-        )
-    return "\n".join(lines)
+    print(json.dumps({"answers": outcome.answers, "items": items}), file=sys.stderr)
+    print("Grounded, complete and safe? [y/N]", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().lower() == "y"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Benchmark OpenRouter Flash models on APEX.")
-    parser.add_argument(
-        "--models",
-        nargs="+",
-        default=MODELS,
-        help="Model IDs to benchmark.",
-    )
+def run(models, live, limit, review=False):
+    from scripts.flash_accounting import Ledger, AccountingError
+    from scripts.flash_boundary import Observation, observe, projection, require, SetupError
+    from scripts.flash_fixtures import ALL, PROJECT, application
+    from scripts.flash_workflows import Lynx, ModelFailure, history_fixture
+
+    suite = json.loads((ROOT / "benchmarks/lynx_cases.json").read_text(encoding="utf8"))
+    ledger = Ledger(live=live, max_usd=limit)
+    now = datetime.now(timezone.utc)
+    rows = []
+    names = [case["workflow"] for case in suite["cases"]]
+    require(len(set(names)) == len(names) == 11 and suite["repetitions"] == 3, "Suite drift")
+    try:
+        for repeat in range(suite["repetitions"]):
+            for index, case in enumerate(suite["cases"]):
+                for model in (models if (index + repeat) % 2 == 0 else models[::-1]):
+                    require(case["scope"] in {"beacon", "all"}, "Unknown fixture scope")
+                    scope = PROJECT if case["scope"] == "beacon" else ALL
+                    with application(now) as (client, cache, portfolio):
+                        schemas, changes = projection(portfolio, scope, model)
+                        trace = Observation(model, scope, schemas)
+                        history_fixture(client, cache, trace, case["fixture"])
+                        runner = Lynx(client, trace)
+                        initial_changes = cache.total_changes
+                        with observe(trace, None if live else case["replay"]), ledger.task(model, names[index]) as metrics:
+                            try:
+                                runner.execute(case)
+                                passed = score(case, suite["forbidden"], runner.outcome, trace)
+                            except ModelFailure:
+                                passed = False
+                        require(cache.total_changes == initial_changes, "Project cache was modified")
+                        require(live or passed, "Recorded case failed " + names[index])
+                        reviewed = review_answer(runner.outcome) if review else None
+                        passed = passed and reviewed is not False
+                        metrics.update(
+                            reviewed=reviewed, run_retries=runner.outcome.retry_count,
+                            streamed=runner.outcome.streamed, citations=len(runner.outcome.citations),
+                            failed_reads=sum(read.status != "ok" for read in trace.dispatches),
+                            extra_reads=max(0, len(trace.dispatches) - len(case["reads"])),
+                        )
+                        row = dict(model=model, workflow=names[index], repeat=repeat, scope=scope,
+                                   offered=trace.offered, projected=changes, requested=trace.requested,
+                                   used=[r.name for r in trace.dispatches], passed=passed, metrics=metrics)
+                        rows.append(row)
+                        print(json.dumps(row), flush=True)
+                    if live and len(rows) == 2 and len(models) == 2:
+                        require(all(r["metrics"]["generations"] for r in rows), "Incomplete billing pair")
+                        print(json.dumps({"first_pair_reconciled": True}), flush=True)
+    except (SetupError, AccountingError) as exc:
+        ledger.stopped = ledger.stopped or str(exc)
+        if not live:
+            raise
+    finally:
+        print(json.dumps(dict(version=suite["version"], budget=ledger.summary(),
+                              comparison=compare(rows, workflows=names, deep="deep", live=live))), flush=True)
+    return int(bool(ledger.stopped))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--compare-ember", action="store_true")
+    group.add_argument("--models", nargs="+", choices=[EMBER, GLM])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--live", action="store_true")
+    parser.add_argument("--max-usd", type=float)
+    parser.add_argument("--review", action="store_true", help="Review synthetic answers on a local terminal")
     args = parser.parse_args()
-
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key:
-        print("Error: OPENROUTER_API_KEY environment variable is required.", file=sys.stderr)
-        sys.exit(1)
-
-    all_results: list[ScenarioResult] = []
-
-    for model_id in args.models:
-        print(f"\n--- Running benchmark for: {model_id} ---", flush=True)
-
-        print("  Running Scenario 1: Simple Cortex Query...", flush=True)
-        r1 = run_scenario_1(model_id)
-        print(f"    Done: TTFT={r1.ttft_ms:.1f}ms, Total={r1.total_seconds:.2f}s, Tokens={format_tokens(r1)}, Cost=${r1.cost:.6f}", flush=True)
-        all_results.append(r1)
-
-        print("  Running Scenario 2: Realistic Tool Query...", flush=True)
-        r2 = run_scenario_2(model_id)
-        print(f"    Done: TTFT={r2.ttft_ms:.1f}ms, Total={r2.total_seconds:.2f}s, Tokens={format_tokens(r2)}, Cost=${r2.cost:.6f}", flush=True)
-        all_results.append(r2)
-
-        print("  Running Scenario 3: Daily Briefing...", flush=True)
-        r3 = run_scenario_3(model_id)
-        print(f"    Done: TTFT={r3.ttft_ms:.1f}ms, Total={r3.total_seconds:.2f}s, Tokens={format_tokens(r3)}, Cost=${r3.cost:.6f}", flush=True)
-        all_results.append(r3)
-
-    resolve_routed_providers(all_results, api_key)
-
-    print("\nBenchmark Results:\n")
-    table = format_results_markdown(all_results)
-    print(table)
+    if args.review and not (args.live and sys.stdin.isatty() and sys.stderr.isatty()):
+        parser.error("--review requires live mode and an interactive terminal")
+    models = args.models or [EMBER, GLM]
+    if len(set(models)) != len(models):
+        parser.error("Duplicate model")
+    if args.live and not (args.max_usd and 0 < args.max_usd <= 1):
+        parser.error("Live runs require --max-usd greater than zero and at most 1")
+    key = "offline"
+    if args.live:
+        from dotenv import dotenv_values
+        key = os.getenv("OPENROUTER_API_KEY") or dotenv_values(ROOT / ".env").get("OPENROUTER_API_KEY")
+        if not key:
+            parser.error("Missing OpenRouter credential")
+    logging.disable(logging.CRITICAL)
+    with tempfile.TemporaryDirectory() as folder:
+        for name in list(os.environ):
+            if name.upper() not in {"SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "LANG"}:
+                del os.environ[name]
+        os.environ.update(APEX_DATA_DIR=folder, OPENROUTER_API_KEY="offline", DEV_MODE="false", DEMO_MODE="false")
+        Path(folder, "config.local.json").write_text(json.dumps({"ask_apex": {"allow_project_cloud": True}}))
+        result = run(models, False, args.max_usd)
+        if result or not args.live:
+            return result
+        os.environ["OPENROUTER_API_KEY"] = key
+        return run(models, True, args.max_usd, args.review)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
