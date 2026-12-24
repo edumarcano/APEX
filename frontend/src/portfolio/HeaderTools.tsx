@@ -7,7 +7,7 @@ import { DeferredPresentation } from '../components/DeferredPresentation'
 const loadSettings = () => import('../UnifiedSettings')
 
 export type SyncState = 'idle' | 'busy' | 'warning'
-const status = { idle: 'Sync idle', busy: 'Sync in progress', warning: 'Sync needs attention' }
+const status = { busy: 'Sync in progress', warning: 'Sync needs attention' }
 
 export function HeaderTools({ sync, portfolio, onRequest }: {
   sync: SyncState
@@ -25,7 +25,7 @@ export function HeaderTools({ sync, portfolio, onRequest }: {
     <div className="projects-tools">
       <button type="button" className="projects-lynx" aria-haspopup="dialog" aria-keyshortcuts="Control+k"
         onClick={() => lynx.open()}>Lynx</button>
-      <span className="projects-sync" role="img" aria-label={status[sync]} title={status[sync]} data-sync={sync} />
+      {sync !== 'idle' && <span className="projects-sync" role="img" aria-label={status[sync]} title={status[sync]} data-sync={sync} />}
       <button ref={gear} type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog" onClick={() => { onRequest?.(); setSettings(true) }}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
           strokeLinejoin="round" aria-hidden="true">

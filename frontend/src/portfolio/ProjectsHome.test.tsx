@@ -41,6 +41,16 @@ function response(revision: number, projects: ProjectHomeEntry[], mode = 'produc
   return Response.json({ revision, mode, projects })
 }
 
+it('shows sync progress and warnings in the header', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => response(1, [])))
+  const onOpen = vi.fn()
+  const view = render(<ProjectsHome onOpen={onOpen} sync="busy" />)
+  await screen.findByRole('region', { name: 'In focus' })
+  expect(screen.getByRole('img', { name: /sync in progress/i })).toBeVisible()
+  view.rerender(<ProjectsHome onOpen={onOpen} sync="warning" />)
+  expect(screen.getByRole('img', { name: /sync needs attention/i })).toBeVisible()
+})
+
 it('keeps activity out of the home and reorders the shortlist using the displayed mode and revision', async () => {
   installDialogStub()
   const fetch = vi.fn<typeof globalThis.fetch>()

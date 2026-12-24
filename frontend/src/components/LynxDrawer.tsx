@@ -161,14 +161,12 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
           {chat.error && <p role="alert">{chat.error}</p>}
           {model.warning && <p role="status">{model.warning}</p>}
           {!model.warning && model.routeError && <p role="status">{model.routeError}</p>}
-          {model.disclosure && <p id="lynx-model-disclosure" role="status">{model.disclosure}</p>}
           {model.status === 'failed' && <p role="alert">Could not verify saved settings. <button onClick={model.retry}>Retry</button></p>}
           {chat.context && <button className="lynx-item" onClick={() => chat.setContext(undefined)}>
             {chat.context.item_kind === 'github' ? 'GitHub item' : chat.context.item_kind} attached <X aria-label="Remove" />
           </button>}
           <form onSubmit={event => { event.preventDefault(); send(draft) }}>
             <textarea aria-label={'Ask ' + name} placeholder={'Ask ' + name + '…'} ref={composer} rows={2}
-              aria-describedby={model.disclosure ? 'lynx-model-disclosure' : undefined}
               maxLength={chat.context ? 9400 : 10000} value={draft} readOnly={phase !== 'ready'}
               onChange={event => chat.setDraft(event.target.value)}
               onKeyDown={event => {

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { modelDisclosure } from '../lib/agents'
 import type { LynxClient } from '../lib/lynx'
 import type { AgentSettings, AgentSettingsPatch } from '../types/settings'
 import type { CortexAgent, ModelCatalogEntry } from '../types/telemetry'
@@ -39,7 +38,6 @@ export function useLynxModel(client: LynxClient, demo: boolean) {
   const entry = agent?.model_catalog.find(model => model.model_id === settings?.selected_model)
   const { effort, localMode } = reasoning(entry, settings)
   const cloud = entry?.runtime === 'cloud'
-  const disclosure = demo ? undefined : modelDisclosure(entry)
   const routeError = !demo && cloud && (entry.status === 'model_unavailable' || entry.status === 'unauthorized')
     ? entry.reason : undefined
   const warning = demo || status !== 'ready' ? ''
@@ -84,5 +82,5 @@ export function useLynxModel(client: LynxClient, demo: boolean) {
     setRevision(value => value + 1)
   }
 
-  return { agent, settings, effort, localMode, warning, disclosure, routeError, inputs, select, save, retry, status }
+  return { agent, settings, effort, localMode, warning, routeError, inputs, select, save, retry, status }
 }

@@ -31,11 +31,6 @@ export function providerDisplayName(provider: string | null | undefined): string
   return provider || 'Provider'
 }
 
-export function modelDisclosure(entry?: ModelCatalogEntry): string | undefined {
-  if (entry?.model_id !== 'meta/muse-ember-1.1') return
-  return 'Safety Retention may store requests for abuse prevention. Your OpenRouter account settings determine whether you pay with credits or a Google Vertex key (BYOK).'
-}
-
 export function formatAgentPricing(entry: ModelCatalogEntry | null | undefined): string {
   if (!entry?.pricing) {
     if (entry?.runtime === 'local') return 'Local · No provider charge'

@@ -89,7 +89,7 @@ it('explains a saved Ember selection and a blocked route before the first reques
     : undefined)
   render(<LynxDrawer {...props} />)
   expect(await screen.findByRole('button', { name: /Muse Ember.*Low.*Unavailable/i })).toBeVisible()
-  expect(screen.getByRole('textbox')).toHaveAccessibleDescription(/Safety Retention.*BYOK/i)
+  expect(screen.getByRole('textbox')).not.toHaveAccessibleDescription(/Safety Retention|BYOK/i)
   expect(screen.getByText(/Check workspace routing/)).toBeVisible()
 })
 
