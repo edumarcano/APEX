@@ -346,7 +346,7 @@ class Branch3StreamingTests(unittest.TestCase):
         self.assertNotIn("private reasoning", repr(events))
 
     def test_catalog_capabilities_are_provider_truthful(self):
-        self.assertEqual(_profile_to_catalog_entry(ALL_MODEL_PROFILES["gemini-3.7-flash"]).streaming, "native")
+        self.assertEqual(_profile_to_catalog_entry(ALL_MODEL_PROFILES["gemini-helium"]).streaming, "native")
         self.assertEqual(_profile_to_catalog_entry(ALL_MODEL_PROFILES["openai/gpt-6-luna"]).streaming, "native")
         self.assertEqual(_profile_to_catalog_entry(ALL_MODEL_PROFILES["z-ai/glm-5.3-flash"]).structured_output, "unavailable")
         self.assertEqual(_profile_to_catalog_entry(ALL_MODEL_PROFILES["gemma-4-E2B-Q4_K_M.gguf"]).streaming, "native")

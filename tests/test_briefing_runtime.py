@@ -199,7 +199,7 @@ class BriefingSingleCallTests(unittest.TestCase):
         configuration = BriefingGenerationConfiguration(
             profile=BUILTIN_BRIEFING_PROFILES["deep"],
             model=BriefingModelConfiguration(
-                model_id="gemini-3.7-flash",
+                model_id="gemini-helium",
                 provider="gemini",
                 runtime="cloud",
                 reasoning=None,
@@ -270,7 +270,7 @@ class BriefingSingleCallTests(unittest.TestCase):
         self.assertIn("run_id=briefing-run-diagnostic-test", log_text)
         self.assertIn("profile=deep", log_text)
         self.assertIn("provider=gemini", log_text)
-        self.assertIn("model=gemini-3.7-flash", log_text)
+        self.assertIn("model=gemini-helium", log_text)
         self.assertIn("http_status=400", log_text)
         self.assertIn("api_status=INVALID_ARGUMENT", log_text)
         self.assertIn("reason=structured_output_schema_rejected", log_text)

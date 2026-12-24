@@ -31,7 +31,7 @@ Each `ask` invocation creates a saved conversation outside any project and submi
 ```powershell
 uv run apex briefing
 uv run apex briefing --profile catch-up
-uv run apex briefing --profile deep --model gemini-3.7-flash
+uv run apex briefing --profile deep --model gemini-helium
 ```
 
 `briefing` creates a `cli`-origin session outside any project through `POST /api/v1/briefing-sessions`, then polls that session detail until it completes, fails, is cancelled, or is interrupted. Reading the result in the terminal leaves the briefing unpresented. The default profile is `daily`; `--profile` accepts `daily`, `catch-up`, or `deep`. If `--model` is omitted, the CLI reads `ask_apex.selected_model` from saved Runtime Settings. Use `--json` for the complete terminal session detail; human output shows profile, model, status, canonical sections, and limitations.

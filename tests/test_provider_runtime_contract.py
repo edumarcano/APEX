@@ -55,7 +55,7 @@ def _concrete_profile(model_id: str = "openai/gpt-6-luna"):
 class ProviderContractTests(unittest.TestCase):
     def test_resolve_inference_provider_for_existing_profiles(self) -> None:
         self.assertEqual(
-            resolve_inference_provider(_concrete_profile("gemini-3.7-flash")), "gemini"
+            resolve_inference_provider(_concrete_profile("gemini-helium")), "gemini"
         )
         self.assertEqual(
             resolve_inference_provider(_concrete_profile("openai/gpt-6-luna")), "openrouter"
@@ -255,7 +255,7 @@ class ProviderContractTests(unittest.TestCase):
         control = Control()
         events: list[ProviderStreamEvent] = []
         output_schema = {"type": "object"}
-        profile = _concrete_profile("gemini-3.7-flash").model_copy(
+        profile = _concrete_profile("gemini-helium").model_copy(
             update={"max_tool_turns": 1}
         )
 
@@ -287,7 +287,7 @@ class ProviderContractTests(unittest.TestCase):
         self.assertEqual(merged.total_tokens, 22)
 
     def test_loop_aggregates_usage_timing_cost_and_apex_origin(self) -> None:
-        profile = _concrete_profile("gemini-3.7-flash")
+        profile = _concrete_profile("gemini-helium")
 
         class Provider:
             def __init__(self) -> None:
@@ -323,13 +323,13 @@ class ProviderContractTests(unittest.TestCase):
                                 )
                             ],
                         ),
-                        resolved_model="gemini-3.7-flash-rev",
+                        resolved_model="gemini-helium-rev",
                         usage=TokenUsage(input_tokens=100, output_tokens=20, total_tokens=120),
                         provider_ms=12.5,
                     )
                 return ProviderTurnResult(
                     message=AgentMessage(role="agent", content="Clear skies."),
-                    resolved_model="gemini-3.7-flash-rev",
+                    resolved_model="gemini-helium-rev",
                     usage=TokenUsage(input_tokens=140, output_tokens=30, total_tokens=170),
                     provider_ms=8.0,
                 )
@@ -342,7 +342,7 @@ class ProviderContractTests(unittest.TestCase):
         )
 
         self.assertEqual(response.answer, "Clear skies.")
-        self.assertEqual(response.resolved_model, "gemini-3.7-flash-rev")
+        self.assertEqual(response.resolved_model, "gemini-helium-rev")
         assert response.usage is not None
         self.assertEqual(response.usage.input_tokens, 240)
         self.assertEqual(response.usage.output_tokens, 50)
@@ -388,7 +388,7 @@ class ProviderContractTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Search?", agent="apex"),
             Provider(),
-            _concrete_profile("gemini-3.7-flash"),
+            _concrete_profile("gemini-helium"),
         )
 
         trace = response.tool_trace[0]
@@ -439,29 +439,30 @@ class PricingRegistryTests(unittest.TestCase):
         )
         self.assertAlmostEqual(estimate.token_cost or 0.0, 0.626, places=4)
 
-    def test_gemini_flash_uses_standard_billing(self) -> None:
+    def test_gemini_helium_uses_standard_billing(self) -> None:
         pricing = agent_pricing(
             "apex",
-            model="gemini-3.7-flash",
+            model="gemini-helium",
             provider="gemini",
         )
 
         self.assertEqual(pricing.billing_basis, "standard")
-        self.assertEqual(pricing.rates.input_per_million, 0.75)
-        self.assertEqual(pricing.rates.output_per_million, 3.75)
+        self.assertEqual(pricing.rates.input_per_million, 1.50)
+        self.assertEqual(pricing.rates.output_per_million, 7.50)
         self.assertEqual(pricing.rates.cached_input_per_million, 0.075)
 
     def test_token_cost_excludes_mcp_and_marks_unknown_hosted_partial(self) -> None:
         estimate = estimate_inference_cost(
-            model="gemini-3.7-flash",
+            model="gemini-helium",
             usage=TokenUsage(input_tokens=1_000_000, output_tokens=1_000_000),
             hosted_tool_events=[
                 ProviderToolEvent(name="google_search", status="ok", billable_units=2),
+                ProviderToolEvent(name="google_maps", status="ok", billable_units=1),
                 ProviderToolEvent(name="unknown_hosted", status="ok", billable_units=1),
             ],
         )
-        self.assertAlmostEqual(estimate.token_cost or 0.0, 4.5, places=4)
-        self.assertAlmostEqual(estimate.hosted_tool_cost or 0.0, 0.028, places=4)
+        self.assertAlmostEqual(estimate.token_cost or 0.0, 9.0, places=4)
+        self.assertAlmostEqual(estimate.hosted_tool_cost or 0.0, 0.042, places=4)
         self.assertEqual(estimate.completeness, "partial")
         self.assertEqual(estimate.pricing_version, PRICING_VERSION)
 
@@ -478,7 +479,7 @@ class PricingRegistryTests(unittest.TestCase):
 
     def test_cached_and_reasoning_tokens_are_not_charged_twice(self) -> None:
         estimate = estimate_inference_cost(
-            model="gemini-3.7-flash",
+            model="gemini-helium",
             usage=TokenUsage(
                 input_tokens=1_000_000,
                 cached_input_tokens=400_000,
@@ -486,9 +487,9 @@ class PricingRegistryTests(unittest.TestCase):
                 output_tokens=1_000_000,
             ),
         )
-        # 0.6M uncached at 0.75 + 0.4M cached at 0.075 + 1M reasoning and 1M
-        # output at the 3.75 output rate.
-        self.assertAlmostEqual(estimate.token_cost or 0.0, 7.98, places=4)
+        # 0.6M uncached at 1.50 + 0.4M cached at 0.075 + 1M reasoning and 1M
+        # output at the 7.50 output rate.
+        self.assertAlmostEqual(estimate.token_cost or 0.0, 15.93, places=4)
 
     def test_long_context_rates_apply_after_the_provider_threshold(self) -> None:
         from core.agent.pricing import ModelTokenRates
@@ -561,7 +562,7 @@ class RetryHelperTests(unittest.TestCase):
             cached_content_token_count=None,
             thoughts_token_count=None,
         )
-        mock_chunk.model_version = "gemini-3.7-flash"
+        mock_chunk.model_version = "gemini-helium"
         mock_client.models.generate_content_stream.side_effect = [
             APIError(429, {"error": {"message": "rate limited"}}),
             [mock_chunk],
@@ -570,11 +571,11 @@ class RetryHelperTests(unittest.TestCase):
         result = GeminiProvider(api_key="test").generate_turn(
             [AgentMessage(role="user", content="Hello")],
             [],
-            _concrete_profile("gemini-3.7-flash"),
+            _concrete_profile("gemini-helium"),
         )
         self.assertEqual(result.message.content, "Recovered")
         self.assertEqual(result.retry_count, 1)
-        self.assertEqual(result.resolved_model, "gemini-3.7-flash")
+        self.assertEqual(result.resolved_model, "gemini-helium")
         assert result.usage is not None
         self.assertEqual(result.usage.input_tokens, 11)
         self.assertEqual(result.usage.output_tokens, 3)
@@ -596,7 +597,7 @@ class RetryHelperTests(unittest.TestCase):
         result = GeminiProvider(api_key="test").generate_turn(
             [AgentMessage(role="user", content="Hello")],
             [],
-            _concrete_profile("gemini-3.7-flash"),
+            _concrete_profile("gemini-helium"),
             output_token_limit=31,
         )
 
@@ -622,7 +623,7 @@ class RetryHelperTests(unittest.TestCase):
         result = GeminiProvider(api_key="test").generate_turn(
             [AgentMessage(role="user", content="Return a briefing draft.")],
             [],
-            _concrete_profile("gemini-3.7-flash"),
+            _concrete_profile("gemini-helium"),
             output_schema=BriefingDraft.model_json_schema(),
         )
 

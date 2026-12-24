@@ -29,7 +29,7 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
     def test_cloud_agents_apply_quota_aware_loop_caps(self) -> None:
         for model_id in (
             "openai/gpt-6-luna",
-            "gemini-3.7-flash",
+            "gemini-helium",
             "z-ai/glm-5.3-flash",
         ):
             with self.subTest(model=model_id):
@@ -137,7 +137,7 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
         mock_client.models.generate_content_stream.return_value = [mock_chunk]
 
         provider = GeminiProvider(api_key="test-api-key")
-        profile = _concrete_profile("gemini-3.7-flash")
+        profile = _concrete_profile("gemini-helium")
         messages = [AgentMessage(role="user", content="Hello")]
 
         provider.generate_turn(messages=messages, tools=[], profile=profile)
@@ -146,7 +146,7 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
         _args, kwargs = mock_client.models.generate_content_stream.call_args
         config = kwargs["config"]
         self.assertFalse(hasattr(config, "temperature") and config.temperature is not None)
-        self.assertEqual(kwargs["model"], "gemini-3.7-flash")
+        self.assertEqual(kwargs["model"], "gemini-helium")
 
 
 if __name__ == "__main__":

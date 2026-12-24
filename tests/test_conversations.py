@@ -31,7 +31,7 @@ from core.retrieval import RetrievalStore
 from core.retrieval.models import RetrievalItem
 from core.runs import RunStore
 from core.runs.models import RunLimitSnapshot
-from tests.support.agent_fixtures import GEMINI_FLASH_MODEL, build_cloud_profile
+from tests.support.agent_fixtures import GEMINI_HELIUM_MODEL, build_cloud_profile
 
 
 class ConversationStoreTests(unittest.TestCase):
@@ -109,7 +109,7 @@ class ConversationStoreTests(unittest.TestCase):
             response = run_agent_loop(
                 AgentQueryRequest(prompt="Check the weather", agent="apex"),
                 Provider(),
-                build_cloud_profile(model=GEMINI_FLASH_MODEL),
+                build_cloud_profile(model=GEMINI_HELIUM_MODEL),
                 selected_tools=[],
             )
         resolve.assert_not_called()
