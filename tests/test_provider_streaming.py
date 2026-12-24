@@ -15,7 +15,7 @@ from core.agent.providers.openrouter import OpenRouterModelProfile, OpenRouterPr
 from core.agent.providers.llama_cpp import LlamaCppProvider
 from core.agent.providers.llama_cpp_models import build_llama_cpp_profile
 from core.agent.providers.retries import call_with_bounded_retries
-from core.agent.types import AgentMessage
+from core.agent.types import AgentMessage, ToolResult
 from core.api.cortex import _profile_to_catalog_entry
 from core.runs.coordinator import ExecutionCancelled, ExecutionLimitReached, RunExecutionControl
 from tests.support.agent_fixtures import build_local_profile
@@ -91,6 +91,32 @@ class Branch3StreamingTests(unittest.TestCase):
                 execution_control=control,
             )
         self.assertEqual(raised.exception.reason, "max_elapsed_seconds")
+
+    @patch("core.agent.providers.openrouter.OpenAI")
+    def test_openrouter_stream_replays_opaque_details_only_to_provider(self, client_cls):
+        details = [{"type": "reasoning.encrypted", "data": value} for value in ("opaque1", "opaque2")]
+        stream = _Stream([
+            {"choices": [{"delta": {"reasoning_details": [details[0]]}}]},
+            {"choices": [{"delta": {"reasoning_details": [details[1]], "tool_calls": [
+                {"index": 0, "id": "read", "function": {"name": "get_project_desk", "arguments": "{"}}
+            ]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}}]},
+            {"choices": [], "usage": {"is_byok": True, "prompt_tokens": 3}},
+        ])
+        create = client_cls.return_value.chat.completions.create
+        create.side_effect = [stream, _Stream([{"choices": [{"delta": {"content": "ok"}}]}])]
+        profile = OpenRouterModelProfile(display_name="Apex", api_model="m", max_tool_turns=2,
+                                         max_tool_calls=2, system_instruction="", reasoning_effort="low")
+        provider = OpenRouterProvider("fixture")
+        events = []
+        result = provider.generate_turn([], [], profile, stream_observer=events.append)
+        tool = ToolResult(id="read", name="get_project_desk", output={})
+        provider.generate_turn([result.message, AgentMessage(role="tool", tool_results=[tool])], [], profile)
+        chat = create.call_args.kwargs["messages"]
+        self.assertEqual(chat[1]["reasoning_details"], details)
+        self.assertEqual(chat[1]["tool_calls"][0]["id"], chat[2]["tool_call_id"])
+        self.assertNotIn("opaque", repr(events) + result.model_dump_json())
+        self.assertIs(result.is_byok, True)
 
     @patch("core.agent.providers.openrouter.OpenAI")
     def test_openrouter_stream_assembles_calls_and_preserves_privacy(self, client_cls):

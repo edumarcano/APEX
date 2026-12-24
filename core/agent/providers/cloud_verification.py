@@ -127,6 +127,9 @@ def record_cloud_request_failure(
 ) -> None:
     """Remember only conservative provider failure categories, never raw content."""
     status, reason = classify_provider_failure(exc)
+    profile = get_model_profile(model)
+    if profile and profile.openrouter_endpoint and status in {"unauthorized", "model_unavailable"}:
+        reason = "Check your OpenRouter key, Vertex access and privacy policies, or select another model."
     if status is None:
         return
     cache_key = _route_cache_key(provider=provider, model=model)
@@ -193,7 +196,7 @@ def _probe_model(provider: str, model: str, api_key: str) -> tuple[CloudStatus, 
 
 
 def _probe_openrouter_zdr_model(model: str, api_key: str) -> tuple[CloudStatus, str | None]:
-    """Verify that the selected model currently has an authenticated ZDR route."""
+    """Check the public route listing without inferring account eligibility or billing."""
     try:
         response = requests.get(
             "https://openrouter.ai/api/v1/endpoints/zdr",
@@ -213,18 +216,26 @@ def _probe_openrouter_zdr_model(model: str, api_key: str) -> tuple[CloudStatus, 
     rows = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(rows, list):
         return "provider_error", "Provider returned an invalid ZDR endpoint response."
-    if _zdr_payload_contains_model(payload, model):
+    profile = get_model_profile(model)
+    endpoint = profile.openrouter_endpoint if profile else None
+    if _zdr_payload_contains_model(payload, model, endpoint):
         return "verified", None
+    if endpoint:
+        return "model_unavailable", "Required Vertex route is unavailable. Check OpenRouter policies or select another model."
     return "model_unavailable", "Configured model has no currently available ZDR route."
 
 
-def _zdr_payload_contains_model(payload: object, model: str) -> bool:
+def _zdr_payload_contains_model(payload: object, model: str, endpoint: str | None = None) -> bool:
     """Return true only for an exact model id reported by the ZDR endpoint."""
     rows = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(rows, list):
         return False
     for row in rows:
         if not isinstance(row, dict):
+            continue
+        if endpoint:
+            if row.get("model_id") == model and row.get("tag") == endpoint:
+                return True
             continue
         for key in ("model", "model_id", "id", "slug"):
             if row.get(key) == model:

@@ -55,6 +55,10 @@ Project tools read cached data. They exclude local file contents, private file l
 
 A cloud model request can include your message, selected conversation history, tool definitions, and the evidence allowed for that request. Local models receive those inputs at the configured llama.cpp endpoint. Choosing a local model does not make connected services local: a connector or MCP tool can still contact its external service.
 
+For OpenRouter, APEX requests `zdr: true`, `data_collection: "deny"` and `require_parameters: true` on every attempt. Muse Ember 1.1 uses only Google Vertex Global. [OpenRouter's Safety Retention policy](https://openrouter.ai/docs/guides/features/zdr) can allow storage for abuse prevention even when the route appears in the ZDR list. Strict zero-retention settings can block this route. Check your account and workspace policies before sending project data. APEX keeps the restrictions in place on failure. You can select another model in Lynx.
+
+OpenRouter may supply reasoning details during a tool call. APEX returns them to the provider for continuation within the turn and excludes them from saved messages and traces. Optional provider spans record the billing source as `apex.is_byok` only when OpenRouter reports a boolean.
+
 Provider-hosted grounding is separate from APEX tool calls. It is available only when the cloud model supports it and its Runtime Settings switch is enabled. Search or map grounding can send information from the request to the provider's hosted service.
 
 For headless use, [Google Calendar](configuration.md#google-calendar-selection) defaults to off. When enabled, APEX requests read-only access. Event titles, times, locations and calendar labels from selected calendars can enter unscoped model requests. Setting `calendar.show_calendar_names` to `false` hides the labels only. Legacy email settings do not grant Gmail access.

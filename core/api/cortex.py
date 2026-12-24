@@ -747,7 +747,7 @@ def _execute_agent_turn(
                 stream_observer=stream_observer,
                 activity_observer=activity_observer,
             )
-        if not is_local_profile(profile) and (current_access() is None or not response.error):
+        if not is_local_profile(profile) and not response.error:
             record_cloud_request_success(
                 provider=profile.provider,
                 model=profile.api_model,

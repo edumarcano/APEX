@@ -81,6 +81,41 @@ it('discards stale history and item context on scope changes and closes on a mod
   expect(request[1].body).not.toContain('p1')
 })
 
+it('explains a saved Ember selection and a blocked route before the first request', async () => {
+  const model = { ...agent.model_catalog[0], model_id: 'meta/muse-ember-1.1', display_name: 'Muse Ember 1.1',
+    status: 'model_unavailable', reason: 'Check workspace routing.', default_reasoning: 'low' }
+  serve(path => path === 'agent' ? Response.json({ ...agent, model_catalog: [model] })
+    : path === 'settings' ? settings({ ...saved, selected_model: model.model_id, cloud: { effort: 'none' } })
+    : undefined)
+  render(<LynxDrawer {...props} />)
+  expect(await screen.findByRole('button', { name: /Muse Ember.*Low.*Unavailable/i })).toBeVisible()
+  expect(screen.getByRole('textbox')).toHaveAccessibleDescription(/Safety Retention.*BYOK/i)
+  expect(screen.getByText(/Check workspace routing/)).toBeVisible()
+})
+
+it.each(['unauthorized', 'model_unavailable'])('refreshes the route after a failed turn (%s)', async status => {
+  let failed = false
+  serve(path => {
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run' })
+    if (path === 'runs/run/events') {
+      failed = true
+      return completed()
+    }
+    if (path === 'conversations/c1') return Response.json({ ...detail, messages: [
+      { ...message, status: failed ? 'failed' : 'pending', content: 'private detail' },
+    ] })
+    if (path === 'agent' && failed) return Response.json({ ...agent, model_catalog: [
+      { ...agent.model_catalog[0], status, reason: 'Check route access.' },
+    ] })
+  })
+  render(<LynxDrawer {...props} />)
+  await screen.findByRole('button', { name: /Model: Cloud A/ })
+  await userEvent.click(screen.getByText('Open PRs'))
+  await screen.findByText(/Request failed/)
+  expect(await screen.findByText('Check route access.')).toBeVisible()
+  expect(screen.queryByText('private detail')).toBeNull()
+})
+
 it('saves reasoning before sending a scoped question with only the selected item identity', async () => {
   const user = userEvent.setup()
   const fetch = serve((path, init) => {

@@ -122,6 +122,28 @@ class ApiHttpContractTests(unittest.TestCase):
             )), path)
             self.assertNotIn("/speech", path)
 
+    def test_ember_catalog_poll_is_passive_and_verification_requires_vertex(self) -> None:
+        from core.agent.providers.cloud_verification import clear_cloud_status_cache
+
+        self.addCleanup(clear_cloud_status_cache)
+        model = "meta/muse-ember-1.1"
+        with (
+            mock.patch.dict("os.environ", OPENROUTER_API_KEY="fixture"),
+            mock.patch("core.api.cortex.DEMO_MODE", False),
+            mock.patch("core.agent.providers.cloud_verification.requests.get") as get,
+        ):
+            catalog = self.client.get("/api/v1/cortex/agent").json()["model_catalog"]
+            entry = next(row for row in catalog if row["model_id"] == model)
+            self.assertEqual(entry["default_reasoning"], "low")
+            self.assertNotIn("none", entry["reasoning_options"])
+            get.assert_not_called()
+            get.return_value.json.return_value = {"data": [{"model_id": model, "tag": "meta"}]}
+            response = self.client.post("/api/v1/cortex/models/verify", json={"model_id": model})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["status"], "model_unavailable")
+            self.client.get("/api/v1/cortex/agent")
+            get.assert_called_once()
+
     def test_cortex_routes_delegate_and_preserve_payloads(self) -> None:
         response = self.client.get("/api/v1/cortex/agent")
 

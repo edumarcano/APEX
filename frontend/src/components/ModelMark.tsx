@@ -1,6 +1,7 @@
 import GeminiColor from '@lobehub/icons/es/Gemini/components/Color'
 import DeepSeekColor from '@lobehub/icons/es/DeepSeek/components/Color'
 import GemmaColor from '@lobehub/icons/es/Gemma/components/Color'
+import MetaColor from '@lobehub/icons/es/Meta/components/Color'
 import OpenAIMono from '@lobehub/icons/es/OpenAI/components/Mono'
 import QwenColor from '@lobehub/icons/es/Qwen/components/Color'
 import ZAIMono from '@lobehub/icons/es/ZAI/components/Mono'
@@ -72,7 +73,15 @@ export function ModelMark({
     )
   }
 
-  // Z.ai / GLM family / OpenRouter default
+  if (normalizedModel.startsWith('meta/')) {
+    return (
+      <span className={`inline-flex shrink-0 items-center justify-center ${className}`} aria-hidden>
+        <MetaColor size={size} />
+      </span>
+    )
+  }
+
+  // Z.ai / GLM family
   if (
     normalizedModel.startsWith('z-ai') ||
     normalizedModel.includes('glm') ||

@@ -4,6 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { ModelMark } from './ModelMark'
 
 describe('ModelMark component', () => {
+  it('identifies Ember as Meta even through OpenRouter', () => {
+    const { container } = render(<ModelMark modelId="meta/muse-ember-1.1" provider="openrouter" />)
+    expect(container.querySelector('svg title')).toHaveTextContent('Meta')
+  })
+
   it('renders ZAIMono icon for z-ai/glm-5.3-flash even when provider is openrouter', () => {
     const { container } = render(
       <ModelMark modelId="z-ai/glm-5.3-flash" provider="openrouter" size={20} className="custom-mark" />,

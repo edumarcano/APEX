@@ -87,6 +87,7 @@ from core.config import LOCAL_AGENT_SYSTEM_PROMPT
 
 
 _LOGGER = logging.getLogger(__name__)
+_BENCHMARK_VERSION = 1
 _CASES_PATH = ROOT / "benchmarks" / "cases.json"
 _DEFAULT_REPETITIONS = 3
 _COOLDOWN_SECONDS = 1.0
@@ -409,6 +410,8 @@ def load_benchmark_cases(path: Path = _CASES_PATH) -> dict[str, list[dict[str, A
 
     if not isinstance(payload, dict):
         raise ValueError("Benchmark cases must be a JSON object.")
+    if payload.get("version") != _BENCHMARK_VERSION:
+        raise ValueError(f"Expected local benchmark cases v{_BENCHMARK_VERSION}.")
     performance = payload.get("performance")
     tool_cases = payload.get("tool_cases")
     if not isinstance(performance, list) or not isinstance(tool_cases, list):
@@ -1581,7 +1584,7 @@ class BenchmarkRunner:
 
     def run(self) -> dict[str, Any]:
         result: dict[str, Any] = {
-            "benchmark_version": 0,
+            "benchmark_version": _BENCHMARK_VERSION,
             "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
             "apex_commit": _git_commit(),
             "system": _system_metadata(),
@@ -1697,7 +1700,7 @@ class _BenchmarkLock:
 def render_markdown(result: Mapping[str, Any]) -> str:
     system = result.get("system", {})
     lines = [
-        "# APEX Local Model Benchmark v0",
+        f"# APEX Local Model Benchmark v{result['benchmark_version']}",
         "",
         f"- Timestamp: `{result.get('timestamp', '')}`",
         f"- APEX commit: `{result.get('apex_commit') or 'unknown'}`",
@@ -1826,7 +1829,7 @@ def write_results(result: Mapping[str, Any], output_path: Path) -> tuple[Path, P
 
 def render_terminal_summary(result: Mapping[str, Any]) -> str:
     lines = [
-        "APEX LOCAL MODEL BENCHMARK v0",
+        f"APEX LOCAL MODEL BENCHMARK v{result['benchmark_version']}",
         "",
         f"System: {result.get('system', {}).get('os', 'unknown')} / "
         f"{result.get('system', {}).get('ram_gb') or '?'} GB RAM",

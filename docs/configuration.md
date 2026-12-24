@@ -110,14 +110,14 @@ Briefing and Cortex use the same APEX Agent model selection. The following `ask_
 ```json
 {
   "enabled": true,
-  "selected_model": "z-ai/glm-5.3-flash",
+  "selected_model": "meta/muse-ember-1.1",
   "sandbox_mode": false,
-  "cloud": { "last_model": "z-ai/glm-5.3-flash", "effort": "low" },
+  "cloud": { "last_model": "meta/muse-ember-1.1", "effort": "low" },
   "local": { "last_model": "gemma-4-E2B-Q4_K_M.gguf", "context_window": 16384, "reasoning_mode": "none" }
 }
 ```
 
-The default model mapping is `apex` -> `z-ai/glm-5.3-flash`; `selected_model` chooses the model for new requests. Selecting a cloud or local model remembers that choice and its controls in the matching runtime section. Cloud and local personal-context preferences are independent. `tool_profiles.default_profile_by_runtime` selects the default tool profile for cloud and local requests. Fresh defaults are All APEX Tools for cloud and No APEX Tools for local; a per-turn model override uses its own runtime's default without changing saved settings.
+The default model mapping is `apex` -> `meta/muse-ember-1.1`; `selected_model` chooses the model for new requests. Selecting a cloud or local model remembers that choice and its controls in the matching runtime section. Cloud and local personal-context preferences are independent. `tool_profiles.default_profile_by_runtime` selects the default tool profile for cloud and local requests. Fresh defaults are All APEX Tools for cloud and No APEX Tools for local; a per-turn model override uses its own runtime's default without changing saved settings.
 
 Optional `user_designation` and `agent_display_name` are machine-local personalization fields stored only in `config.local.json`. An empty `agent_display_name` keeps the default visible name Lynx.
 
@@ -138,12 +138,18 @@ Enable **Launch on startup** to register the installed APEX app for the current 
 
 ## Models and credentials
 
-The default model is OpenRouter GLM 5.3 Flash with Low reasoning. Configure the credential for the provider of the model you select:
+New installations use Muse Ember 1.1 through OpenRouter with Low reasoning. Existing installations keep explicitly saved model choices, including GLM 5.3 Flash. Profiles that inherit the default use Ember. Configure the credential for your selected provider.
 
 | Provider | Environment variable |
 |---|---|
 | OpenRouter | `OPENROUTER_API_KEY` |
 | Google AI Studio | `GEMINI_API_KEY` |
+
+The APEX Agent and Briefings route Ember requests only to Google Vertex Global. You can change models in the Lynx composer. Check [Safety Retention](privacy.md#models-and-connected-services) before sending data.
+
+OpenRouter can charge your balance for this route. To use eligible Google Cloud credits, configure your Vertex credential in [OpenRouter BYOK](https://openrouter.ai/docs/guides/overview/auth/byok/multiple-keys). Make it exclusive for Ember in the workspace that owns your APEX key to prevent fallback to shared paid capacity. Keep Google credentials out of APEX. Endpoint selection alone does not enforce BYOK.
+
+Check OpenRouter's generation details for BYOK and Google Cloud Billing for applied credits. APEX estimates list cost before credits and fees. A zero OpenRouter fee does not mean inference was free. [BYOK fees and allowances](https://openrouter.ai/docs/guides/overview/auth/byok) depend on your plan.
 
 Local models use llama.cpp. Cortex reports availability for each model. APEX does not install these runtimes or download model weights.
 

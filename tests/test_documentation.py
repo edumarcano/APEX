@@ -157,6 +157,13 @@ class DocumentationCheckerTests(unittest.TestCase):
             "catalog-two -> gemini-3.7-flash",
         })
 
+    def test_reports_unknown_dotted_muse_version(self) -> None:
+        source = Path("virtual-readme.md")
+        issues = check_agent_profiles(
+            [source], {}, {source: "Use `meta/muse-ember-1.1` instead of `meta/muse-ember-1.1.9`."},
+        )
+        self.assertEqual([issue.target for issue in issues], ["meta/muse-ember-1.1.9"])
+
     def test_reports_unknown_suffixless_grok_model(self) -> None:
         source = Path("virtual-readme.md")
         issues = check_agent_profiles(

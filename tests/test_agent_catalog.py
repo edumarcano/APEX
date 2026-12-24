@@ -88,6 +88,7 @@ class ApexAgentCatalogTests(unittest.TestCase):
 
     def test_cloud_profiles_keep_provider_specific_credentials(self) -> None:
         expected = {
+            "meta/muse-ember-1.1": "OPENROUTER_API_KEY",
             "openai/gpt-6-luna": "OPENROUTER_API_KEY",
             "z-ai/glm-5.3-flash": "OPENROUTER_API_KEY",
             "gemini-3.7-flash": "GEMINI_API_KEY",
@@ -143,7 +144,7 @@ class ApexAgentCatalogTests(unittest.TestCase):
         self.assertEqual(payload["key"], "apex")
         self.assertEqual(payload["display_name"], "Lynx")
         self.assertEqual(payload["canonical_name"], "APEX Agent")
-        self.assertEqual(payload["selected_model"], "z-ai/glm-5.3-flash")
+        self.assertEqual(payload["selected_model"], "meta/muse-ember-1.1")
         self.assertTrue(payload["model_catalog"])
         runtimes = {model["runtime"] for model in payload["model_catalog"]}
         self.assertIn("cloud", runtimes)

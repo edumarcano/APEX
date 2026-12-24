@@ -184,6 +184,8 @@ class ProviderTurnSpanContext:
         try:
             if getattr(result, "resolved_model", None):
                 self.span.set_attribute("gen_ai.response.model", result.resolved_model)
+            if isinstance(getattr(result, "is_byok", None), bool):
+                self.span.set_attribute("apex.is_byok", result.is_byok)
             usage = getattr(result, "usage", None)
             if usage is not None:
                 if usage.input_tokens is not None:

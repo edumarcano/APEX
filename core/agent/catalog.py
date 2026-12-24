@@ -259,6 +259,7 @@ def build_provider_profile(
             max_tool_calls=model_profile.max_tool_calls,
             system_instruction=system_instruction,
             reasoning_effort=effective_effort,
+            endpoint=model_profile.openrouter_endpoint,
         )
     raise ValueError(f"Unsupported provider: {model_profile.provider!r}")
 

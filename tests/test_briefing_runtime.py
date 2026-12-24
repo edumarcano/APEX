@@ -117,6 +117,10 @@ class BriefingModelResolutionTests(unittest.TestCase):
             with self.assertRaises(BriefingModelConfigurationError):
                 resolve_briefing_configuration(invalid_reasoning)
             with self.assertRaises(BriefingModelConfigurationError):
+                resolve_briefing_configuration(invalid_reasoning.model_copy(update={
+                    "model_id": "meta/muse-ember-1.1", "reasoning": "none",
+                }))
+            with self.assertRaises(BriefingModelConfigurationError):
                 resolve_briefing_configuration(excessive_context)
 
 

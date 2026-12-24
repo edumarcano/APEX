@@ -6,7 +6,7 @@ import type { BriefingSessionDetail } from '../types/briefings'
 
 type Phase = 'ready' | 'loading' | 'sending' | 'running' | 'cancelling' | 'unavailable'
 
-export function useLynxThread(client: LynxClient, item?: LynxItem) {
+export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?: () => void) {
   const [history, setHistory] = useState<Conversation[] | null>()
   const [thread, setThread] = useState<Thread>()
   const [session, setSession] = useState<BriefingSessionDetail>()
@@ -66,6 +66,7 @@ export function useLynxThread(client: LynxClient, item?: LynxItem) {
       signal.throwIfAborted()
       detail = await read(id, signal)
     }
+    if (!signal.aborted && detail.messages.at(-1)?.status === 'failed') onRunFailed?.()
     setAnswer('')
     setRunId('')
     setPhase('ready')
