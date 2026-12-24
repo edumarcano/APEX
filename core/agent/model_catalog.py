@@ -33,6 +33,7 @@ class ModelProfile:
     reasoning_options: tuple[str, ...] = ()
     default_reasoning: str | None = None
     maximum_context_window: int | None = None
+    openrouter_endpoint: str | None = None
 
 # Cloud models available to APEX Agent.
 CLOUD_MODEL_PROFILES: dict[str, ModelProfile] = {
@@ -45,6 +46,21 @@ CLOUD_MODEL_PROFILES: dict[str, ModelProfile] = {
         max_tool_turns=min(6, CORTEX_RUNS_MAX_MODEL_TURNS),
         max_tool_calls=min(10, CORTEX_RUNS_MAX_TOOL_CALLS),
         reasoning_options=("low", "high", "max"),
+        default_reasoning="low",
+        supports_encrypted_reasoning=False,
+        hosted_capabilities=frozenset(),
+        maximum_context_window=1_048_576,
+    ),
+    "meta/muse-ember-1.1": ModelProfile(
+        model_id="meta/muse-ember-1.1",
+        display_name="Muse Ember 1.1",
+        provider="openrouter",
+        openrouter_endpoint="google-vertex/global",
+        runtime="cloud",
+        credential_env="OPENROUTER_API_KEY",
+        max_tool_turns=min(6, CORTEX_RUNS_MAX_MODEL_TURNS),
+        max_tool_calls=min(10, CORTEX_RUNS_MAX_TOOL_CALLS),
+        reasoning_options=("minimal", "low", "medium", "high", "xhigh", "max"),
         default_reasoning="low",
         supports_encrypted_reasoning=False,
         hosted_capabilities=frozenset(),

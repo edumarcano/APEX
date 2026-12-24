@@ -12,6 +12,25 @@ const catalog: ModelCatalogEntry[] = [
 ]
 
 describe('CompactModelSelector', () => {
+  it('exposes Ember retention and billing terms during keyboard selection', async () => {
+    const user = userEvent.setup()
+    const ember: ModelCatalogEntry = {
+      ...catalog[1], model_id: 'meta/muse-ember-1.1', display_name: 'Muse Ember 1.1',
+      reasoning_options: ['minimal', 'low', 'high'],
+    }
+    const select = vi.fn()
+    render(<CompactModelSelector selectedModelId={catalog[0].model_id} onModelChange={select} catalog={[catalog[0], ember]} />)
+    await user.tab()
+    await user.keyboard('{ArrowDown}')
+    await waitFor(() => expect(screen.getByRole('option', { name: /GLM/ })).toHaveFocus())
+    await user.keyboard('{ArrowDown}')
+    const option = screen.getByRole('option', { name: /Muse Ember/ })
+    expect(option).toHaveFocus()
+    expect(option).toHaveAccessibleName(/Safety Retention.*abuse prevention.*OpenRouter.*BYOK/i)
+    await user.keyboard('{Enter}')
+    expect(select).toHaveBeenCalledWith(ember.model_id)
+  })
+
   it('shows the selected model and its provider metadata', async () => {
     const user = userEvent.setup()
     render(<CompactModelSelector selectedModelId={catalog[0].model_id} onModelChange={vi.fn()} catalog={catalog} />)

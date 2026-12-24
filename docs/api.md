@@ -508,7 +508,7 @@ Returns the single APEX Agent and its ordered model catalog. Its `canonical_name
 
 Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. Local availability distinguishes an unreachable runtime, missing model, loading model, busy execution slot, and provider-reported residency. Local catalog entries publish model-specific context and reasoning values, options, and defaults.
 
-Registered cloud models include `z-ai/glm-5.3-flash`, `openai/gpt-6-luna`, and `gemini-3.7-flash`. The registered local model is `gemma-4-E2B-Q4_K_M.gguf`.
+Registered cloud models include `z-ai/glm-5.3-flash`, `meta/muse-ember-1.1`, `openai/gpt-6-luna`, and `gemini-3.7-flash`. The registered local model is `gemma-4-E2B-Q4_K_M.gguf`.
 
 ### POST `/api/v1/cortex/models/verify`
 
@@ -518,7 +518,7 @@ Runs one user-triggered, non-generative metadata check for a visible credential-
 { "model_id": "z-ai/glm-5.3-flash" }
 ```
 
-Google AI Studio uses the Gemini API model metadata endpoint. OpenRouter uses authenticated `GET /api/v1/endpoints/zdr` and verifies that the selected model has a ZDR route. The five-second probe sends no prompt, context, or provider tool call. Results are sanitized and cached; polling never triggers a probe.
+Google AI Studio uses the Gemini API model metadata endpoint. OpenRouter uses authenticated `GET /api/v1/endpoints/zdr` and checks the route listing. For Muse Ember 1.1 the same entry must match both the model ID and `google-vertex/global`. A verified listing does not establish account access, strict retention terms or who pays for inference. See [model privacy](privacy.md#models-and-connected-services). The five-second probe sends no prompt, context, or provider tool call. Results are sanitized and cached; polling never triggers a probe.
 
 - `400` / `422` — the model is local or has no supported verification path.
 - `403` — demo mode disallows provider contact.

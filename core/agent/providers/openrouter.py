@@ -7,10 +7,11 @@ import logging
 import time
 from typing import Any, Literal
 
-from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
+from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 
 from core.agent.capabilities import CapabilityDescriptor
 from core.agent.prompting import SECURITY_BOUNDARY_DIRECTIVE
+from core.agent.providers.cloud_verification import record_cloud_request_failure
 from core.agent.providers.contract import (
     ProviderTurnResult,
     ProviderStreamEvent,
@@ -29,8 +30,7 @@ OPENROUTER_API_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_REQUEST_TIMEOUT_SECONDS = 120.0
 _LOGGER = logging.getLogger(__name__)
 
-# This policy is intentionally not configurable. Every retry reuses the same
-# request object, so no failure path can silently broaden personal-data routing.
+# Build a fresh copy on every attempt, including retries.
 OPENROUTER_PRIVACY_POLICY: dict[str, Any] = {
     "provider": {
         "zdr": True,
@@ -54,9 +54,11 @@ class OpenRouterModelProfile:
         max_tool_calls: int,
         system_instruction: str,
         reasoning_effort: str | None,
+        endpoint: str | None = None,
     ) -> None:
         self.display_name = display_name
         self.api_model = api_model
+        self.endpoint = endpoint
         self.max_tool_turns = max_tool_turns
         self.max_tool_calls = max_tool_calls
         self.system_instruction = system_instruction
@@ -69,6 +71,7 @@ class OpenRouterModelProfile:
             "provider": self.provider,
             "display_name": self.display_name,
             "api_model": self.api_model,
+            "endpoint": self.endpoint,
             "max_tool_turns": self.max_tool_turns,
             "max_tool_calls": self.max_tool_calls,
             "system_instruction": self.system_instruction,
@@ -109,7 +112,7 @@ class OpenRouterProvider:
             # ``reasoning``.  The OpenAI SDK rejects that extension as a
             # top-level keyword, so keep it inside its supported extra_body
             # escape hatch alongside the immutable privacy routing policy.
-            "extra_body": dict(OPENROUTER_PRIVACY_POLICY),
+            "extra_body": {},
         }
         if output_token_limit is not None:
             resolved_max_tokens = output_token_limit
@@ -128,7 +131,11 @@ class OpenRouterProvider:
                 execution_control.before_provider_attempt()
             # OpenRouter does not promise structured-output enforcement.  Keep
             # this flag out of every request, including retries.
+            policy = OPENROUTER_PRIVACY_POLICY["provider"].copy()
+            if profile.endpoint:
+                policy.update(only=[profile.endpoint], allow_fallbacks=False)
             call_request = dict(request)
+            call_request["extra_body"] = {**request["extra_body"], "provider": policy}
             if execution_control is not None:
                 call_request["timeout"] = min(
                     OPENROUTER_REQUEST_TIMEOUT_SECONDS,
@@ -147,6 +154,7 @@ class OpenRouterProvider:
             if isinstance(choices, list) and choices:
                 return stream
             text_parts: list[str] = []
+            details: list[dict[str, Any]] = []
             stream_started = time.perf_counter()
             ttft_ms: float | None = None
             tool_state: dict[int, dict[str, Any]] = {}
@@ -166,8 +174,11 @@ class OpenRouterProvider:
                     if isinstance(chunk_finish, str) and chunk_finish:
                         finish_reason = chunk_finish
                     delta = _as_dict(first_choice.get("delta"))
+                    parts = delta.get("reasoning_details")
+                    if isinstance(parts, list):
+                        details.extend(part for part in parts if isinstance(part, dict))
                     content = delta.get("content")
-                    if isinstance(content, str):
+                    if isinstance(content, str) and content:
                         text_parts.append(content)
                         if ttft_ms is None:
                             ttft_ms = round((time.perf_counter() - stream_started) * 1000, 2)
@@ -194,7 +205,7 @@ class OpenRouterProvider:
                         profile.api_model,
                     )
                 result = type("StreamResponse", (), {})()
-                result.choices = [{"message": {"content": "".join(text_parts), "tool_calls": [
+                result.choices = [{"message": {"content": "".join(text_parts), "reasoning_details": details or None, "tool_calls": [
                     {"id": value.get("id") or f"call_{index}", "function": {"name": value.get("name", ""), "arguments": value.get("arguments", "")}}
                     for index, value in sorted(tool_state.items())
                 ]}, "finish_reason": finish_reason}]
@@ -208,16 +219,21 @@ class OpenRouterProvider:
                     close()
 
         started = time.perf_counter()
-        response, retry_count = call_with_bounded_retries(
-            _consume,
-            is_retryable=_is_retryable_error,
-            wait_seconds=_wait_seconds,
-            log_label="openrouter-chat",
-            check=execution_control.before_provider_attempt if execution_control is not None else None,
-            before_retry=execution_control.before_retry if execution_control is not None else None,
-            remaining_seconds=execution_control.remaining_seconds if execution_control is not None else None,
-            execution_control=execution_control,
-        )
+        try:
+            response, retry_count = call_with_bounded_retries(
+                _consume,
+                is_retryable=_is_retryable_error,
+                wait_seconds=_wait_seconds,
+                log_label="openrouter-chat",
+                check=execution_control.before_provider_attempt if execution_control is not None else None,
+                before_retry=execution_control.before_retry if execution_control is not None else None,
+                remaining_seconds=execution_control.remaining_seconds if execution_control is not None else None,
+                execution_control=execution_control,
+            )
+        except APIError as exc:
+            # Classify the final SDK failure before the loop and tracing see it.
+            record_cloud_request_failure(exc, provider=profile.provider, model=profile.api_model)
+            raise RuntimeError("OpenRouter inference failed.") from None
         provider_ms = round((time.perf_counter() - started) * 1000, 2)
         payload = _as_dict(response)
         choice = _first_choice(payload)
@@ -241,10 +257,13 @@ class OpenRouterProvider:
         stream_measurements = getattr(response, "_stream_measurements", None)
         if not isinstance(stream_measurements, dict):
             stream_measurements = {}
+        usage = _as_dict(payload.get("usage"))
+        billing = usage.get("is_byok")
         return ProviderTurnResult(
             message=message,
             resolved_model=resolved_model if isinstance(resolved_model, str) else profile.api_model,
-            usage=_parse_usage(payload.get("usage")),
+            usage=_parse_usage(usage),
+            is_byok=billing if isinstance(billing, bool) else None,
             provider_ms=provider_ms,
             retry_count=retry_count,
             runtime_measurements={"total_duration_ms": provider_ms, **stream_measurements},
@@ -293,7 +312,9 @@ def _as_dict(value: Any) -> dict[str, Any]:
     data: dict[str, Any] = {}
     for name in ("model", "choices", "usage"):
         item = getattr(value, name, None)
-        if isinstance(item, (str, list, dict)):
+        if name == "usage" and item is not None:
+            data[name] = _as_dict(item)
+        elif isinstance(item, (str, list, dict)):
             data[name] = item
     if data:
         return data

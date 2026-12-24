@@ -92,6 +92,7 @@ class ProviderTurnResult(BaseModel):
         description="Model identifier actually served by the provider, when known.",
     )
     usage: TokenUsage | None = None
+    is_byok: bool | None = Field(default=None, strict=True)
     provider_ms: float | None = Field(default=None, ge=0)
     citations: list[Citation] = Field(default_factory=list)
     grounding: GroundingPresentation | None = None

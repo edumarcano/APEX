@@ -16,7 +16,7 @@ from core.agent.providers.contract import (
 )
 from core.agent.types import CostCompleteness, CostEstimate, TokenUsage
 
-PRICING_VERSION = "2026.08.19"
+PRICING_VERSION = "2026.12.22"
 _CURRENCY = "USD"
 
 
@@ -53,6 +53,7 @@ class HostedToolRate:
 _MODEL_RATES: dict[str, ModelTokenRates] = {
     "gemini-3.7-flash": ModelTokenRates(0.75, 3.75, 0.075),
     "openai/gpt-6-luna": ModelTokenRates(0.10, 0.50, 0.01),
+    "meta/muse-ember-1.1": ModelTokenRates(0.07, 0.35, 0.002),
     "z-ai/glm-5.3-flash": ModelTokenRates(0.15, 0.50, 0.03),
 }
 

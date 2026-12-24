@@ -27,6 +27,7 @@ import type {
 import {
   formatLocalReasoningLabel,
   formatReasoningLabel,
+  modelDisclosure,
   providerDisplayName,
   runtimeDisplayName,
 } from '../lib/agents'
@@ -334,6 +335,7 @@ export function CompactModelSelector({
                       const index = allOrderedModels.findIndex((item) => item.model_id === entry.model_id)
                       const isSelected = selectedModel?.model_id === entry.model_id
                       const provider = providerDisplayName(entry.provider)
+                      const disclosure = modelDisclosure(entry)
                       const isUnauthorized = entry.credentials_configured === false
                       const isModelDisabled = isUnauthorized || entry.status === 'disabled'
                       const reasoningLabel = entry.reasoning_options && entry.reasoning_options.length > 1
@@ -375,6 +377,10 @@ export function CompactModelSelector({
                               <span className="mt-1 block font-mono text-[9px] text-zinc-400">
                                 {modelCost(entry)}
                               </span>
+                              {disclosure && <span className="mt-1 block text-xs text-zinc-300">{disclosure}</span>}
+                              {entry.status === 'model_unavailable' && !isUnauthorized && (
+                                <span className="mt-1 block text-xs text-amber-200">{entry.reason || 'Model unavailable'}</span>
+                              )}
                             </span>
                             {isSelected ? (
                               <Check className="size-3.5 shrink-0 text-[#39FF88]" strokeWidth={2.25} aria-hidden />

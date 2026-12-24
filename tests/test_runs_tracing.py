@@ -171,6 +171,7 @@ class GenAISpansTests(unittest.TestCase):
                     resolved_model="z-ai/glm-5.3-flash",
                     usage=mock.Mock(input_tokens=100, output_tokens=50),
                     provider_ms=150.5,
+                    is_byok=False,
                     runtime_measurements=mock.Mock(
                         ttft_ms=45.0,
                         tokens_per_second=35.2,
@@ -207,6 +208,7 @@ class GenAISpansTests(unittest.TestCase):
         self.assertEqual(turn_attrs.get("apex.turn"), 1)
         self.assertEqual(turn_attrs.get("gen_ai.usage.input_tokens"), 100)
         self.assertEqual(turn_attrs.get("gen_ai.usage.output_tokens"), 50)
+        self.assertIs(turn_attrs.get("apex.is_byok"), False)
         self.assertEqual(turn_attrs.get("apex.provider_ms"), 150.5)
         self.assertEqual(turn_attrs.get("apex.ttft_ms"), 45.0)
 

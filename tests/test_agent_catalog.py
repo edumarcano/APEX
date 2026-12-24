@@ -88,6 +88,7 @@ class ApexAgentCatalogTests(unittest.TestCase):
 
     def test_cloud_profiles_keep_provider_specific_credentials(self) -> None:
         expected = {
+            "meta/muse-ember-1.1": "OPENROUTER_API_KEY",
             "openai/gpt-6-luna": "OPENROUTER_API_KEY",
             "z-ai/glm-5.3-flash": "OPENROUTER_API_KEY",
             "gemini-3.7-flash": "GEMINI_API_KEY",

@@ -189,6 +189,60 @@ class OpenRouterProviderTests(unittest.TestCase):
             )
         sleep.assert_called_once()
 
+    @mock.patch("core.agent.providers.openrouter.OpenAI")
+    def test_billing_requires_a_reported_boolean(self, client_cls):
+        from openai.types.completion_usage import CompletionUsage
+
+        provider = OpenRouterProvider("fixture")
+        for value, expected in [(True, True), (False, False), ("false", None), (1, None), (None, None)]:
+            with self.subTest(value=value):
+                usage = CompletionUsage(prompt_tokens=1, completion_tokens=2, total_tokens=3, is_byok=value)
+                client_cls.return_value.chat.completions.create.return_value = iter([
+                    {"choices": [{"delta": {"content": "text"}}]}, {"choices": [], "usage": usage},
+                ])
+                result = provider.generate_turn([], [], self._profile())
+                self.assertIs(result.is_byok, expected)
+                self.assertEqual(result.usage.total_tokens, 3)
+
+    def test_ember_route_survives_retry_without_affecting_glm(self) -> None:
+        import json
+        import httpx
+        from core.agent.catalog import build_provider_profile
+        from core.agent.pricing import estimate_inference_cost
+
+        requests = []
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            if len(requests) == 1:
+                return httpx.Response(503, request=request, json={"error": {"message": "busy"}})
+            chunk = {"choices": [{"delta": {"content": "ok"}}],
+                     "usage": {"prompt_tokens": 10000, "completion_tokens": 1000,
+                               "completion_tokens_details": {"reasoning_tokens": 200}}}
+            return httpx.Response(200, request=request, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+                                  headers={"content-type": "text/event-stream"})
+
+        provider = OpenRouterProvider("fixture")
+        profile = build_provider_profile(model_id="meta/muse-ember-1.1", native_effort=None)
+        with provider.client, mock.patch.object(provider.client._client, "send", side_effect=(
+            lambda request, **_: respond(request)
+        )), mock.patch("core.agent.providers.openrouter.time.sleep"):
+            result = provider.generate_turn([], [], profile)
+            provider.generate_turn([], [], self._profile())
+        self.assertEqual(len(requests), 3)
+        for request in requests[:2]:
+            self.assertEqual(request["provider"], {
+                "only": ["google-vertex/global"], "allow_fallbacks": False,
+                "zdr": True, "data_collection": "deny", "require_parameters": True,
+            })
+            self.assertEqual(request["reasoning"], {"effort": "low"})
+        self.assertEqual(requests[2]["provider"], OPENROUTER_PRIVACY_POLICY["provider"])
+        self.assertNotIn("only", requests[2]["provider"])
+        for cached, expected in ((0, 0.00105), (5000, 0.00071)):
+            usage = result.usage.model_copy(update={"cached_input_tokens": cached})
+            cost = estimate_inference_cost(model=profile.api_model, usage=usage)
+            self.assertAlmostEqual(cost.token_cost, expected)
+
     def test_tool_continuation_preserves_reasoning_details_and_wraps_output(self) -> None:
         details = [{"type": "reasoning.encrypted", "data": "opaque"}]
         messages = [
