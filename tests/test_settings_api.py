@@ -92,10 +92,10 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(payload["settings"]["voice"]["mode"], "automatic")
         self.assertTrue(payload["settings"]["modules"]["f1"])
         ask_apex = payload["settings"]["ask_apex"]
-        self.assertEqual(ask_apex["selected_model"], "z-ai/glm-5.3-flash")
+        self.assertEqual(ask_apex["selected_model"], "meta/muse-ember-1.1")
         self.assertEqual(
             ask_apex["cloud"]["last_model"],
-            "z-ai/glm-5.3-flash",
+            "meta/muse-ember-1.1",
         )
         self.assertEqual(ask_apex["local"]["last_model"], "gemma-4-E2B-Q4_K_M.gguf")
         self.assertTrue(ask_apex["cloud"]["hosted_tools"]["google_maps"])

@@ -116,7 +116,7 @@ ALL_MODEL_PROFILES: dict[str, ModelProfile] = {
     **LOCAL_MODEL_PROFILES,
 }
 
-DEFAULT_APEX_MODEL = "z-ai/glm-5.3-flash"
+DEFAULT_APEX_MODEL = "meta/muse-ember-1.1"
 DEFAULT_CLOUD_MODEL = DEFAULT_APEX_MODEL
 DEFAULT_LOCAL_MODEL = "gemma-4-E2B-Q4_K_M.gguf"
 DEFAULT_LOCAL_RUNTIME: LocalRuntime = "llama_cpp"

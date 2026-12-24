@@ -51,10 +51,27 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertFalse(snapshot.ask_apex.allow_project_cloud)
         self.assertFalse(snapshot.ask_apex.allow_project_search)
 
+    def test_shipped_ember_default_preserves_explicit_glm_on_reload(self) -> None:
+        store = RuntimeSettingsStore(
+            config_path=Path(__file__).resolve().parents[1] / "config.json",
+            local_config_path=self.local_path,
+        )
+        fresh = store.get_snapshot().ask_apex
+        self.assertEqual(fresh.selected_model, "meta/muse-ember-1.1")
+        self.assertEqual(fresh.cloud.last_model, fresh.selected_model)
+        self.assertEqual(fresh.cloud.effort, "low")
+
+        glm = "z-ai/glm-5.3-flash"
+        _write_json(self.local_path, {"ask_apex": {"selected_model": glm, "cloud": {"last_model": glm}}})
+        store.reload()
+        saved = store.get_snapshot().ask_apex
+        self.assertEqual(saved.selected_model, glm)
+        self.assertEqual(saved.cloud.last_model, glm)
+
     def test_fresh_settings_use_apex_and_the_default_cloud_model(self) -> None:
         settings = self._store().get_snapshot().ask_apex
 
-        self.assertEqual(settings.selected_model, "z-ai/glm-5.3-flash")
+        self.assertEqual(settings.selected_model, "meta/muse-ember-1.1")
         self.assertEqual(settings.cloud.effort, "low")
         self.assertEqual(settings.local.context_window, 16384)
 
@@ -330,7 +347,7 @@ class SettingsStoreTests(unittest.TestCase):
         settings = store.get_snapshot().ask_apex
 
         self.assertFalse(store.local_override_active)
-        self.assertEqual(settings.selected_model, "z-ai/glm-5.3-flash")
+        self.assertEqual(settings.selected_model, "meta/muse-ember-1.1")
         self.assertIn("obsolete_agent", store.load_warning or "")
         self.assertEqual(
             json.loads(self.local_path.read_text(encoding="utf-8")),
