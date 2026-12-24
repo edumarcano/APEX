@@ -116,9 +116,9 @@ class StableAgentErrorTests(unittest.TestCase):
 
         cloud_profile = build_provider_profile(
             native_effort=resolve_effort(
-                get_model_profile("gemini-3.7-flash"), None
+                get_model_profile("gemini-helium"), None
             ),
-            model_id="gemini-3.7-flash",
+            model_id="gemini-helium",
         )
         response = run_agent_loop(
             AgentQueryRequest(prompt="Check weather", agent="apex"),

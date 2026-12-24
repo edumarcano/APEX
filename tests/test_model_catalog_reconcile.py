@@ -16,8 +16,8 @@ from core.agent.model_catalog import (
 class ModelCatalogReconcileTests(unittest.TestCase):
     def test_visible_cloud_model_remains_selected(self) -> None:
         self.assertEqual(
-            reconcile_cloud_model("gemini-3.7-flash"),
-            "gemini-3.7-flash",
+            reconcile_cloud_model("gemini-helium"),
+            "gemini-helium",
         )
         self.assertEqual(
             reconcile_cloud_model("openai/gpt-6-luna"),

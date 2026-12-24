@@ -840,6 +840,11 @@ def _normalize_modules(
     return result
 
 
+def _saved_model_id(model: str) -> str:
+    """Keep saved Gemini selections on Google AI Studio when Flash retires."""
+    return "gemini-helium" if model == "gemini-3.7-flash" else model
+
+
 def _normalize_agent_settings(
     value: Any, layer_name: str, errors: NormalizationIssues | None
 ) -> dict[str, Any]:
@@ -868,7 +873,7 @@ def _normalize_agent_settings(
     if isinstance(cloud_raw, dict):
         raw_model = cloud_raw.get("last_model")
         if isinstance(raw_model, str):
-            cloud["last_model"] = reconcile_cloud_model(raw_model.strip())
+            cloud["last_model"] = reconcile_cloud_model(_saved_model_id(raw_model.strip()))
         raw_effort = cloud_raw.get("effort")
         if isinstance(raw_effort, str):
             effort = reconcile_model_reasoning(cloud.get("last_model", DEFAULT_APEX_MODEL), raw_effort)
@@ -905,8 +910,10 @@ def _normalize_agent_settings(
         result["local"] = local
 
     selected = value.get("selected_model")
-    if isinstance(selected, str) and get_model_profile(selected):
-        result["selected_model"] = selected
+    if isinstance(selected, str):
+        selected = _saved_model_id(selected)
+        if get_model_profile(selected):
+            result["selected_model"] = selected
     return result
 
 

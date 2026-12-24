@@ -16,7 +16,7 @@ from core.agent.providers.contract import (
 )
 from core.agent.types import CostCompleteness, CostEstimate, TokenUsage
 
-PRICING_VERSION = "2026.12.22"
+PRICING_VERSION = "2026.12.23"
 _CURRENCY = "USD"
 
 
@@ -49,9 +49,9 @@ class HostedToolRate:
     usd_per_invocation: float
 
 
-# Standard paid rates, reconciled against provider documentation on 2026-08-02.
+# Standard paid rates. Gemini: https://aistudio.google.com/docs/pricing#gemini-helium
 _MODEL_RATES: dict[str, ModelTokenRates] = {
-    "gemini-3.7-flash": ModelTokenRates(0.75, 3.75, 0.075),
+    "gemini-helium": ModelTokenRates(1.50, 7.50, 0.075),
     "openai/gpt-6-luna": ModelTokenRates(0.10, 0.50, 0.01),
     "meta/muse-ember-1.1": ModelTokenRates(0.07, 0.35, 0.002),
     "z-ai/glm-5.3-flash": ModelTokenRates(0.15, 0.50, 0.03),
@@ -62,7 +62,7 @@ _LOCAL_ZERO = ModelTokenRates(0.0, 0.0, 0.0)
 
 _HOSTED_TOOL_RATES: dict[str, HostedToolRate] = {
     "google_search": HostedToolRate(0.014),
-    "google_maps": HostedToolRate(0.025),
+    "google_maps": HostedToolRate(0.014),
 }
 
 

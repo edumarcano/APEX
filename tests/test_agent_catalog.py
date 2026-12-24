@@ -32,12 +32,12 @@ class ApexAgentCatalogTests(unittest.TestCase):
 
     def test_selected_cloud_model_resolves_runtime_and_effort(self) -> None:
         settings = AgentSettings(
-            selected_model="gemini-3.7-flash",
-            cloud=CloudSettings(last_model="gemini-3.7-flash", effort="high"),
+            selected_model="gemini-helium",
+            cloud=CloudSettings(last_model="gemini-helium", effort="high"),
         )
         self.assertEqual(
             resolve_model_selection(settings),
-            ("cloud", "gemini-3.7-flash", "high"),
+            ("cloud", "gemini-helium", "high"),
         )
 
     def test_selected_local_model_has_no_cloud_effort(self) -> None:
@@ -91,7 +91,7 @@ class ApexAgentCatalogTests(unittest.TestCase):
             "meta/muse-ember-1.1": "OPENROUTER_API_KEY",
             "openai/gpt-6-luna": "OPENROUTER_API_KEY",
             "z-ai/glm-5.3-flash": "OPENROUTER_API_KEY",
-            "gemini-3.7-flash": "GEMINI_API_KEY",
+            "gemini-helium": "GEMINI_API_KEY",
         }
         self.assertEqual(
             {model_id: get_model_profile(model_id).credential_env for model_id in expected},

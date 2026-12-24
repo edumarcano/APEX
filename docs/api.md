@@ -508,7 +508,7 @@ Returns the single APEX Agent and its ordered model catalog. Its `canonical_name
 
 Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. Local availability distinguishes an unreachable runtime, missing model, loading model, busy execution slot, and provider-reported residency. Local catalog entries publish model-specific context and reasoning values, options, and defaults.
 
-Registered cloud models include `z-ai/glm-5.3-flash`, `meta/muse-ember-1.1`, `openai/gpt-6-luna`, and `gemini-3.7-flash`. The registered local model is `gemma-4-E2B-Q4_K_M.gguf`.
+Registered cloud models include `z-ai/glm-5.3-flash`, `meta/muse-ember-1.1`, `openai/gpt-6-luna`, and `gemini-helium`. The registered local model is `gemma-4-E2B-Q4_K_M.gguf`.
 
 ### POST `/api/v1/cortex/models/verify`
 

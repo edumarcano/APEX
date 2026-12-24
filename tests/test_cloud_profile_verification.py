@@ -99,11 +99,11 @@ class CloudModelVerificationTests(unittest.TestCase):
         with mock.patch("core.agent.providers.cloud_verification.requests.get", return_value=response) as get:
             from core.agent.providers.cloud_verification import _probe_model
 
-            status, reason = _probe_model("gemini", "gemini-3.7-flash", "secret")
+            status, reason = _probe_model("gemini", "gemini-helium", "secret")
 
         self.assertEqual((status, reason), ("verified", None))
         get.assert_called_once_with(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.7-flash",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium",
             headers={"x-goog-api-key": "secret"},
             timeout=5,
         )
@@ -250,7 +250,7 @@ class CloudModelVerificationTests(unittest.TestCase):
         ):
             verify_cloud_model("openai/gpt-6-luna")
             self.assertEqual(cloud_status("openai/gpt-6-luna").status, "verified")
-            self.assertEqual(cloud_status("gemini-3.7-flash").status, "configured")
+            self.assertEqual(cloud_status("gemini-helium").status, "configured")
 
     @mock.patch("core.agent.providers.openrouter.OpenAI")
     def test_openrouter_inference_failure_updates_catalog_without_leaking_sdk_body(self, sdk):
@@ -296,7 +296,7 @@ class CloudModelVerificationTests(unittest.TestCase):
             model="openai/gpt-6-luna",
         )
         self.assertEqual(cloud_status("openai/gpt-6-luna").status, "verified")
-        self.assertEqual(cloud_status("gemini-3.7-flash").status, "configured")
+        self.assertEqual(cloud_status("gemini-helium").status, "configured")
 
     def test_endpoint_returns_sanitized_result(self) -> None:
         result = mock.Mock(status="verified", reason=None)

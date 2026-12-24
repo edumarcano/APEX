@@ -18,7 +18,7 @@ from core.agent.providers.openrouter import OpenRouterProvider
 from core.agent.types import AgentMessage, AgentQueryRequest
 from core.api.cortex import query_agent
 from core.project_scope import ProjectScope, admit_project, bind_project
-from tests.support.agent_fixtures import GEMINI_FLASH_MODEL, build_cloud_profile, build_local_profile
+from tests.support.agent_fixtures import GEMINI_HELIUM_MODEL, build_cloud_profile, build_local_profile
 
 
 class ProjectProviderPrivacyTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
             settings.return_value.get_snapshot.return_value.agent_display_name = "Lynx"
             with self.assertRaises(PermissionError):
                 query_agent(AgentQueryRequest(
-                    model_id=GEMINI_FLASH_MODEL, prompt="continue", history=self.messages,
+                    model_id=GEMINI_HELIUM_MODEL, prompt="continue", history=self.messages,
                 ))
             prepare.assert_not_called()
             execute.assert_not_called()
@@ -120,7 +120,7 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
             store.return_value.get_snapshot.return_value.agent_display_name = "Lynx"
             with self.assertRaises(HTTPException) as rejected:
                 query_agent(AgentQueryRequest(
-                    model_id=GEMINI_FLASH_MODEL, prompt="read", selected_tool_names=["get_project_desk"],
+                    model_id=GEMINI_HELIUM_MODEL, prompt="read", selected_tool_names=["get_project_desk"],
                 ))
             self.assertEqual(rejected.exception.status_code, 400)
             execute.assert_not_called()
@@ -222,7 +222,7 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
                 SimpleNamespace(content=SimpleNamespace(parts=[part]))
             ])]
             result = query_agent(AgentQueryRequest(
-                model_id=GEMINI_FLASH_MODEL, prompt="continue", history=self.messages,
+                model_id=GEMINI_HELIUM_MODEL, prompt="continue", history=self.messages,
                 selected_tool_names=[],
             ))
             self.assertIsNone(result.error)

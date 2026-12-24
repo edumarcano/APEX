@@ -31,7 +31,7 @@ from core.briefings.models import (
     BriefingModelConfiguration,
 )
 from core.project_scope import ProjectAccess, ProjectScope, bind_project
-from tests.support.agent_fixtures import GEMINI_FLASH_MODEL, build_cloud_profile
+from tests.support.agent_fixtures import GEMINI_HELIUM_MODEL, build_cloud_profile
 
 
 def _configuration(
@@ -429,7 +429,7 @@ class DeepBriefingTests(unittest.TestCase):
                     message = AgentMessage(role="agent", content="The reminder result is useful.")
                 return ProviderTurnResult(message=message)
 
-        profile = build_cloud_profile(model=GEMINI_FLASH_MODEL)
+        profile = build_cloud_profile(model=GEMINI_HELIUM_MODEL)
         provider = Provider()
         with patch("core.briefings.investigation._build_agent_profile", return_value=profile), patch(
             "core.briefings.investigation._select_deep_tools", return_value=plan

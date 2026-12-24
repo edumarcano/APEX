@@ -265,7 +265,7 @@ class SandboxPolicyTests(unittest.TestCase):
         )
 
     def test_hosted_tool_policy_matches_selected_models_and_toggles(self) -> None:
-        profile = get_model_profile("gemini-3.7-flash")
+        profile = get_model_profile("gemini-helium")
         assert profile is not None
         self.assertEqual(
             hosted_tools_for_model(profile, google_search_enabled=True),

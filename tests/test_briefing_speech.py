@@ -592,7 +592,7 @@ class BriefingSpeechTests(unittest.TestCase):
         configuration = record.configuration.model_copy(update={
             "profile": BUILTIN_BRIEFING_PROFILES["deep"],
             "model": record.configuration.model.model_copy(update={
-                "model_id": "gemini-3.7-flash",
+                "model_id": "gemini-helium",
                 "provider": "gemini",
                 "runtime": "cloud",
                 "reasoning": "low",
@@ -610,7 +610,7 @@ class BriefingSpeechTests(unittest.TestCase):
             patch(
                 "core.briefings.execution.build_provider_profile",
                 return_value=SimpleNamespace(
-                    api_model="gemini-3.7-flash",
+                    api_model="gemini-helium",
                     thinking_level="low",
                     system_instruction="Selected Gemini profile.",
                     hosted_tools=[],
@@ -633,7 +633,7 @@ class BriefingSpeechTests(unittest.TestCase):
             [f"{item.title}. {item.body}" for item in artifact.sections[0].items],
         )
         request = client.models.generate_content_stream.call_args.kwargs
-        self.assertEqual(request["model"], "gemini-3.7-flash")
+        self.assertEqual(request["model"], "gemini-helium")
         self.assertEqual(request["config"].max_output_tokens, 4096)
         self.assertEqual(request["config"].response_mime_type, "application/json")
         self.assertIsNone(request["config"].tools)

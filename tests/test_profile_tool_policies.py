@@ -19,7 +19,7 @@ from core.agent.types import (
     ToolCall,
 )
 from tests.support.agent_fixtures import (
-    GEMINI_FLASH_MODEL,
+    GEMINI_HELIUM_MODEL,
     build_cloud_profile,
 )
 
@@ -27,7 +27,7 @@ from tests.support.agent_fixtures import (
 class HostedGroundingTests(unittest.TestCase):
     def test_hosted_grounding_stays_outside_apex_tool_schema_profiles(self) -> None:
         expected = {
-            GEMINI_FLASH_MODEL: {"google_search", "google_maps"},
+            GEMINI_HELIUM_MODEL: {"google_search", "google_maps"},
         }
         for model_id, hosted_names in expected.items():
             profile = build_cloud_profile(model=model_id)
@@ -132,7 +132,7 @@ class HostedGroundingTests(unittest.TestCase):
                     ),
                 )
 
-        profile = build_cloud_profile(model=GEMINI_FLASH_MODEL)
+        profile = build_cloud_profile(model=GEMINI_HELIUM_MODEL)
         response = run_agent_loop(
             AgentQueryRequest(prompt="Find current information", agent="apex"),
             Provider(),
@@ -239,7 +239,7 @@ class SandboxContextTests(unittest.TestCase):
                     message=AgentMessage(role="agent", content="Cannot access that tool.")
                 )
 
-        profile = build_cloud_profile(model="gemini-3.7-flash")
+        profile = build_cloud_profile(model="gemini-helium")
         response = run_agent_loop(
             AgentQueryRequest(
                 prompt="Read reminders",
@@ -318,7 +318,7 @@ class SandboxContextTests(unittest.TestCase):
                 return large_payload
             return {"result": "step_2_done"}
 
-        profile = build_cloud_profile(model="gemini-3.7-flash")
+        profile = build_cloud_profile(model="gemini-helium")
         response = run_agent_loop(
             AgentQueryRequest(prompt="Run multi-step", agent="apex"),
             MultiTurnProvider(),

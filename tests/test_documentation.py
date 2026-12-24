@@ -124,10 +124,10 @@ class DocumentationCheckerTests(unittest.TestCase):
         source = Path("virtual-readme.md")
         issues = check_agent_profiles(
             [source],
-            {"catalog-one": "gemini-3.7-flash"},
+            {"catalog-one": "gemini-helium"},
             {
                 source: (
-                    "| `catalog-one` | Gemini `gemini-3.7-flash` |\n"
+                    "| `catalog-one` | Gemini `gemini-helium` |\n"
                     "old uses gemini-3.1-flash\n"
                 )
             },
@@ -142,11 +142,11 @@ class DocumentationCheckerTests(unittest.TestCase):
             [source],
             {
                 "catalog-one": "openai/gpt-6-luna",
-                "catalog-two": "gemini-3.7-flash",
+                "catalog-two": "gemini-helium",
             },
             {
                 source: (
-                    "| `catalog-one` | Gemini `gemini-3.7-flash` |\n"
+                    "| `catalog-one` | Gemini `gemini-helium` |\n"
                     "| `catalog-two` | OpenRouter `openai/gpt-6-luna` |\n"
                 )
             },
@@ -154,7 +154,7 @@ class DocumentationCheckerTests(unittest.TestCase):
 
         self.assertEqual({issue.target for issue in issues}, {
             "catalog-one -> openai/gpt-6-luna",
-            "catalog-two -> gemini-3.7-flash",
+            "catalog-two -> gemini-helium",
         })
 
     def test_reports_unknown_dotted_muse_version(self) -> None:

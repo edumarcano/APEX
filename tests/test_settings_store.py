@@ -68,6 +68,17 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(saved.selected_model, glm)
         self.assertEqual(saved.cloud.last_model, glm)
 
+    def test_saved_flash_selection_stays_on_google_ai_studio(self) -> None:
+        flash = "gemini-3.7-flash"
+        _write_json(self.local_path, {"ask_apex": {
+            "selected_model": flash,
+            "cloud": {"last_model": flash, "effort": "high"},
+        }})
+        settings = self._store().get_snapshot().ask_apex
+        self.assertEqual(settings.selected_model, "gemini-helium")
+        self.assertEqual(settings.cloud.last_model, "gemini-helium")
+        self.assertEqual(settings.cloud.effort, "high")
+
     def test_fresh_settings_use_apex_and_the_default_cloud_model(self) -> None:
         settings = self._store().get_snapshot().ask_apex
 
