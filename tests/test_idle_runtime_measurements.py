@@ -9,7 +9,6 @@ from scripts.idle_runtime_measurements import OwnedProcessSampler, ProcessRoot
 from scripts.smoke_desktop_shell import (
     IdleDemandFailure,
     _exercise_semantic_retrieval,
-    _trace_summary,
     _wait_for_semantic_retrieval_ready,
 )
 
@@ -157,30 +156,6 @@ class OwnedProcessSamplerTests(unittest.TestCase):
 
 
 class IdleSmokeDiagnosticTests(unittest.TestCase):
-    def test_tool_failure_reports_only_safe_error_category(self) -> None:
-        message = {
-            "response_metadata": {
-                "tool_trace": [{"name": "search_apex_docs", "status": "error"}],
-                "tool_outputs": [{
-                    "name": "search_apex_docs",
-                    "status": "error",
-                    "output": {
-                        "error": "private diagnostic detail",
-                        "error_category": "invalid-input",
-                    },
-                }],
-            },
-        }
-
-        summary = _trace_summary(message)
-
-        self.assertEqual(summary, [{
-            "name": "search_apex_docs",
-            "status": "error",
-            "error_category": "invalid-input",
-        }])
-        self.assertNotIn("private diagnostic detail", str(summary))
-
     def test_preparation_wait_polls_until_semantic_retrieval_is_ready(self) -> None:
         statuses = deque([
             {"mode": "fts_only", "state": "preparing"},
@@ -228,79 +203,46 @@ class IdleSmokeDiagnosticTests(unittest.TestCase):
         self.assertEqual(exhausted["elapsed_seconds"], 2.0)
         self.assertEqual(exhausted["final_status"]["state"], "preparing")
 
-    def test_non_timeout_tool_error_fails_without_waiting_or_retrying(self) -> None:
-        message = {
-            "status": "completed",
-            "response_metadata": {
-                "tool_trace": [{"name": "search_apex_docs", "status": "error"}],
-                "tool_outputs": [{
-                    "name": "search_apex_docs",
-                    "output": {"error_category": "invalid-input"},
-                }],
-            },
-        }
+    def exercise(self, statuses, messages, *, persisted=True, replayed=True):
         with (
-            patch("scripts.smoke_desktop_shell._http_post_json", return_value={"id": "conversation"}),
-            patch("scripts.smoke_desktop_shell._start_cortex_run", return_value={"id": "run-1", "agent_message_id": "agent-1"}) as start_run,
+            patch("scripts.smoke_desktop_shell._http_post_json", side_effect=[
+                {"id": "conversation"}, {"id": "run", "agent_message_id": "answer"},
+                {"id": "second", "agent_message_id": "retry"},
+            ]) as post,
             patch("scripts.smoke_desktop_shell._wait_cortex_run", return_value={
-                "status": "completed",
-                "evidence": {"answer_persisted": True},
+                "status": "completed", "evidence": {"answer_persisted": persisted},
             }),
-            patch("scripts.smoke_desktop_shell._conversation_agent_result", return_value=message),
-            patch("scripts.smoke_desktop_shell._http_json", return_value={"mode": "semantic", "state": "ready"}),
-            patch("scripts.smoke_desktop_shell._run_completion_replayed", return_value=True),
-            patch("scripts.smoke_desktop_shell._wait_for_semantic_retrieval_ready") as wait_ready,
-        ):
-            with self.assertRaises(IdleDemandFailure) as raised:
-                _exercise_semantic_retrieval()
-
-        self.assertEqual(raised.exception.category, "semantic_retrieval_demand_failed")
-        self.assertEqual(start_run.call_count, 1)
-        wait_ready.assert_not_called()
-
-    def test_preparing_timeout_waits_then_retries_once_and_keeps_initial_trace(self) -> None:
-        initial_message = {
-            "status": "completed",
-            "response_metadata": {
-                "tool_trace": [{"name": "search_apex_docs", "status": "error"}],
-                "tool_outputs": [{
-                    "name": "search_apex_docs",
-                    "output": {"error_category": "timeout"},
-                }],
-            },
-        }
-        retry_message = {
-            "status": "completed",
-            "response_metadata": {
-                "tool_trace": [{"name": "search_apex_docs", "status": "ok"}],
-            },
-        }
-        statuses = [
-            {"mode": "fts_only", "state": "preparing"},
-            {"mode": "semantic", "state": "ready"},
-            {"mode": "semantic", "state": "ready"},
-        ]
-        with (
-            patch("scripts.smoke_desktop_shell._http_post_json", return_value={"id": "conversation"}),
-            patch("scripts.smoke_desktop_shell._start_cortex_run", side_effect=[
-                {"id": "run-1", "agent_message_id": "agent-1"},
-                {"id": "run-2", "agent_message_id": "agent-2"},
-            ]) as start_run,
-            patch("scripts.smoke_desktop_shell._wait_cortex_run", return_value={
-                "status": "completed",
-                "evidence": {"answer_persisted": True},
-            }),
-            patch("scripts.smoke_desktop_shell._conversation_agent_result", side_effect=[initial_message, retry_message]),
-            patch("scripts.smoke_desktop_shell._http_json", side_effect=lambda *args, **kwargs: statuses.pop(0)),
-            patch("scripts.smoke_desktop_shell._run_completion_replayed", return_value=True),
+            patch("scripts.smoke_desktop_shell._conversation_agent_result", side_effect=messages),
+            patch("scripts.smoke_desktop_shell._http_json", side_effect=statuses),
+            patch("scripts.smoke_desktop_shell._run_completion_replayed", return_value=replayed),
         ):
             result = _exercise_semantic_retrieval()
+            for call in post.call_args_list:
+                self.assertFalse({"tool_profile_id", "selected_tool_names"} & call.args[1].keys())
+            return result
 
-        self.assertEqual(start_run.call_count, 2)
-        self.assertEqual(result["initial_tool_error_category"], "timeout")
-        self.assertEqual(result["initial_tool_trace"][0]["error_category"], "timeout")
-        self.assertEqual(result["final_tool_trace"][0]["status"], "ok")
-        self.assertTrue(result["retried_tool"])
+    def test_ready_status_cannot_replace_search_evidence_persistence_or_replay(self):
+        ready = {"mode": "semantic", "state": "ready"}
+        for content, persisted, replayed in (
+            ("private result", True, True),
+            ("Semantic documentation match.", False, True),
+            ("Semantic documentation match.", True, False),
+        ):
+            with self.subTest(content=content, persisted=persisted, replayed=replayed):
+                with self.assertRaises(IdleDemandFailure) as raised:
+                    self.exercise([ready], [{"status": "completed", "content": content}],
+                                  persisted=persisted, replayed=replayed)
+                self.assertEqual(raised.exception.category, "semantic_retrieval_demand_failed")
+                self.assertNotIn("private result", str(raised.exception.diagnostics))
+
+    def test_preparing_waits_then_retries_search_once(self):
+        ready = {"mode": "semantic", "state": "ready"}
+        result = self.exercise(
+            [{"mode": "fts_only", "state": "preparing"}, ready, ready],
+            [{"status": "completed", "content": "No semantic documentation match."},
+             {"status": "completed", "content": "Semantic documentation match."}],
+        )
+        self.assertTrue(result["retried"])
         self.assertEqual(result["preparation_wait"]["status"], "ready")
 
 

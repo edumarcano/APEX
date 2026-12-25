@@ -485,8 +485,6 @@ def _start_cortex_run(conversation_id: str, prompt: str) -> dict[str, object]:
         "user_message_id": str(uuid4()),
         "agent_message_id": str(uuid4()),
         "prompt": prompt,
-        "selected_tool_names": ["search_apex_docs"],
-        "tool_profile_id": "research",
     }, timeout=30.0)
     run_id = result.get("id") if isinstance(result, dict) else None
     if not isinstance(run_id, str):
@@ -519,38 +517,6 @@ def _conversation_agent_result(
     if not isinstance(messages, list):
         return None
     return next((message for message in messages if isinstance(message, dict) and message.get("id") == agent_message_id), None)
-
-
-def _trace_summary(message: dict[str, object] | None) -> list[dict[str, str]]:
-    metadata = message.get("response_metadata") if isinstance(message, dict) else None
-    trace = metadata.get("tool_trace") if isinstance(metadata, dict) else None
-    outputs = metadata.get("tool_outputs") if isinstance(metadata, dict) else None
-    categories: dict[str, str] = {}
-    if isinstance(outputs, list):
-        for item in outputs:
-            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-                continue
-            output = item.get("output")
-            category = output.get("error_category") if isinstance(output, dict) else None
-            if isinstance(category, str):
-                # Capability categories are public, bounded diagnostics. Never
-                # copy the user-facing error message or tool output into reports.
-                categories[item["name"]] = category[:80]
-    result: list[dict[str, str]] = []
-    if isinstance(trace, list):
-        for item in trace:
-            if not isinstance(item, dict):
-                continue
-            name, status = item.get("name"), item.get("status")
-            if isinstance(name, str) and isinstance(status, str):
-                summary = {"name": name[:80], "status": status[:40]}
-                duration = item.get("duration_ms")
-                if isinstance(duration, (int, float)):
-                    summary["duration_ms"] = str(round(float(duration), 2))
-                if status == "error" and name in categories:
-                    summary["error_category"] = categories[name]
-                result.append(summary)
-    return result
 
 
 _RETRIEVAL_PREPARATION_WAIT_SECONDS = 120.0
@@ -618,143 +584,50 @@ def _wait_for_semantic_retrieval_ready(
 
 
 def _exercise_semantic_retrieval() -> dict[str, object]:
-    conversation_id: str | None = None
-    run: dict[str, object] = {}
-    terminal: dict[str, object] = {}
-    message: dict[str, object] | None = None
-    retrieval_status: dict[str, object] = {}
-    completion_event = False
+    diagnostics: dict[str, object] = {}
     stage = "conversation_create"
-    caught: Exception | None = None
     try:
         conversation = _http_post_json("/api/v1/cortex/conversations", {
-            "origin": "hud",
-            "agent": "apex",
-            "title": "Idle runtime validation",
-            "selected_tool_names": ["search_apex_docs"],
-            "tool_profile_id": "research",
+            "origin": "hud", "agent": "apex", "title": "Idle runtime validation",
         })
-        conversation_id = conversation.get("id") if isinstance(conversation, dict) else None
+        conversation_id = conversation["id"]
         if not isinstance(conversation_id, str):
             raise SmokeFailure("conversation response omitted its identity")
-        stage = "run_submission"
-        run = _start_cortex_run(
-            conversation_id,
-            "Use search_apex_docs to find the local-first workspace guidance and summarize it.",
-        )
-        run_id = str(run["id"])
-        stage = "run_completion"
-        terminal = _wait_cortex_run(run_id, 180.0)
-        stage = "conversation_persistence"
-        message = _conversation_agent_result(conversation_id, str(run.get("agent_message_id", "")))
-        stage = "retrieval_status"
-        status_value = _http_json("/api/v1/cortex/retrieval/status", timeout=10.0)
-        retrieval_status = status_value if isinstance(status_value, dict) else {}
-        stage = "run_completion_event"
-        completion_event = terminal.get("status") == "completed" and _run_completion_replayed(run_id)
+        for attempt in range(2):
+            stage = "run_submission"
+            run = _start_cortex_run(conversation_id, "Run the idle retrieval fixture.")
+            run_id = str(run["id"])
+            stage = "run_completion"
+            terminal = _wait_cortex_run(run_id, 180.0)
+            stage = "conversation_persistence"
+            message = _conversation_agent_result(conversation_id, str(run["agent_message_id"])) or {}
+            stage = "run_completion_event"
+            replayed = terminal.get("status") == "completed" and _run_completion_replayed(run_id)
+            stage = "retrieval_status"
+            status = _http_json("/api/v1/cortex/retrieval/status", timeout=10.0)
+            persisted = (terminal.get("evidence") or {}).get("answer_persisted") is True
+            matched = message.get("content") == "Semantic documentation match."
+            diagnostics.update(
+                run_status=terminal.get("status"), message_status=message.get("status"),
+                answer_persisted=persisted, completion_event_replayed=replayed,
+                retrieval_mode=status.get("mode"), retrieval_state=status.get("state"),
+                retrieval_error_category=status.get("error_category"), semantic_match=matched,
+                retried=bool(attempt),
+            )
+            if not (replayed and persisted and message.get("status") == "completed"):
+                break
+            if matched and status.get("mode") == "semantic" and status.get("state") == "ready":
+                return {"conversation_id": conversation_id, **diagnostics}
+            if attempt or status.get("state") != "preparing":
+                break
+            wait = _wait_for_semantic_retrieval_ready()
+            diagnostics["preparation_wait"] = wait
+            if wait["status"] != "ready":
+                break
     except Exception as exc:
-        caught = exc
-        try:
-            if not retrieval_status:
-                status_value = _http_json("/api/v1/cortex/retrieval/status", timeout=5.0)
-                retrieval_status = status_value if isinstance(status_value, dict) else {}
-        except Exception:
-            pass
-
-    trace = _trace_summary(message)
-    mode = retrieval_status.get("mode")
-    retrieval_state = retrieval_status.get("state")
-    retrieval_error = retrieval_status.get("error_category")
-    message_status = message.get("status") if isinstance(message, dict) else None
-    successful_tool = any(item["name"] == "search_apex_docs" and item["status"] == "ok" for item in trace)
-    initial_trace = trace
-    initial_tool_error_category = next(
-        (item.get("error_category") for item in trace if item.get("name") == "search_apex_docs" and item.get("status") == "error"),
-        None,
-    )
-    retry_trace: list[dict[str, str]] = []
-    retry_terminal: dict[str, object] = {}
-    retry_error_category: str | None = None
-    preparation_wait: dict[str, object] | None = None
-    if (
-        caught is None
-        and not successful_tool
-        and initial_tool_error_category == "timeout"
-        and retrieval_state in {"preparing", "ready"}
-        and isinstance(conversation_id, str)
-    ):
-        # The first actual search may time out while its worker continues a
-        # progressing corpus backfill. Wait on the existing status endpoint,
-        # preserve that first timeout, then issue one actual search retry.
-        preparation_wait = _wait_for_semantic_retrieval_ready()
-        if preparation_wait["status"] == "ready":
-            try:
-                retry_run = _start_cortex_run(
-                    conversation_id,
-                    "Use search_apex_docs to locate the local-first workspace guidance and summarize it.",
-                )
-                retry_terminal = _wait_cortex_run(str(retry_run["id"]), 180.0)
-                retry_message = _conversation_agent_result(conversation_id, str(retry_run.get("agent_message_id", "")))
-                retry_trace = _trace_summary(retry_message)
-                status_value = _http_json("/api/v1/cortex/retrieval/status", timeout=10.0)
-                retrieval_status = status_value if isinstance(status_value, dict) else {}
-                mode = retrieval_status.get("mode")
-                retrieval_state = retrieval_status.get("state")
-                retrieval_error = retrieval_status.get("error_category")
-                completion_event = retry_terminal.get("status") == "completed" and _run_completion_replayed(str(retry_run["id"]))
-                successful_tool = any(item["name"] == "search_apex_docs" and item["status"] == "ok" for item in retry_trace)
-                run = retry_run
-                terminal = retry_terminal
-                message = retry_message
-                trace = retry_trace
-                message_status = message.get("status") if isinstance(message, dict) else None
-            except Exception as exc:
-                retry_error_category = type(exc).__name__
-    evidence = terminal.get("evidence")
-    persisted = evidence.get("answer_persisted") if isinstance(evidence, dict) else None
-    terminal_error = terminal.get("error")
-    error_category = terminal_error.get("code") if isinstance(terminal_error, dict) else None
-    if caught is not None and error_category is None:
-        error_category = type(caught).__name__
-    diagnostics = {
-        "run_status": terminal.get("status"),
-        "message_status": message_status,
-        "error_category": error_category,
-        "tool_trace": trace,
-        "initial_tool_trace": initial_trace,
-        "initial_tool_error_category": initial_tool_error_category,
-        "retry_tool_trace": retry_trace,
-        "retry_error_category": retry_error_category,
-        "retry_run_status": retry_terminal.get("status"),
-        "preparation_wait": preparation_wait,
-        "retrieval_mode": mode,
-        "retrieval_state": retrieval_state,
-        "retrieval_error_category": retrieval_error,
-        "answer_persisted": persisted,
-        "completion_event_replayed": completion_event,
-    }
-    if caught is not None:
+        diagnostics["error_category"] = type(exc).__name__
         raise IdleDemandFailure(f"semantic_{stage}_failed", diagnostics) from None
-    if not (
-        terminal.get("status") == "completed"
-        and message_status == "completed"
-        and persisted is True
-        and successful_tool
-        and mode == "semantic"
-        and completion_event
-    ):
-        raise IdleDemandFailure("semantic_retrieval_demand_failed", diagnostics)
-    return {
-        "conversation_id": conversation_id,
-        "run_id": str(run["id"]),
-        "tool_called": True,
-        "retrieval_mode": mode,
-        "initial_tool_error_category": initial_tool_error_category,
-        "initial_tool_trace": initial_trace,
-        "final_tool_trace": trace,
-        "retried_tool": bool(retry_trace),
-        "preparation_wait": preparation_wait,
-    }
+    raise IdleDemandFailure("semantic_retrieval_demand_failed", diagnostics)
 
 
 def _start_completed_fixture_run(conversation_id: str) -> tuple[threading.Thread, dict[str, object], threading.Event]:
@@ -769,8 +642,6 @@ def _start_completed_fixture_run(conversation_id: str) -> tuple[threading.Thread
                     "user_message_id": str(uuid4()),
                     "agent_message_id": str(uuid4()),
                     "prompt": "Return a short response after the smoke controller releases the hidden-window fixture.",
-                    "selected_tool_names": [],
-                    "tool_profile_id": "no_tools",
                 },
                 timeout=30.0,
             )
@@ -811,16 +682,11 @@ def _run_idle_workload_scenario(
         report.add("idle_semantic_demand", "failed", exc.category)
         report.idle_measurements.append({"name": "semantic_retrieval", "status": "failed", **exc.diagnostics})
         raise
-    report.add("idle_semantic_demand", "passed", "production Cortex retrieval used the staged FastEmbed cache")
+    report.add("idle_semantic_demand", "passed", "standalone documentation search used the staged FastEmbed cache")
     report.idle_measurements.append({
         "name": "semantic_retrieval",
         "status": "passed",
-        "retrieval_mode": first_semantic["retrieval_mode"],
-        "initial_tool_error_category": first_semantic.get("initial_tool_error_category"),
-        "initial_tool_trace": first_semantic.get("initial_tool_trace", []),
-        "final_tool_trace": first_semantic.get("final_tool_trace", []),
-        "preparation_wait": first_semantic.get("preparation_wait"),
-        "retried_tool_after_initial_timeout": first_semantic.get("retried_tool", False),
+        **{key: value for key, value in first_semantic.items() if key != "conversation_id"},
     })
 
     _measure_idle_phase(report, sampler, "visible_idle_after_retrieval", visible_idle_seconds)
@@ -839,12 +705,7 @@ def _run_idle_workload_scenario(
     report.idle_measurements.append({
         "name": "tray_show_after_idle_and_repeat_demand",
         "status": "passed",
-        "retrieval_mode": second_semantic["retrieval_mode"],
-        "initial_tool_error_category": second_semantic.get("initial_tool_error_category"),
-        "initial_tool_trace": second_semantic.get("initial_tool_trace", []),
-        "final_tool_trace": second_semantic.get("final_tool_trace", []),
-        "preparation_wait": second_semantic.get("preparation_wait"),
-        "retried_tool_after_initial_timeout": second_semantic.get("retried_tool", False),
+        **{key: value for key, value in second_semantic.items() if key != "conversation_id"},
     })
 
     worker, outcome, done = _start_completed_fixture_run(str(first_semantic["conversation_id"]))

@@ -96,12 +96,7 @@ Runtime Settings changes apply in the running process. Keep credentials out of b
 
 ## Runtime Settings
 
-**Lynx & Models** stores two independent project permissions. Both default to off. Upgrades preserve existing permissions. Configuring a model, a search provider, or an MCP server grants neither permission.
-
-| Setting | What it permits |
-| --- | --- |
-| `ask_apex.allow_project_cloud` | Cloud models may read project metadata and pins. |
-| `ask_apex.allow_project_search` | External searches may use project data, including through Brave Search, Gemini Search, and Gemini Maps. |
+In **Lynx & Models**, enable `ask_apex.allow_project_cloud` to let a cloud model read cached records and pins in the selected scope. This permission defaults to off. Configuring a model or an MCP server grants no project access. Lynx ignores saved external search and provider grounding switches.
 
 **App & Display** stores `ui.reduced_motion` (off by default) and `ui.show_backdrop` (on by default).
 
@@ -116,7 +111,7 @@ The default mapping is `apex` -> `meta/muse-ember-1.1` for fresh profiles. The t
 }
 ```
 
-`selected_model` chooses the model for new requests. A per-turn model or effort override leaves saved preferences unchanged. The cloud tool profile defaults to All APEX Tools.
+`selected_model` chooses the model for new requests. A per-turn model or effort override leaves saved preferences unchanged.
 
 Optional `user_designation` and `agent_display_name` are machine-local personalization fields stored only in `config.local.json`. An empty `agent_display_name` keeps the default visible name Lynx.
 
@@ -159,9 +154,9 @@ Daily, Catch Up and Deep identify the profile used for a saved briefing. APEX ig
 | Capability | Setup |
 |---|---|
 | Google Calendar | Place Desktop OAuth `credentials.json` in the selected data directory. First authorization creates `token.json` there. |
-| MCP services | Enable MCP and the chosen server preset, then configure its environment credential or OAuth authorization |
+| MCP services | Enable MCP and the chosen server preset, then configure its environment credential |
 
-The tracked MCP presets cover GitHub, Brave Search, and Alpha Vantage. GitHub uses `GITHUB_PERSONAL_ACCESS_TOKEN`, Brave uses `BRAVE_API_KEY`, and Alpha Vantage MCP uses browser OAuth.
+The GitHub preset uses `GITHUB_PERSONAL_ACCESS_TOKEN` and Brave Search uses `BRAVE_API_KEY`. Lynx does not discover or call MCP tools. APEX ignores saved Alpha Vantage server entries and leaves stored credentials untouched.
 
 ## Google Calendar selection
 
@@ -169,7 +164,7 @@ Google Calendar is an opt-in read-only source for headless use. It defaults to o
 
 If you previously authorized Gmail and Calendar together, grant read-only Calendar access when prompted. APEX replaces the shared token only after successful Calendar-only authorization. Cancelling leaves the previous token on disk. APEX will not use it for Calendar requests. Your calendar selection stays in place. Keep credentials and tokens out of source control.
 
-APEX reads only selected calendars. A fresh configuration selects `primary`. An empty list selects none. Set `calendar.show_calendar_names` to `false` to hide calendar labels in tool results.
+APEX reads only selected calendars. A fresh configuration selects `primary`. An empty list selects none. Set `calendar.show_calendar_names` to `false` to hide calendar labels in Calendar results.
 
 Calendar IDs and this display preference are local runtime settings:
 

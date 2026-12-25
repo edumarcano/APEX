@@ -44,15 +44,15 @@ After boot configuration loads, APEX opens Home from local project data. The Win
 
 FastAPI owns project data, connectors, settings, conversations, runs, tools, actions, knowledge, retrieval and briefing sessions. Its lifespan initializes services, recovers interrupted work, starts background workers and drains work before closing dependencies. Retrieval loads its optional embedding engine on demand and releases idle sessions after five minutes.
 
-The **APEX Agent** is the single built-in assistant, identified internally as `apex`. The **Cortex Engine** runs its model turns and tool loops. A model choice determines the provider, context limits, reasoning controls, pricing, availability, and supported hosted tools. It does not change the Agent's identity. Naming and workspace definitions belong in [Identity and naming](identity-and-naming.md).
+The **APEX Agent** is the single built-in assistant, identified internally as `apex`. The **Cortex Engine** runs its model turns and tool loops. A model choice determines the provider, context limits, reasoning controls, pricing and availability. It does not change the Agent's identity. Naming and workspace definitions belong in [Identity and naming](identity-and-naming.md).
 
 <a id="telemetry-collection"></a>
 
 ## Project and Calendar evidence
 
-Lynx reads cached records for the selected project or **All projects**. The backend checks scope against the active partition and keeps conversation and briefing history separate for each selection. Cloud model access and external search each require [separate permission](privacy.md#lynx-and-project-data). A request without a project selection cannot read project records.
+Lynx reads cached records for the selected project or **All projects**. The backend checks scope against the active partition and keeps conversation and briefing history separate for each selection. Live answers require [project cloud access](privacy.md#lynx-and-project-data). A request without a project selection cannot read project records.
 
-Headless requests can use [Google Calendar](configuration.md#google-calendar-selection) when explicitly enabled. The main API has no Classic telemetry routes.
+The standalone event reader can use [Google Calendar](configuration.md#google-calendar-selection) when explicitly enabled. The main API has no Classic telemetry routes.
 
 ## Conversations and model execution
 
@@ -69,11 +69,19 @@ Conversation turn
 
 Conversation storage owns prompts and answers. Request metadata records the model, provider, runtime, controls, and accepted production or sandbox partition. Idempotent replay uses those choices as well as the Agent identity. Once an asynchronous run is accepted, later settings changes affect subsequent requests rather than changing that run's execution choices.
 
-Provider profiles, tool defaults, hosted capabilities, and schema projections follow the effective request model, including an explicit override. Google AI Studio (Gemini) and OpenRouter consume native streams even without a live browser observer. Providers own stream cleanup and bounded retries. Google AI Studio can recover an empty non-structured STOP result with one bounded unary call.
+Provider settings and schema projections follow the effective request model, including an explicit override. Google AI Studio (Gemini) and OpenRouter consume native streams even without a live browser observer. Providers own stream cleanup and bounded retries. Google AI Studio can recover an empty non-structured STOP result with one bounded unary call.
 
 ### Tools and actions
 
-Tool exposure depends on user selection, Agent policy, runtime availability, sandbox restrictions, risk controls, and MCP allowlists. An empty selection exposes no APEX-managed tools. Provider-hosted grounding is controlled separately from APEX and MCP tool schemas.
+The server admits a project scope and rechecks permission and tracking before reads and model attempts, including retries. New scoped turns can use five native reads. Unscoped turns have none. Saved restrictions can narrow access, including disabling all reads. MCP tools, provider grounding and connector calls stay outside Lynx.
+
+| Read | Cached evidence |
+| --- | --- |
+| `list_projects()` | Priorities, blockers, open counts and freshness within scope |
+| `read_desk(project_id)` | Desk order, roles, waiting reason and open pins |
+| `search_library(project_id, query, kind?)` | Matching pins, references, issues, pull requests and releases |
+| `read_item(project_id, kind, item_id)` | One pin, reference or cached GitHub item |
+| `read_activity(project_id, since?, until?)` | Recorded events within the last 56 days, using inclusive UTC dates |
 
 Lynx project tools are read-only. Historical action records retain their original provenance and checksums. Execution and verification belong to the action service, which records outcomes for later inspection.
 

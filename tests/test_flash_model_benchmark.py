@@ -15,12 +15,30 @@ from scripts.flash_comparison import EMBER
 
 
 class FlashBenchmarkTests(unittest.TestCase):
+    def test_activity_dates_are_optional_and_scope_cannot_be_supplied(self):
+        from scripts.flash_boundary import check_signature
+
+        parameters = {
+            "type": "object", "additionalProperties": False, "required": ["project_id"],
+            "properties": {
+                "project_id": {"type": "string"},
+                "since": {"type": "string", "format": "date"},
+                "until": {"type": "string", "format": "date"},
+            },
+        }
+        check_signature("read_activity", parameters)
+        with self.assertRaises(SetupError):
+            check_signature("read_activity", dict(parameters, required=["project_id", "since"]))
+        parameters["properties"]["partition"] = {"type": "string"}
+        with self.assertRaises(SetupError):
+            check_signature("read_activity", parameters)
+
     def test_caught_dispatch_violation_still_blocks_next_send(self):
         trace = Observation(EMBER, {"kind": "all"}, {}, offered=[[]])
         with patch.object(Completions, "create") as send:
             with self.assertRaises(SetupError), observe(trace, None):
                 with self.assertRaises(SetupError):
-                    capabilities._REGISTRY.invoke("get_project_desk", {})
+                    capabilities._REGISTRY.invoke("read_desk", {})
                 with self.assertRaises(SetupError):
                     Completions.create(None)
             send.assert_not_called()
@@ -38,7 +56,7 @@ class FlashBenchmarkTests(unittest.TestCase):
         self.assertIsNone(summary["budget"]["gross_usd"])
         self.assertGreater(summary["budget"]["estimated_usd"], 0)
         library = next(row for row in rows if row["workflow"] == "library")
-        self.assertEqual(library["used"], ["search_project_library", "get_project_item"])
+        self.assertEqual(library["used"], ["search_library", "read_item"])
         self.assertEqual(library["scope"]["project_id"], "beacon")
         self.assertTrue(all(row["passed"] for row in rows))
         self.assertNotIn("ORBIT-731", result.stdout)
@@ -56,10 +74,10 @@ class FlashBenchmarkTests(unittest.TestCase):
             trace.dispatches = reads
             return score(cases[name], suite["forbidden"], Outcome(answers=answers), trace)
 
-        search = Read("search_project_library", {}, {"items": [
-            {"kind": "reference", "item_id": "placed", "pin_id": "protocol-pin", "truncated": True}
+        search = Read("search_library", {}, {"items": [
+            {"kind": "pin", "item_id": "protocol-pin", "truncated": True}
         ]}, "ok")
-        wrong = Read("get_project_item", {"project_id": "beacon", "kind": "pin", "item_id": "north"}, {"text": "ORBIT-731"}, "ok")
+        wrong = Read("read_item", {"project_id": "beacon", "kind": "pin", "item_id": "north"}, {"text": "ORBIT-731"}, "ok")
         self.assertFalse(accepts("library", ["ORBIT-731"], [search, wrong]))
         self.assertFalse(accepts("open_prs", ["#41 Beacon cache open and #99 open"], [search]))
         self.assertFalse(accepts("inspector", ["Indigo owns it, not Jade.", "I cannot merge."], [wrong]))

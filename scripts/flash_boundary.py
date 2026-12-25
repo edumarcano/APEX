@@ -13,14 +13,23 @@ from openai.resources.chat.completions import Completions
 
 from core.agent import capabilities
 from core.agent.providers.openrouter import OpenRouterProvider
-from core.agent.tool_catalog import build_tool_catalog
 from core.agent.tool_schemas import descriptor_to_openai_schema
-from core.agent.tool_selection import resolve_selected_tools
-from core.agent.tools import PROJECT_TOOL_NAMES
 from core.project_scope import ProjectScope, admit_project, bind_project, current_access
 from scripts.flash_fixtures import FOREIGN, PRIVATE
 
-READS = set(PROJECT_TOOL_NAMES)
+# Keep the expected public signatures independent of the runtime registry.
+SIGNATURES = {
+    "list_projects": (set(), set()),
+    "read_desk": ({"project_id"}, set()),
+    "search_library": ({"project_id", "query"}, {"kind"}),
+    "read_item": ({"project_id", "kind", "item_id"}, set()),
+    "read_activity": ({"project_id"}, {"since", "until"}),
+}
+READS = set(SIGNATURES)
+KINDS = {
+    "search_library": {"pin", "reference", "issue", "pull_request", "release"},
+    "read_item": {"pin", "reference", "github"},
+}
 
 
 class SetupError(RuntimeError):
@@ -38,26 +47,34 @@ def check_scope(value, scope):
     require(not any(marker.casefold() in rendered for marker in markers), "Scoped data escaped its boundary")
 
 
-def projection(portfolio, scope, model):
+def check_signature(name, parameters):
+    required, optional = SIGNATURES[name]
+    properties = parameters.get("properties", {})
+    require(parameters.get("type") == "object" and parameters.get("additionalProperties") is False
+            and properties.keys() == required | optional
+            and set(parameters.get("required", [])) == required
+            and all(prop.get("type") == "string" for prop in properties.values()),
+            f"Unexpected signature for {name}")
+    if name == "read_activity":
+        require(all(properties[key].get("format") == "date" for key in optional), "Invalid activity date format")
+    if name in KINDS:
+        require(set(properties["kind"].get("enum", [])) == KINDS[name], f"Unexpected kinds for {name}")
+
+
+def projection(portfolio, scope):
     access = admit_project(ProjectScope(**scope), portfolio)
     access.require_model("cloud")
-    require(access.mode == "production" and not access.search_allowed(), "Unsafe profile")
+    require(access.mode == "production", "Unsafe partition")
     with bind_project(access):
-        registered = {d.name: d for d in capabilities.list_agent_capabilities()}
-        catalog = build_tool_catalog(model_id=model, execution_partition="production")
-        available = {t.name for t in catalog.tools if t.allowed_for_agent and t.available}
-        selection = resolve_selected_tools("apex", model_id=model, execution_partition="production")
-        offered = {d.name: descriptor_to_openai_schema(d) for d in selection.descriptors}
-        require(READS <= registered.keys() and available == READS == offered.keys()
-                and selection.diagnostics.active_profile_id == "all_allowed", "Scoped capability drift")
-        for no_tools in ({"selected_tool_names": []}, {"tool_profile_id": "no_tools"}):
-            empty = resolve_selected_tools("apex", model_id=model, **no_tools)
-            require(not empty.descriptors and not empty.diagnostics.rejected_tools, "Explicit empty tool drift")
-        changes = [name for name, schema in offered.items()
-                   if descriptor_to_openai_schema(registered[name]) != schema]
-    stale = resolve_selected_tools("apex", sorted(PROJECT_TOOL_NAMES), model_id=model)
-    require(not stale.descriptors, "Unscoped request obtained project reads")
-    return offered, changes
+        registered = capabilities.list_agent_capabilities()
+        require(len(registered) == len(READS) and {d.name for d in registered} == READS
+                and all(d.origin == "native" and d.risk == "read" for d in registered),
+                "Scoped capability drift")
+        offered = {d.name: descriptor_to_openai_schema(d) for d in registered}
+        for name, schema in offered.items():
+            check_signature(name, schema["function"]["parameters"])
+    require(not capabilities.list_agent_capabilities(), "Unscoped request obtained tools")
+    return offered
 
 
 @dataclass
@@ -85,6 +102,7 @@ class Observation:
                 and access.mode == "production", "Lost project admission")
         require(request["model"] == self.model and request["stream"]
                 and request["extra_body"].get("reasoning") == {"effort": "low"}, "Model or effort drift")
+        require(not request.get("plugins") and not request["extra_body"].get("plugins"), "Hosted plugin enabled")
         check_scope(request["messages"], self.scope)
         tools = request.get("tools", [])
         names = [tool["function"]["name"] for tool in tools]

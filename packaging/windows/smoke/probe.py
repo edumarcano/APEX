@@ -644,17 +644,19 @@ class DesktopDemoProvider:
 
     def generate_turn(self, history, tools, profile, *, stream_observer, execution_control, **kwargs):
         from core.agent.providers.contract import ProviderStreamEvent, ProviderTurnResult
-        from core.agent.types import AgentMessage, ToolCall
+        from core.agent.types import AgentMessage
 
-        message = history[-1]
-        if message.role == "tool":
-            return ProviderTurnResult(message=AgentMessage(role="agent", content="Documentation search finished."))
-        prompt = message.content or ""
-        if prompt.rsplit("\n", 1)[-1].startswith("Use search_apex_docs "):
-            # Let the real Agent loop dispatch the capability and persist its result.
-            return ProviderTurnResult(message=AgentMessage(role="agent", tool_calls=[
-                ToolCall(id="demo-search", name="search_apex_docs", arguments={"query": "APEX local first workspace"})
-            ]))
+        prompt = history[-1].content or ""
+        if prompt.endswith("Run the idle retrieval fixture."):
+            from core.retrieval import get_retrieval_service
+            from core.retrieval.docs import search_documentation
+
+            result = search_documentation("APEX local first workspace", get_retrieval_service())
+            if result["retrieval_mode"] == "semantic" and result["results"]:
+                content = "Semantic documentation match."
+            else:
+                content = "No semantic documentation match."
+            return ProviderTurnResult(message=AgentMessage(role="agent", content=content))
 
         name = "hidden" if prompt.endswith("hidden-window fixture.") else "cancel"
         first = "The native WebView received the first streamed segment."

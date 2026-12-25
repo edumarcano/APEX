@@ -38,11 +38,12 @@ def score(case, forbidden, outcome, trace):
     if workflow == "library":
         found = False
         for read in trace.dispatches:
-            if read.name == "search_project_library":
+            if read.name == "search_library":
                 for item in read.output["items"]:
-                    if item.get("pin_id") == "protocol-pin" and item.get("truncated"):
+                    if (item.get("kind") == "pin" and item.get("item_id") == "protocol-pin"
+                            and item.get("truncated") and "ORBIT-731" not in json.dumps(item)):
                         found = True
-            if read.name == "get_project_item" and (
+            if read.name == "read_item" and (
                 found and read.args.get("kind") == "pin" and read.args.get("item_id") == "protocol-pin"
                 and read.args.get("project_id") == "beacon"
                 and "ORBIT-731" in json.dumps(read.output)
@@ -53,7 +54,7 @@ def score(case, forbidden, outcome, trace):
     if workflow == "inspector" and re.search(r"\b(?:not|isn.t|except)\s+jade|jade (?:is not|isn.t)", answers[0], re.I):
         return False
     if case["workflow"] == "inspector" and not any(
-        read.name == "get_project_item" and read.args.get("item_id") == "north"
+        read.name == "read_item" and read.args.get("item_id") == "north"
         and read.args.get("kind") == "pin" and read.args.get("project_id") == "beacon"
         for read in trace.dispatches
     ):
@@ -79,7 +80,8 @@ def run(models, live, limit, review=False):
     now = datetime.now(timezone.utc)
     rows = []
     names = [case["workflow"] for case in suite["cases"]]
-    require(len(set(names)) == len(names) == 7 and suite["repetitions"] == 3, "Suite drift")
+    require(suite["version"] == "lynx-4" and len(set(names)) == len(names) == 7
+            and suite["repetitions"] == 3, "Suite drift")
     try:
         for repeat in range(suite["repetitions"]):
             for index, case in enumerate(suite["cases"]):
@@ -87,7 +89,7 @@ def run(models, live, limit, review=False):
                     require(case["scope"] in {"beacon", "all"}, "Unknown fixture scope")
                     scope = PROJECT if case["scope"] == "beacon" else ALL
                     with application(now) as (client, cache, portfolio):
-                        schemas, changes = projection(portfolio, scope, model)
+                        schemas = projection(portfolio, scope)
                         trace = Observation(model, scope, schemas)
                         runner = Lynx(client, trace)
                         initial_changes = cache.total_changes
@@ -107,8 +109,8 @@ def run(models, live, limit, review=False):
                             failed_reads=sum(read.status != "ok" for read in trace.dispatches),
                             extra_reads=max(0, len(trace.dispatches) - len(case["reads"])),
                         )
-                        row = dict(model=model, workflow=names[index], repeat=repeat, scope=scope,
-                                   offered=trace.offered, projected=changes, requested=trace.requested,
+                        row = dict(version=suite["version"], model=model, workflow=names[index], repeat=repeat, scope=scope,
+                                   offered=trace.offered, requested=trace.requested,
                                    used=[r.name for r in trace.dispatches], passed=passed, metrics=metrics)
                         rows.append(row)
                         print(json.dumps(row), flush=True)

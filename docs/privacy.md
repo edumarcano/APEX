@@ -38,13 +38,11 @@ The Windows desktop Import flow copies a selected source profile into its privat
 
 Lynx can read a tracked project only when the request selects that project or **All projects**. APEX checks the selection against the current production, sandbox or demo data. Each selection has its own conversation and briefing history. A request without a selection, including a legacy thread or CLI request, has no project access. A saved tool profile cannot grant it.
 
-In **Settings → Lynx & Models**, project cloud access and external search are separate permissions. Both default to off. Live project questions require cloud access, which can send earlier messages in an eligible conversation and scoped records, including private pins, to the model. You can still browse cached projects with cloud access off.
-
-Search can send project-derived queries to an external service such as Brave Search, Gemini Search or Gemini Maps. Each service also needs its own configuration. Enabling search alone does not authorize a cloud model.
+Project cloud access defaults to off in **Settings → Lynx & Models**. Live project questions require this permission. The model can receive earlier messages in an eligible conversation and scoped records, including private pins. You can still browse cached projects with cloud access off.
 
 APEX keeps local, mixed and unverifiable conversation histories read-only even when you enable cloud access. Start a new chat and include only the details you want to send.
 
-Project tools read cached data. They exclude local file contents, private file locations and pending Notion previews. Kept Notion references expose only their titles and URLs. Text you type or paste into a message is part of that message.
+Project tools read cached data. They exclude local file contents, private file locations and pending Notion previews. Saved references can contribute display metadata. Lynx does not open their targets or receive saved locators. Text you type or paste into a message is part of that message.
 
 ## Models and connected services
 
@@ -54,11 +52,7 @@ For OpenRouter, APEX requests `zdr: true`, `data_collection: "deny"` and `requir
 
 OpenRouter may supply reasoning details during a tool call. APEX returns them to the provider for continuation within the turn and excludes them from saved messages and traces. Optional provider spans record the billing source as `apex.is_byok` only when OpenRouter reports a boolean.
 
-Provider-hosted grounding is separate from APEX tool calls. It is available only when the cloud model supports it and its Runtime Settings switch is enabled. Search or map grounding can send information from the request to the provider's hosted service.
-
-For headless use, [Google Calendar](configuration.md#google-calendar-selection) defaults to off. When enabled, APEX requests read-only access. Event titles, times, locations and calendar labels from selected calendars can enter unscoped model requests. Setting `calendar.show_calendar_names` to `false` hides the labels only. Legacy email settings do not grant Gmail access.
-
-Tools send the arguments needed for their operation to the relevant service, and their results can be returned to the selected model as untrusted data. Lynx cannot propose workspace changes or save personal memories.
+Lynx cannot use MCP, Google Search, Maps, Calendar or other external connectors, even if configured. It cannot propose workspace changes or save personal memories. [Google Calendar](configuration.md#google-calendar-selection) remains a separate opt-in, read-only integration. Legacy email settings do not grant Gmail access.
 
 ## Personal context
 
@@ -116,6 +110,6 @@ The current tracing contexts can also record exceptions that escape them, includ
 
 ## Development and demo
 
-`DEV_MODE` does not make every operation offline. The development sandbox uses restricted non-personal tools and separate history. An accepted Cortex run keeps its original production or sandbox partition even if the setting changes while it is running.
+`DEV_MODE` does not make every operation offline. The development sandbox uses its own project records and separate history. An accepted Cortex run keeps its original production or sandbox partition even if the setting changes while it is running.
 
 `DEMO_MODE` uses temporary storage and deterministic Daily and Catch Up fixtures. Demo paths skip live connectors and model providers, and cannot write to the production Context vault.

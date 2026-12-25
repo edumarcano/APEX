@@ -179,6 +179,8 @@ build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
 
 This exercises the installed WebView, tray, notifications and startup through the operating system. Notification validation reads Windows toast history for APEX's own app identity; it does not request broad notification-listener permission. A clean-machine WebView2 bootstrap check requires a VM where the runtime is absent and network access is available. A build or CI-mode report is not evidence that this interactive gate passed.
 
+With `--measure-idle` and a staged `--fastembed-cache`, the disposable desktop probe runs standalone documentation search before and after tray idle. It checks for a semantic match, a persisted Cortex answer and a replayable completion event. The probe returns only a match indicator and exposes no documentation tool to Lynx.
+
 ## Troubleshooting
 
 - If notice staging reports a missing distribution license file, inspect that installed wheel's `RECORD` and upstream package before adding any material. Do not infer a license from package metadata.

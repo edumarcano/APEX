@@ -1,12 +1,13 @@
 # Lynx cloud comparison
 
-[Suite lynx-3](lynx_cases.json) compares Muse Ember 1.1 and GLM 5.3 Flash
+[Suite lynx-4](lynx_cases.json) compares Muse Ember 1.1 and GLM 5.3 Flash
 at Low effort. It runs seven workflows three times per model, alternating
 which model goes first. Each task gets fresh in-memory stores, synthetic
 projects and a disposable settings directory. The benchmark uses the
 conversation routes. Ember must pass all 21 tasks to meet the reliability
-threshold. Results from lynx-2 cover different tasks and cannot be compared
-directly.
+threshold. The runner checks the five cached project read signatures against the
+schemas sent to OpenRouter. Keep lynx-2 and lynx-3 results under their
+original versions. Changes to workflows and tools prevent direct comparisons.
 
 Run the offline rehearsal from the repository root.
 

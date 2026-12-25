@@ -21,10 +21,10 @@ uv run apex models
 
 ```powershell
 uv run apex ask "What needs my attention?"
-uv run apex ask "Review my plan" --model z-ai/glm-5.3-flash --effort high --profile no_tools
+uv run apex ask "Review my plan" --model z-ai/glm-5.3-flash --effort high
 ```
 
-Each valid `ask` request creates a saved conversation outside any project and submits one turn. `--model` is optional; omitting it uses the persisted selected model. If no model is selected, choose one in Lynx or pass `--model` for this request. The CLI checks the model before creating a conversation. When `--profile` is omitted, the backend chooses the saved default profile for the selected model runtime.
+Each valid `ask` request creates a saved conversation outside any project and submits one turn. `--model` is optional; omitting it uses the persisted selected model. If no model is selected, choose one in Lynx or pass `--model` for this request. The CLI checks the model before creating a conversation. The CLI sends an unscoped request. Lynx has no tools for that turn.
 
 ## Personal context
 

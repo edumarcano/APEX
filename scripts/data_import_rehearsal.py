@@ -95,8 +95,6 @@ def seed(profile: Path) -> dict[str, Any]:
         partition="production",
         origin="hud",
         agent="apex",
-        selected_tool_names=[],
-        tool_profile_id=None,
     )
     user_id, agent_id = uuid4(), uuid4()
     conversations.begin_turn(
@@ -108,8 +106,6 @@ def seed(profile: Path) -> dict[str, Any]:
         prompt="Keep this conversation through import.",
         agent="apex",
         request_metadata={"model_id": "fixture/local"},
-        selected_tool_names=[],
-        tool_profile_id=None,
         history_limit=20,
     )
     conversations.finalize(

@@ -54,7 +54,7 @@ APEX opens on **Home**. If startup fails, retry loading Home. See [frontend expe
 
 In production, choose **All projects → Manage projects** to open the **Projects** tab in Settings. Enter a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
-The gear opens the same Settings dialog. Use **Lynx & Models** for model preferences and project permissions, **Sources & MCP** for connections, **App & Display** for desktop and motion preferences, and **System & Diagnostics** to check backend and SQLite health.
+The gear opens the same Settings dialog. Use **Lynx & Models** for model preferences and project cloud access, **Sources & MCP** for connections, **App & Display** for desktop and motion preferences, and **System & Diagnostics** to check backend and SQLite health.
 
 Home shows your first four active priorities as stars. Select a star or its name to open the project. Hover over a star or focus it with Tab to read the full cue and confirmed open pull request and issue counts. With incomplete coverage, more work may be open. Press Escape to dismiss the card or select **Open Desk** to enter the project.
 
@@ -70,7 +70,7 @@ Select **Lynx** or press **Ctrl+K** to open a conversation over your workspace. 
 
 Ask a question about the selected scope. Earlier briefings and chats that used local models are read-only. Start a new chat to ask another question.
 
-The composer remembers your model and reasoning preferences. Review [project data permissions](privacy.md#lynx-and-project-data) before using a cloud model or external search.
+The composer remembers your model and reasoning preferences. Review [project data permissions](privacy.md#lynx-and-project-data) before using a cloud model. Lynx reads saved project data and cannot search external services.
 
 Use the project header to switch between **Desk**, **Library** and **Activity**. Select the project name to switch projects or choose **Home** to return to your shortlist.
 

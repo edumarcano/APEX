@@ -39,6 +39,30 @@ _espeak_hook_spec.loader.exec_module(espeak_hook)
 
 
 class BackendBundleSmokeHarnessTests(unittest.TestCase):
+    def test_idle_probe_searches_documentation_without_an_agent_tool(self):
+        from core.agent.types import AgentMessage
+
+        service = Mock()
+        hit = SimpleNamespace(metadata={"path": "README.md", "line_start": 1, "line_end": 2},
+                              heading="APEX", text="private excerpt", score=1)
+        provider = probe.DesktopDemoProvider(Path("."))
+        for mode, hits, expected in (
+            ("semantic", [hit], "Semantic documentation match."),
+            ("semantic", [], "No semantic documentation match."),
+            ("fts_only", [hit], "No semantic documentation match."),
+        ):
+            with self.subTest(mode=mode, hits=len(hits)), patch("core.retrieval.get_retrieval_service", return_value=service):
+                service.search.return_value = hits
+                service.status.return_value.mode = mode
+                result = provider.generate_turn(
+                    [AgentMessage(role="user", content="Run the idle retrieval fixture.")], [], None,
+                    stream_observer=Mock(), execution_control=Mock(),
+                )
+                service.search.assert_called_once()
+                self.assertEqual(result.message.content, expected)
+                self.assertFalse(result.message.tool_calls)
+                service.reset_mock()
+
     def test_disposable_demo_waits_for_release_and_checks_cancellation_before_continuing(self):
         from core.agent.types import AgentMessage
         from core.runs.coordinator import ExecutionCancelled

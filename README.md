@@ -20,7 +20,7 @@ Start on **Home**. Bring a project into focus to add it to your shortlist. Open 
 | **Library** | Search saved references, pins and cached GitHub items. |
 | **Activity** | Review releases and merges in Feed or group events by week in Timeline. |
 
-Press **Ctrl+K** to open Lynx over your workspace. Home starts in **All projects**. Inside a project, Lynx starts with that project alone.
+Press **Ctrl+K** to open Lynx over your workspace. Home starts in **All projects**. Inside a project, Lynx starts with that project alone. With [cloud access](docs/privacy.md#lynx-and-project-data), Lynx can read cached project records and pins. It cannot refresh a repository, search the web or change your work.
 
 ## Get started
 
