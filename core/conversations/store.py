@@ -18,6 +18,7 @@ from core.conversations.models import (
     ConversationDetail,
     ConversationMessage,
     ConversationSummary,
+    saved_tool_names,
 )
 from core.persistence_schema import validate_table_columns, validate_versioned_schema
 
@@ -297,7 +298,9 @@ class ConversationStore:
         return ConversationSummary(
             continuation=continuation,
             id=UUID(str(row[0])), title=str(row[1]), partition=str(row[2]), origin=str(row[3]),
-            agent=str(row[4]), selected_tool_names=_parse_json(row[5]), tool_profile_id=row[6],
+            agent=str(row[4]),
+            selected_tool_names=saved_tool_names(_parse_json(row[5])) if row[5] is not None else None,
+            tool_profile_id=row[6] if row[6] is None or isinstance(row[6], str) else "no_tools",
             active_leaf_message_id=UUID(str(row[7])) if row[7] else None,
             created_at=row[8], updated_at=row[9], archived_at=row[10],
         )

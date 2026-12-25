@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from core.portfolio.models import PortfolioEnrollment
 from core.portfolio.store import PortfolioStore
-from core.project_scope import current_access, current_mode
+from core.project_scope import ProjectScope, admit_project, current_access, current_mode
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.types import AgentMessage, AgentQueryResponse, TokenUsage
 from core.api.cortex import resolve_query_model
@@ -234,6 +234,70 @@ class RunCoordinatorTests(unittest.TestCase):
                     self.assertEqual("selected_tool_names" in request.model_fields_set, saved is not None)
                     if saved is not None:
                         self.assertEqual(request.selected_tool_names, saved)
+
+    def test_project_reads_respect_saved_message_restrictions_across_roots(self) -> None:
+        config = self.db_path.with_name("config.json")
+        config.write_text(json.dumps({"tool_profiles": {"custom_profiles": [
+            {"id": "first", "name": "First", "tool_names": ["get_project_desk", "read_item"]},
+            {"id": "second", "name": "Second", "tool_names": ["read_desk", "read_activity"]},
+        ]}}), encoding="utf-8")
+        settings = RuntimeSettingsStore(config_path=config, local_config_path=config.with_suffix(".local.json"))
+        portfolio = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(portfolio.close)
+        scope = ProjectScope(kind="all")
+        model = "z-ai/glm-5.3-flash"
+        desk = {"selected_tool_names": ["get_project_desk"]}
+        cases = [
+            ({"selected_tool_names": []}, {}, True, []),
+            ({"tool_profile_id": "no_tools"}, {}, True, []),
+            (desk, {}, True, ["read_desk"]),
+            (desk, {"selected_tool_names": ["read_item", "read_desk"]}, False, ["read_desk"]),
+            (desk, {"selected_tool_names": ["read_item"]}, False, []),
+            ({"selected_tool_names": ["read_item", 1]}, {}, False, []),
+            ({"tool_profile_id": {}}, {}, False, []),
+            ({"tool_profile_id": "second"}, {"tool_profile_id": "first"}, False, ["read_desk"]),
+            ({}, {"selected_tool_names": ["read_item", 1]}, False, []),
+            (None, {}, False, ["list_projects", "read_desk", "search_library", "read_item", "read_activity"]),
+        ]
+        with (
+            self._demo_client(settings) as (client, service, coordinator),
+            patch("core.agent.tool_selection.get_settings_store", return_value=settings),
+            patch("core.project_scope._agent_settings", return_value=AgentSettings(allow_project_cloud=True)),
+        ):
+            client.app.state.portfolio_store = portfolio
+            access = admit_project(scope, portfolio)
+            for route in ("turns", "runs"):
+                for saved, columns, use_parent, expected in cases:
+                    with self.subTest(route=route, saved=saved, columns=columns):
+                        cid = service.create(ConversationCreateRequest(origin="cli"), project_access=access).id
+                        parent = uuid4()
+                        if saved is not None:
+                            service.begin_turn(
+                                cid, project_access=access, user_id=uuid4(), agent_id=parent, parent_id=None,
+                                prompt="saved", agent="apex", **columns,
+                                request_metadata={"runtime": "cloud", "provider": "openrouter", **saved},
+                            )
+                            service.finalize(
+                                cid, project_access=access, agent_id=parent, status="completed",
+                                answer="saved", response_metadata={},
+                            )
+                        turn = {
+                            "project_scope": scope.model_dump(), "model_id": model, "prompt": "continue",
+                            "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
+                        }
+                        if use_parent:
+                            turn["parent_message_id"] = str(parent)
+                        url = f"/api/v1/cortex/conversations/{cid}/{route}"
+                        response = client.post(url, json=turn)
+                        self.assertEqual(response.status_code, 202 if route == "runs" else 200, response.text)
+                        if route == "runs":
+                            future = coordinator.future_for(UUID(response.json()["id"]))
+                            if future is not None:
+                                future.result(timeout=5)
+                        detail = service.detail(cid, project_access=access)
+                        selection = detail.messages[-1].response_metadata["resolved_tool_selection"]
+                        self.assertEqual(selection["offered_tool_names"], expected)
+                        self.assertEqual(client.post(url, json=turn).status_code, response.status_code)
 
     @patch("core.api.routers.cortex.get_retrieval_service")
     @patch("core.api.routers.cortex.query_agent")

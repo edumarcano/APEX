@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from core.agent.catalog import AGENT_SPECS, resolve_effort
 from core.agent.model_catalog import ModelProfile, get_model_profile
+from core.agent.tool_selection import inherited_tool_restrictions
 from core.agent.types import (
     AgentKey,
     AgentQueryRequest,
@@ -974,7 +975,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         resolved = _resolved_turn_metadata(payload, profile)
         partition = detail.partition
         agent_key = payload.agent or detail.agent
-        # Preserve legacy restrictions verbatim, including an explicit empty list.
+        # Keep the original column values stable for replay identity.
         selected_tools = detail.selected_tool_names
         tool_profile_id = detail.tool_profile_id
         request_metadata = {
@@ -1037,13 +1038,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         "model_id": request_metadata["resolved_model"],
         "history": history,
         "history_partition": partition,
-        "tool_profile_id": tool_profile_id,
     }
-    if selected_tools is not None:
-        execution_kwargs["selected_tool_names"] = selected_tools
-    execution_payload = AgentQueryRequest(
-        **execution_kwargs,
-    )
     try:
         with bind_project(project_access):
             if project_access is not None:
@@ -1103,8 +1098,11 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
 
     def execute_query(control):
         try:
+            names, profile_id = inherited_tool_restrictions(detail)
+            if names is not None:
+                execution_kwargs["selected_tool_names"] = names
             return query_agent(
-                execution_payload,
+                AgentQueryRequest(**execution_kwargs, tool_profile_id=profile_id),
                 action_provenance={
                     "source_kind": "conversation_message",
                     "conversation_id": str(conversation_id),

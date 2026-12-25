@@ -20,6 +20,13 @@ ConversationRole = Literal["user", "agent"]
 ConversationMessageStatus = Literal["pending", "completed", "failed", "interrupted"]
 
 
+def saved_tool_names(value: object) -> list[str]:
+    """A present but malformed selection grants no reads."""
+    if isinstance(value, list) and all(isinstance(name, str) and name.strip() for name in value):
+        return value
+    return []
+
+
 def normalize_title(value: str) -> str:
     normalized = " ".join(value.split())
     if not normalized:
