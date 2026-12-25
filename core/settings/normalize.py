@@ -9,23 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from core.config_documents import deep_merge
-from urllib.parse import urlparse
 
 from core.agent.model_catalog import (
+    CLOUD_MODEL_PROFILES,
     DEFAULT_APEX_MODEL,
-    DEFAULT_LOCAL_MODEL,
-    DEFAULT_LOCAL_RUNTIME,
-    get_model_profile,
     reconcile_cloud_model,
-    reconcile_local_context_window,
-    reconcile_local_model,
-    reconcile_local_reasoning_mode,
     reconcile_model_reasoning,
 )
-from core.config import is_dev_mode
 from core.settings.models import (
     ActivityReportFolderSettings,
-    VALID_AGENT_KEYS,
     VALID_VOICE_ENGINES,
     VALID_VOICE_GENDERS,
     VALID_VOICE_MODES,
@@ -35,15 +27,11 @@ from core.settings.models import (
     DesktopSettings,
     DeviceContextSettings,
     FeaturesSettings,
-    LocalSettings,
     FootballSettings,
     FootballTeamSettings,
-    LlamaCppSettings,
     MicrosoftTodoSettings,
     MarketSettings,
     McpServerEnablementSettings,
-    CloudHostedToolsSettings,
-    CloudSettings,
     McpServersSettings,
     McpSettings,
     MCP_PROVIDER_IDS,
@@ -78,23 +66,12 @@ EDITABLE_ROOT_KEYS: frozenset[str] = frozenset(
         "tool_profiles",
         "tts_settings",
         "mcp",
-        "llama_cpp",
         "microsoft_todo",
         "activity_report_folder",
         "desktop",
         "device_context",
     }
 )
-_DEFAULT_LLAMA_CPP_HOST = "http://127.0.0.1:8080"
-_LLAMA_CPP_FILE_ONLY_KEYS: frozenset[str] = frozenset(
-    {
-        "idle_unload_timeout_minutes",
-        "manual_unload_enabled",
-        "request_timeout_seconds",
-        "resource_gates",
-    }
-)
-_LOOPBACK_HOSTNAMES: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 _TOOL_PROFILE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,79}$", re.IGNORECASE)
 
 
@@ -120,7 +97,7 @@ def normalize_layer(
     """
     Normalize one config layer for editable runtime settings.
 
-    Reject retired Agent/provider/runtime fields and warn before dropping
+    Ignore retired generation settings and warn before dropping
     unknown keys from editable sections.
     """
     if not isinstance(raw, dict):
@@ -139,6 +116,7 @@ def normalize_layer(
                 "cortex_conversations",
                 "gemini",
                 "llama_cpp",
+                "ollama",
             ):
                 _LOGGER.warning(
                     "Ignoring unknown config key %r in %s.",
@@ -209,10 +187,6 @@ def normalize_layer(
             mcp = _normalize_mcp_settings(value, layer_name, issues)
             if mcp:
                 normalized["mcp"] = mcp
-        elif key == "llama_cpp":
-            llama_cpp = _normalize_llama_cpp(value, layer_name, issues)
-            if llama_cpp:
-                normalized["llama_cpp"] = llama_cpp
         elif key == "microsoft_todo":
             microsoft_todo = _normalize_microsoft_todo(value, layer_name, issues)
             if microsoft_todo is not None:
@@ -551,164 +525,6 @@ def _normalize_market(
     return {"symbols": normalized_symbols}
 
 
-def _normalize_llama_cpp_host(
-    value: Any,
-    *,
-    layer_name: str,
-    issues: NormalizationIssues | None,
-) -> str | None:
-    """Validate and normalize a loopback llama.cpp router URL."""
-    if not isinstance(value, str):
-        _record_error(issues, "llama_cpp.host must be a string")
-        _LOGGER.warning("llama_cpp.host in %s must be a string; ignoring.", layer_name)
-        return None
-
-    candidate = value.strip().rstrip("/")
-    if not candidate:
-        _record_error(issues, "llama_cpp.host must be a non-empty loopback HTTP URL")
-        return None
-
-    try:
-        parsed = urlparse(candidate)
-        if parsed.scheme != "http":
-            _record_error(issues, "llama_cpp.host must use HTTP")
-            return None
-        if parsed.username or parsed.password:
-            _record_error(issues, "llama_cpp.host must not include credentials")
-            return None
-        if parsed.query or parsed.fragment:
-            _record_error(issues, "llama_cpp.host must not include query strings or fragments")
-            return None
-        if parsed.path not in {"", "/"}:
-            _record_error(issues, "llama_cpp.host must not include a path")
-            return None
-
-        hostname = (parsed.hostname or "").lower()
-        port = parsed.port
-    except ValueError:
-        _record_error(issues, "llama_cpp.host must be a valid loopback HTTP URL")
-        return None
-
-    if hostname not in _LOOPBACK_HOSTNAMES:
-        _record_error(
-            issues,
-            "llama_cpp.host must target a loopback address (127.0.0.1, localhost, or [::1])",
-        )
-        return None
-
-    if port is None or port < 1 or port > 65535:
-        _record_error(issues, "llama_cpp.host must include a valid port")
-        return None
-
-    if hostname == "::1":
-        return f"http://[::1]:{port}"
-    return f"http://{hostname}:{port}"
-
-
-def _normalize_llama_cpp_path(
-    value: Any,
-    *,
-    field_name: str,
-    issues: NormalizationIssues | None,
-) -> str | None:
-    """Normalize a machine-local filesystem path string without existence checks."""
-    if not isinstance(value, str):
-        _record_error(issues, f"llama_cpp.{field_name} must be a string")
-        return None
-    candidate = value.strip()
-    if "\x00" in candidate:
-        _record_error(issues, f"llama_cpp.{field_name} must not contain null bytes")
-        return None
-    return candidate
-
-
-def _normalize_llama_cpp(
-    value: Any, layer_name: str, issues: NormalizationIssues | None
-) -> dict[str, Any]:
-    """Extract editable llama.cpp fields while leaving advanced config file-only."""
-    result: dict[str, Any] = {}
-    if not isinstance(value, dict):
-        if value is not None:
-            _record_error(issues, "llama_cpp must be a JSON object")
-            _LOGGER.warning('Config key "llama_cpp" in %s must be a JSON object.', layer_name)
-        return result
-
-    editable_keys = {
-        "enabled",
-        "managed",
-        "host",
-        "executable_path",
-        "preset_path",
-    }
-    for key in value:
-        if key not in editable_keys and not (
-            layer_name == "config.json" and key in _LLAMA_CPP_FILE_ONLY_KEYS
-        ):
-            _LOGGER.warning(
-                "Ignoring non-editable llama_cpp key %r in %s.",
-                key,
-                layer_name,
-            )
-
-    enabled = value.get("enabled")
-    if isinstance(enabled, bool):
-        result["enabled"] = enabled
-    elif enabled is not None:
-        _record_error(issues, "llama_cpp.enabled must be a boolean")
-
-    managed = value.get("managed")
-    if isinstance(managed, bool):
-        result["managed"] = managed
-    elif managed is not None:
-        _record_error(issues, "llama_cpp.managed must be a boolean")
-
-    if "host" in value:
-        host = _normalize_llama_cpp_host(
-            value.get("host"),
-            layer_name=layer_name,
-            issues=issues,
-        )
-        if host is not None:
-            result["host"] = host
-
-    if "executable_path" in value:
-        executable_path = _normalize_llama_cpp_path(
-            value.get("executable_path"),
-            field_name="executable_path",
-            issues=issues,
-        )
-        if executable_path is not None:
-            result["executable_path"] = executable_path
-
-    if "preset_path" in value:
-        preset_path = _normalize_llama_cpp_path(
-            value.get("preset_path"),
-            field_name="preset_path",
-            issues=issues,
-        )
-        if preset_path is not None:
-            result["preset_path"] = preset_path
-
-    managed_effective = result.get("managed")
-    if managed_effective is True:
-        executable = result.get("executable_path")
-        preset = result.get("preset_path")
-        # When only toggling managed, require both path keys in this layer or
-        # leave validation to the merged snapshot below.
-        if "executable_path" in value and not (isinstance(executable, str) and executable):
-            _record_error(
-                issues,
-                "llama_cpp.managed requires a non-empty executable_path",
-            )
-        if "preset_path" in value and not (isinstance(preset, str) and preset):
-            _record_error(
-                issues,
-                "llama_cpp.managed requires a non-empty preset_path",
-            )
-
-    return result
-
-
 def _normalize_mcp_settings(
     value: Any, layer_name: str, issues: NormalizationIssues | None
 ) -> dict[str, Any]:
@@ -848,7 +664,7 @@ def _saved_model_id(model: str) -> str:
 def _normalize_agent_settings(
     value: Any, layer_name: str, errors: NormalizationIssues | None
 ) -> dict[str, Any]:
-    """Normalize the current v20 APEX Agent settings shape."""
+    """Read cloud preferences independently of the selected generation model."""
     if not isinstance(value, dict):
         if value is not None:
             _record_error(errors, "ask_apex must be a JSON object")
@@ -868,7 +684,6 @@ def _normalize_agent_settings(
             _record_error(errors, f"ask_apex.{key} must be a boolean")
 
     cloud_raw = value.get("cloud")
-    local_raw = value.get("local")
     cloud: dict[str, Any] = {}
     if isinstance(cloud_raw, dict):
         raw_model = cloud_raw.get("last_model")
@@ -876,9 +691,8 @@ def _normalize_agent_settings(
             cloud["last_model"] = reconcile_cloud_model(_saved_model_id(raw_model.strip()))
         raw_effort = cloud_raw.get("effort")
         if isinstance(raw_effort, str):
-            effort = reconcile_model_reasoning(cloud.get("last_model", DEFAULT_APEX_MODEL), raw_effort)
-            if effort is not None:
-                cloud["effort"] = effort
+            # An override can inherit its model from a lower layer.
+            cloud["effort"] = raw_effort
         if isinstance(cloud_raw.get("personal_context_enabled"), bool):
             cloud["personal_context_enabled"] = cloud_raw["personal_context_enabled"]
         hosted = cloud_raw.get("hosted_tools")
@@ -889,31 +703,11 @@ def _normalize_agent_settings(
     if cloud:
         result["cloud"] = cloud
 
-    local: dict[str, Any] = {}
-    if isinstance(local_raw, dict):
-        raw_model = local_raw.get("last_model")
-        if isinstance(raw_model, str):
-            local["last_model"] = reconcile_local_model(raw_model.strip())
-        model = local.get("last_model", DEFAULT_LOCAL_MODEL)
-        window = local_raw.get("context_window")
-        profile = get_model_profile(model)
-        if isinstance(window, int) and not isinstance(window, bool):
-            local["context_window"] = reconcile_local_context_window(profile.provider if profile else DEFAULT_LOCAL_RUNTIME, model, window)
-        reasoning = local_raw.get("reasoning_mode")
-        if isinstance(reasoning, str):
-            local["reasoning_mode"] = reconcile_local_reasoning_mode(model, reasoning)
-        if isinstance(local_raw.get("personal_context_enabled"), bool):
-            local["personal_context_enabled"] = local_raw["personal_context_enabled"]
-    elif local_raw is not None:
-        _record_error(errors, "ask_apex.local must be an object")
-    if local:
-        result["local"] = local
+    if "selected_model" in value:
+        raw = value["selected_model"]
+        model = _saved_model_id(raw.strip()) if isinstance(raw, str) else None
+        result["selected_model"] = model if model in CLOUD_MODEL_PROFILES else None
 
-    selected = value.get("selected_model")
-    if isinstance(selected, str):
-        selected = _saved_model_id(selected)
-        if get_model_profile(selected):
-            result["selected_model"] = selected
     return result
 
 
@@ -1016,9 +810,11 @@ def _normalize_tool_profiles(
         else:
             defaults: dict[str, str] = {}
             for runtime, profile_id in defaults_raw.items():
+                if isinstance(runtime, str) and runtime.strip().lower() == "local":
+                    continue
                 if (
                     isinstance(runtime, str)
-                    and runtime.strip().lower() in {"cloud", "local"}
+                    and runtime.strip().lower() == "cloud"
                     and isinstance(profile_id, str)
                     and profile_id.strip()
                 ):
@@ -1193,6 +989,11 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
         context_vault = ContextVaultSettings.model_validate(context_vault_raw)
     except Exception:
         context_vault = ContextVaultSettings()
+    cloud = agent_settings.get("cloud", {})
+    if "effort" in cloud:
+        cloud["effort"] = reconcile_model_reasoning(
+            cloud.get("last_model", DEFAULT_APEX_MODEL), cloud["effort"]
+        )
     agent_settings_snapshot = AgentSettings.model_validate(agent_settings)
     custom_profiles: list[ToolProfile] = []
     for raw_profile in tool_profiles_raw.get("custom_profiles", []):
@@ -1222,7 +1023,7 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
         {
             str(runtime).strip().lower(): str(profile_id).strip().lower()
             for runtime, profile_id in defaults_raw.items()
-            if str(runtime).strip().lower() in {"cloud", "local"} and str(profile_id).strip()
+            if str(runtime).strip().lower() == "cloud" and str(profile_id).strip()
         }
         if isinstance(defaults_raw, dict)
         else {}
@@ -1258,38 +1059,6 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
                 if isinstance(mcp_servers_raw.get(provider, {}), dict)
             }
         ),
-    )
-    llama_cpp_raw = (
-        merged.get("llama_cpp") if isinstance(merged.get("llama_cpp"), dict) else {}
-    )
-    llama_host = llama_cpp_raw.get("host", _DEFAULT_LLAMA_CPP_HOST)
-    if not isinstance(llama_host, str) or not llama_host.strip():
-        llama_host = _DEFAULT_LLAMA_CPP_HOST
-    else:
-        llama_host = llama_host.strip().rstrip("/")
-    executable_path = llama_cpp_raw.get("executable_path", "")
-    if not isinstance(executable_path, str):
-        executable_path = ""
-    else:
-        executable_path = executable_path.strip()
-    preset_path = llama_cpp_raw.get("preset_path", "")
-    if not isinstance(preset_path, str):
-        preset_path = ""
-    else:
-        preset_path = preset_path.strip()
-    managed = bool(llama_cpp_raw.get("managed", False))
-    if managed and (not executable_path or not preset_path):
-        _LOGGER.warning(
-            "llama_cpp.managed requires executable_path and preset_path; "
-            "treating managed as false."
-        )
-        managed = False
-    llama_cpp = LlamaCppSettings(
-        enabled=bool(llama_cpp_raw.get("enabled", False)),
-        managed=managed,
-        host=llama_host,
-        executable_path=executable_path,
-        preset_path=preset_path,
     )
     microsoft_todo_raw = (
         merged.get("microsoft_todo")
@@ -1343,7 +1112,6 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
         tool_profiles=tool_profiles,
         voice=voice,
         mcp=mcp,
-        llama_cpp=llama_cpp,
         microsoft_todo=microsoft_todo,
         activity_report_folder=activity_report_folder,
         desktop=desktop,
@@ -1402,9 +1170,9 @@ def patch_to_ondisk(patch: SettingsPatch) -> dict[str, Any]:
         if context_vault:
             ondisk["context_vault"] = context_vault
     if patch.ask_apex is not None:
-        agent_settings_payload: dict[str, Any] = {}
-        agent_settings_patch = patch.ask_apex.model_dump(exclude_none=True)
-        agent_settings_payload.update(agent_settings_patch)
+        agent_settings_payload = patch.ask_apex.model_dump(exclude_none=True)
+        if "selected_model" in patch.ask_apex.model_fields_set:
+            agent_settings_payload["selected_model"] = patch.ask_apex.selected_model
         if agent_settings_payload:
             ondisk["ask_apex"] = agent_settings_payload
     if patch.tool_profiles is not None:
@@ -1446,20 +1214,6 @@ def patch_to_ondisk(patch: SettingsPatch) -> dict[str, Any]:
                 mcp["servers"] = servers
         if mcp:
             ondisk["mcp"] = mcp
-    if patch.llama_cpp is not None:
-        llama_cpp: dict[str, Any] = {}
-        if patch.llama_cpp.enabled is not None:
-            llama_cpp["enabled"] = patch.llama_cpp.enabled
-        if patch.llama_cpp.managed is not None:
-            llama_cpp["managed"] = patch.llama_cpp.managed
-        if patch.llama_cpp.host is not None:
-            llama_cpp["host"] = patch.llama_cpp.host
-        if patch.llama_cpp.executable_path is not None:
-            llama_cpp["executable_path"] = patch.llama_cpp.executable_path
-        if patch.llama_cpp.preset_path is not None:
-            llama_cpp["preset_path"] = patch.llama_cpp.preset_path
-        if llama_cpp:
-            ondisk["llama_cpp"] = llama_cpp
     if patch.microsoft_todo is not None and patch.microsoft_todo.reminder_list_id is not None:
         ondisk["microsoft_todo"] = {
             "reminder_list_id": patch.microsoft_todo.reminder_list_id,

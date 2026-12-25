@@ -274,33 +274,9 @@ class RuntimeSettingsStore:
                 + "; ".join(next_issues.errors)
             )
         next_merged = deep_merge(self._base_ondisk, next_local)
-        llama_merged = (
-            next_merged.get("llama_cpp")
-            if isinstance(next_merged.get("llama_cpp"), dict)
-            else {}
-        )
-        if llama_merged.get("managed") is True:
-            executable = llama_merged.get("executable_path", "")
-            preset = llama_merged.get("preset_path", "")
-            if not (
-                isinstance(executable, str)
-                and executable.strip()
-                and isinstance(preset, str)
-                and preset.strip()
-            ):
-                raise SettingsPersistenceError(
-                    "Refusing to persist invalid settings: "
-                    "llama_cpp.managed requires non-empty executable_path and preset_path"
-                )
         next_snapshot = snapshot_from_merged(next_merged)
-        if next_snapshot.llama_cpp.managed and (
-            not next_snapshot.llama_cpp.executable_path
-            or not next_snapshot.llama_cpp.preset_path
-        ):
-            raise SettingsPersistenceError(
-                "Refusing to persist invalid settings: "
-                "llama_cpp.managed requires non-empty executable_path and preset_path"
-            )
+        if "selected_model" in next_local.get("ask_apex", {}):
+            next_raw["ask_apex"]["selected_model"] = next_snapshot.ask_apex.selected_model
         return next_raw, next_local, next_issues, next_snapshot
 
     def _load_latest_raw_for_write(self) -> dict[str, Any]:

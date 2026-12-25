@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import ctypes
 import hashlib
 import hmac
@@ -498,6 +499,31 @@ def _is_source_checkout(source: Path) -> bool:
     return all(_is_regular_file(source / name) for name in ("pyproject.toml", "launcher.py"))
 
 
+# Setup runs before application configuration can be loaded. Keep this import
+# policy in sync with the generation catalog via the catalog parity test.
+_IMPORT_CLOUD_MODELS = frozenset({
+    "meta/muse-ember-1.1", "z-ai/glm-5.3-flash", "openai/gpt-6-luna", "gemini-helium",
+})
+
+
+def _migrate_generation_settings(config: dict) -> None:
+    for key in ("llama_cpp", "ollama", "local_agent_system_prompt"):
+        config.pop(key, None)
+    agent = config.get("ask_apex")
+    if not isinstance(agent, dict):
+        return
+    agent.pop("local", None)
+    if "selected_model" in agent:
+        raw = agent["selected_model"]
+        model = raw.strip() if isinstance(raw, str) else None
+        if model == "gemini-3.7-flash":
+            model = "gemini-helium"
+        agent["selected_model"] = model if model in _IMPORT_CLOUD_MODELS else None
+    cloud = agent.get("cloud")
+    if isinstance(cloud, dict) and cloud.get("last_model") == "gemini-3.7-flash":
+        cloud["last_model"] = "gemini-helium"
+
+
 def _config_delta(value: object, snapshot: object) -> object:
     """Keep source edits and drop values that still match the v2.0.0 snapshot."""
     if isinstance(value, dict) and isinstance(snapshot, dict):
@@ -638,8 +664,6 @@ def _reference_plan(
         prepared[".env"] = encoded
 
     json_references = {
-        ("llama_cpp", "executable_path"): "Local model executable",
-        ("llama_cpp", "preset_path"): "Local model preset",
         ("activity_report_folder", "folder_path"): "Activity report folder",
     }
     for config_name in ("config.json", "config.local.json"):
@@ -667,16 +691,17 @@ def _reference_plan(
                     "total_bytes": 0,
                 })
                 warnings.append("external_path_needs_review")
-        if (
-            config_name == "config.json"
-            and isinstance(config_value, dict)
-            and _is_source_checkout(source)
-        ):
-            kept = _config_delta(config_value, V2_0_0_CONFIG)
+        if not isinstance(config_value, dict):
+            continue
+        payload = copy.deepcopy(config_value)
+        _migrate_generation_settings(payload)
+        if config_name == "config.json" and _is_source_checkout(source):
+            kept = _config_delta(payload, V2_0_0_CONFIG)
             payload = {} if kept is _DROP else kept
             if _omitted_source_key(config_value, payload):
                 warnings.append("configuration_needs_review")
-            prepared["config.json"] = (
+        if payload != config_value:
+            prepared[config_name] = (
                 json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
             ).encode("utf-8")
     return list(dict.fromkeys(warnings)), references, prepared

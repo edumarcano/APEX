@@ -15,7 +15,6 @@ from core.settings.models import (
     AgentSettingsPatch,
     CloudSettingsPatch,
     FeaturesPatch,
-    LocalSettingsPatch,
     SettingsPatch,
 )
 from core.settings.normalize import NormalizationIssues, normalize_layer
@@ -84,7 +83,6 @@ class SettingsStoreTests(unittest.TestCase):
 
         self.assertEqual(settings.selected_model, "meta/muse-ember-1.1")
         self.assertEqual(settings.cloud.effort, "low")
-        self.assertEqual(settings.local.context_window, 16384)
 
     def test_ui_experience_defaults_and_persists_across_reload(self) -> None:
         store = self._store()
@@ -222,36 +220,64 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertFalse(updated.calendar)
         self.assertFalse(hasattr(updated, "news"))
 
-    def test_model_selection_updates_the_matching_runtime_memory(self) -> None:
-        store = self._store()
-        settings = store.apply_patch(
-            SettingsPatch(
-                ask_apex=AgentSettingsPatch(
-                    selected_model="gemma-4-E2B-Q4_K_M.gguf",
-                    local=LocalSettingsPatch(context_window=32768),
-                )
-            )
-        ).ask_apex
+    def test_retired_choices_remain_unselected_after_unrelated_write_and_restart(self) -> None:
+        for model in ("gemma-4-E2B-Q4_K_M.gguf", "unknown", None, []):
+            for consent in (False, True):
+                with self.subTest(model=model, consent=consent):
+                    _write_json(self.local_path, {
+                        "llama_cpp": {"managed": True, "host": []},
+                        "user_designation": "Operator",
+                        "ask_apex": {
+                            "selected_model": model,
+                            "local": {"personal_context_enabled": True, "context_window": []},
+                            "cloud": {"personal_context_enabled": consent, "effort": "high"},
+                        },
+                    })
+                    store = self._store()
+                    self.assertIsNone(store.get_snapshot().ask_apex.selected_model)
+                    store.apply_patch(SettingsPatch(ask_apex=AgentSettingsPatch(enabled=False)))
+                    written = json.loads(self.local_path.read_text(encoding="utf-8"))
+                    self.assertIsNone(written["ask_apex"]["selected_model"])
+                    snapshot = self._store().get_snapshot()
+                    self.assertEqual(snapshot.user_designation, "Operator")
+                    self.assertIsNone(snapshot.ask_apex.selected_model)
+                    self.assertEqual(snapshot.ask_apex.cloud.personal_context_enabled, consent)
+                    self.assertEqual(snapshot.ask_apex.cloud.effort, "high")
 
-        self.assertEqual(settings.selected_model, "gemma-4-E2B-Q4_K_M.gguf")
-        self.assertEqual(settings.local.last_model, "gemma-4-E2B-Q4_K_M.gguf")
-        self.assertEqual(settings.local.context_window, 32768)
-        written = json.loads(self.local_path.read_text(encoding="utf-8"))
-        self.assertEqual(written["ask_apex"]["selected_model"], settings.selected_model)
+    def test_operator_selection_and_inherited_cloud_effort_survive_invalid_local_fields(self) -> None:
+        operator = self.config_path.with_name("operator.json")
+        _write_json(operator, {
+            "llama_cpp": "invalid",
+            "ask_apex": {
+                "selected_model": "retired",
+                "cloud": {"last_model": "openai/gpt-6-luna", "personal_context_enabled": True},
+            },
+        })
+        _write_json(self.local_path, {"ask_apex": {"cloud": {"effort": "none"}, "local": []}})
+        store = RuntimeSettingsStore(
+            config_path=self.config_path, operator_config_path=operator, local_config_path=self.local_path,
+        )
+        store.apply_patch(SettingsPatch(ask_apex=AgentSettingsPatch(enabled=False)))
+        agent = store.reload().ask_apex
+        self.assertIsNone(agent.selected_model)
+        self.assertEqual(agent.cloud.effort, "none")
+        self.assertTrue(agent.cloud.personal_context_enabled)
 
-    def test_cloud_and_local_controls_are_independent(self) -> None:
+    def test_explicit_null_patch_clears_the_default(self) -> None:
+        self._store().apply_patch(SettingsPatch(ask_apex=AgentSettingsPatch(selected_model=None)))
+        self.assertIsNone(self._store().get_snapshot().ask_apex.selected_model)
+
+    def test_cloud_controls_persist(self) -> None:
         settings = self._store().apply_patch(
             SettingsPatch(
                 ask_apex=AgentSettingsPatch(
                     cloud=CloudSettingsPatch(effort="high", personal_context_enabled=True),
-                    local=LocalSettingsPatch(personal_context_enabled=True),
                 )
             )
         ).ask_apex
 
         self.assertEqual(settings.cloud.effort, "high")
         self.assertTrue(settings.cloud.personal_context_enabled)
-        self.assertTrue(settings.local.personal_context_enabled)
 
     def test_activity_report_folder_settings_persist_only_in_the_local_layer(self) -> None:
         folder = self._temp_root() / "synced reports"

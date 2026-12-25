@@ -92,12 +92,13 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(payload["settings"]["voice"]["mode"], "automatic")
         self.assertTrue(payload["settings"]["modules"]["f1"])
         ask_apex = payload["settings"]["ask_apex"]
-        self.assertEqual(ask_apex["selected_model"], "meta/muse-ember-1.1")
+        self.assertIsNone(ask_apex["selected_model"])
         self.assertEqual(
             ask_apex["cloud"]["last_model"],
             "meta/muse-ember-1.1",
         )
-        self.assertEqual(ask_apex["local"]["last_model"], "gemma-4-E2B-Q4_K_M.gguf")
+        self.assertNotIn("local", ask_apex)
+        self.assertNotIn("llama_cpp", payload["settings"])
         self.assertTrue(ask_apex["cloud"]["hosted_tools"]["google_maps"])
         self.assertEqual(payload["settings"]["voice"]["engine"], "google")
         self.assertEqual(
@@ -459,6 +460,7 @@ class SettingsApiTests(unittest.TestCase):
             {"briefing": {"default_mode": "unknown-mode"}},
             {"ask_apex": {"cloud": {"provider": "gemini"}}},
             {"ask_apex": {"local": {"runtime": "ollama"}}},
+            {"llama_cpp": {"enabled": True}},
         ):
             with self.subTest(payload=payload):
                 response = self.client.patch("/api/v1/settings", json=payload)
@@ -621,18 +623,11 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertIn("config.local.json", response.json()["detail"])
 
-    def test_config_boot_reads_store_including_selected_local_model(self) -> None:
-        self.store.apply_patch(
-            SettingsPatch.model_validate(
-                {
-                    "ask_apex": {
-                        "enabled": False,
-                        "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
-                        "local": {"last_model": "gemma-4-E2B-Q4_K_M.gguf"},
-                    }
-                }
-            )
-        )
+    def test_config_boot_reads_retired_selection_as_unselected(self) -> None:
+        _write_json(self.local_path, {
+            "ask_apex": {"enabled": False, "selected_model": "gemma-4-E2B-Q4_K_M.gguf"},
+        })
+        self.store.reload()
         with mock.patch("core.agent.catalog.is_dev_mode", return_value=False):
             response = self.client.get("/api/v1/config")
         self.assertEqual(response.status_code, 200)
@@ -640,8 +635,17 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(payload["cortex_initial_selection"]["agent"], "apex")
         self.assertEqual(payload["cortex_initial_selection"]["display_name"], "Lynx")
         self.assertEqual(payload["cortex_initial_selection"]["canonical_name"], "APEX Agent")
-        self.assertEqual(payload["cortex_initial_selection"]["model_id"], "gemma-4-E2B-Q4_K_M.gguf")
-        self.assertEqual(payload["cortex_initial_selection"]["runtime"], "local")
+        self.assertIsNone(payload["cortex_initial_selection"]["model_id"])
+        with mock.patch("core.api.routers.cortex.get_settings_store", return_value=self.store):
+            catalog = self.client.get("/api/v1/cortex/agent")
+        self.assertEqual(catalog.status_code, 200)
+        self.assertIsNone(catalog.json()["selected_model"])
+        patched = self.client.patch("/api/v1/settings", json={"features": {"weather": False}})
+        self.assertEqual(patched.status_code, 200)
+        self.assertIsNone(patched.json()["settings"]["ask_apex"]["selected_model"])
+        self.store.reload()
+        settings = self.client.get("/api/v1/settings").json()["settings"]
+        self.assertIsNone(settings["ask_apex"]["selected_model"])
         self.assertFalse(payload["ask_apex_enabled"])
         self.assertIn("max_recent_conversation_messages", payload)
         self.assertIn("dev_mode_active", payload)
@@ -654,26 +658,18 @@ class SettingsApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-    def test_local_model_remains_a_valid_selected_model(self) -> None:
+    def test_local_model_is_rejected(self) -> None:
         response = self.client.patch(
             "/api/v1/settings",
             json={
                 "ask_apex": {
                     "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
-                    "local": {"last_model": "gemma-4-E2B-Q4_K_M.gguf"},
                 }
             },
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json()["settings"]["ask_apex"]["selected_model"],
-            "gemma-4-E2B-Q4_K_M.gguf",
-        )
-        with mock.patch("core.agent.catalog.is_dev_mode", return_value=False):
-            config_payload = self.client.get("/api/v1/config").json()
-        self.assertEqual(config_payload["cortex_initial_selection"]["agent"], "apex")
-        self.assertEqual(config_payload["cortex_initial_selection"]["display_name"], "Lynx")
-        self.assertEqual(config_payload["cortex_initial_selection"]["canonical_name"], "APEX Agent")
+
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse(self.local_path.exists())
 
     def test_agent_display_name_round_trips_and_feeds_config(self) -> None:
         response = self.client.patch(

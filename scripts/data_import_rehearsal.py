@@ -205,6 +205,10 @@ def seed(profile: Path) -> dict[str, Any]:
     (profile / "config.json").write_text(json.dumps({"fixture": "data_import_rehearsal"}, indent=2) + "\n", encoding="utf-8")
     (profile / "config.local.json").write_text(json.dumps({
         "context_vault": {"path": str(vault_destination)},
+        "ask_apex": {
+            "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
+            "local": {"personal_context_enabled": True},
+        },
         "llama_cpp": {
             "enabled": False,
             "managed": False,
@@ -339,16 +343,27 @@ def verify(profile: Path) -> dict[str, Any]:
         raise RuntimeError("local credential JSON did not survive import")
     local_config = json.loads((profile / "config.local.json").read_text(encoding="utf-8"))
     external_models = profile.parent / "external-models"
-    if local_config.get("ollama", {}).get("enabled") is not False:
+    # Upgrade smoke also verifies earlier fixtures in place, before any copy import.
+    agent = local_config.get("ask_apex", {})
+    if "llama_cpp" not in local_config:
+        if (
+            "selected_model" not in agent
+            or agent["selected_model"] is not None
+            or "local" in agent
+            or agent.get("cloud", {}).get("personal_context_enabled")
+        ):
+            raise RuntimeError("retired model or private context migrated to cloud")
+    if local_config.get("ollama", {}).get("enabled", False) is not False:
         raise RuntimeError("rehearsal profile did not disable operator-local Ollama discovery")
     for key, name, expected_bytes in (
         ("executable_path", "llama-server.exe", b"synthetic external model server reference"),
         ("preset_path", "apex-local-models.preset.ini", b"# synthetic fixture preset\n"),
     ):
-        expected_reference = str((external_models / name).resolve())
         external_path = external_models / name
-        if local_config.get("llama_cpp", {}).get(key) != expected_reference or not external_path.is_file() or external_path.read_bytes() != expected_bytes:
-            raise RuntimeError(f"external model reference was not preserved: {key}")
+        if "llama_cpp" in local_config and local_config["llama_cpp"].get(key) != str(external_path.resolve()):
+            raise RuntimeError(f"external model reference changed: {key}")
+        if not external_path.is_file() or external_path.read_bytes() != expected_bytes:
+            raise RuntimeError(f"external model file was not preserved: {key}")
     for relative, expected in (
         ("weights/fastembed/fixture-model.bin", FASTEMBED_FIXTURE_BYTES),
         ("core/weights/kokoro/fixture-model.bin", b"managed kokoro fixture bytes"),
