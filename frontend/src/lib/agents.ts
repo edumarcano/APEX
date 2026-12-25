@@ -2,8 +2,6 @@ import type {
   AgentKey,
   CloudEffort,
   HostedTool,
-  LocalReasoningMode,
-  LocalRuntime,
   ModelCatalogEntry,
 } from '../types/telemetry'
 
@@ -19,9 +17,6 @@ export function isAgentKey(value: unknown): value is AgentKey {
 }
 
 export function providerDisplayName(provider: string | null | undefined): string {
-  if (provider === 'llama_cpp') {
-    return 'llama.cpp'
-  }
   if (provider === 'openrouter') {
     return 'OpenRouter'
   }
@@ -33,16 +28,10 @@ export function providerDisplayName(provider: string | null | undefined): string
 
 export function formatAgentPricing(entry: ModelCatalogEntry | null | undefined): string {
   if (!entry?.pricing) {
-    if (entry?.runtime === 'local') return 'Local · No provider charge'
     return 'Standard pricing'
   }
-  const { billing_basis, input_per_million, output_per_million } = entry.pricing
-  if (billing_basis === 'local') return 'Local · No provider charge'
+  const { input_per_million, output_per_million } = entry.pricing
   return `$${input_per_million.toFixed(2)}/M in · $${output_per_million.toFixed(2)}/M out`
-}
-
-export function runtimeDisplayName(runtime?: LocalRuntime): string {
-  return runtime === 'llama_cpp' ? 'llama.cpp' : 'llama.cpp'
 }
 
 /** Compact label for known context-window sizes (e.g. 8192 → 8K, 1048576 → 1M). */
@@ -92,19 +81,6 @@ export function formatReasoningLabel(option: string | null | undefined): string 
   }
 }
 
-/** Local wire values (`none` | `focused`) use Cortex-facing labels (None / High). */
-export function formatLocalReasoningLabel(mode: string | null | undefined): string {
-  if (!mode) return ''
-  switch (mode.trim().toLowerCase()) {
-    case 'none':
-      return 'None'
-    case 'focused':
-      return 'High'
-    default:
-      return formatReasoningLabel(mode)
-  }
-}
-
 export function findModelCatalogEntry(
   modelId: string,
   catalog: readonly ModelCatalogEntry[],
@@ -144,42 +120,4 @@ export function resolveLowestReasoningEffort(
     if (options.includes(candidate)) return candidate
   }
   return options[0] ?? null
-}
-
-export interface AgentTurnOverrides {
-  agent: AgentKey
-  modelId: string
-  effort: CloudEffort | null
-  contextWindow: number | null
-  localReasoningMode: LocalReasoningMode | null
-}
-
-export interface AgentTurnPreferences {
-  effort: CloudEffort
-  contextWindow: number
-  localReasoningMode: LocalReasoningMode
-}
-
-export function resolveAgentTurnOverrides(
-  modelEntry: ModelCatalogEntry | null | undefined,
-  preferences: AgentTurnPreferences,
-): AgentTurnOverrides {
-  if (!modelEntry || modelEntry.runtime === 'local') {
-    const modelId = modelEntry?.model_id ?? 'gemma-4-E2B-Q4_K_M.gguf'
-    return {
-      agent: 'apex',
-      modelId,
-      effort: null,
-      contextWindow: preferences.contextWindow,
-      localReasoningMode: preferences.localReasoningMode,
-    }
-  }
-
-  return {
-    agent: 'apex',
-    modelId: modelEntry.model_id,
-    effort: preferences.effort,
-    contextWindow: null,
-    localReasoningMode: null,
-  }
 }

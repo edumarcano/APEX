@@ -56,17 +56,6 @@ describe('ApexLogo shell behavior', () => {
     }
   })
 
-  it('keeps the stage core during local model loading while the shell uses its orange wave', () => {
-    const { container } = render(
-      <ApexLogo status="loading" activity="speech_preparing" outerShellActivity="local_loading" />,
-    )
-
-    expect(container.querySelector('#gold-stage-1')).toHaveClass('apex-core-metal--purple-surge')
-    for (const segment of shellSegments(container)) {
-      expect(segment).toHaveClass('apex-blue-metal--rust-surge')
-    }
-  })
-
   it('fills the blue shell before usable telemetry has been collected', () => {
     const { container } = render(<ApexLogo status="idle" />)
 

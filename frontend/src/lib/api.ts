@@ -5,8 +5,6 @@ export const API_RUNTIME_IDENTITY = `${API_BASE}/api/v1/runtime`
 export const API_ENDPOINTS = {
   readiness: `${API_BASE}/api/v1/health/ready`,
   portfolio: `${API_BASE}/api/v1/portfolio`,
-  cortexLocalModelLoad: `${API_BASE}/api/v1/cortex/local-model/load`,
-  cortexLocalModelUnload: `${API_BASE}/api/v1/cortex/local-model/unload`,
   cortexAgent: `${API_BASE}/api/v1/cortex/agent`,
   cortexModelVerify: `${API_BASE}/api/v1/cortex/models/verify`,
   cortexConversations: `${API_BASE}/api/v1/cortex/conversations`,
@@ -33,6 +31,5 @@ export const API_ENDPOINTS = {
   config: `${API_BASE}/api/v1/config`,
   googleCalendarCalendars: `${API_BASE}/api/v1/google-calendar/calendars`,
   mcpStatus: `${API_BASE}/api/v1/mcp/status`,
-  llamaCppStatus: `${API_BASE}/api/v1/llama-cpp/status`,
   settings: `${API_BASE}/api/v1/settings`,
 } as const

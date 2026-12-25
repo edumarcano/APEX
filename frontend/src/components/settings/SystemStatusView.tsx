@@ -15,8 +15,6 @@ interface SystemStatusViewProps {
   baseline: RuntimeSettings | null
   providerRows: {
     cloud: { value: string; tone: SettingsStatusTone }
-    local: { value: string; tone: SettingsStatusTone }
-    activeModel: string
   }
   failedConnectors: string[]
   hasTelemetryEvidence: boolean
@@ -84,22 +82,12 @@ export default function SystemStatusView({
         id={`${titleId}-ai-providers`}
         title="AI Providers"
         icon={Server}
-        badgeText="Cloud & Local"
       >
         <div className="rounded-lg border border-white/5 bg-white/[0.02] px-3 py-1">
           <StatusRow
             label="Cloud models"
             value={providerRows.cloud.value}
             tone={providerRows.cloud.tone}
-          />
-          <StatusRow
-            label="Local models"
-            value={providerRows.local.value}
-            tone={providerRows.local.tone}
-          />
-          <StatusRow
-            label="Active local model"
-            value={providerRows.activeModel}
           />
         </div>
       </SettingsCard>

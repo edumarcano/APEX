@@ -1,5 +1,4 @@
 export type TtsEngine = 'google' | 'kokoro' | 'pyttsx3'
-export type LocalReasoningMode = 'none' | 'focused'
 
 export interface SystemDiagnostics {
   cpu: number | null
@@ -59,7 +58,6 @@ export interface WeatherTimelinePoint {
   precip_prob: number
 }
 
-export type AgentRuntime = 'cloud' | 'local'
 export type CloudEffort =
   | 'none'
   | 'minimal'
@@ -69,7 +67,6 @@ export type CloudEffort =
   | 'xhigh'
   | 'max'
 export type CloudProvider = 'openrouter' | 'gemini'
-export type LocalRuntime = 'llama_cpp'
 export type HostedTool = 'google_search' | 'google_maps'
 
 export type AgentKey = 'apex'
@@ -159,13 +156,6 @@ export interface ToolPreflightEstimate {
   can_proceed: boolean
 }
 
-export interface LocalContextUsage {
-  estimated_prompt_tokens: number
-  peak_prompt_tokens: number | null
-  context_window: number
-  history_messages_dropped: number
-}
-
 export type AgentAvailabilityStatus =
   | 'available'
   | 'busy'
@@ -181,16 +171,13 @@ export type AgentAvailabilityStatus =
   | 'provider_error'
   | 'unknown'
   | 'disabled'
-  | 'model_not_installed'
-  | 'insufficient_ram'
-  | 'cpu_overloaded'
 
 export type AgentStatusSource = 'configuration' | 'verification' | 'request' | 'runtime'
 
 export interface AgentPricingMetadata {
   currency: 'USD'
   pricing_version: string
-  billing_basis: 'standard' | 'local'
+  billing_basis: 'standard'
   input_per_million: number
   output_per_million: number
   cached_input_per_million: number | null
@@ -203,41 +190,19 @@ export interface AgentPricingMetadata {
 export interface ModelCatalogEntry {
   model_id: string
   display_name: string
-  provider: CloudProvider | LocalRuntime
-  runtime: AgentRuntime
+  provider: CloudProvider
+  runtime: 'cloud'
   hosted_capabilities: HostedTool[]
   pricing?: AgentPricingMetadata
   reasoning_options?: CloudEffort[] | null
   default_reasoning?: CloudEffort | null
-  context_options?: number[] | null
-  default_context_window?: number | null
-  high_resource_context_options?: number[] | null
   maximum_context_window?: number | null
-  reasoning_modes?: LocalReasoningMode[] | null
-  default_reasoning_mode?: LocalReasoningMode | null
   supports_encrypted_reasoning?: boolean
   credentials_configured?: boolean
   status?: AgentAvailabilityStatus
   status_source?: AgentStatusSource
   status_checked_at?: string | null
   reason?: string | null
-  active?: boolean
-  loading?: boolean
-  idle_unload_remaining_seconds?: number | null
-  loaded_model?: LocalLoadedModelStatus | null
-}
-
-export interface LocalLoadedModelStatus {
-  provider: 'llama_cpp'
-  name: string
-  model: string
-  state: 'unloaded' | 'loading' | 'loaded' | 'sleeping' | 'failed' | 'unknown'
-  context_window: number | null
-  size_bytes: number | null
-  size_vram_bytes: number | null
-  processor: string | null
-  context: string | null
-  expires_at: string | null
 }
 
 /** The singular native Agent response returned by `/api/v1/cortex/agent`. */
@@ -246,14 +211,13 @@ export interface CortexAgent {
   canonical_name?: string
   display_name: string
   description: string
-  selected_model: string
+  selected_model: string | null
   model_catalog: ModelCatalogEntry[]
 }
 
 export interface AgentInitialSelection {
-  runtime: AgentRuntime
   agent: AgentKey
-  modelId: string
+  modelId: string | null
   effort: CloudEffort | null
   sandboxMode?: boolean
 }
@@ -303,19 +267,13 @@ export type PreflightWarningCode =
   | 'network_trust_unknown'
   | 'running_on_battery'
   | 'rapid_connector_refresh'
-  | 'high_resource_local_agent'
 
 export type PreflightBlockerCode =
   | 'missing_credentials'
   | 'model_unreachable'
-  | 'model_not_installed'
-  | 'concurrent_local_execution'
-  | 'insufficient_ram'
-  | 'cpu_overloaded'
   | 'database_failure'
   | 'configuration_failure'
   | 'invalid_input'
-  | 'model_load_failure'
 
 export interface PreflightWarning {
   code: PreflightWarningCode

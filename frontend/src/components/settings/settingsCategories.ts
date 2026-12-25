@@ -65,7 +65,7 @@ export function getCategoryDirtyMap(
   return {
     projects: false,
     intelligence: Boolean(patch.user_designation !== undefined || patch.agent_display_name !== undefined ||
-      patch.ask_apex || patch.llama_cpp),
+      patch.ask_apex),
     integrations: Boolean(patch.features || patch.calendar || patch.mcp),
     desktop: Boolean(patch.desktop || patch.ui),
     system_status: false,
@@ -98,33 +98,4 @@ export function resolveConnectorStatus(
     return { value: 'Failed last refresh', tone: 'error' }
   }
   return { value: 'Clear last refresh', tone: 'ok' }
-}
-
-export function describeLlamaCppServerStatus(runtime: {
-  status: { state: string } | null
-  loading: boolean
-  unavailable: boolean
-}): string {
-  if (runtime.unavailable) {
-    return 'Status unavailable'
-  }
-  if (!runtime.status) {
-    return runtime.loading ? 'Checking…' : 'Unknown'
-  }
-  switch (runtime.status.state) {
-    case 'disabled':
-      return 'Disabled'
-    case 'external_connected':
-      return 'External server connected'
-    case 'managed_running':
-      return 'Managed server running'
-    case 'starting':
-      return 'Starting managed server'
-    case 'managed_stopped':
-      return 'Managed server stopped'
-    case 'startup_failed':
-      return 'Startup failed'
-    default:
-      return 'Unknown'
-  }
 }

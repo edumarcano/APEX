@@ -159,8 +159,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
         <footer className="lynx-footer">
           {chat.readOnly && <p role="status">Read-only. {chat.readOnly} Select New conversation to ask a question.</p>}
           {chat.error && <p role="alert">{chat.error}</p>}
-          {model.warning && <p role="status">{model.warning}</p>}
-          {!model.warning && model.routeError && <p role="status">{model.routeError}</p>}
+          {!chat.readOnly && model.warning && <p role="status">{model.warning}</p>}
           {model.status === 'failed' && <p role="alert">Could not verify saved settings. <button onClick={model.retry}>Retry</button></p>}
           {chat.context && <button className="lynx-item" onClick={() => chat.setContext(undefined)}>
             {chat.context.item_kind === 'github' ? 'GitHub item' : chat.context.item_kind} attached <X aria-label="Remove" />
@@ -179,9 +178,8 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
               {demo ? <span>Demo responses</span> : model.agent && model.settings ?
                 <CompactModelSelector portalTarget={dialog} presentation="composer" catalog={model.agent.model_catalog}
                   disabled={!!chat.readOnly || model.status !== 'ready' || phase !== 'ready'} selectedModelId={model.settings.selected_model}
-                  cloudEffort={model.effort} localReasoningMode={model.localMode} onModelChange={model.select}
-                  onEffortChange={effort => void model.save({ cloud: { effort } })}
-                  onLocalReasoningModeChange={reasoning_mode => void model.save({ local: { reasoning_mode } })} />
+                  cloudEffort={model.effort} onModelChange={model.select}
+                  onEffortChange={effort => void model.save({ cloud: { effort } })} />
                 : model.status === 'loading' && <span role="status">Loading models…</span>}
               {phase === 'running' || phase === 'cancelling'
                 ? <button type="button" aria-label="Cancel run" className="lynx-send" disabled={phase === 'cancelling'}
@@ -189,6 +187,8 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
                 : <button type="submit" aria-label="Send" className="lynx-send" disabled={disabled || !draft.trim()}><ArrowUp /></button>}
             </div>
           </form>
+          {!demo && !chat.readOnly && model.settings?.selected_model === 'meta/muse-ember-1.1' &&
+            <p className="lynx-privacy">OpenRouter Safety Retention may allow storage for abuse prevention.</p>}
           {!demo && model.settings && <p className="lynx-privacy">{model.status === 'saving' ? 'Saving model settings…' :
             'Project cloud access ' + (model.settings.allow_project_cloud ? 'on' : 'off') +
             ' · External search ' + (model.settings.allow_project_search ? 'on' : 'off')}</p>}

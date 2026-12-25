@@ -12,8 +12,8 @@ const props = {
 }
 const identity = { project_id: 'p1', item_id: 'r1', item_kind: 'reference' as const }
 const saved = { selected_model: 'cloud', enabled: true, allow_project_cloud: true,
-  cloud: { effort: 'low' }, local: { reasoning_mode: 'none' } }
-const agent = { display_name: 'Lynx', model_catalog: [{ model_id: 'cloud', display_name: 'Cloud A',
+  cloud: { effort: 'low' } }
+const agent = { selected_model: 'cloud', display_name: 'Lynx', model_catalog: [{ model_id: 'cloud', display_name: 'Cloud A',
   runtime: 'cloud', provider: 'openrouter', reasoning_options: ['low', 'high'] }] }
 const history = [{ id: 'c1', title: 'Old thread' }]
 const message = { id: 'm1', role: 'agent', content: 'Saved answer', status: 'completed', parent_message_id: null }
@@ -85,12 +85,13 @@ it('discards stale history and item context on scope changes and closes on a mod
 it('explains a saved Ember selection and a blocked route before the first request', async () => {
   const model = { ...agent.model_catalog[0], model_id: 'meta/muse-ember-1.1', display_name: 'Muse Ember 1.1',
     status: 'model_unavailable', reason: 'Check workspace routing.', default_reasoning: 'low' }
-  serve(path => path === 'agent' ? Response.json({ ...agent, model_catalog: [model] })
+  serve(path => path === 'agent' ? Response.json({ ...agent, selected_model: model.model_id, model_catalog: [model] })
     : path === 'settings' ? settings({ ...saved, selected_model: model.model_id, cloud: { effort: 'none' } })
     : undefined)
   render(<LynxDrawer {...props} />)
   expect(await screen.findByRole('button', { name: /Muse Ember.*Low.*Unavailable/i })).toBeVisible()
   expect(screen.getByRole('textbox')).not.toHaveAccessibleDescription(/Safety Retention|BYOK/i)
+  expect(screen.getByText(/Safety Retention/)).toBeVisible()
   expect(screen.getByText(/Check workspace routing/)).toBeVisible()
 })
 
@@ -142,6 +143,59 @@ it('saves reasoning before sending a scoped question with only the selected item
     if (url.includes('/cortex/') && !url.endsWith('/agent') && !init.body) {
       expect(new URL(url).searchParams.get('project_id')).toBe('p1')
     }
+  }
+})
+
+it('requires a new choice when the Agent reports null despite a saved cloud model', async () => {
+  const fetch = serve(path => path === 'agent' ? Response.json({ ...agent, selected_model: null }) : undefined)
+  render(<LynxDrawer {...props} />)
+  await screen.findByRole('button', { name: /Model: Select model/ })
+  await userEvent.type(screen.getByRole('textbox'), 'draft{Enter}')
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  expect(fetch.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+})
+
+it('keeps history readable with no selection and never sends a draft on model choice', async () => {
+  const user = userEvent.setup()
+  const fetch = serve((path, init) => {
+    if (path === 'settings' && init.method !== 'PATCH') {
+      return Response.json({ settings: { ask_apex: { ...saved, selected_model: null,
+        cloud: { ...saved.cloud, last_model: 'cloud' } } } })
+    }
+  })
+  render(<LynxDrawer {...props} />)
+  await screen.findByText(/Choose a cloud model/)
+  await user.click(screen.getByRole('button', { name: 'Conversations' }))
+  await user.click(await screen.findByText('Old thread'))
+  await screen.findByText('Saved answer')
+  await user.type(screen.getByRole('textbox'), 'draft{Enter}')
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  expect(fetch.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+  await user.click(screen.getByRole('button', { name: /Model: Select model/ }))
+  await user.click(screen.getByRole('option', { name: /Cloud A/ }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+  const writes = fetch.mock.calls.filter(([, init]) => init.method !== 'GET')
+  expect(writes).toHaveLength(1)
+  expect(writes[0][1].method).toBe('PATCH')
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({
+    ask_apex: { selected_model: 'cloud', cloud: { last_model: 'cloud', effort: 'low' } },
+  })
+})
+
+it.each(['offline', 'missing key'])('blocks submission when %s without writing a turn', async cause => {
+  const user = userEvent.setup()
+  const fetch = serve(path => path === 'agent' ? Response.json({ ...agent, model_catalog: [
+    { ...agent.model_catalog[0], credentials_configured: cause !== 'missing key' },
+  ] }) : undefined)
+  if (cause === 'offline') vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  try {
+    render(<LynxDrawer {...props} />)
+    await screen.findByText(cause === 'offline' ? /You are offline/ : /API key/)
+    await user.type(screen.getByRole('textbox'), 'draft{Enter}')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    expect(fetch.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+  } finally {
+    vi.restoreAllMocks()
   }
 })
 

@@ -1,14 +1,12 @@
 import type { SystemState } from '../types/telemetry'
 
 export type LogoActivity = 'speech_preparing' | 'speech_playing' | null
-export type OuterShellActivity = 'normal' | 'wave' | 'local_loading'
+export type OuterShellActivity = 'normal' | 'wave'
 
 export interface LogoVisualStateInput {
   activity: LogoActivity
   status: SystemState
   isCortexQuerying: boolean
-  isLocalModelLoading: boolean
-  isLocalModelLoaded: boolean
   isSpeaking: boolean
   isTelemetryCollecting: boolean
 }
@@ -19,15 +17,12 @@ const COLORS = {
   purple: '168, 85, 247',
   cyan: '34, 211, 238',
   red: '220, 38, 38',
-  rust: '249, 115, 22',
 } as const
 
 export function resolveOuterShellActivity({
   activity,
-  isLocalModelLoading,
   isTelemetryCollecting,
-}: Pick<LogoVisualStateInput, 'activity' | 'isLocalModelLoading' | 'isTelemetryCollecting'>): OuterShellActivity {
-  if (isLocalModelLoading) return 'local_loading'
+}: Pick<LogoVisualStateInput, 'activity' | 'isTelemetryCollecting'>): OuterShellActivity {
   if (activity === 'speech_playing') return 'normal'
   return activity === 'speech_preparing' || isTelemetryCollecting ? 'wave' : 'normal'
 }
@@ -36,9 +31,6 @@ export function resolveLogoVisualColors(input: LogoVisualStateInput): {
   atmosphere: string
   logo: string
 } {
-  if (input.isLocalModelLoading || input.isLocalModelLoaded) {
-    return { atmosphere: COLORS.rust, logo: COLORS.rust }
-  }
   const atmosphere = input.activity === 'speech_playing' ? COLORS.cyan
     : input.activity === 'speech_preparing' || input.isCortexQuerying ? COLORS.purple
     : input.isSpeaking ? COLORS.cyan
@@ -51,7 +43,7 @@ export function resolveLogoVisualColors(input: LogoVisualStateInput): {
   }
 }
 
-export type SignalTone = 'standby' | 'emerald' | 'purple' | 'gold' | 'rust' | 'cyan'
+export type SignalTone = 'standby' | 'emerald' | 'purple' | 'gold' | 'cyan'
 
 export interface SignalState {
   label: string
@@ -61,21 +53,10 @@ export interface SignalState {
 
 export function resolveSignalState(
   activity: LogoActivity = null,
-  isLocalModelLoading: boolean = false,
-  loadingDisplayName: string | null = null,
   isCortexQuerying: boolean = false,
   isTelemetryCollecting: boolean = false,
   cortexActivityLabel: string | null = null,
 ): SignalState {
-  if (isLocalModelLoading) {
-    const name = loadingDisplayName?.trim() || 'local model'
-    return {
-      label: `Loading ${name}`,
-      tone: 'rust',
-      isActive: true,
-    }
-  }
-
   if (activity === 'speech_preparing') return { label: 'Preparing speech', tone: 'purple', isActive: true }
   if (activity === 'speech_playing') return { label: 'Playing speech', tone: 'cyan', isActive: true }
 
@@ -134,16 +115,6 @@ export function resolveToneClasses(tone: SignalTone): {
       label: 'text-[#6EE7B7]',
       rail: 'stroke-[#39FF88]/32',
       nodeRing: 'stroke-[#D1FAE5]/60',
-    }
-  }
-
-  if (tone === 'rust') {
-    return {
-      accent: 'stroke-[#F97316]/90',
-      aperture: 'fill-[#F97316]/82 stroke-[#FDBA74]/80 drop-shadow-[0_0_10px_rgba(249,115,22,0.72)]',
-      label: 'text-[#FB923C]',
-      rail: 'stroke-[#F97316]/35',
-      nodeRing: 'stroke-[#FDBA74]/65',
     }
   }
 

@@ -3,15 +3,12 @@ import { describe, expect, it } from 'vitest'
 import {
   AGENT_KEYS,
   formatContextWindowLabel,
-  formatLocalReasoningLabel,
   formatReasoningLabel,
   isAgentKey,
   providerDisplayName,
-  resolveAgentTurnOverrides,
   resolveLowestReasoningEffort,
   usesSandboxHistory,
 } from './agents'
-import type { ModelCatalogEntry } from '../types/telemetry'
 
 describe('agents helpers', () => {
   it('exposes only the singular APEX Agent key', () => {
@@ -21,7 +18,6 @@ describe('agents helpers', () => {
   })
 
   it('labels providers for display without changing their technical IDs', () => {
-    expect(providerDisplayName('llama_cpp')).toBe('llama.cpp')
     expect(providerDisplayName('gemini')).toBe('Google AI Studio')
     expect(providerDisplayName('openrouter')).toBe('OpenRouter')
   })
@@ -46,12 +42,6 @@ describe('agents helpers', () => {
     expect(formatReasoningLabel(null)).toBe('')
   })
 
-  it('maps local reasoning wire values to Cortex-facing labels', () => {
-    expect(formatLocalReasoningLabel('none')).toBe('None')
-    expect(formatLocalReasoningLabel('focused')).toBe('High')
-    expect(formatLocalReasoningLabel('high')).toBe('High')
-  })
-
   it('uses sandbox history only in DEV_MODE with sandbox enabled', () => {
     expect(usesSandboxHistory(false, true)).toBe(false)
     expect(usesSandboxHistory(true, false)).toBe(false)
@@ -66,43 +56,5 @@ describe('agents helpers', () => {
     expect(resolveLowestReasoningEffort(['high', 'max'])).toBe('high')
     expect(resolveLowestReasoningEffort(null)).toBeNull()
     expect(resolveLowestReasoningEffort([])).toBeNull()
-  })
-
-  it('uses shared cloud and local reasoning preferences for shared Agent turns', () => {
-    const cloudEntry: ModelCatalogEntry = {
-      model_id: 'z-ai/glm-5.3-flash',
-      display_name: 'GLM 5.3 Flash',
-      provider: 'openrouter',
-      runtime: 'cloud',
-      reasoning_options: ['none', 'low', 'high', 'max'],
-      default_reasoning: 'high',
-      hosted_capabilities: [],
-    }
-    const preferences = { effort: 'high' as const, contextWindow: 32768, localReasoningMode: 'focused' as const }
-    expect(resolveAgentTurnOverrides(cloudEntry, preferences)).toEqual({
-      agent: 'apex',
-      modelId: 'z-ai/glm-5.3-flash',
-      effort: 'high',
-      contextWindow: null,
-      localReasoningMode: null,
-    })
-
-    const localEntry: ModelCatalogEntry = {
-      model_id: 'gemma-4-E2B-Q4_K_M.gguf',
-      display_name: 'Gemma 4 E2B',
-      provider: 'llama_cpp',
-      runtime: 'local',
-      reasoning_options: null,
-      default_reasoning: null,
-      maximum_context_window: 131072,
-      hosted_capabilities: [],
-    }
-    expect(resolveAgentTurnOverrides(localEntry, preferences)).toEqual({
-      agent: 'apex',
-      modelId: 'gemma-4-E2B-Q4_K_M.gguf',
-      effort: null,
-      contextWindow: 32768,
-      localReasoningMode: 'focused',
-    })
   })
 })

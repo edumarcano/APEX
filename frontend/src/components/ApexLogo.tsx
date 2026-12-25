@@ -52,10 +52,6 @@ export function ApexLogo({
   const STAGE_DELAYS_MS = [0, 150, 300, 450] as const
 
   const getBlueSegmentClass = (): string => {
-    if (outerShellActivity === 'local_loading') {
-      return 'apex-blue-metal apex-blue-metal--rust-surge'
-    }
-
     if (pulseActive) {
       return `transition-all duration-300 ease-out ${reminderSurge}`
     }
@@ -76,10 +72,7 @@ export function ApexLogo({
   const getBlueStageDelay = (
     segmentStep: number,
   ): { animationDelay: string } | undefined => {
-    if (
-      outerShellActivity !== 'local_loading' &&
-      outerShellActivity !== 'wave'
-    ) {
+    if (outerShellActivity !== 'wave') {
       return undefined
     }
     return { animationDelay: `${STAGE_DELAYS_MS[segmentStep - 1]}ms` }
@@ -259,22 +252,6 @@ export function ApexLogo({
             <stop offset="0%" stopColor="#4F8FFF" />
             <stop offset="50%" stopColor="#1E6BFF" />
             <stop offset="100%" stopColor="#0F4DB8" />
-          </linearGradient>
-
-          <linearGradient
-            id="apexRustMetal"
-            x1="620"
-            y1="560"
-            x2="4520"
-            y2="4920"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="0%" stopColor="#FDBA74" />
-            <stop offset="18%" stopColor="#FB923C" />
-            <stop offset="40%" stopColor="#F97316" />
-            <stop offset="62%" stopColor="#C2410C" />
-            <stop offset="82%" stopColor="#9A3412" />
-            <stop offset="100%" stopColor="#EA580C" />
           </linearGradient>
         </defs>
 

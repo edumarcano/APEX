@@ -1,10 +1,8 @@
 import type {
   CloudEffort,
-  LocalReasoningMode,
   TtsEngine,
 } from './telemetry'
 
-export type { LocalReasoningMode } from './telemetry'
 import type { McpProviderId } from '../lib/mcpProviders'
 
 export type { McpProviderId } from '../lib/mcpProviders'
@@ -28,14 +26,6 @@ export interface UiSettings {
 
 export type VoiceGender = 'male' | 'female'
 export type VoiceMode = 'off' | 'manual' | 'automatic'
-
-export interface LlamaCppSettings {
-  enabled: boolean
-  managed: boolean
-  host: string
-  executable_path: string
-  preset_path: string
-}
 
 export interface MicrosoftTodoSettings {
   reminder_list_id: string
@@ -107,35 +97,13 @@ export interface CloudSettings {
   hosted_tools: CloudHostedToolsSettings
 }
 
-export interface LocalSettings {
-  last_model: string
-  context_window: number
-  reasoning_mode: LocalReasoningMode
-  personal_context_enabled: boolean
-}
-
 export interface AgentSettings {
   allow_project_cloud: boolean
   allow_project_search: boolean
   enabled: boolean
-  selected_model: string
+  selected_model: string | null
   sandbox_mode: boolean
   cloud: CloudSettings
-  local: LocalSettings
-}
-
-export interface ToolProfileSettings {
-  id: string
-  name: string
-  description: string
-  tool_names: string[]
-  built_in: boolean
-  dynamic: boolean
-}
-
-export interface ToolProfilesSettings {
-  custom_profiles: ToolProfileSettings[]
-  default_profile_by_runtime: Record<string, string>
 }
 
 export interface VoiceSettings {
@@ -164,10 +132,8 @@ export interface RuntimeSettings {
   calendar: CalendarSettings
   context_vault: ContextVaultSettings
   ask_apex: AgentSettings
-  tool_profiles?: ToolProfilesSettings
   voice: VoiceSettings
   mcp: McpSettings
-  llama_cpp: LlamaCppSettings
   microsoft_todo: MicrosoftTodoSettings
   desktop: DesktopSettings
   device_context: DeviceContextSettings
@@ -220,13 +186,6 @@ export interface CloudSettingsPatch {
   hosted_tools?: CloudHostedToolsPatch
 }
 
-export interface LocalSettingsPatch {
-  last_model?: string
-  context_window?: number
-  reasoning_mode?: LocalReasoningMode
-  personal_context_enabled?: boolean
-}
-
 export interface AgentSettingsPatch {
   allow_project_cloud?: boolean
   allow_project_search?: boolean
@@ -234,12 +193,6 @@ export interface AgentSettingsPatch {
   selected_model?: string
   sandbox_mode?: boolean
   cloud?: CloudSettingsPatch
-  local?: LocalSettingsPatch
-}
-
-export interface ToolProfilesPatch {
-  custom_profiles?: ToolProfileSettings[]
-  default_profile_by_runtime?: Record<string, string>
 }
 
 export interface VoicePatch {
@@ -257,14 +210,6 @@ export interface McpServerEnablementPatch {
   enabled?: boolean
 }
 
-export interface LlamaCppPatch {
-  enabled?: boolean
-  managed?: boolean
-  host?: string
-  executable_path?: string
-  preset_path?: string
-}
-
 export interface MicrosoftTodoPatch {
   reminder_list_id?: string
 }
@@ -277,25 +222,6 @@ export interface DesktopPatch {
 export interface DeviceContextPatch {
   location_enabled?: boolean
 }
-
-export type LlamaCppServerState =
-  | 'disabled'
-  | 'external_connected'
-  | 'managed_running'
-  | 'starting'
-  | 'managed_stopped'
-  | 'startup_failed'
-
-export type LlamaCppServerOwnership = 'none' | 'external' | 'apex'
-
-export interface LlamaCppServerStatusResponse {
-  enabled: boolean
-  managed: boolean
-  ownership: LlamaCppServerOwnership
-  state: LlamaCppServerState
-  last_error: string | null
-}
-
 
 export interface SettingsPatch {
   ui?: {
@@ -313,10 +239,8 @@ export interface SettingsPatch {
   calendar?: CalendarPatch
   context_vault?: ContextVaultPatch
   ask_apex?: AgentSettingsPatch
-  tool_profiles?: ToolProfilesPatch
   voice?: VoicePatch
   mcp?: McpPatch
-  llama_cpp?: LlamaCppPatch
   microsoft_todo?: MicrosoftTodoPatch
   desktop?: DesktopPatch
   device_context?: DeviceContextPatch
@@ -347,7 +271,6 @@ export type SettingsTimingFieldGroup =
   | 'agent_queries'
   | 'voice'
   | 'mcp'
-  | 'llama_cpp'
 
 export type McpRuntimeStatus =
   | 'configured'

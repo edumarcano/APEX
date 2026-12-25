@@ -363,30 +363,6 @@ html[data-reduce-motion] *, html[data-reduce-motion] *::before, html[data-reduce
   transition: all 1000ms ease-in-out;
 }
 
-@keyframes rustSurge {
-  0%,
-  12%,
-  88%,
-  100% {
-    opacity: 1;
-    fill: url(#apexBlueMetal);
-    filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.25));
-  }
-  25%,
-  72% {
-    opacity: 1;
-    fill: url(#apexRustMetal);
-    filter: drop-shadow(0 0 20px rgba(249, 115, 22, 0.95));
-  }
-}
-
-.apex-blue-metal--rust-surge {
-  animation: rustSurge 2.5s ease-in-out infinite;
-  fill: url(#apexBlueMetal);
-  opacity: 1;
-  will-change: filter;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .apex-core-metal--breathing-dormant {
     animation: none;
@@ -410,13 +386,6 @@ html[data-reduce-motion] *, html[data-reduce-motion] *::before, html[data-reduce
 
   .apex-core-metal--speaking {
     animation: none !important;
-  }
-
-  .apex-blue-metal--rust-surge {
-    animation: none;
-    fill: url(#apexBlueMetal);
-    opacity: 1;
-    filter: drop-shadow(0 0 12px rgba(249, 115, 22, 0.75));
   }
 }
 

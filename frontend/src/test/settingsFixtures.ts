@@ -44,12 +44,6 @@ export const BASE_SETTINGS: RuntimeSettings = {
       personal_context_enabled: false,
       hosted_tools: { google_search: true, google_maps: true },
     },
-    local: {
-      last_model: 'gemma-4-E2B-Q4_K_M.gguf',
-      context_window: 16384,
-      reasoning_mode: 'none',
-      personal_context_enabled: false,
-    },
   },
   voice: {
     engine: 'google',
@@ -63,13 +57,6 @@ export const BASE_SETTINGS: RuntimeSettings = {
       brave: { enabled: false },
       alphavantage: { enabled: false },
     },
-  },
-  llama_cpp: {
-    enabled: false,
-    managed: false,
-    host: 'http://127.0.0.1:8080',
-    executable_path: '',
-    preset_path: '',
   },
   microsoft_todo: {
     reminder_list_id: '',
