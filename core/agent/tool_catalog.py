@@ -24,7 +24,6 @@ from core.agent.tool_policies import filter_agent_capabilities, hosted_tools_for
 from core.agent.tool_schemas import (
     descriptor_to_openai_schema,
     estimate_json_tokens,
-    project_descriptor_for_model,
 )
 from core.agent.types import (
     ToolCatalogGroup,
@@ -270,10 +269,10 @@ def build_tool_catalog(
     from core.agent.model_catalog import get_model_profile
 
     settings = get_settings_store().get_snapshot()
-    resolved_model_id = model_id or settings.ask_apex.selected_model
+    resolved_model_id = settings.ask_apex.selected_model if model_id is None else model_id
     model_profile = get_model_profile(resolved_model_id)
     if model_profile is None:
-        raise ValueError(f"Unknown model: {resolved_model_id!r}")
+        raise ValueError("Choose a supported cloud model before asking Lynx.")
     sandbox_active = (
         execution_partition == "sandbox"
         if execution_partition is not None
@@ -340,9 +339,8 @@ def build_tool_catalog(
         if descriptor.risk != "read":
             unavailable_reason = "This tool risk is not permitted for Agent turns."
 
-        projected = project_descriptor_for_model(resolved_model_id, descriptor)
         schema_tokens = estimate_json_tokens(
-            descriptor_to_openai_schema(projected)
+            descriptor_to_openai_schema(descriptor)
         )
         family_id = _category_for_tool(name, source_id)
         catalog_tools[name] = ToolCatalogTool(
@@ -504,22 +502,6 @@ def build_tool_catalog(
             profile_id, available_names=set(default_tools)
         )
 
-    context_window: int | None = None
-    reserved_response_tokens: int | None = None
-    if model_profile.runtime == "local":
-        from core.agent.catalog import (
-            build_provider_profile,
-        )
-
-        profile = build_provider_profile(
-            native_effort=None,
-            local_context_window=settings.ask_apex.local.context_window,
-            local_reasoning_mode=settings.ask_apex.local.reasoning_mode,
-            model_id=resolved_model_id,
-        )
-        context_window = profile.context_window
-        reserved_response_tokens = profile.final_answer_max_tokens
-
     return ToolCatalogResponse(
         agent=agent_key,  # type: ignore[arg-type]
         groups=groups,
@@ -529,6 +511,4 @@ def build_tool_catalog(
         default_profile_name=profile_name,
         default_selected_tool_names=[name for name in default_tools if name in catalog_tools],
         provider_hosted_tools=sorted(hosted_tools),
-        context_window=context_window,
-        reserved_response_tokens=reserved_response_tokens,
     )

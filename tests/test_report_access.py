@@ -52,12 +52,6 @@ class ReportReadAccessTests(unittest.TestCase):
             cloud=False, local=True
         )
 
-        self.assertEqual(
-            report_read_availability(
-                model_id="gemma-4-E2B-Q4_K_M.gguf", partition="production"
-            ),
-            (True, None),
-        )
         allowed, reason = report_read_availability(
             model_id="z-ai/glm-5.3-flash", partition="production"
         )
@@ -150,14 +144,14 @@ class ReportReadAccessTests(unittest.TestCase):
                 "production", "z-ai/glm-5.3-flash", True
             ),
             ReportReadExecutionContext(
-                "production", "gemma-4-E2B-Q4_K_M.gguf", True
+                "production", "gemini-helium", True
             ),
         )
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(invoke, contexts))
         self.assertCountEqual(
             results,
-            ["z-ai/glm-5.3-flash", "gemma-4-E2B-Q4_K_M.gguf"],
+            ["z-ai/glm-5.3-flash", "gemini-helium"],
         )
 
     def test_query_admission_uses_trusted_partition_not_payload_partition(self) -> None:

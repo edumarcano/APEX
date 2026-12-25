@@ -232,7 +232,7 @@ class CloudModelVerificationTests(unittest.TestCase):
         ), mock.patch("core.api.cortex.verify_cloud_model") as verify:
             with self.assertRaises(HTTPException) as local_error:
                 verify_cloud_model_endpoint("gemma-4-E2B-Q4_K_M.gguf")
-        self.assertEqual(local_error.exception.status_code, 400)
+        self.assertEqual(local_error.exception.status_code, 404)
         verify.assert_not_called()
 
     def test_verification_requires_configured_credentials(self) -> None:

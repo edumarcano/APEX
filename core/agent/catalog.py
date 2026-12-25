@@ -6,49 +6,31 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
 from core.agent.model_catalog import (
-    DEFAULT_LOCAL_MODEL,
-    DEFAULT_LOCAL_RUNTIME,
     DEFAULT_APEX_MODEL,
-    LOCAL_MODEL_PROFILES,
     ModelProfile,
     get_model_profile,
 )
-from core.agent.providers.contract import InferenceProvider, is_local_inference_provider
-from core.agent.local_runtime.contract import LocalModelRef
+from core.agent.providers.contract import InferenceProvider
 from core.agent.providers.gemini_models import GeminiModelProfile, GeminiThinkingLevel
-from core.agent.providers.llama_cpp_models import (
-    LLAMA_CPP_RUNTIME_CONFIGS,
-    LlamaCppModelProfile,
-    build_llama_cpp_profile,
-    llama_cpp_runtime_config,
-    model_id_for_llama_cpp_alias,
-)
 from core.agent.providers.openrouter import OpenRouterModelProfile
 from core.agent.tool_policies import hosted_tools_for_model
-from core.agent.types import LocalReasoningMode
 from core.config import (
     AGENT_SYSTEM_PROMPT,
-    LOCAL_AGENT_SYSTEM_PROMPT,
     is_dev_mode,
 )
 
 AgentKey: TypeAlias = Literal["apex"]
-AgentRuntime: TypeAlias = Literal["cloud", "local"]
+AgentRuntime: TypeAlias = Literal["cloud"]
 NativeEffort: TypeAlias = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 VALID_AGENT_KEYS: frozenset[str] = frozenset({"apex"})
 
 _PROVIDER_DISPLAY_NAMES: dict[InferenceProvider, str] = {
     "gemini": "Google AI Studio",
-    "llama_cpp": "llama.cpp",
     "openrouter": "OpenRouter",
 }
 
-ProviderModelProfile = (
-    GeminiModelProfile
-    | LlamaCppModelProfile
-    | OpenRouterModelProfile
-)
+ProviderModelProfile = GeminiModelProfile | OpenRouterModelProfile
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,15 +164,13 @@ def resolve_selected_model_profile() -> ModelProfile:
     model_id = settings.selected_model
     profile = get_model_profile(model_id)
     if profile is None:
-        raise ValueError(f"Unknown selected model {model_id!r}")
+        raise ValueError("Choose a supported cloud model before asking Lynx.")
     return profile
 
 
 def build_provider_profile(
     *,
     native_effort: NativeEffort | None,
-    local_context_window: int | None = None,
-    local_reasoning_mode: LocalReasoningMode | None = None,
     google_search_enabled: bool = True,
     google_maps_enabled: bool = True,
     model_id: str | None = None,
@@ -208,7 +188,7 @@ def build_provider_profile(
 
     system_instruction = compose_agent_system_instruction(
         "apex",
-        AGENT_SYSTEM_PROMPT if model_profile.runtime == "cloud" else LOCAL_AGENT_SYSTEM_PROMPT,
+        AGENT_SYSTEM_PROMPT,
         model_profile=model_profile,
         agent_display_name=agent_display_name,
     )
@@ -231,20 +211,6 @@ def build_provider_profile(
                 google_search_enabled=google_search_enabled,
                 google_maps_enabled=google_maps_enabled,
             ),
-        )
-    if model_profile.provider == "llama_cpp":
-        resolved_reasoning_mode = _resolve_local_reasoning_mode(
-            model_profile.model_id, local_reasoning_mode
-        )
-        return build_llama_cpp_profile(
-            model_profile.model_id,
-            display_name=resolved_display_name,
-            api_model=model_profile.model_id,
-            max_tool_turns=model_profile.max_tool_turns,
-            max_tool_calls=model_profile.max_tool_calls,
-            system_instruction=system_instruction,
-            context_window=local_context_window,
-            reasoning_mode=resolved_reasoning_mode,
         )
     if model_profile.provider == "openrouter":
         effective_effort = (
@@ -298,116 +264,14 @@ def is_sandbox_query(*, sandbox_mode: bool, dev_mode: bool | None = None) -> boo
     return is_sandbox_active(sandbox_mode=sandbox_mode, dev_mode=dev_active)
 
 
-def local_context_window_for_model(model_id: str) -> int | None:
-    profile = get_model_profile(model_id)
-    if profile is None or profile.provider != "llama_cpp":
-        return None
-    from core.settings import get_settings_store
-    return get_settings_store().get_snapshot().ask_apex.local.context_window
-
-
-def local_reasoning_modes_for_model(model_id: str) -> tuple[LocalReasoningMode, ...]:
-    profile = get_model_profile(model_id)
-    if profile is None or profile.provider != "llama_cpp":
-        return ()
-    runtime = LLAMA_CPP_RUNTIME_CONFIGS.get(model_id)
-    if runtime is None:
-        return ()
-    return runtime.supported_reasoning_modes
-
-
-def local_reasoning_mode_for_model(model_id: str) -> LocalReasoningMode | None:
-    supported = local_reasoning_modes_for_model(model_id)
-    if not supported:
-        return None
-    from core.settings import get_settings_store
-
-    value = get_settings_store().get_snapshot().ask_apex.local.reasoning_mode
-    if value in supported:
-        return value
-    if "none" in supported:
-        return "none"
-    return supported[0]
-
-
-def _resolve_local_reasoning_mode(
-    model_id: str,
-    requested: LocalReasoningMode | None,
-) -> LocalReasoningMode:
-    supported = local_reasoning_modes_for_model(model_id)
-    if requested in supported:
-        return requested  # type: ignore[return-value]
-    from core.settings import get_settings_store
-
-    settings = get_settings_store().get_snapshot().ask_apex
-    if settings.local.last_model == model_id and settings.local.reasoning_mode in supported:
-        return settings.local.reasoning_mode
-    if "none" in supported:
-        return "none"
-    return supported[0] if supported else "none"
-
-
-def local_model_ref_for_model(
-    model_id: str,
-    *,
-    local_context_window: int | None = None,
-) -> LocalModelRef:
-    profile = build_provider_profile(
-        native_effort=None,
-        local_context_window=local_context_window,
-        model_id=model_id,
-    )
-    runtime_model_id = getattr(profile, "runtime_model_id", None)
-    if not isinstance(runtime_model_id, str) or not runtime_model_id:
-        raise ValueError(
-            f"Model {model_id!r} concrete profile is missing runtime_model_id"
-        )
-    return LocalModelRef(
-        provider=profile.provider,  # type: ignore[arg-type]
-        model=runtime_model_id,
-    )
-
-
-def local_model_refs_for_model(model_id: str) -> frozenset[LocalModelRef]:
-    profile = get_model_profile(model_id)
-    if profile is None or profile.runtime != "local" or profile.provider != "llama_cpp":
-        return frozenset()
-    runtime = LLAMA_CPP_RUNTIME_CONFIGS.get(model_id)
-    if runtime is None:
-        return frozenset()
-    aliases = set(runtime.runtime_model_ids.values())
-    return frozenset(
-        LocalModelRef(provider="llama_cpp", model=alias) for alias in aliases
-    )
-
-
-def model_id_for_local_model_ref(ref: LocalModelRef) -> str | None:
-    if ref.provider == "llama_cpp":
-        if model_id_for_llama_cpp_alias(ref.model) is not None:
-            return model_id_for_llama_cpp_alias(ref.model)
-    for model_id, profile in LOCAL_MODEL_PROFILES.items():
-        if profile.provider != ref.provider:
-            continue
-        if ref in local_model_refs_for_model(model_id):
-            return model_id
-    return None
-
-
-def known_local_model_refs() -> frozenset[LocalModelRef]:
-    refs: set[LocalModelRef] = set()
-    for model_id in LOCAL_MODEL_PROFILES:
-        refs.update(local_model_refs_for_model(model_id))
-    return frozenset(refs)
-
-
 def resolve_model_selection(
     agent_settings: Any,
-) -> tuple[AgentRuntime, str, NativeEffort | None]:
-    """Resolve effective runtime, model, and saved cloud effort."""
-    model_id = getattr(agent_settings, "selected_model", DEFAULT_APEX_MODEL)
-    profile = get_model_profile(model_id) or get_model_profile(DEFAULT_APEX_MODEL)
-    assert profile is not None
-    return profile.runtime, profile.model_id, (getattr(agent_settings.cloud, "effort", "low") if profile.runtime == "cloud" else None)
+) -> tuple[AgentRuntime | None, str | None, str | None]:
+    """Expose the saved selection without choosing a replacement model."""
+    profile = get_model_profile(agent_settings.selected_model)
+    if profile is None:
+        return None, None, None
+    return profile.runtime, profile.model_id, resolve_effort(profile, agent_settings.cloud.effort)
 
 
 def default_cloud_settings() -> dict[str, Any]:
@@ -418,12 +282,4 @@ def default_cloud_settings() -> dict[str, Any]:
             "google_search": True,
             "google_maps": True,
         },
-    }
-
-
-def default_local_settings() -> dict[str, Any]:
-    return {
-        "last_model": DEFAULT_LOCAL_MODEL,
-        "context_window": llama_cpp_runtime_config(DEFAULT_LOCAL_MODEL).default_context_window,
-        "reasoning_mode": "none",
     }

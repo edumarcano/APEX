@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask = commands.add_parser("ask", help="Run one Agent turn outside any project.")
     _add_json_option(ask)
     ask.add_argument("prompt", help="Prompt for APEX Agent.")
-    ask.add_argument("--model", help="Model ID. Defaults to the backend selection.")
+    ask.add_argument("--model", help="Cloud model ID for this request. Defaults to the saved selection.")
     ask.add_argument(
         "--effort",
         choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
@@ -397,6 +397,15 @@ def _ask(args: argparse.Namespace, client: ApiClient, json_mode: bool) -> int:
     prompt = args.prompt.strip()
     if not prompt:
         raise CliError("invalid_input", "Prompt must contain non-whitespace text.")
+    # Creating a CLI conversation persists a title derived from the prompt.
+    catalog = _require_mapping(client.request("GET", "/api/v1/cortex/agent"), "model catalog")
+    model_id = args.model if args.model is not None else catalog.get("selected_model")
+    models = catalog.get("model_catalog")
+    if not isinstance(model_id, str) or not isinstance(models, list) or not any(
+        isinstance(model, dict) and model.get("runtime") == "cloud" and model.get("model_id") == model_id
+        for model in models
+    ):
+        raise CliError("invalid_input", "Choose a cloud model in Lynx or pass --model to apex ask.")
     request_payload: dict[str, object] = {"prompt": prompt}
     if args.model is not None:
         request_payload["model_id"] = args.model
@@ -809,6 +818,8 @@ def _render_status(payload: object) -> None:
         print(f"Agent: {description}")
         if isinstance(agent.get("model_id"), str):
             print(f"Model: {agent['model_id']}")
+        else:
+            print("Choose a cloud model in Lynx or pass --model to apex ask.")
 
 
 def _render_models(payload: object) -> None:

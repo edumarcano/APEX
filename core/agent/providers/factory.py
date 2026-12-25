@@ -18,8 +18,4 @@ def create_provider(profile: Any, api_key: str | None = None) -> Any:
         from core.agent.providers.openrouter import OpenRouterProvider
 
         return OpenRouterProvider(api_key=api_key or "")
-    if provider == "llama_cpp":
-        from core.agent.providers.llama_cpp import LlamaCppProvider
-
-        return LlamaCppProvider()
     raise ValueError(f"Unsupported inference provider: {provider!r}")

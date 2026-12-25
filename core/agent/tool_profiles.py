@@ -117,7 +117,7 @@ def get_tool_profile(profile_id: str | None) -> ToolProfile | None:
 
 
 def default_profile_for_runtime(runtime: str) -> ToolProfile:
-    """Return the configured default for a cloud or local model runtime."""
+    """Return the configured default tool profile."""
     try:
         snapshot = get_settings_store().get_snapshot()
         defaults = getattr(
@@ -132,8 +132,6 @@ def default_profile_for_runtime(runtime: str) -> ToolProfile:
         if configured_id:
             return _BUILT_IN_BY_ID["no_tools"]
     except Exception:
-        return _BUILT_IN_BY_ID["no_tools"]
-    if runtime == "local":
         return _BUILT_IN_BY_ID["no_tools"]
     return _BUILT_IN_BY_ID["all_allowed"]
 

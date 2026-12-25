@@ -1,4 +1,4 @@
-"""Cortex Engine status, local runtime, and Agent query orchestration."""
+"""Cortex Engine status and Agent query orchestration."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from core.agent.report_access import (
     bind_report_read_context,
     make_report_read_context,
 )
-from core.agent.tool_catalog import build_tool_catalog
 from core.agent.tool_selection import (
     ResolvedToolSelection,
     resolve_selected_tools,
@@ -29,18 +28,13 @@ from core.agent.prompting import (
 )
 from core.agent.tool_schemas import descriptor_to_openai_schema, estimate_json_tokens
 from core.agent.catalog import (
-    AGENT_SPECS,
     ProviderModelProfile,
     build_provider_profile,
     build_agent_used_metadata,
     compose_agent_system_instruction,
     credential_missing_error,
     credential_missing_message,
-    is_agent_visible,
     is_sandbox_query,
-    local_context_window_for_model,
-    local_reasoning_mode_for_model,
-    local_reasoning_modes_for_model,
     resolve_effort,
     resolve_selected_model_profile,
 )
@@ -49,10 +43,7 @@ from core.agent.model_catalog import (
     get_model_profile,
     model_has_credentials,
     visible_cloud_models,
-    visible_local_models,
 )
-from core.agent.providers.llama_cpp_models import LLAMA_CPP_RUNTIME_CONFIGS
-from core.agent.loop import is_local_profile
 from core.agent.providers.cloud_verification import (
     cloud_status,
     record_cloud_request_failure,
@@ -61,26 +52,6 @@ from core.agent.providers.cloud_verification import (
 )
 from core.agent.providers.factory import create_provider
 from core.agent.providers.project_access import model_tools
-from core.agent.local_runtime.contract import LocalModelProfile, LocalModelRef, SystemVitals
-from core.agent.local_runtime.coordinator import (
-    check_resource_gate,
-    end_local_execution,
-    get_active_local_model,
-    get_idle_unload_remaining_seconds,
-    get_loading_local_model,
-    get_provider_snapshot,
-    get_system_vitals,
-    is_local_execution_active,
-    is_local_model_ready,
-    switch_local_model,
-    try_begin_local_execution,
-    unload_active_local_model,
-)
-from core.agent.local_runtime.registry import (
-    get_local_runtime_backend,
-    iter_local_runtime_backends,
-)
-from core.agent.local_runtime.execution import ensure_local_runtime_ready_for_demand
 from core.agent.pricing import PRICING_VERSION, agent_pricing
 from core.agent.types import (
     AgentMessage,
@@ -94,11 +65,7 @@ from core.api.demo import run_demo_agent_query
 from core.api.models import (
     AgentModelCatalogEntry,
     CloudModelVerificationResponse,
-    LocalLoadResponse,
-    LocalLoadedModelStatus,
-    LocalUnloadResponse,
     AgentPricingMetadata,
-    AgentAvailabilityStatus,
     ToolPreflightRequest,
 )
 from core.config import DEMO_MODE, is_dev_mode
@@ -108,19 +75,8 @@ from core.context import ContextBundle, ContextPolicy
 
 _LOGGER = logging.getLogger(__name__)
 
-_BUSY_REASON = "Local inference is busy."
-_PROFILE_STATUS_REASONS: dict[AgentAvailabilityStatus, str] = {
-    "busy": _BUSY_REASON,
-    "disabled": "Local inference is disabled in system settings",
-    "provider_unreachable": "Local runtime provider is unreachable",
-    "model_not_installed": "Model is not installed or configured locally",
-    "insufficient_ram": "Current memory pressure exceeds threshold",
-    "cpu_overloaded": "Current CPU utilization exceeds threshold",
-}
-
 _PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "gemini": "Google AI Studio",
-    "llama_cpp": "llama.cpp",
     "openrouter": "OpenRouter",
 }
 
@@ -149,39 +105,8 @@ def _profile_to_catalog_entry(profile: ModelProfile) -> AgentModelCatalogEntry:
     capability_defaults: dict[str, dict[str, object]] = {
         "openrouter": {"streaming": "native", "structured_output": "unavailable", "usage_reporting": "reported", "measurements": ["total_duration_ms", "ttft_ms"]},
         "gemini": {"streaming": "native", "structured_output": "native", "usage_reporting": "reported", "measurements": ["total_duration_ms", "ttft_ms"]},
-        "llama_cpp": {"streaming": "native", "structured_output": "native", "usage_reporting": "reported", "measurements": ["prompt_eval_duration_ms", "eval_duration_ms", "prompt_eval_count", "eval_count", "tokens_per_second", "total_duration_ms"]},
     }
     capability = capability_defaults[profile.provider]
-    llama_runtime = (
-        LLAMA_CPP_RUNTIME_CONFIGS.get(profile.model_id)
-        if profile.provider == "llama_cpp"
-        else None
-    )
-    reasoning_modes_tuple = (
-        local_reasoning_modes_for_model(profile.model_id)
-        if profile.runtime == "local"
-        else ()
-    )
-    context_options = list(llama_runtime.allowed_context_windows) if llama_runtime else None
-    default_context_window = llama_runtime.default_context_window if llama_runtime else None
-    high_resource_context_options = (
-        list(llama_runtime.high_resource_context_options) if llama_runtime else None
-    )
-    maximum_context_window = (
-        profile.maximum_context_window
-        if profile.maximum_context_window is not None
-        else (
-            llama_runtime.maximum_context_window
-            if llama_runtime
-            else None
-        )
-    )
-    reasoning_modes = list(reasoning_modes_tuple) if reasoning_modes_tuple else None
-    default_reasoning_mode = (
-        llama_runtime.default_reasoning_mode
-        if llama_runtime
-        else (reasoning_modes[0] if reasoning_modes else None)
-    )
     reasoning_options: list[str] | None = (
         list(profile.reasoning_options) if profile.reasoning_options else None
     )
@@ -197,12 +122,7 @@ def _profile_to_catalog_entry(profile: ModelProfile) -> AgentModelCatalogEntry:
         pricing=_model_pricing_metadata(profile),
         reasoning_options=reasoning_options,
         default_reasoning=default_reasoning,
-        context_options=context_options,
-        default_context_window=default_context_window,
-        high_resource_context_options=high_resource_context_options,
-        maximum_context_window=maximum_context_window,
-        reasoning_modes=reasoning_modes,
-        default_reasoning_mode=default_reasoning_mode,
+        maximum_context_window=profile.maximum_context_window,
         supports_encrypted_reasoning=profile.supports_encrypted_reasoning,
         streaming=capability["streaming"],
         structured_output=capability["structured_output"],
@@ -233,201 +153,34 @@ def _cloud_hosted_tool_settings() -> tuple[bool, bool]:
     return hosted.google_search, hosted.google_maps
 
 
-def _local_provider_label(provider: str) -> str:
-    """Return a short display label for local-runtime error messages."""
-    if provider == "llama_cpp":
-        return "llama.cpp"
-    return "local runtime"
-
-
-def _ensure_local_alias_configured(profile: LocalModelProfile) -> None:
-    """
-    Verify the selected runtime alias exists on a fresh provider snapshot.
-
-    Raises HTTP 503 when the provider is unreachable or the alias is absent.
-    """
-    snapshot = get_provider_snapshot(profile.provider, force_refresh=True)
-    provider_label = _local_provider_label(profile.provider)
-    if not snapshot["reachable"]:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                f"{provider_label} is unreachable at the configured host. "
-                "Ensure the local runtime is running and reachable."
-            ),
-        )
-    if profile.runtime_model_id not in snapshot["installed_models"]:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                f"Local model {profile.runtime_model_id} is not configured in "
-                f"{provider_label}. Ensure the selected preset or alias is "
-                "present in the local runtime."
-            ),
-        )
-
-
-def _resolve_local_agent_status(
-    profile: LocalModelProfile,
-    *,
-    is_active: bool,
-    provider_reachable: bool,
-    installed_models: list[str],
-    vitals: SystemVitals | None,
-    backend_enabled: bool,
-    load_failed: bool = False,
-) -> tuple[AgentAvailabilityStatus, str | None]:
-    """Evaluate a local model configuration using cached snapshot signals."""
-    if not backend_enabled:
-        return (
-            "disabled",
-            "llama.cpp local inference is disabled in system settings",
-        )
-
-    if not provider_reachable:
-        return "provider_unreachable", (
-            "llama.cpp router is unreachable at the configured loopback host"
-        )
-
-    if load_failed:
-        provider_label = _local_provider_label(profile.provider)
-        return (
-            "provider_error",
-            f"{provider_label} reported that the selected model preset failed to load.",
-        )
-
-    if is_active:
-        return "available", None
-
-    if profile.runtime_model_id not in installed_models:
-        return "model_not_installed", _PROFILE_STATUS_REASONS["model_not_installed"]
-
-    gate_open, gate_reason = check_resource_gate(
-        profile.ram_limit, profile.cpu_limit, vitals=vitals
-    )
-    if not gate_open and gate_reason is not None:
-        return gate_reason, _PROFILE_STATUS_REASONS[gate_reason]
-
-    return "available", None
-
-
 def build_model_catalog() -> list[AgentModelCatalogEntry]:
     """Build the unified model catalog with model-specific availability state."""
-    vitals = get_system_vitals()
-    loading_ref = get_loading_local_model()
-    idle_remaining = get_idle_unload_remaining_seconds()
-    local_execution_active = is_local_execution_active()
-    snapshots: dict[str, Any] = {
-        backend.provider: backend.get_status_snapshot()
-        for backend in iter_local_runtime_backends(enabled_only=True)
-    }
     entries: list[AgentModelCatalogEntry] = []
 
-    for model_profile in (
-        *visible_cloud_models(),
-        *visible_local_models(),
-    ):
+    for model_profile in visible_cloud_models():
         entry = _profile_to_catalog_entry(model_profile)
-        if model_profile.runtime == "cloud":
-            if not model_has_credentials(model_profile):
-                provider_label = _PROVIDER_DISPLAY_NAMES.get(
-                    model_profile.provider, model_profile.provider
-                )
-                entry = entry.model_copy(
-                    update={
-                        "status": "disabled",
-                        "reason": f"{provider_label} API key is not configured ({model_profile.credential_env or 'API_KEY'})",
-                    }
-                )
-            else:
-                cloud = cloud_status(model_profile.model_id)
-                entry = entry.model_copy(
-                    update={
-                        "status": cloud.status,
-                        "status_source": cloud.source,
-                        "status_checked_at": cloud.checked_at,
-                        "reason": cloud.reason,
-                    }
-                )
-            entries.append(entry)
-            continue
-
-        profile = build_provider_profile(
-            native_effort=None,
-            local_context_window=local_context_window_for_model(model_profile.model_id),
-            local_reasoning_mode=local_reasoning_mode_for_model(model_profile.model_id),
-            model_id=model_profile.model_id,
-        )
-        assert is_local_profile(profile)
-        backend = get_local_runtime_backend(profile.provider)
-        snapshot = snapshots.get(profile.provider)
-        if snapshot is None and backend.enabled:
-            snapshot = backend.get_status_snapshot()
-            snapshots[profile.provider] = snapshot
-        installed = snapshot["installed_models"] if snapshot else []
-        loaded_rows = snapshot["loaded_models"] if snapshot else []
-        loaded = _matching_runtime_model_row(loaded_rows, profile.runtime_model_id, state="loaded")
-        failed = _matching_runtime_model_row(loaded_rows, profile.runtime_model_id, state="failed")
-        model_ref = LocalModelRef(provider=profile.provider, model=profile.runtime_model_id)
-        availability, reason = _resolve_local_agent_status(
-            profile,
-            is_active=loaded is not None,
-            provider_reachable=bool(snapshot and snapshot["reachable"]),
-            installed_models=installed,
-            vitals=vitals,
-            backend_enabled=backend.enabled,
-            load_failed=failed is not None,
-        )
-        if availability == "available" and local_execution_active:
-            availability, reason = "busy", _BUSY_REASON
-        status_row = loaded or failed
-        entry = entry.model_copy(
-            update={
-                "status": availability,
-                "status_source": "runtime",
-                "reason": reason,
-                "active": loaded is not None,
-                "loading": loading_ref == model_ref,
-                "idle_unload_remaining_seconds": (
-                    idle_remaining if loaded is not None else None
-                ),
-                "loaded_model": _loaded_model_status(status_row) if status_row else None,
-            }
-        )
+        if not model_has_credentials(model_profile):
+            provider_label = _PROVIDER_DISPLAY_NAMES.get(
+                model_profile.provider, model_profile.provider
+            )
+            entry = entry.model_copy(
+                update={
+                    "status": "disabled",
+                    "reason": f"{provider_label} API key is not configured ({model_profile.credential_env or 'API_KEY'})",
+                }
+            )
+        else:
+            cloud = cloud_status(model_profile.model_id)
+            entry = entry.model_copy(
+                update={
+                    "status": cloud.status,
+                    "status_source": cloud.source,
+                    "status_checked_at": cloud.checked_at,
+                    "reason": cloud.reason,
+                }
+            )
         entries.append(entry)
     return entries
-
-
-def _matching_runtime_model_row(
-    loaded_models: list[dict[str, Any]],
-    runtime_model_id: str,
-    *,
-    state: str | None = None,
-) -> dict[str, Any] | None:
-    """Return the first loaded-model row matching a runtime alias and optional state."""
-    for model in loaded_models:
-        if model.get("name") != runtime_model_id and model.get("model") != runtime_model_id:
-            continue
-        if state is not None and model.get("state", "loaded") != state:
-            continue
-        return model
-    return None
-
-
-def _loaded_model_status(loaded_model: dict[str, Any]) -> LocalLoadedModelStatus:
-    """Map a normalized runtime model row into the public API shape."""
-    return LocalLoadedModelStatus(
-        provider=loaded_model.get("provider", "llama_cpp"),
-        name=loaded_model["name"],
-        model=loaded_model["model"],
-        state=loaded_model.get("state", "loaded"),
-        context_window=loaded_model.get("context_window"),
-        size_bytes=loaded_model.get("size_bytes"),
-        size_vram_bytes=loaded_model.get("size_vram_bytes"),
-        processor=loaded_model.get("processor"),
-        context=loaded_model.get("context"),
-        expires_at=loaded_model.get("expires_at"),
-    )
 
 
 def verify_cloud_model_endpoint(model_id: str) -> CloudModelVerificationResponse:
@@ -442,11 +195,6 @@ def verify_cloud_model_endpoint(model_id: str) -> CloudModelVerificationResponse
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Requested Agent is not available.",
-        )
-    if model_profile.runtime != "cloud":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only cloud models support provider verification.",
         )
     if not model_has_credentials(model_profile):
         raise HTTPException(
@@ -473,150 +221,6 @@ def verify_cloud_model_endpoint(model_id: str) -> CloudModelVerificationResponse
     )
 
 
-def unload_active_local_model_endpoint() -> LocalUnloadResponse:
-    """
-    Manually unload the currently active local model from memory.
-
-    Returns success when no model is active or the unload completes cleanly.
-    Always claims the execution slot first so a cold load, pre-warm, or switch
-    that has not yet established an active model cannot be reported as a no-op
-    success.
-    """
-    active = get_active_local_model()
-    if active is None:
-        enabled_backends = iter_local_runtime_backends(enabled_only=True)
-        if not any(backend.manual_unload_enabled for backend in enabled_backends):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Manual local model unload is disabled in system settings.",
-            )
-    else:
-        backend = get_local_runtime_backend(active.provider)
-        if not backend.manual_unload_enabled:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Manual local model unload is disabled in system settings.",
-            )
-
-    if not try_begin_local_execution():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "A local model generation or lifecycle action is in progress. "
-                "Wait for it to finish before unloading."
-            ),
-        )
-
-    try:
-        active = get_active_local_model()
-        if active is None:
-            # No known model is tracked: succeed as a no-op without selecting an
-            # arbitrary provider to probe for reachability.
-            return LocalUnloadResponse()
-
-        backend = get_local_runtime_backend(active.provider)
-        if not backend.manual_unload_enabled:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Manual local model unload is disabled in system settings.",
-            )
-
-        snapshot = get_provider_snapshot(active.provider, force_refresh=True)
-        if not snapshot["reachable"]:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=(
-                    "Local runtime is unreachable; local model state cannot be verified."
-                ),
-            )
-        if not unload_active_local_model():
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Active local model failed to unload from the local runtime.",
-            )
-    finally:
-        end_local_execution()
-    return LocalUnloadResponse()
-
-
-def load_local_model_endpoint(model_id: str) -> LocalLoadResponse:
-    """Pre-warm one local model and verify residency."""
-    if DEMO_MODE:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Local model pre-warming is unavailable in demo mode.",
-        )
-
-    model_profile = get_model_profile(model_id)
-    if model_profile is None or model_profile.runtime != "local":
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Only configured local models can be pre-warmed.",
-        )
-
-    profile = build_provider_profile(
-        native_effort=None,
-        local_context_window=local_context_window_for_model(model_id),
-        local_reasoning_mode=local_reasoning_mode_for_model(model_id),
-        model_id=model_id,
-    )
-    assert is_local_profile(profile)
-    backend = get_local_runtime_backend(profile.provider)
-    if not backend.enabled:
-        provider_label = _local_provider_label(profile.provider)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Local {provider_label} inference is disabled in system settings.",
-        )
-
-    model_ref = LocalModelRef(
-        provider=profile.provider, model=profile.runtime_model_id
-    )
-
-    if not try_begin_local_execution():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "A local model generation or lifecycle action is in progress. "
-                "Wait for it to finish before loading another model."
-            ),
-        )
-
-    try:
-        _ensure_local_alias_configured(profile)
-        ensure_local_runtime_ready_for_demand(profile.provider)
-        already_resident = backend.is_model_resident(profile.runtime_model_id)
-        if not already_resident:
-            gate_open, gate_reason = check_resource_gate(
-                profile.ram_limit, profile.cpu_limit
-            )
-            if not gate_open and gate_reason is not None:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"Local Agent blocked: {_PROFILE_STATUS_REASONS[gate_reason]}.",
-                )
-
-        if not switch_local_model(profile) or not backend.is_model_resident(
-            profile.runtime_model_id
-        ):
-            provider_label = _local_provider_label(profile.provider)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=(
-                    f"Local model {profile.runtime_model_id} could not be verified "
-                    f"in {provider_label}. Ensure the local runtime is reachable "
-                    "and configured."
-                ),
-            )
-    finally:
-        end_local_execution()
-
-    # Force a post-transition snapshot so the next Agent response reflects
-    # the daemon rather than a prior polling cache.
-    get_provider_snapshot(model_ref.provider, force_refresh=True)
-    return LocalLoadResponse(model_id=model_id)
-
-
 def _trim_agent_history(
     history: list[AgentMessage], max_messages: int
 ) -> list[AgentMessage]:
@@ -640,28 +244,15 @@ def _prepare_agent_payload(
     payload: AgentQueryRequest,
     *,
     agent_key: str,
-    model_id: str | None = None,
+    model_id: str,
     execution_partition: Literal["production", "sandbox"] | None = None,
 ) -> AgentQueryRequest:
     """Apply the same bounded history partition used by execution and preflight."""
-    from core.agent.model_catalog import get_model_profile
-
-    selected_model = (
-        model_id
-        or payload.model_id
-        or get_settings_store().get_snapshot().ask_apex.selected_model
-    )
-    profile = get_model_profile(selected_model)
-    max_history = (
-        config.LOCAL_MAX_RECENT_CONVERSATION_MESSAGES
-        if profile and profile.runtime == "local"
-        else config.MAX_RECENT_CONVERSATION_MESSAGES
-    )
     prepared = payload.model_copy(
         update={
-            "model_id": selected_model,
+            "model_id": model_id,
             "history": _trim_agent_history(
-                payload.history, max_history
+                payload.history, config.MAX_RECENT_CONVERSATION_MESSAGES
             )
         }
     )
@@ -697,19 +288,15 @@ def _execute_agent_turn(
 ) -> AgentQueryResponse:
     """Select the provider and run the bounded agent loop."""
     selected_tools, hosted = model_tools(
-        "local" if is_local_profile(profile) else "cloud",
+        "cloud",
         selected_tools or [],
         getattr(profile, "hosted_tools", frozenset()),
     )
     try:
-        if is_local_profile(profile):
-            provider = create_provider(profile)
-            base_prompt = config.LOCAL_AGENT_SYSTEM_PROMPT
-        else:
-            provider = _create_provider(profile, api_key or "")
-            base_prompt = config.AGENT_SYSTEM_PROMPT
+        provider = _create_provider(profile, api_key or "")
+        base_prompt = config.AGENT_SYSTEM_PROMPT
 
-        local_system_instruction = (
+        system_instruction = (
             compose_agent_system_instruction(
                 agent_key,
                 base_prompt,
@@ -738,7 +325,7 @@ def _execute_agent_turn(
                 execution_payload,
                 provider,
                 profile,
-                system_instruction_override=local_system_instruction,
+                system_instruction_override=system_instruction,
                 selected_tools=selected_tools,
                 tool_selection=tool_selection,
                 agent_key=agent_key,
@@ -747,7 +334,7 @@ def _execute_agent_turn(
                 stream_observer=stream_observer,
                 activity_observer=activity_observer,
             )
-        if not is_local_profile(profile) and not response.error:
+        if not response.error:
             record_cloud_request_success(
                 provider=profile.provider,
                 model=profile.api_model,
@@ -759,7 +346,7 @@ def _execute_agent_turn(
             resolved_model=response.resolved_model,
             requested_effort=payload.effort,
             resolved_effort=resolved_effort,
-            runtime="local" if is_local_profile(profile) else "cloud",
+            runtime="cloud",
             hosted_tools=hosted if hasattr(profile, "hosted_tools") else None,
         )
         if context_bundle is not None:
@@ -774,12 +361,11 @@ def _execute_agent_turn(
 
         if isinstance(exc, ExecutionStopped):
             raise
-        if not is_local_profile(profile):
-            record_cloud_request_failure(
-                exc,
-                provider=profile.provider,
-                model=profile.api_model,
-            )
+        record_cloud_request_failure(
+            exc,
+            provider=profile.provider,
+            model=profile.api_model,
+        )
         _LOGGER.exception(
             "Agent turn failed for model configuration %s",
             agent_key,
@@ -794,7 +380,7 @@ def _execute_agent_turn(
                 resolved_model=None,
                 requested_effort=payload.effort,
                 resolved_effort=resolved_effort,
-                runtime="local" if is_local_profile(profile) else "cloud",
+                runtime="cloud",
                 hosted_tools=hosted if hasattr(profile, "hosted_tools") else None,
             ),
             error=error_detail,
@@ -839,10 +425,7 @@ def _estimate_agent_request(
         model_id=payload.model_id,
     )
     retrieved_tokens = policy.max_retrieved_tokens if current_access() is None and policy.permits_retrieval else 0
-    if is_local_profile(profile):
-        base_prompt = config.LOCAL_AGENT_SYSTEM_PROMPT
-    else:
-        base_prompt = config.AGENT_SYSTEM_PROMPT
+    base_prompt = config.AGENT_SYSTEM_PROMPT
     system_instruction = compose_agent_system_instruction(
         agent_key,
         base_prompt,
@@ -872,32 +455,13 @@ def _estimate_agent_request(
     )
     prompt_tokens = estimate_json_tokens(payload.prompt)
     total = system_tokens + history_tokens + retrieved_tokens + schema_tokens + prompt_tokens
-    context_window = getattr(profile, "context_window", None)
-    reserved_response_tokens = (
-        getattr(profile, "final_answer_max_tokens", None)
-        if is_local_profile(profile)
-        else None
-    )
-    remaining: int | None = None
     can_proceed = not selection.failures
     warning: str | None = None
-    if context_window is not None and reserved_response_tokens is not None:
-        remaining = context_window - total - reserved_response_tokens
-        if remaining < 0:
-            warning = (
-                "The generic token estimate exceeds this local Agent's context "
-                "budget. This is a warning only: the local provider will serialize "
-                "the actual request, remove complete older interactions when "
-                "possible, and apply its template allowance and safety margin "
-                "before deciding whether the current interaction fits. If it "
-                "still overflows, shorten the prompt or select fewer tools."
-            )
     if selection.failures:
-        rejection_warning = (
+        warning = (
             "One or more selected tools are unavailable or unauthorized. "
             "Remove them before submitting."
         )
-        warning = f"{warning} {rejection_warning}".strip() if warning else rejection_warning
     return ToolPreflightResponse(
         agent=agent_key,  # type: ignore[arg-type]
         selection=selection.diagnostics,
@@ -909,9 +473,6 @@ def _estimate_agent_request(
             selected_tool_schemas=schema_tokens,
             current_prompt=prompt_tokens,
             total=total,
-            configured_context_window=context_window,
-            reserved_response_tokens=reserved_response_tokens,
-            remaining_estimated_capacity=remaining,
         ),
         warning=warning,
         can_proceed=can_proceed,
@@ -926,7 +487,7 @@ def authorize_project_turn(access: ProjectAccess, runtime: str) -> None:
         access.require_model(runtime)
 
 
-def _resolve_and_validate_model_profile(
+def resolve_query_model(
     agent_key: str,
     model_id: str | None,
 ) -> ModelProfile:
@@ -940,10 +501,13 @@ def _resolve_and_validate_model_profile(
         if model_profile is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unknown model: {model_id!r}",
+                detail="Choose a supported cloud model before asking Lynx.",
             )
     else:
-        model_profile = resolve_selected_model_profile()
+        try:
+            model_profile = resolve_selected_model_profile()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     access = current_access()
     if access is not None:
         authorize_project_turn(access, model_profile.runtime)
@@ -953,35 +517,15 @@ def _resolve_and_validate_model_profile(
 def build_tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse:
     """Build an Agent-specific estimate without making a provider call."""
     agent_key = payload.agent
-    model_profile = _resolve_and_validate_model_profile(agent_key, payload.model_id)
+    model_profile = resolve_query_model(agent_key, payload.model_id)
     access = current_access()
     if payload.project_scope and (not access or access.scope != payload.project_scope):
         raise HTTPException(status_code=403, detail="Project scope was not admitted.")
 
-    google_search, google_maps = (
-        _cloud_hosted_tool_settings()
-        if model_profile.runtime == "cloud"
-        else (False, False)
-    )
-    resolved_effort = (
-        resolve_effort(model_profile, payload.effort)
-        if model_profile.runtime == "cloud"
-        else None
-    )
-    local_context = (
-        payload.context_window
-        if payload.context_window is not None
-        else local_context_window_for_model(model_profile.model_id)
-    )
-    local_reasoning = (
-        payload.local_reasoning_mode
-        if payload.local_reasoning_mode is not None
-        else local_reasoning_mode_for_model(model_profile.model_id)
-    )
+    google_search, google_maps = _cloud_hosted_tool_settings()
+    resolved_effort = resolve_effort(model_profile, payload.effort)
     profile = build_provider_profile(
         native_effort=resolved_effort,
-        local_context_window=local_context,
-        local_reasoning_mode=local_reasoning,
         google_search_enabled=google_search,
         google_maps_enabled=google_maps,
         model_id=model_profile.model_id,
@@ -1009,8 +553,6 @@ def build_tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse
         "agent": agent_key,
         "model_id": model_profile.model_id,
         "effort": payload.effort,
-        "context_window": payload.context_window,
-        "local_reasoning_mode": payload.local_reasoning_mode,
         "tool_profile_id": payload.tool_profile_id,
         "history": history,
         "history_partition": history_partition,
@@ -1056,11 +598,7 @@ def query_agent(
     Execute one Cortex Engine Agent turn with optional tool calling.
 
     Runs synchronously so uvicorn can offload blocking provider I/O to a
-    worker thread. Local Agent queries pass an admission gate first:
-    a non-blocking execution slot (429 when busy), a host resource gate for
-    cold loads/switches (503 with the gate reason), and a coordinated model
-    switch (503 on load failure). Already-loaded target models bypass the
-    resource gate because their memory footprint is already present.
+    worker thread.
     """
     settings = get_settings_store().get_snapshot()
     if not settings.ask_apex.enabled:
@@ -1070,7 +608,7 @@ def query_agent(
         )
 
     agent_key = payload.agent
-    model_profile = _resolve_and_validate_model_profile(agent_key, payload.model_id)
+    model_profile = resolve_query_model(agent_key, payload.model_id)
     payload = payload.model_copy(update={"model_id": model_profile.model_id})
 
     access = current_access()
@@ -1097,36 +635,10 @@ def query_agent(
         partition=report_partition,
     )
 
-    if model_profile.runtime == "local" and payload.effort is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Effort cannot be set for local models.",
-        )
-
-    resolved_effort = (
-        resolve_effort(model_profile, payload.effort)
-        if model_profile.runtime == "cloud"
-        else None
-    )
-    google_search, google_maps = (
-        _cloud_hosted_tool_settings()
-        if model_profile.runtime == "cloud"
-        else (False, False)
-    )
-    local_context = (
-        payload.context_window
-        if payload.context_window is not None
-        else local_context_window_for_model(model_profile.model_id)
-    )
-    local_reasoning = (
-        payload.local_reasoning_mode
-        if payload.local_reasoning_mode is not None
-        else local_reasoning_mode_for_model(model_profile.model_id)
-    )
+    resolved_effort = resolve_effort(model_profile, payload.effort)
+    google_search, google_maps = _cloud_hosted_tool_settings()
     profile = build_provider_profile(
         native_effort=resolved_effort,
-        local_context_window=local_context,
-        local_reasoning_mode=local_reasoning,
         google_search_enabled=google_search,
         google_maps_enabled=google_maps,
         model_id=model_profile.model_id,
@@ -1178,75 +690,6 @@ def query_agent(
         model_id=model_profile.model_id,
         execution_partition=execution_partition,
     )
-
-    if is_local_profile(profile):
-        backend = get_local_runtime_backend(profile.provider)
-        provider_label = _local_provider_label(profile.provider)
-        if not backend.enabled:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=(
-                    f"Local {provider_label} inference is disabled in system settings."
-                ),
-            )
-
-        if not try_begin_local_execution():
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=(
-                    "A local model generation is already in progress. "
-                    "Wait for it to finish and try again."
-                ),
-            )
-
-        try:
-            _ensure_local_alias_configured(profile)
-            ensure_local_runtime_ready_for_demand(profile.provider)
-            model_ref = LocalModelRef(
-                provider=profile.provider, model=profile.runtime_model_id
-            )
-            already_loaded = is_local_model_ready(model_ref)
-            if not already_loaded:
-                gate_open, gate_reason = check_resource_gate(
-                    profile.ram_limit, profile.cpu_limit
-                )
-                if not gate_open and gate_reason is not None:
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail=(
-                            f"Local Agent blocked: "
-                            f"{_PROFILE_STATUS_REASONS[gate_reason]}."
-                        ),
-                    )
-
-            if not switch_local_model(profile):
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=(
-                        f"Local model {profile.runtime_model_id} failed to load. "
-                        f"Ensure {provider_label} is reachable and configured."
-                    ),
-                )
-
-            return _execute_agent_turn(
-                payload,
-                profile,
-                agent_key=agent_key,
-                api_key=None,
-                resolved_effort=resolved_effort,
-                selected_tools=list(selection.descriptors),
-                tool_selection=selection.diagnostics,
-                user_designation=settings.user_designation,
-                agent_display_name=settings.agent_display_name,
-                action_provenance=action_provenance,
-                context_bundle=context_bundle,
-                execution_control=execution_control,
-                stream_observer=stream_observer,
-                activity_observer=activity_observer,
-                report_read_context=report_read_context,
-            )
-        finally:
-            end_local_execution()
 
     api_key = None
     if model_profile.credential_env:

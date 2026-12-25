@@ -48,6 +48,16 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ## Execution and model ownership
 
+### Retire local text generation for Lynx
+
+**Decision.** Lynx uses cloud models for text generation. We retired Gemma, both managed and external llama.cpp routers, and the local generation controls in the app and CLI. We dropped the proposed offline writing helper. Local embeddings and retrieval remain part of memory.
+
+**Why.** Lynx needs to connect saved intentions, Desk items and recent activity to help someone choose a project, resume work and draft next steps. In use, Gemma contributed too little to those tasks to justify maintaining a second inference stack. Rewriting a pin alone does not justify it either. More capable cloud models can handle short requests for a fraction of a cent. For example, at the [Ember rates recorded in APEX](../core/agent/pricing.py), 10,000 uncached input tokens and 1,000 output tokens cost an estimated $0.00105 before any additional reasoning, tools or retries. Actual costs depend on the model and the work requested.
+
+**Trade-off.** New Lynx answers require network access and a configured provider. Project data can leave the machine only with [cloud access](privacy.md#lynx-and-project-data). An upgrade must preserve that choice and must never silently route a previously local conversation to the cloud. Offline project browsing, pin editing, local search and access to saved conversations and briefings remain available.
+
+**Status.** Implemented. This decision supersedes the earlier local runtime decisions below. A saved local or unknown model selection requires an explicit cloud choice before the next request.
+
 ### Give operations independent lifecycles
 
 **Decision.** Activation, telemetry collection, briefing generation, Agent turns, and speech have separate service and interface owners.
@@ -252,7 +262,7 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 **Why.** Process isolation and independent upgrades are useful for experimentation. Aliases separate model selection from machine-specific files and give context presets a predictable configuration boundary.
 
-**Trade-off.** Router presets and APEX model configuration must agree. APEX does not install llama.cpp or download its weights. Managed mode accepts loopback hosts and stops only processes APEX launched. See [External and managed router modes](configuration.md#external-and-managed-router-modes).
+**Trade-off.** Router presets and APEX model configuration must agree. APEX does not install llama.cpp or download its weights. Managed mode accepts loopback hosts and stops only processes APEX launched.
 
 ### Export optional traces instead of maintaining a tracing platform
 

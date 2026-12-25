@@ -189,23 +189,23 @@ class CapabilityRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             namespaced_capability_name("github", "List-Issues")
 
-    def test_gemini_and_ollama_schemas_are_equivalent(self) -> None:
+    def test_gemini_and_openai_schemas_are_equivalent(self) -> None:
         calendar = get_capability_descriptor("get_upcoming_calendar_events")
         gemini_tools = _descriptors_to_gemini_tools([calendar])
         gemini_declaration = gemini_tools[0].function_declarations[0]
-        ollama_schema = descriptor_to_openai_schema(calendar)
+        openai_schema = descriptor_to_openai_schema(calendar)
 
-        self.assertEqual(gemini_declaration.name, ollama_schema["function"]["name"])
+        self.assertEqual(gemini_declaration.name, openai_schema["function"]["name"])
         self.assertEqual(
             gemini_declaration.description,
-            ollama_schema["function"]["description"],
+            openai_schema["function"]["description"],
         )
         self.assertEqual(
             gemini_declaration.parameters_json_schema,
-            ollama_schema["function"]["parameters"],
+            openai_schema["function"]["parameters"],
         )
         self.assertEqual(
-            ollama_schema["function"]["parameters"]["properties"]["days"]["maximum"],
+            openai_schema["function"]["parameters"]["properties"]["days"]["maximum"],
             14,
         )
 
@@ -454,7 +454,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             {"error": "Tool output is not whitelisted for client display."},
         )
 
-    def test_ollama_schema_reflects_current_descriptor_without_name_cache(self) -> None:
+    def test_openai_schema_reflects_current_descriptor_without_name_cache(self) -> None:
         first = CapabilityDescriptor(
             name="same_name",
             title="First",

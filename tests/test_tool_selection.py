@@ -18,9 +18,6 @@ from core.agent.loop import run_agent_loop
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.tool_catalog import build_tool_catalog
 from tests.support.agent_fixtures import cloud_settings
-from core.agent.tool_schemas import (
-    project_descriptor_for_model,
-)
 from core.agent.tool_profiles import resolve_profile_names
 from core.agent.tool_selection import resolve_selected_tools
 from core.agent.sandbox_policy import is_sandbox_capability_allowed
@@ -161,17 +158,16 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         )
         self.store.apply_patch(
             SettingsPatch(
-                ask_apex={"enabled": True, "selected_model": "gemma-4-E2B-Q4_K_M.gguf"},
+                ask_apex={"enabled": True, "selected_model": "gemini-helium"},
                 tool_profiles=ToolProfilesPatch(
                     custom_profiles=[cloud_default],
                     default_profile_by_runtime={
                         "cloud": "cloud_default",
-                        "local": "no_tools",
                     },
                 ),
             )
         )
-        from core.api.cortex import _prepare_agent_payload, query_agent
+        from core.api.cortex import query_agent
 
         with patch("core.api.cortex.DEMO_MODE", True):
             cloud_response = query_agent(
@@ -194,31 +190,6 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             )
         )
         self.assertEqual(cloud_preflight.selection.active_profile_id, "cloud_default")
-
-        self.store.apply_patch(
-            SettingsPatch(ask_apex={"selected_model": "z-ai/glm-5.3-flash"})
-        )
-        with patch("core.api.cortex.DEMO_MODE", True):
-            local_response = query_agent(
-                AgentQueryRequest(prompt="history", model_id="gemma-4-E2B-Q4_K_M.gguf")
-            )
-        self.assertEqual(local_response.agent_used["runtime"], "local")
-        self.assertEqual(local_response.resolved_tool_selection.active_profile_id, "no_tools")
-        self.assertEqual(local_response.resolved_tool_selection.offered_tool_names, [])
-        local_preflight = build_tool_preflight(
-            ToolPreflightRequest(
-                agent="apex",
-                model_id="gemma-4-E2B-Q4_K_M.gguf",
-                prompt="history",
-            )
-        )
-        self.assertEqual(local_preflight.selection.active_profile_id, "no_tools")
-
-        prepared = _prepare_agent_payload(
-            AgentQueryRequest(prompt="hello", model_id="gemma-4-E2B-Q4_K_M.gguf"),
-            agent_key="apex",
-        )
-        self.assertEqual(prepared.model_id, "gemma-4-E2B-Q4_K_M.gguf")
 
     def test_saved_project_tool_cannot_restore_scope(self) -> None:
         profile = ToolProfile(id="saved", name="Saved", tool_names=("get_project_desk",))
@@ -249,7 +220,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                     "core.agent.tool_catalog._mcp_availability", return_value=(True, None)
                 ):
                     selection = resolve_selected_tools(
-                        "apex", tool_profile_id="saved", model_id="gemma-4-E2B-Q4_K_M.gguf"
+                        "apex", tool_profile_id="saved", model_id="meta/muse-ember-1.1"
                     )
                     offered = selection.diagnostics.offered_tool_names
                     self.assertIn("get_project_desk", offered)
@@ -283,12 +254,12 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             len(catalog.tools),
         )
 
-    def test_exact_local_selection_is_the_only_offered_descriptor(self) -> None:
+    def test_exact_selection_is_the_only_offered_descriptor(self) -> None:
         with patch(
             "core.agent.tool_catalog._native_availability",
             return_value=(True, None),
         ):
-            selection = resolve_selected_tools("apex", ["search_apex_docs"], model_id="gemma-4-E2B-Q4_K_M.gguf")
+            selection = resolve_selected_tools("apex", ["search_apex_docs"], model_id="meta/muse-ember-1.1")
         self.assertEqual(
             selection.diagnostics.offered_tool_names,
             ["search_apex_docs"],
@@ -302,7 +273,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         self.assertEqual(selection.diagnostics.selected_schema_tokens, 0)
 
     def test_invalid_selection_is_structured_and_not_silently_dropped(self) -> None:
-        selection = resolve_selected_tools("apex", ["not_registered"], model_id="gemma-4-E2B-Q4_K_M.gguf")
+        selection = resolve_selected_tools("apex", ["not_registered"], model_id="meta/muse-ember-1.1")
         self.assertEqual(selection.diagnostics.rejected_tool_names, ["not_registered"])
         self.assertEqual(selection.diagnostics.rejected_tools[0].code, "invalid")
 
@@ -409,34 +380,13 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             {"mcp-disabled", "mcp-disconnected"},
         )
 
-    def test_local_read_tools_get_standard_no_confirmation_guidance(self) -> None:
-        descriptor = CapabilityDescriptor(
-            name="get_upcoming_calendar_events",
-            title="Calendar",
-            description="Retrieve upcoming events.",
-            input_schema={"type": "object", "properties": {}},
-            origin="native",
-            risk="read",
-            expose_to_agent=True,
-            expose_to_mcp_server=False,
-            expose_to_client_display=True,
-        )
-
-        projected = project_descriptor_for_model("gemma-4-E2B-Q4_K_M.gguf", descriptor)
-        self.assertIn("Read-only", projected.description)
-        self.assertIn("without asking for confirmation", projected.description)
-        self.assertIn("Retrieve upcoming events.", projected.description)
-
-        cloud_projection = project_descriptor_for_model("z-ai/glm-5.3-flash", descriptor)
-        self.assertEqual(cloud_projection.description, descriptor.description)
-
-    def test_loop_receives_same_selected_tools_for_local_runtime(self) -> None:
+    def test_loop_receives_same_selected_tools_for_cloud_runtime(self) -> None:
         provider = _AnswerProvider()
         with patch(
             "core.agent.tool_catalog._native_availability",
             return_value=(True, None),
         ):
-            selection = resolve_selected_tools("apex", ["search_apex_docs"], model_id="gemma-4-E2B-Q4_K_M.gguf")
+            selection = resolve_selected_tools("apex", ["search_apex_docs"], model_id="meta/muse-ember-1.1")
             response = run_agent_loop(
                 AgentQueryRequest(
                     prompt="Forecast",
@@ -444,7 +394,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                     selected_tool_names=["search_apex_docs"],
                 ),
                 provider,
-                build_provider_profile(native_effort=None, model_id="gemma-4-E2B-Q4_K_M.gguf"),
+                build_provider_profile(native_effort=None, model_id="meta/muse-ember-1.1"),
                 selected_tools=list(selection.descriptors),
                 tool_selection=selection.diagnostics,
             )
@@ -454,7 +404,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             ["search_apex_docs"],
         )
 
-    def test_preflight_uses_selected_schema_estimate_and_local_capacity(self) -> None:
+    def test_preflight_uses_selected_schema_estimate(self) -> None:
         with patch(
             "core.agent.tool_catalog._native_availability",
             return_value=(True, None),
@@ -464,46 +414,13 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             result = build_tool_preflight(
                 ToolPreflightRequest(
                     agent="apex",
-                    model_id="gemma-4-E2B-Q4_K_M.gguf",
+                    model_id="meta/muse-ember-1.1",
                     prompt="Give me a short answer.",
                     selected_tool_names=["search_apex_docs"],
                 )
             )
         self.assertTrue(result.breakdown.is_estimate)
         self.assertGreater(result.breakdown.selected_tool_schemas, 0)
-        self.assertIsNotNone(result.breakdown.configured_context_window)
-        self.assertGreater(result.breakdown.remaining_estimated_capacity or 0, 0)
-
-    def test_generic_local_overflow_is_a_warning_until_provider_budget_runs(self) -> None:
-        history = [
-            AgentMessage(role="user", content="Prior question"),
-            AgentMessage(role="agent", content="Prior answer " * 15_000),
-            AgentMessage(role="user", content="Another prior question"),
-            AgentMessage(role="agent", content="Another prior answer " * 15_000),
-            AgentMessage(role="user", content="A third prior question"),
-            AgentMessage(role="agent", content="A third prior answer " * 15_000),
-        ]
-        conversation_service = MagicMock()
-        conversation_service.active_history.return_value = history
-        conversation_service.partition.return_value = "production"
-        with patch("core.api.cortex.is_dev_mode", return_value=True), patch(
-            "core.agent.catalog.is_dev_mode", return_value=True
-        ), patch(
-            "core.conversations.get_conversation_service",
-            return_value=conversation_service,
-        ):
-            result = build_tool_preflight(
-                ToolPreflightRequest(
-                    agent="apex",
-                    model_id="gemma-4-E2B-Q4_K_M.gguf",
-                    prompt="Current question",
-                    conversation_id="00000000-0000-4000-8000-000000000001",
-                )
-            )
-
-        self.assertTrue(result.can_proceed)
-        self.assertLess(result.breakdown.remaining_estimated_capacity or 0, 0)
-        self.assertIsNotNone(result.warning)
 
     def test_preflight_includes_typed_prompt_and_returns_rejections_in_response(self) -> None:
         with patch("core.api.cortex.is_dev_mode", return_value=True), patch(

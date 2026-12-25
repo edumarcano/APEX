@@ -81,6 +81,34 @@ class RunCoordinatorTests(unittest.TestCase):
             max_tool_calls=10,
         )
 
+    def test_unselected_or_retired_model_cannot_admit_a_turn(self) -> None:
+        app = FastAPI()
+        app.include_router(router)
+        settings = SimpleNamespace(ask_apex=AgentSettings(selected_model=None, allow_project_cloud=True))
+        with (
+            TestClient(app) as client,
+            patch("core.settings.get_settings_store") as store,
+            patch("core.api.routers.cortex.get_conversation_service") as conversations,
+            patch("core.api.routers.cortex.get_run_coordinator") as coordinator,
+            patch("core.api.routers.cortex.query_agent") as generate,
+        ):
+            store.return_value.get_snapshot.return_value = settings
+            for endpoint in ("turns", "runs"):
+                for selection in ({}, {"model_id": "retired.gguf"}, {"model_id": ""}):
+                    with self.subTest(endpoint=endpoint, selection=selection):
+                        response = client.post(
+                            f"/api/v1/cortex/conversations/{uuid4()}/{endpoint}",
+                            json={
+                                "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
+                                "prompt": "private prompt", **selection,
+                            },
+                        )
+                        self.assertEqual(response.status_code, 400)
+                        self.assertIn("cloud model", response.json()["detail"])
+            coordinator.return_value.admit.assert_not_called()
+            conversations.return_value.begin_turn.assert_not_called()
+            generate.assert_not_called()
+
     def test_cloud_continuation_drops_only_inherited_briefing_history(self) -> None:
         app = FastAPI()
         app.include_router(router)
@@ -736,26 +764,6 @@ class RunCoordinatorTests(unittest.TestCase):
 
     @patch("core.api.routers.cortex.is_dev_mode", return_value=True)
     def test_resolved_turn_metadata_sets_effective_context_window(self, _dev_mode) -> None:
-        local_payload = ConversationTurnRequest(
-            user_message_id=uuid4(),
-            agent_message_id=uuid4(),
-            prompt="Hello",
-            model_id="gemma-4-E2B-Q4_K_M.gguf",
-            context_window=16384,
-        )
-        metadata = _resolved_turn_metadata(local_payload)
-        self.assertEqual(metadata["effective_context_window"], 16384)
-
-        default_local = ConversationTurnRequest(
-            user_message_id=uuid4(),
-            agent_message_id=uuid4(),
-            prompt="Hello",
-            model_id="gemma-4-E2B-Q4_K_M.gguf",
-        )
-        metadata_default = _resolved_turn_metadata(default_local)
-        self.assertIsInstance(metadata_default["effective_context_window"], int)
-        self.assertGreater(metadata_default["effective_context_window"], 0)
-
         cloud_payload = ConversationTurnRequest(
             user_message_id=uuid4(),
             agent_message_id=uuid4(),
@@ -800,8 +808,7 @@ class RunCoordinatorTests(unittest.TestCase):
             agent_message_id=uuid4(),
             prompt="Hello",
             agent="apex",
-            model_id="gemma-4-E2B-Q4_K_M.gguf",
-            context_window=16384,
+            model_id="gemini-helium",
         )
 
         record, future = _submit_run(conv.id, payload)
@@ -852,7 +859,7 @@ class RunCoordinatorTests(unittest.TestCase):
             )
             payload = ConversationTurnRequest(
                 user_message_id=uuid4(), agent_message_id=uuid4(), prompt="Hello",
-                agent="apex", model_id="gemma-4-E2B-Q4_K_M.gguf",
+                agent="apex", model_id="gemini-helium",
             )
             record, future = _submit_run(conversation.id, payload)
             self.assertIsNotNone(future)
@@ -958,12 +965,8 @@ class RunCoordinatorTests(unittest.TestCase):
                 {
                     "ask_apex": {
                         "enabled": True,
-                        "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
+                        "selected_model": "gemini-helium",
                         "sandbox_mode": False,
-                        "local": {
-                            "context_window": 16384,
-                            "reasoning_mode": "none",
-                        },
                     }
                 }
             ),
@@ -1011,6 +1014,7 @@ class RunCoordinatorTests(unittest.TestCase):
             return response
 
         with (
+            patch("core.settings.get_settings_store", return_value=settings),
             patch("core.api.routers.cortex.get_settings_store", return_value=settings),
             patch("core.api.routers.cortex.is_dev_mode", return_value=True),
             patch("core.conversations.service.get_settings_store", return_value=settings),
@@ -1050,13 +1054,11 @@ class RunCoordinatorTests(unittest.TestCase):
             future.result(timeout=2)
 
         execution_payload = captured["payload"]
-        self.assertEqual(execution_payload.model_id, "gemma-4-E2B-Q4_K_M.gguf")
-        self.assertEqual(execution_payload.context_window, 16384)
-        self.assertEqual(execution_payload.local_reasoning_mode, "none")
+        self.assertEqual(execution_payload.model_id, "gemini-helium")
         self.assertEqual(execution_payload.history_partition, "production")
         self.assertEqual(captured["execution_partition"], "production")
         self.assertEqual(captured["provenance"]["partition"], "production")
-        self.assertEqual(record.requested_model, "gemma-4-E2B-Q4_K_M.gguf")
+        self.assertEqual(record.requested_model, "gemini-helium")
 
         detail = self.conversations.detail(conversation.id, "production")
         agent_message = next(
@@ -1065,7 +1067,7 @@ class RunCoordinatorTests(unittest.TestCase):
             if message.id == payload.agent_message_id
         )
         self.assertEqual(agent_message.request_metadata["partition"], "production")
-        self.assertEqual(agent_message.request_metadata["resolved_model"], "gemma-4-E2B-Q4_K_M.gguf")
+        self.assertEqual(agent_message.request_metadata["resolved_model"], "gemini-helium")
         self.assertEqual(
             [
                 row[4]

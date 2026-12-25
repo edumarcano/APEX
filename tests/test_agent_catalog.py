@@ -7,8 +7,8 @@ from unittest import mock
 
 from core.agent.catalog import AGENT_SPECS, build_agent_used_metadata, resolve_model_selection
 from core.agent import model_catalog
-from core.agent.model_catalog import ModelProfile, get_model_profile, visible_cloud_models, visible_local_models
-from core.settings.models import AgentSettings, CloudSettings, LocalSettings
+from core.agent.model_catalog import ModelProfile, get_model_profile, visible_cloud_models
+from core.settings.models import AgentSettings, CloudSettings
 
 
 class ApexAgentCatalogTests(unittest.TestCase):
@@ -22,13 +22,7 @@ class ApexAgentCatalogTests(unittest.TestCase):
             "apex", provider="openrouter", configured_model="z-ai/glm-5.3-flash",
             resolved_model=None, requested_effort="low", resolved_effort="low", runtime="cloud",
         )
-        local = build_agent_used_metadata(
-            "apex", provider="llama_cpp", configured_model="gemma-4-E2B-Q4_K_M.gguf",
-            resolved_model=None, requested_effort=None, resolved_effort=None, runtime="local",
-        )
-
         self.assertEqual(cloud["runtime"], "cloud")
-        self.assertEqual(local["runtime"], "local")
 
     def test_selected_cloud_model_resolves_runtime_and_effort(self) -> None:
         settings = AgentSettings(
@@ -40,23 +34,16 @@ class ApexAgentCatalogTests(unittest.TestCase):
             ("cloud", "gemini-helium", "high"),
         )
 
-    def test_selected_local_model_has_no_cloud_effort(self) -> None:
-        settings = AgentSettings(
-            selected_model="gemma-4-E2B-Q4_K_M.gguf",
-            local=LocalSettings(last_model="gemma-4-E2B-Q4_K_M.gguf"),
-        )
-        self.assertEqual(
-            resolve_model_selection(settings),
-            ("local", "gemma-4-E2B-Q4_K_M.gguf", None),
-        )
+    def test_unselected_model_does_not_reuse_remembered_cloud_model(self) -> None:
+        settings = AgentSettings(selected_model=None, cloud=CloudSettings(last_model="gemini-helium"))
+        self.assertEqual(resolve_model_selection(settings), (None, None, None))
 
     @staticmethod
     def _model(model_id: str, runtime: str) -> ModelProfile:
-        provider = "openrouter" if runtime == "cloud" else "llama_cpp"
         return ModelProfile(
             model_id=model_id,
             display_name=model_id,
-            provider=provider,
+            provider="openrouter",
             runtime=runtime,
             credential_env=None,
             max_tool_turns=2,
@@ -70,20 +57,10 @@ class ApexAgentCatalogTests(unittest.TestCase):
             "cloud-first": self._model("cloud-first", "cloud"),
             "cloud-last": self._model("cloud-last", "cloud"),
         }
-        local = {
-            "local-first": self._model("local-first", "local"),
-            "local-last": self._model("local-last", "local"),
-        }
-        with mock.patch.dict(model_catalog.CLOUD_MODEL_PROFILES, cloud, clear=True), mock.patch.dict(
-            model_catalog.LOCAL_MODEL_PROFILES, local, clear=True
-        ):
+        with mock.patch.dict(model_catalog.CLOUD_MODEL_PROFILES, cloud, clear=True):
             self.assertEqual(
                 [profile.model_id for profile in visible_cloud_models()],
                 ["cloud-first", "cloud-last"],
-            )
-            self.assertEqual(
-                [profile.model_id for profile in visible_local_models()],
-                ["local-first", "local-last"],
             )
 
     def test_cloud_profiles_keep_provider_specific_credentials(self) -> None:
@@ -147,15 +124,10 @@ class ApexAgentCatalogTests(unittest.TestCase):
         self.assertEqual(payload["selected_model"], "meta/muse-ember-1.1")
         self.assertTrue(payload["model_catalog"])
         runtimes = {model["runtime"] for model in payload["model_catalog"]}
-        self.assertIn("cloud", runtimes)
-        self.assertIn("local", runtimes)
-        local_model = next(
-            model for model in payload["model_catalog"] if model["runtime"] == "local"
-        )
-        self.assertIn("status", local_model)
-        self.assertIn("active", local_model)
-        self.assertIn("loading", local_model)
-        self.assertIn("loaded_model", local_model)
+        self.assertEqual(runtimes, {"cloud"})
+        for model in payload["model_catalog"]:
+            self.assertIn("status", model)
+            self.assertNotIn("loaded_model", model)
 
     def test_resolve_agent_display_name_prefers_saved_value(self) -> None:
         from core.agent.catalog import resolve_agent_display_name
@@ -169,4 +141,3 @@ class ApexAgentCatalogTests(unittest.TestCase):
 
         self.assertEqual(_PROVIDER_DISPLAY_NAMES["gemini"], "Google AI Studio")
         self.assertEqual(_PROVIDER_DISPLAY_NAMES["openrouter"], "OpenRouter")
-        self.assertEqual(_PROVIDER_DISPLAY_NAMES["llama_cpp"], "llama.cpp")

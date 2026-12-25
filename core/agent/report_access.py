@@ -58,10 +58,7 @@ def report_read_availability(
 
     try:
         settings = get_settings_store().get_snapshot().ask_apex
-        runtime_settings = (
-            settings.local if model.runtime == "local" else settings.cloud
-        )
-        if not runtime_settings.personal_context_enabled:
+        if not settings.cloud.personal_context_enabled:
             return False, "Enable personal context for this model to read reports."
     except Exception:
         return False, "Report access is unavailable while settings are unavailable."

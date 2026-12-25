@@ -22,7 +22,7 @@ from core.runs.coordinator import set_run_coordinator
 from core.runs.events import RunEventBuffer, RunEventRegistry
 from core.runs.models import RunLimitSnapshot, RunRecord
 from core.runs.service import set_run_service
-from tests.support.agent_fixtures import build_local_profile
+from tests.support.agent_fixtures import build_cloud_profile
 
 
 def _record(*, status: str = "running") -> RunRecord:
@@ -225,7 +225,7 @@ class LiveRunStreamTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Test", agent="apex"),
             Provider(),
-            build_local_profile(),
+            build_cloud_profile(),
             selected_tools=[],
             stream_observer=provider_events.append,
             activity_observer=lambda event_type, payload: activity.append((event_type, payload)),
@@ -260,7 +260,7 @@ class LiveRunStreamTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Test", agent="apex"),
             Provider(),
-            build_local_profile(),
+            build_cloud_profile(),
             selected_tools=[],
             activity_observer=lambda event_type, payload: activity.append((event_type, payload)),
         )
@@ -324,7 +324,7 @@ class LiveRunStreamTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Check status", agent="apex"),
             provider,
-            build_local_profile(),
+            build_cloud_profile(),
             tools_dispatcher=lambda _name, _arguments: "ready",
             selected_tools=[descriptor],
         )
@@ -366,7 +366,7 @@ class LiveRunStreamTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Test", agent="apex"),
             Provider(),
-            build_local_profile(),
+            build_cloud_profile(),
             selected_tools=[],
             activity_observer=lambda event_type, payload: activity.append((event_type, payload)),
         )

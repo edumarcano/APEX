@@ -6,15 +6,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from core.agent.providers.contract import InferenceProvider
-from core.agent.providers.llama_cpp_models import LLAMA_CPP_RUNTIME_CONFIGS
-from core.agent.types import LocalReasoningMode
 from core.config import (
     CORTEX_RUNS_MAX_TOOL_CALLS,
     CORTEX_RUNS_MAX_MODEL_TURNS,
 )
 
 CloudProvider = Literal["gemini", "openrouter"]
-LocalRuntime = Literal["llama_cpp"]
 HostedTool = Literal["google_search", "google_maps"]
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +21,7 @@ class ModelProfile:
     model_id: str
     display_name: str
     provider: InferenceProvider
-    runtime: Literal["cloud", "local"]
+    runtime: Literal["cloud"]
     credential_env: str | None
     max_tool_turns: int
     max_tool_calls: int
@@ -96,43 +93,18 @@ CLOUD_MODEL_PROFILES: dict[str, ModelProfile] = {
     ),
 }
 
-# Local models available to APEX Agent.
-LOCAL_MODEL_PROFILES: dict[str, ModelProfile] = {
-    "gemma-4-E2B-Q4_K_M.gguf": ModelProfile(
-        model_id="gemma-4-E2B-Q4_K_M.gguf",
-        display_name="Gemma 4 E2B",
-        provider="llama_cpp",
-        runtime="local",
-        credential_env=None,
-        max_tool_turns=min(4, CORTEX_RUNS_MAX_MODEL_TURNS),
-        max_tool_calls=min(4, CORTEX_RUNS_MAX_TOOL_CALLS),
-        supports_encrypted_reasoning=False,
-        hosted_capabilities=frozenset(),
-    ),
-}
 
-ALL_MODEL_PROFILES: dict[str, ModelProfile] = {
-    **CLOUD_MODEL_PROFILES,
-    **LOCAL_MODEL_PROFILES,
-}
-
+ALL_MODEL_PROFILES = CLOUD_MODEL_PROFILES
 DEFAULT_APEX_MODEL = "meta/muse-ember-1.1"
 DEFAULT_CLOUD_MODEL = DEFAULT_APEX_MODEL
-DEFAULT_LOCAL_MODEL = "gemma-4-E2B-Q4_K_M.gguf"
-DEFAULT_LOCAL_RUNTIME: LocalRuntime = "llama_cpp"
 
 
-
-def get_model_profile(model_id: str) -> ModelProfile | None:
-    return ALL_MODEL_PROFILES.get(model_id)
+def get_model_profile(model_id: str | None) -> ModelProfile | None:
+    return CLOUD_MODEL_PROFILES.get(model_id) if model_id is not None else None
 
 
 def visible_cloud_models() -> tuple[ModelProfile, ...]:
     return tuple(CLOUD_MODEL_PROFILES.values())
-
-
-def visible_local_models() -> tuple[ModelProfile, ...]:
-    return tuple(LOCAL_MODEL_PROFILES.values())
 
 
 def model_has_credentials(profile: ModelProfile) -> bool:
@@ -144,7 +116,7 @@ def model_has_credentials(profile: ModelProfile) -> bool:
 
 
 def model_display_label(model_id: str) -> str:
-    profile = ALL_MODEL_PROFILES.get(model_id)
+    profile = CLOUD_MODEL_PROFILES.get(model_id)
     return profile.display_name if profile is not None else model_id
 
 
@@ -154,45 +126,6 @@ def reconcile_cloud_model(model: str) -> str:
     if profile is not None and profile.runtime == "cloud":
         return model
     return DEFAULT_CLOUD_MODEL
-
-
-def reconcile_local_model(model: str) -> str:
-    """Return a supported local model, falling back to the default local model."""
-    profile = get_model_profile(model)
-    if profile is not None and profile.runtime == "local":
-        return model
-    return DEFAULT_LOCAL_MODEL
-
-
-def reconcile_local_context_window(
-    runtime: LocalRuntime,
-    model: str,
-    context_window: int,
-) -> int:
-    """Keep the context preset when supported; otherwise use the model default."""
-    if runtime != "llama_cpp":
-        return context_window
-    llama_runtime = LLAMA_CPP_RUNTIME_CONFIGS.get(model)
-    if llama_runtime is None:
-        return context_window
-    if context_window in llama_runtime.allowed_context_windows:
-        return context_window
-    return llama_runtime.default_context_window
-
-
-def reconcile_local_reasoning_mode(
-    model: str,
-    reasoning_mode: LocalReasoningMode,
-) -> LocalReasoningMode:
-    """Keep the reasoning mode when supported; otherwise use the model default."""
-    from core.agent.catalog import local_reasoning_modes_for_model
-
-    supported = local_reasoning_modes_for_model(model)
-    if reasoning_mode in supported:
-        return reasoning_mode
-    if not supported:
-        return "none"
-    return supported[0]
 
 
 def reconcile_model_reasoning(

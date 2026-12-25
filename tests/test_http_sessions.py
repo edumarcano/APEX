@@ -128,10 +128,6 @@ class AppLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.ActivityService", return_value=mock.Mock()))
             stack.enter_context(mock.patch("core.api.app.get_settings_store"))
             stack.enter_context(
-                mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=mock.Mock())
-            )
-            stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
-            stack.enter_context(
                 mock.patch(
                     "core.api.app.load_mcp_config",
                     return_value=McpRuntimeConfig(enabled=False, servers={}),
@@ -276,8 +272,6 @@ class AppLifecycleTests(unittest.TestCase):
         with mock.patch("core.api.app.DEMO_MODE", False), mock.patch(
             "core.api.app.ActionService", return_value=action_service
         ), mock.patch("core.api.app.set_action_service") as set_action_service, mock.patch(
-            "core.api.app.get_llama_cpp_server_supervisor", return_value=mock.Mock()
-        ), mock.patch("core.api.app.any_local_runtime_enabled", return_value=False), mock.patch(
             "core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={})
         ), mock.patch("core.api.app.MCPClientManager", return_value=manager), mock.patch(
             "core.api.app.configure_logging"
@@ -326,8 +320,6 @@ class AppLifecycleTests(unittest.TestCase):
         with mock.patch("core.api.app.DEMO_MODE", True), mock.patch(
             "core.api.app.ActionService", side_effect=AssertionError("action ledger accessed")
         ), mock.patch("core.api.app.set_action_service") as set_action_service, mock.patch(
-            "core.api.app.get_llama_cpp_server_supervisor", return_value=mock.Mock()
-        ), mock.patch("core.api.app.any_local_runtime_enabled", return_value=False), mock.patch(
             "core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={})
         ), mock.patch("core.api.app.MCPClientManager", return_value=manager), mock.patch(
             "core.api.app.configure_logging"
@@ -341,20 +333,15 @@ class AppLifecycleTests(unittest.TestCase):
 
         self.assertEqual(set_action_service.call_args_list, [mock.call(None)])
 
-    def test_lifespan_stops_owned_models_when_mcp_shutdown_fails(self) -> None:
+    def test_lifespan_propagates_mcp_shutdown_failure(self) -> None:
         from core.api.app import app
         from core.mcp.models import McpRuntimeConfig
 
-        supervisor = mock.Mock()
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock(side_effect=RuntimeError("shutdown failed"))
 
         with mock.patch(
-            "core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor
-        ), mock.patch(
-            "core.api.app.any_local_runtime_enabled", return_value=False
-        ), mock.patch(
             "core.api.app.load_mcp_config",
             return_value=McpRuntimeConfig(enabled=False, servers={}),
         ), mock.patch(
@@ -370,7 +357,7 @@ class AppLifecycleTests(unittest.TestCase):
                 with TestClient(app, base_url=LOOPBACK_API_BASE_URL):
                     pass
 
-        supervisor.shutdown_owned.assert_called_once_with()
+        manager.shutdown.assert_awaited_once_with()
 
     def test_partial_lifespan_startup_closes_acquired_run_resources(self) -> None:
         from core.api.app import app
@@ -394,7 +381,6 @@ class AppLifecycleTests(unittest.TestCase):
         activity_store = mock.Mock()
         portfolio_store = mock.Mock()
         tracing = mock.Mock()
-        supervisor = mock.Mock()
 
         with ExitStack() as stack:
             stack.enter_context(mock.patch("core.api.app.DEMO_MODE", True))
@@ -431,10 +417,6 @@ class AppLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.ActivityService", return_value=mock.Mock()))
             stack.enter_context(mock.patch("core.api.app.set_activity_service"))
             stack.enter_context(mock.patch("core.api.app.get_settings_store"))
-            stack.enter_context(
-                mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor)
-            )
-            stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
             stack.enter_context(
                 mock.patch(
                     "core.api.app.load_mcp_config",

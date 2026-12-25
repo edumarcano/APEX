@@ -11,7 +11,6 @@ from core.agent.tool_profiles import get_tool_profile, resolve_profile_names
 from core.agent.tool_schemas import (
     descriptor_to_openai_schema,
     estimate_json_tokens,
-    project_descriptor_for_model,
 )
 from core.agent.types import (
     ToolSelectionDiagnostics,
@@ -228,9 +227,7 @@ def resolve_selected_tools(
                 )
             )
             continue
-        from core.agent.catalog import resolve_selected_model_profile
-        resolved_model_id = model_id or resolve_selected_model_profile().model_id
-        descriptors.append(project_descriptor_for_model(resolved_model_id, descriptor))
+        descriptors.append(descriptor)
 
     selected_schema_tokens = (
         estimate_json_tokens(

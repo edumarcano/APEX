@@ -219,9 +219,6 @@ class RunExecutionControl:
             self.tokens += usage.total_tokens
             if self.usage_quality == "unavailable":
                 self.usage_quality = "reported"
-        elif result.estimated_prompt_tokens is not None:
-            self.tokens += result.estimated_prompt_tokens
-            self.usage_quality = "estimated"
 
         measurements = (
             result.runtime_measurements.model_dump(exclude_none=True)

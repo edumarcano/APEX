@@ -17,8 +17,6 @@ from core.api import app
 from core.api.models import (
     CortexAgentResponse,
     CloudModelVerificationResponse,
-    LocalLoadResponse,
-    LocalUnloadResponse,
 )
 from core.conversations.store import ConversationNotFoundError
 
@@ -152,29 +150,26 @@ class ApiHttpContractTests(unittest.TestCase):
             self.client.get("/api/v1/cortex/agent")
             get.assert_called_once()
 
+    def test_preflight_rejects_retired_generation_options(self) -> None:
+        for option in ({"context_window": 4096}, {"local_reasoning_mode": "focused"}):
+            with self.subTest(option=option):
+                response = self.client.post("/api/v1/cortex/tool-preflight", json=option)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"][0]["loc"][-1], next(iter(option)))
+
     def test_cortex_routes_delegate_and_preserve_payloads(self) -> None:
         response = self.client.get("/api/v1/cortex/agent")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["key"], "apex")
 
-        with mock.patch(
-            "core.api.routers.cortex.unload_active_local_model_endpoint",
-            return_value=LocalUnloadResponse(),
-        ) as unload:
-            second = self.client.post("/api/v1/cortex/local-model/unload")
-
-        self.assertEqual(second.json(), {"status": "success"})
-        unload.assert_called_once()
-
-        with mock.patch(
-            "core.api.routers.cortex.load_local_model_endpoint",
-            return_value=LocalLoadResponse(model_id="gemma-4-E2B-Q4_K_M.gguf"),
-        ) as load:
-            response = self.client.post("/api/v1/cortex/local-model/load", json={"model_id": "gemma-4-E2B-Q4_K_M.gguf"})
-
-        self.assertEqual(response.json(), {"status": "success", "model_id": "gemma-4-E2B-Q4_K_M.gguf"})
-        load.assert_called_once_with("gemma-4-E2B-Q4_K_M.gguf")
+        for method, route in (
+            ("POST", "/api/v1/cortex/local-model/load"),
+            ("POST", "/api/v1/cortex/local-model/unload"),
+            ("GET", "/api/v1/llama-cpp/status"),
+        ):
+            with self.subTest(route=route):
+                self.assertEqual(self.client.request(method, route).status_code, 404)
 
         verification = CloudModelVerificationResponse(
             model_id="z-ai/glm-5.3-flash",

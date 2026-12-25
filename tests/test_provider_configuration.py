@@ -28,6 +28,7 @@ def _concrete_profile(model_id: str):
 class GeminiProviderTemperatureTests(unittest.TestCase):
     def test_cloud_agents_apply_quota_aware_loop_caps(self) -> None:
         for model_id in (
+            "meta/muse-ember-1.1",
             "openai/gpt-6-luna",
             "gemini-helium",
             "z-ai/glm-5.3-flash",
@@ -40,23 +41,10 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
                 self.assertLessEqual(profile.max_tool_turns, CORTEX_RUNS_MAX_MODEL_TURNS)
                 self.assertLessEqual(profile.max_tool_calls, CORTEX_RUNS_MAX_TOOL_CALLS)
 
-    def test_local_models_respect_loop_caps_and_leave_a_final_answer_turn(self) -> None:
-        local_model_ids = (
-            "gemma-4-E2B-Q4_K_M.gguf",
-        )
-        for model_id in local_model_ids:
-            with self.subTest(model=model_id):
-                profile = get_model_profile(model_id)
-                assert profile is not None
-                self.assertGreaterEqual(profile.max_tool_turns, 2)
-                self.assertGreaterEqual(profile.max_tool_calls, profile.max_tool_turns)
-                self.assertLessEqual(profile.max_tool_turns, CORTEX_RUNS_MAX_MODEL_TURNS)
-                self.assertLessEqual(profile.max_tool_calls, CORTEX_RUNS_MAX_TOOL_CALLS)
-
+    def test_loop_leaves_a_final_answer_turn(self) -> None:
         profile = build_provider_profile(
             native_effort=None,
-            local_reasoning_mode="none",
-            model_id="gemma-4-E2B-Q4_K_M.gguf",
+            model_id="gemini-helium",
         ).model_copy(update={"max_tool_turns": 2, "max_tool_calls": 1})
         descriptor = CapabilityDescriptor(
             name="get_weather_forecast",

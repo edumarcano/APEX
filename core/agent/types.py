@@ -21,7 +21,6 @@ ToolSelectionFailureCode: TypeAlias = Literal[
 ToolCatalogGroupKind: TypeAlias = Literal["apex_family", "mcp_server"]
 
 AgentKey: TypeAlias = Literal["apex"]
-LocalReasoningMode: TypeAlias = Literal["none", "focused"]
 ApexEffort: TypeAlias = Literal[
     "none", "minimal", "low", "medium", "high", "xhigh", "max"
 ]
@@ -114,25 +113,6 @@ class CostEstimate(BaseModel):
     currency: str = "USD"
     pricing_version: str
     completeness: CostCompleteness = "unavailable"
-
-
-class LocalContextUsage(BaseModel):
-    estimated_prompt_tokens: int = Field(
-        ge=0, description="Conservative preflight prompt-token estimate."
-    )
-    peak_prompt_tokens: int | None = Field(
-        default=None,
-        ge=0,
-        description="Largest prompt_eval_count returned across local model turns.",
-    )
-    context_window: int = Field(
-        ge=1, description="Configured local Agent context window."
-    )
-    history_messages_dropped: int = Field(
-        default=0,
-        ge=0,
-        description="Prior session messages omitted to keep the local prompt bounded.",
-    )
 
 
 class ToolSelectionFailure(BaseModel):
@@ -273,9 +253,6 @@ class AgentMessage(BaseModel):
     tool_results: Optional[List[ToolResult]] = Field(
         default=None, description="Tool execution results returned to the model."
     )
-    prompt_tokens: Optional[int] = Field(default=None, exclude=True)
-    estimated_prompt_tokens: Optional[int] = Field(default=None, exclude=True)
-    history_messages_dropped: int = Field(default=0, exclude=True)
     # Opaque provider continuation payload for Responses API adapters
     # (encrypted reasoning / output items). Never serialized to clients.
     provider_output_items: Optional[List[Dict[str, Any]]] = Field(
@@ -299,8 +276,7 @@ class AgentQueryRequest(BaseModel):
     effort: ApexEffort | None = Field(
         default=None,
         description=(
-            "Optional cloud reasoning effort override (none, minimal, low, medium, high, xhigh, max). "
-            "Rejected for local models."
+            "Optional cloud reasoning effort override (none, minimal, low, medium, high, xhigh, max)."
         ),
     )
     history: List[AgentMessage] = Field(
@@ -341,15 +317,8 @@ class AgentQueryRequest(BaseModel):
         default=None,
         description="Optional turn-specific model identifier override.",
     )
-    context_window: Optional[int] = Field(
-        default=None,
-        ge=1,
-        description="Optional turn-specific context window override for local models.",
-    )
-    local_reasoning_mode: Optional[LocalReasoningMode] = Field(
-        default=None,
-        description="Optional turn-specific reasoning mode override for local models.",
-    )
+
+
 class AgentQueryResponse(BaseModel):
     answer: str = Field(description="The final synthesized response from the agent.")
     agent_used: Dict[str, Any] = Field(
@@ -369,10 +338,6 @@ class AgentQueryResponse(BaseModel):
     resolved_tool_selection: ToolSelectionDiagnostics = Field(
         default_factory=ToolSelectionDiagnostics,
         description="Exact requested, offered, rejected, and estimated tool selection.",
-    )
-    local_context_usage: LocalContextUsage | None = Field(
-        default=None,
-        description="Local model prompt-window usage; null for cloud models.",
     )
     resolved_model: Optional[str] = Field(
         default=None,

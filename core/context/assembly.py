@@ -13,10 +13,6 @@ MAX_RETRIEVED_CONTEXT_TOKENS = 1_500
 MAX_CONVERSATION_EXCERPTS = 2
 MAX_PERSONAL_RECORDS = 4
 
-LOCAL_MAX_RETRIEVED_CONTEXT_TOKENS = 400
-LOCAL_MAX_CONVERSATION_EXCERPTS = 1
-LOCAL_MAX_PERSONAL_RECORDS = 2
-
 
 def _tokens(value: str) -> int:
     return max(1, (len(value) + 3) // 4) if value else 0
@@ -76,21 +72,12 @@ class ContextPolicy:
     ) -> "ContextPolicy":
         from core.agent.model_catalog import get_model_profile
 
-        selected_model = model_id or settings.ask_apex.selected_model
+        selected_model = settings.ask_apex.selected_model if model_id is None else model_id
         profile = get_model_profile(selected_model)
-        is_local = profile and profile.runtime == "local"
-        runtime_settings = settings.ask_apex.local if is_local else settings.ask_apex.cloud
-        enabled = bool(runtime_settings.personal_context_enabled)
-        max_tokens = LOCAL_MAX_RETRIEVED_CONTEXT_TOKENS if is_local else MAX_RETRIEVED_CONTEXT_TOKENS
-        max_excerpts = LOCAL_MAX_CONVERSATION_EXCERPTS if is_local else MAX_CONVERSATION_EXCERPTS
-        max_records = LOCAL_MAX_PERSONAL_RECORDS if is_local else MAX_PERSONAL_RECORDS
         return cls(
             agent=agent,
             partition=partition,
-            personal_context_enabled=enabled,
-            max_retrieved_tokens=max_tokens,
-            max_conversation_excerpts=max_excerpts,
-            max_personal_records=max_records,
+            personal_context_enabled=profile is not None and settings.ask_apex.cloud.personal_context_enabled,
         )
 
 

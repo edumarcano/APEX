@@ -1,4 +1,4 @@
-"""Cortex Engine routes for Agent catalog, queries, and local runtime control."""
+"""Cortex Engine routes for Agent catalog and queries."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from core.agent.catalog import AGENT_SPECS, resolve_effort
-from core.agent.model_catalog import get_model_profile, visible_cloud_models, visible_local_models
+from core.agent.model_catalog import get_model_profile
 from core.agent.types import (
     AgentKey,
     AgentQueryRequest,
@@ -20,6 +20,7 @@ from core.agent.types import (
     ToolProfileMetadata,
     ToolPreflightResponse,
 )
+from core.agent.tool_catalog import build_tool_catalog
 from core.agent.tool_profiles import get_tool_profile, list_tool_profiles
 from core.settings import (
     SettingsPatch,
@@ -37,12 +38,10 @@ from core.config import (
     is_dev_mode,
 )
 from core.api.cortex import (
+    resolve_query_model,
     authorize_project_turn,
-    build_tool_catalog,
     build_tool_preflight,
-    load_local_model_endpoint,
     query_agent,
-    unload_active_local_model_endpoint,
     verify_cloud_model_endpoint,
 )
 from core.conversations import get_conversation_service
@@ -94,9 +93,6 @@ from core.api.models import (
     ModelVerificationRequest,
     ActionResponse,
     CloudModelVerificationResponse,
-    LocalLoadRequest,
-    LocalLoadResponse,
-    LocalUnloadResponse,
     ToolProfileCreateRequest,
     ToolProfileDefaultRequest,
     ToolProfileUpdateRequest,
@@ -131,29 +127,13 @@ _PROFILE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
 
 def _resolved_turn_metadata(payload: ConversationTurnRequest) -> dict[str, object]:
     """Capture model routing inputs before persisting a replayable turn."""
-    settings = get_settings_store().get_snapshot().ask_apex
-    model_id = payload.model_id or settings.selected_model
-    profile = get_model_profile(model_id)
-    if profile is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown model: {model_id!r}")
-    if profile.runtime == "cloud":
-        return {
-            "resolved_model": profile.model_id,
-            "runtime": profile.runtime,
-            "provider": profile.provider,
-            "effective_effort": resolve_effort(profile, payload.effort),
-            "effective_context_window": profile.maximum_context_window,
-            "effective_local_reasoning_mode": None,
-        }
-    if payload.effort is not None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Effort cannot be set for local models.")
+    profile = resolve_query_model("apex", payload.model_id)
     return {
         "resolved_model": profile.model_id,
         "runtime": profile.runtime,
         "provider": profile.provider,
-        "effective_effort": None,
-        "effective_context_window": payload.context_window or settings.local.context_window,
-        "effective_local_reasoning_mode": payload.local_reasoning_mode or settings.local.reasoning_mode,
+        "effective_effort": resolve_effort(profile, payload.effort),
+        "effective_context_window": profile.maximum_context_window,
     }
 
 
@@ -744,7 +724,8 @@ def _normalize_profile_name(value: str) -> str:
 )
 def tool_catalog(model_id: str | None = None) -> ToolCatalogResponse:
     """Return the resolved tool catalog for the selected or requested model."""
-    return build_tool_catalog("apex", model_id=model_id)
+    profile = resolve_query_model("apex", model_id)
+    return build_tool_catalog("apex", model_id=profile.model_id)
 
 
 def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess | None:
@@ -1149,8 +1130,6 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         "agent": agent_key,
         "effort": payload.effort,
         "model_id": request_metadata["resolved_model"],
-        "context_window": request_metadata["effective_context_window"],
-        "local_reasoning_mode": request_metadata["effective_local_reasoning_mode"],
         "history": history,
         "history_partition": partition,
         "tool_profile_id": tool_profile_id,
@@ -1573,29 +1552,3 @@ def verify_model(payload: ModelVerificationRequest) -> CloudModelVerificationRes
     if profile is None or profile.runtime != "cloud":
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Only cloud models can be verified.")
     return verify_cloud_model_endpoint(payload.model_id)
-
-
-@router.post(
-    "/api/v1/cortex/local-model/unload",
-    response_model=LocalUnloadResponse,
-    operation_id="unload_active_local_model_endpoint_api_v1_cortex_local_model_unload_post",
-    summary="Unload Active Local Model Endpoint",
-)
-def unload_local_model() -> LocalUnloadResponse:
-    """
-    Manually unload the currently active local model from memory.
-
-    Returns success when no model is active or the unload completes cleanly.
-    """
-    return unload_active_local_model_endpoint()
-
-
-@router.post(
-    "/api/v1/cortex/local-model/load",
-    response_model=LocalLoadResponse,
-    operation_id="load_local_model_endpoint_api_v1_cortex_local_model_load_post",
-    summary="Load Local Model Endpoint",
-)
-def load_local_model(payload: LocalLoadRequest) -> LocalLoadResponse:
-    """Pre-warm a selected local model and confirm it is resident."""
-    return load_local_model_endpoint(payload.model_id)

@@ -88,7 +88,7 @@ class ProjectAccess:
 
     def require_model(self, runtime: str) -> None:
         settings = self._validated_settings()
-        if runtime != "local" and not (self.allow_cloud and settings.allow_project_cloud):
+        if runtime != "cloud" or not (self.allow_cloud and settings.allow_project_cloud):
             raise PermissionError("Cloud access to project data is disabled.")
 
     def search_allowed(self) -> bool:

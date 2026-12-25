@@ -7,18 +7,16 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from openai import APIConnectionError
-from requests import HTTPError
 
 from core.agent.capabilities import CapabilityDescriptor
 from core.agent.loop import run_agent_loop
 from core.agent.providers.gemini import GeminiProvider
 from core.agent.providers.gemini_models import GeminiModelProfile
-from core.agent.providers.llama_cpp import LlamaCppProvider
 from core.agent.providers.openrouter import OpenRouterProvider
 from core.agent.types import AgentMessage, AgentQueryRequest
 from core.api.cortex import query_agent
 from core.project_scope import ProjectScope, admit_project, bind_project
-from tests.support.agent_fixtures import GEMINI_HELIUM_MODEL, build_cloud_profile, build_local_profile
+from tests.support.agent_fixtures import GEMINI_HELIUM_MODEL, build_cloud_profile
 
 
 class ProjectProviderPrivacyTests(unittest.TestCase):
@@ -62,27 +60,16 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
             execute.assert_not_called()
 
     def test_scoped_provider_payloads(self):
-        local = build_local_profile()
         router = build_cloud_profile()
         for cloud, search in product((False, True), repeat=2):
             with (
                 self.subTest(cloud=cloud, search=search),
                 self.scope(cloud, search),
-                patch("core.agent.providers.llama_cpp.get_http_session") as session,
-                patch("core.agent.providers.llama_cpp.register_local_activity"),
                 patch("core.agent.providers.gemini.genai.Client") as gemini,
                 patch("core.agent.providers.openrouter.OpenAI") as openai,
             ):
-                post = session.return_value.post
-                post.return_value.iter_lines.return_value = [
-                    'data: {"choices":[{"delta":{"content":"ok"}}]}', "data: [DONE]",
-                ]
                 tools = [self.search, self.search.model_copy(update={"name": "demo_write", "risk": "write"})]
-                LlamaCppProvider().generate_turn(self.messages, tools, local)
-                payload = post.call_args.kwargs["json"]
-                self.assertIn("private pin", str(payload["messages"]))
                 expected = ["demo_echo"] if search else []
-                self.assertEqual([t["function"]["name"] for t in payload.get("tools", [])], expected)
 
                 stream = gemini.return_value.models.generate_content_stream
                 create = openai.return_value.chat.completions.create
@@ -185,23 +172,6 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
             offered = stream.call_args.kwargs["config"].tools
             self.assertTrue(any(t.google_search is not None for t in offered))
             self.assertFalse(any(t.google_maps is not None for t in offered))
-
-    def test_local_overflow_retry_checks_search_again(self):
-        with self.scope(False, True), patch("core.agent.providers.llama_cpp.get_http_session") as session:
-            post = session.return_value.post
-            post.return_value.status_code = 400
-            post.return_value.json.return_value = {"error": {"message": "context length exceeded"}}
-            post.return_value.raise_for_status.side_effect = HTTPError(response=post.return_value)
-            control = Mock()
-            control.remaining_seconds.return_value = 30
-            control.before_retry.side_effect = lambda attempt: setattr(self.settings, "allow_project_search", False)
-            with self.assertRaises(PermissionError):
-                LlamaCppProvider().generate_turn(
-                    [*self.messages, AgentMessage(role="user", content="continue")],
-                    [self.search], build_local_profile(), execution_control=control,
-                )
-            control.before_retry.assert_called_once()
-            post.assert_called_once()
 
     def test_cloud_only_query_sends_history_without_hosted_tool_instructions(self):
         with (

@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.project_scope import ProjectScope
-from core.agent.types import AgentKey, ApexEffort, LocalReasoningMode
+from core.agent.types import AgentKey, ApexEffort
 
 ConversationPartition = Literal["production", "sandbox"]
 Continuation = Literal[
@@ -75,8 +75,6 @@ class ConversationTurnRequest(BaseModel):
     selected_tool_names: list[str] | None = None
     tool_profile_id: str | None = None
     model_id: str | None = None
-    context_window: int | None = Field(default=None, ge=1)
-    local_reasoning_mode: LocalReasoningMode | None = None
     snapshot_id: str | None = None
 
     @field_validator("prompt")

@@ -1,7 +1,7 @@
 import logging
 import time
 from uuid import uuid4
-from typing import Any, Callable, Mapping, Protocol, TypeGuard, TypeVar, runtime_checkable
+from typing import Any, Callable, Mapping, Protocol, TypeVar, runtime_checkable
 
 from core.agent.capabilities import (
     CapabilityDescriptor,
@@ -28,14 +28,12 @@ from core.agent.providers.contract import (
 from core.agent.providers.gemini_models import GeminiModelProfile
 from core.agent.providers.project_access import model_tools
 from core.project_scope import current_access
-from core.agent.local_runtime.contract import LocalModelProfile
 from core.agent.types import (
     AgentMessage,
     AgentQueryRequest,
     AgentQueryResponse,
     Citation,
     GroundingPresentation,
-    LocalContextUsage,
     QueryTiming,
     TokenUsage,
     ToolSelectionDiagnostics,
@@ -105,11 +103,6 @@ class AgentProvider(Protocol[P]):
         ...
 
 
-def is_local_profile(profile: object) -> TypeGuard[LocalModelProfile]:
-    """Return whether a profile uses the local Agent runtime contract."""
-    return getattr(profile, "runtime", None) == "local"
-
-
 def default_tools_dispatcher(name: str, arguments: dict[str, Any]) -> Any:
     """Invoke a registered capability through the shared capability registry."""
     return invoke_capability(name, arguments)
@@ -120,42 +113,12 @@ def build_agent_failure_details(
     exc: Exception,
 ) -> tuple[str, str]:
     """Return the sanitized provider-specific failure response."""
-    if is_local_profile(profile):
-        overflow = any(
-            marker in str(exc).lower()
-            for marker in (
-                "local prompt budget exceeded",
-                "context length",
-                "context window",
-                "too many tokens",
-                "prompt is too long",
-                "prompt too long",
-                "input length",
-            )
-        ) or bool(getattr(exc, "is_context_overflow", False))
-        if overflow:
-            return (
-                "The current interaction is too large for the local Agent "
-                "context window after older complete interactions were removed. "
-                "Shorten the prompt, select fewer tools, or start a new session "
-                "and try again.",
-                "Local context overflow: the current interaction did not fit "
-                "after provider-authoritative history trimming.",
-            )
-        answer = (
-            "The APEX Agent encountered an issue reaching the local "
-            "provider or running the requested operations. Please verify that "
-            "the local runtime is available, the model is installed, and system "
-            "resources are sufficient, then try again."
-        )
-        error_detail = f"Local provider error ({type(exc).__name__})."
-    else:
-        answer = (
-            "The APEX Agent encountered an issue reaching the cloud provider "
-            "or running the requested operations. Please check your credentials, "
-            "network status, or quota allocations, and try again."
-        )
-        error_detail = f"Cloud provider error ({type(exc).__name__})."
+    answer = (
+        "The APEX Agent encountered an issue reaching the cloud provider "
+        "or running the requested operations. Please check your credentials, "
+        "network status, or quota allocations, and try again."
+    )
+    error_detail = f"Cloud provider error ({type(exc).__name__})."
     return answer, error_detail
 
 
@@ -207,8 +170,7 @@ def run_agent_loop(
     output_schema: dict[str, Any] | None = None,
     output_token_limit: int | None = None,
 ) -> AgentQueryResponse:
-    is_local = is_local_profile(profile)
-    runtime = "local" if is_local else "cloud"
+    runtime = "cloud"
     resolved_tools, _ = model_tools(runtime, list(selected_tools or []))
     history: list[AgentMessage] = list(request.history)
     history.append(AgentMessage(role="user", content=request.prompt))
@@ -244,9 +206,6 @@ def run_agent_loop(
             ),
             active_profile_id=request.tool_profile_id,
         )
-    estimated_prompt_tokens = 0
-    peak_prompt_tokens: int | None = None
-    history_messages_dropped = 0
     aggregated_usage: TokenUsage | None = None
     resolved_model: str | None = profile.api_model
     inference_provider: InferenceProvider | None
@@ -263,14 +222,6 @@ def run_agent_loop(
         answer: str,
         error: str | None = None,
     ) -> AgentQueryResponse:
-        context_usage = None
-        if is_local:
-            context_usage = LocalContextUsage(
-                estimated_prompt_tokens=estimated_prompt_tokens,
-                peak_prompt_tokens=peak_prompt_tokens,
-                context_window=profile.context_window,
-                history_messages_dropped=history_messages_dropped,
-            )
         total_ms = round((time.perf_counter() - started_at) * 1000, 2)
         timing = QueryTiming(
             total_ms=total_ms,
@@ -292,7 +243,6 @@ def run_agent_loop(
             tool_outputs=tool_outputs,
             error=error,
             resolved_tool_selection=tool_selection or ToolSelectionDiagnostics(),
-            local_context_usage=context_usage,
             resolved_model=resolved_model,
             usage=aggregated_usage,
             timing=timing,
@@ -401,28 +351,6 @@ def run_agent_loop(
                                 "duration_ms": event.duration_ms,
                             },
                         )
-
-            estimated_prompt_tokens = max(
-                estimated_prompt_tokens,
-                turn_result.estimated_prompt_tokens
-                or model_message.estimated_prompt_tokens
-                or 0,
-            )
-            history_messages_dropped = max(
-                history_messages_dropped,
-                turn_result.history_messages_dropped,
-                model_message.history_messages_dropped,
-            )
-            if model_message.prompt_tokens is not None:
-                peak_prompt_tokens = max(
-                    peak_prompt_tokens or 0,
-                    model_message.prompt_tokens,
-                )
-            elif turn_result.usage and turn_result.usage.input_tokens is not None:
-                peak_prompt_tokens = max(
-                    peak_prompt_tokens or 0,
-                    turn_result.usage.input_tokens,
-                )
 
             if model_message.content:
                 last_model_content = model_message.content

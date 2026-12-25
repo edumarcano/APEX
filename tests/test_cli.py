@@ -42,6 +42,21 @@ class _Session:
 
 
 class CliTests(unittest.TestCase):
+    @staticmethod
+    def _catalog(selected: str | None = "z-ai/glm-5.3-flash") -> _Response:
+        return _Response(200, {
+            "selected_model": selected,
+            "model_catalog": [{"model_id": "z-ai/glm-5.3-flash", "runtime": "cloud"}],
+        })
+
+    def test_ask_rejects_missing_or_unsupported_model_before_saving_a_title(self) -> None:
+        for options in ([], ["--model", "retired.gguf"]):
+            with self.subTest(options=options):
+                code, _, errors, session = self._run(["ask", "Private", *options], [self._catalog(None)])
+                self.assertNotEqual(code, 0)
+                self.assertIn("--model", errors)
+                self.assertEqual([call["method"] for call in session.calls], ["GET"])
+
     def _run(
         self,
         argv: list[str],
@@ -67,9 +82,9 @@ class CliTests(unittest.TestCase):
                     200,
                     {
                         "cortex_initial_selection": {
-                            "runtime": "local",
+                            "runtime": None,
                             "agent": "apex",
-                            "model_id": "gemma-4-E2B-Q4_K_M.gguf",
+                            "model_id": None,
                             "effort": None,
                         },
                     },
@@ -80,7 +95,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("ready", status_output.lower())
         self.assertIn("apex", status_output.lower())
         self.assertIn("lynx", status_output.lower())
-        self.assertIn("gemma-4-e2b", status_output.lower())
+        self.assertIn("--model", status_output)
         self.assertEqual(status_session.calls[0]["method"], "GET")
         self.assertEqual(status_session.calls[0]["url"], f"{cli.API_ROOT}/api/v1/health/ready")
         self.assertEqual(status_session.calls[1]["url"], f"{cli.API_ROOT}/api/v1/config")
@@ -135,23 +150,23 @@ class CliTests(unittest.TestCase):
     def test_ask_preserves_backend_defaults_and_sends_explicit_options(self) -> None:
         conversation = _Response(201, {"id": "conversation-1"})
         response = _Response(200, {"answer": "Ready.", "tool_outputs": []})
-        code, _, _, session = self._run(["ask", "  Hello  "], [conversation, response])
+        code, _, _, session = self._run(["ask", "  Hello  "], [self._catalog(), conversation, response])
         self.assertEqual(code, 0)
-        self.assertEqual(session.calls[0]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations")
-        self.assertEqual(session.calls[0]["json"], {"origin": "cli", "title": "CLI: Hello"})
-        self.assertEqual(session.calls[1]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations/conversation-1/turns")
-        self.assertEqual(session.calls[1]["json"]["prompt"], "Hello")
+        self.assertEqual(session.calls[1]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations")
+        self.assertEqual(session.calls[1]["json"], {"origin": "cli", "title": "CLI: Hello"})
+        self.assertEqual(session.calls[2]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations/conversation-1/turns")
+        self.assertEqual(session.calls[2]["json"]["prompt"], "Hello")
 
         code, _, _, session = self._run(
             ["ask", "Plan", "--model", "z-ai/glm-5.3-flash", "--effort", "high", "--profile", "daily_planning"],
-            [_Response(201, {"id": "conversation-2"}), response],
+            [self._catalog(None), _Response(201, {"id": "conversation-2"}), response],
         )
         self.assertEqual(code, 0)
-        self.assertEqual({key: value for key, value in session.calls[1]["json"].items() if key not in {"user_message_id", "agent_message_id"}}, {
+        self.assertEqual({key: value for key, value in session.calls[2]["json"].items() if key not in {"user_message_id", "agent_message_id"}}, {
             "prompt": "Plan", "model_id": "z-ai/glm-5.3-flash", "effort": "high",
             "tool_profile_id": "daily_planning",
         })
-        self.assertEqual(session.calls[1]["timeout"], (3.0, 600.0))
+        self.assertEqual(session.calls[2]["timeout"], (3.0, 600.0))
 
     def test_action_reads_map_to_their_existing_routes(self) -> None:
 
@@ -614,7 +629,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("invalid readiness", errors)
 
         code, output, errors, _ = self._run(
-            ["ask", "Hello"], [_Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})]
+            ["ask", "Hello"], [self._catalog(), _Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})]
         )
         self.assertEqual(code, 1)
         self.assertIn("Partial.", output)
@@ -622,7 +637,7 @@ class CliTests(unittest.TestCase):
 
         code, output, errors, _ = self._run(
             ["--json", "ask", "Hello"],
-            [_Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})],
+            [self._catalog(), _Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})],
         )
         self.assertEqual(code, 1)
         self.assertEqual(errors, "")
