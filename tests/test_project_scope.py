@@ -77,12 +77,15 @@ class ProjectAdmissionTests(unittest.TestCase):
         scope = ProjectScope(kind="all")
         original = admit_project(scope, self.store)
         self.agent.allow_project_cloud = self.agent.allow_project_search = True
-        original.require_model("local")
+        with self.assertRaises(PermissionError):
+            original.require_model("local")
         with self.assertRaises(PermissionError):
             original.require_model("cloud")
         self.assertFalse(original.search_allowed())
         allowed = admit_project(scope, self.store)
         allowed.require_model("cloud")
+        with self.assertRaises(PermissionError):
+            allowed.require_model("local")
         self.assertTrue(allowed.search_allowed())
         self.agent.allow_project_cloud = self.agent.allow_project_search = False
         with self.assertRaises(PermissionError):
