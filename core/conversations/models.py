@@ -36,8 +36,6 @@ class ConversationCreateRequest(BaseModel):
     title: str | None = None
     origin: ConversationOrigin = "hud"
     agent: AgentKey | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
 
     @field_validator("title")
     @classmethod
@@ -53,8 +51,6 @@ class ConversationPatchRequest(BaseModel):
     archived: bool | None = None
     active_leaf_message_id: UUID | None = None
     agent: AgentKey | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
 
     @field_validator("title")
     @classmethod
@@ -72,10 +68,7 @@ class ConversationTurnRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=10000)
     agent: AgentKey | None = None
     effort: ApexEffort | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
     model_id: str | None = None
-    snapshot_id: str | None = None
 
     @field_validator("prompt")
     @classmethod

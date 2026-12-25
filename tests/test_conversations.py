@@ -84,6 +84,7 @@ class ConversationStoreTests(unittest.TestCase):
         })
         with self.assertRaises(ConversationConflictError):
             self._begin()
+        self.assertIsNone(summary.tool_profile_id)
         self.assertEqual(summary.continuation, "read_only_mixed")
         self.assertEqual(self.store.active_history(self.conversation_id, "production", 20), [])
         self.assertEqual(len(self.store.detail(self.conversation_id, "production").messages), 3)

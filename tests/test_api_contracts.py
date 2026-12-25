@@ -18,7 +18,6 @@ from core.api.models import (
     CortexAgentResponse,
     CloudModelVerificationResponse,
 )
-from core.conversations.store import ConversationNotFoundError
 
 
 class ApiPackageContractTests(unittest.TestCase):
@@ -150,12 +149,33 @@ class ApiHttpContractTests(unittest.TestCase):
             self.client.get("/api/v1/cortex/agent")
             get.assert_called_once()
 
-    def test_preflight_rejects_retired_generation_options(self) -> None:
-        for option in ({"context_window": 4096}, {"local_reasoning_mode": "focused"}):
-            with self.subTest(option=option):
-                response = self.client.post("/api/v1/cortex/tool-preflight", json=option)
+    def test_tool_interfaces_are_retired(self) -> None:
+        for method, path in (
+            ("GET", "tool-catalog"), ("POST", "tool-preflight"),
+            ("GET", "tool-profiles"), ("POST", "tool-profiles"),
+            ("PATCH", "tool-profiles/custom"), ("DELETE", "tool-profiles/custom"),
+            ("POST", "tool-profiles/default"),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.client.request(method, f"/api/v1/cortex/{path}").status_code, 404)
+
+    def test_conversation_writes_reject_client_tool_overrides(self) -> None:
+        root = "/api/v1/cortex/conversations"
+        detail = f"{root}/{uuid4()}"
+        turn = {"prompt": "Hello", "user_message_id": str(uuid4()), "agent_message_id": str(uuid4())}
+        overrides = {
+            "selected_tool_names": [], "tool_profile_id": "all_allowed",
+            "snapshot_id": None, "hosted_tools": {"google_search": True},
+            "allow_project_search": True, "context_window": 4096, "local_reasoning_mode": "focused",
+        }
+        for method, url, payload in (
+            ("POST", root, {}), ("PATCH", detail, {}),
+            ("POST", f"{detail}/turns", turn), ("POST", f"{detail}/runs", turn),
+        ):
+            with self.subTest(url=url):
+                response = self.client.request(method, url, json={**payload, **overrides})
                 self.assertEqual(response.status_code, 422)
-                self.assertEqual(response.json()["detail"][0]["loc"][-1], next(iter(option)))
+                self.assertEqual({e["loc"][-1] for e in response.json()["detail"]}, set(overrides))
 
     def test_cortex_routes_delegate_and_preserve_payloads(self) -> None:
         response = self.client.get("/api/v1/cortex/agent")
@@ -199,24 +219,6 @@ class ApiHttpContractTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/agent/profiles").status_code, 404)
         self.assertEqual(self.client.post("/api/v1/agent/query").status_code, 404)
         self.assertEqual(self.client.post("/api/v1/cortex/query", json={"prompt": "Status?"}).status_code, 404)
-
-    def test_preflight_conversation_miss_is_not_an_internal_error(self) -> None:
-        with mock.patch(
-            "core.api.routers.cortex.build_tool_preflight",
-            side_effect=ConversationNotFoundError("missing"),
-        ):
-            response = self.client.post(
-                "/api/v1/cortex/tool-preflight",
-                json={"prompt": "Status?", "conversation_id": "00000000-0000-4000-8000-000000000001"},
-            )
-        self.assertEqual(response.status_code, 404)
-
-    def test_preflight_rejects_removed_history_payload(self) -> None:
-        response = self.client.post(
-            "/api/v1/cortex/tool-preflight",
-            json={"prompt": "Status?", "history": []},
-        )
-        self.assertEqual(response.status_code, 422)
 
 
 if __name__ == "__main__":

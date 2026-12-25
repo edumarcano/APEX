@@ -500,11 +500,9 @@ class ConversationStore:
             if not exists or child:
                 raise ConversationConflictError("Active branch selection must reference a terminal message in this conversation.")
         values: dict[str, Any] = {}
-        for key in ("title", "agent", "tool_profile_id"):
+        for key in ("title", "agent"):
             if key in updates:
                 values[key] = updates[key]
-        if "selected_tool_names" in updates:
-            values["selected_tool_names_json"] = _json(updates["selected_tool_names"]) if updates["selected_tool_names"] is not None else None
         if "active_leaf_message_id" in updates:
             values["active_leaf_message_id"] = str(updates["active_leaf_message_id"]) if updates["active_leaf_message_id"] else None
         if not values:

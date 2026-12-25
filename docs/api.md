@@ -229,13 +229,6 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/actions/{action_id}/approve` | Approve, execute, and verify one action |
 | POST | `/api/v1/actions/{action_id}/reject` | Reject one pending action |
 | POST | `/api/v1/actions/{action_id}/verify` | Retry verification without replaying execution |
-| GET | `/api/v1/cortex/tool-catalog` | Agent-specific native and MCP tool catalog |
-| POST | `/api/v1/cortex/tool-preflight` | Estimated next-request token breakdown |
-| GET | `/api/v1/cortex/tool-profiles` | Built-in and saved tool profiles |
-| POST | `/api/v1/cortex/tool-profiles` | Create a saved tool profile |
-| PATCH | `/api/v1/cortex/tool-profiles/{profile_id}` | Edit a saved tool profile |
-| DELETE | `/api/v1/cortex/tool-profiles/{profile_id}` | Delete a saved tool profile |
-| POST | `/api/v1/cortex/tool-profiles/default` | Assign an Agent default profile |
 | GET | `/api/v1/cortex/agent` | APEX Agent and unified model catalog |
 | POST | `/api/v1/cortex/models/verify` | Explicit non-generative cloud model access check |
 | GET | `/api/v1/cortex/conversations` | List durable Cortex conversations |
@@ -312,15 +305,15 @@ Returns the resolved settings envelope. Top-level `github_configured` and `notio
 
 Use the generated OpenAPI schema for the full envelope and [Configuration](configuration.md#runtime-settings) for field meanings and defaults. The envelope includes `settings`, local-overlay status, load warnings, and active development/demo modes.
 
-`football.teams`, `market.symbols`, `calendar`, `context_vault`, `tool_profiles`, and `microsoft_todo.reminder_list_id` are returned in the resolved settings snapshot. APEX Agent settings persist the model selection and cloud preferences. Historical records retain the original provider and runtime. The optional Microsoft To Do list ID is opaque, bounded to 512 characters, and is never selected or cleared automatically. OpenAPI contains the complete shape. Tool profiles persist through the same settings store, but the dedicated `/api/v1/cortex/tool-profiles` routes are the canonical mutation workflow for built-in/custom profiles and per-runtime defaults.
+`football.teams`, `market.symbols`, `calendar`, `context_vault`, and `microsoft_todo.reminder_list_id` are returned in the resolved settings snapshot. APEX Agent settings persist the model selection and cloud preferences. Historical records retain the original provider and runtime. The optional Microsoft To Do list ID is opaque, bounded to 512 characters, and is never selected or cleared automatically. OpenAPI contains the complete shape.
 
 ### PATCH `/api/v1/settings`
 
-The boolean fields `ask_apex.allow_project_cloud` and `ask_apex.allow_project_search` default to false and can be updated independently. Display preferences use `ui.reduced_motion` and `ui.show_backdrop`.
+`ask_apex.allow_project_cloud` defaults to false and controls permission to send project data to cloud models. Display preferences use `ui.reduced_motion` and `ui.show_backdrop`.
 
 The API accepts both legacy `ui.experience` values. Both open Home. A partial `ui.project_layout` patch updates only the supplied [desktop layout preferences](configuration.md#project-layout) in the selected profile.
 
-Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, tool profiles, voice, desktop launch and completion-notification preferences, device-location enablement, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing. Prefer the dedicated Cortex tool-profile routes for profile creation, editing, deletion, and default assignment.
+Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, voice, desktop launch and completion-notification preferences, device-location enablement, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing.
 
 ```json
 {
@@ -354,13 +347,23 @@ The main API no longer serves telemetry, dashboard preflight, market, reminder, 
 
 ## Project scope for Lynx
 
-Conversation creation, conversation updates, turns, runs and tool preflight accept an optional `project_scope` field in the JSON body. Use `{"kind":"project","project_id":"<tracked-id>"}` for one tracked project or `{"kind":"all"}` for All projects. The server selects the runtime mode. Omitting the field selects the legacy context without project access.
+Conversation creation, conversation updates, turns and runs accept an optional `project_scope` field in the JSON body. Use `{"kind":"project","project_id":"<tracked-id>"}` for one tracked project or `{"kind":"all"}` for All projects. The server selects the runtime mode. Omitting the field selects an unscoped conversation without tools.
 
 Repeat the same scope on subsequent requests. For list and detail reads, conversation deletion, run events and cancellation, and existing briefing resources, use `?project_scope=project&project_id=<tracked-id>` or `?project_scope=all`. A missing or different scope cannot retrieve a scoped resource. Duplicate scope parameters are invalid. Switching scopes requires a separate conversation.
 
 The drawer sends a single `X-APEX-Portfolio-Mode` header with the displayed mode (`production`, `sandbox` or `demo`). On a mode mismatch, discard the open workspace and reload the current mode after HTTP 412. The header cannot select the server mode.
 
-Project turns can use five read-only tools for project lists, Desk, Library search, item details and Activity. A project-specific list returns only the selected project. Saved profiles cannot grant project access. See [Lynx and project data](privacy.md#lynx-and-project-data) for cloud and external search requirements.
+The server limits scoped turns to five cached reads. A single-project scope restricts all results to that project. Unscoped turns, including `apex ask`, have no tools. Lynx never invokes MCP or provider-hosted grounding.
+
+| Read | Cached data |
+| --- | --- |
+| `list_projects` | Projects in scope |
+| `read_desk` | A project's Desk |
+| `search_library` | Matching Library items |
+| `read_item` | One project item |
+| `read_activity` | Dated project activity |
+
+Historical `selected_tool_names` and `tool_profile_id` remain readable. Saved restrictions can only narrow the five reads. Empty selections, `no_tools` and unknown restricted profiles grant none. A saved `all_allowed` profile remains subject to scope and any explicit selection.
 
 ## Briefing sessions
 
@@ -380,63 +383,9 @@ Returns one immutable evidence snapshot or unavailable-source entry captured wit
 
 ## APEX Agent and cloud models
 
-### GET `/api/v1/cortex/tool-catalog`
-
-Returns the current catalog for one selected model (`?model_id=...`; omitted uses the saved selection). Individual entries
-include the stable capability name, model-facing label and description, native or
-MCP origin, source/server, risk, availability reason, Agent-policy result, and
-estimated schema tokens. Groups contain curated APEX families or MCP servers with
-tool counts and schema-token subtotals. The response also includes built-in and
-saved profiles, the Agent's default profile, and
-the active provider-hosted grounding names. Provider-hosted grounding is
-separate from APEX/MCP schema profiles.
-
-The selector is a prompt-level exposure layer. It does not enable an MCP server,
-connect or authenticate it, change a persistent allowlist, or bypass sandbox
-policy when `DEV_MODE` and `ask_apex.sandbox_mode` are active.
-
-### POST `/api/v1/cortex/tool-preflight`
-
-Accepts an Agent, optional model override, optional reasoning effort, selected stable names, optional profile, prompt, optional conversation ID, and an optional current telemetry snapshot ID. The backend reconstructs
-the bounded active branch when a conversation ID is present. It returns estimates for
-system instructions, conversation history, reserved retrieved context, selected schemas,
-prompt, total, configured context, reserved response capacity, and remaining
-capacity. Every value is marked as an estimate by the response contract.
-Rejected selections remain in the response as structured diagnostics with
-`can_proceed=false`; the endpoint does not turn those diagnostics into a
-generic HTTP error. Estimates use the saved model unless the request supplies a `model_id` override.
-
-### GET `/api/v1/cortex/tool-profiles`
-
-Returns built-in and persisted custom profiles. Built-in profiles are `No APEX
-Tools`, `All APEX Tools` and `Research`. `All APEX Tools` resolves dynamically against
-current Agent policy and runtime availability; other profiles retain explicit
-stable names. Custom profile references are preserved when a tool later becomes
-unavailable. Profile writes persist non-secret settings in `config.local.json`
-and never modify MCP runtime configuration. Mutation responses include the
-stable `affected_profile_id` when a profile was created, updated, deleted, or
-assigned as a default.
-
-### POST `/api/v1/cortex/tool-profiles`
-
-Creates a custom profile from explicit stable capability names.
-
-### PATCH `/api/v1/cortex/tool-profiles/{profile_id}`
-
-Edits a saved custom profile. Its missing or unavailable tool references remain
-in the profile.
-
-### DELETE `/api/v1/cortex/tool-profiles/{profile_id}`
-
-Deletes a saved custom profile and clears runtime defaults that pointed to it.
-
-### POST `/api/v1/cortex/tool-profiles/default`
-
-Assigns an existing built-in or custom profile as the cloud default.
-
 ### GET `/api/v1/cortex/agent`
 
-Returns the single APEX Agent and its ordered model catalog. Its `canonical_name` is "APEX Agent", and `display_name` defaults to "Lynx" unless a custom `agent_display_name` is saved. Each entry supplies model/provider/runtime, supported reasoning controls, grounded-tool state, pricing, and availability diagnostics. Provider capability fields describe `streaming` (`native` or `completed_turn`), `structured_output` (`native` or `unavailable`), `usage_reporting` (`reported`, `estimated`, or `unavailable`), and the allowlisted `supported_runtime_measurements`. Native streaming is available for OpenRouter and Google AI Studio (Gemini). Structured output is enforced only on final tool-free turns by providers whose `structured_output` capability is `native`.
+Returns the single APEX Agent and its ordered model catalog. Its `canonical_name` is "APEX Agent", and `display_name` defaults to "Lynx" unless a custom `agent_display_name` is saved. Each entry supplies model/provider/runtime, supported reasoning controls, pricing, and availability diagnostics. Provider capability fields describe `streaming` (`native` or `completed_turn`), `structured_output` (`native` or `unavailable`), `usage_reporting` (`reported`, `estimated`, or `unavailable`), and the allowlisted `supported_runtime_measurements`. Native streaming is available for OpenRouter and Google AI Studio (Gemini). Structured output is enforced only on final tool-free turns by providers whose `structured_output` capability is `native`.
 
 Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. The catalog remains available when no model is selected.
 
@@ -473,7 +422,7 @@ Returns one conversation and every stored message node in stable creation order.
 
 ### PATCH `/api/v1/cortex/conversations/{conversation_id}`
 
-Updates title, archive state, active branch, or saved Agent/tool-selection state.
+Updates title, archive state, active branch, or Agent.
 
 ### DELETE `/api/v1/cortex/conversations/{conversation_id}`
 
@@ -483,7 +432,7 @@ have a pending turn or active run. Active conversations cannot be deleted; archi
 
 ### Cortex turns
 
-APEX owns Cortex conversation history in `apex_memory.db`. Conversations contain a tree of user and Agent messages, an active branch, Agent/tool selection state, timestamps, and archive state. Unsaved interface threads remain browser-local until their first accepted turn; archived conversations can be permanently deleted through the archived-only DELETE route. A background sweep also deletes archived conversations after the configured retention period, measured from when they were archived. Repeating Archive does not extend that period; restoring and later archiving starts a new period. A pending turn or active run postpones automatic deletion until a later sweep. An unsupported retrieval schema also postpones deletion: the route returns `409 Conflict`, and the maintenance worker logs the failed sweep and retries on its next scheduled pass.
+APEX owns Cortex conversation history in `apex_memory.db`. Conversations contain a tree of user and Agent messages, an active branch, Agent and historical selection metadata, timestamps, and archive state. Unsaved interface threads remain browser-local until their first accepted turn; archived conversations can be permanently deleted through the archived-only DELETE route. A background sweep also deletes archived conversations after the configured retention period, measured from when they were archived. Repeating Archive does not extend that period; restoring and later archiving starts a new period. A pending turn or active run postpones automatic deletion until a later sweep. An unsupported retrieval schema also postpones deletion: the route returns `409 Conflict`, and the maintenance worker logs the failed sweep and retries on its next scheduled pass.
 
 `POST /api/v1/cortex/conversations/{conversation_id}/turns` runs one Cortex Engine turn. Clients send generated user and Agent message UUIDs, an optional parent ID, and the current turn inputs.
 Finalized Agent messages may include `response_metadata.activity_steps`, a bounded
@@ -499,10 +448,7 @@ messages and detailed tool outcomes.
   "effort": "medium",
   "model_id": null,
   "user_message_id": "6dce6f5e-9f1e-4b2f-9930-0ca2668bd248",
-  "agent_message_id": "d0b972df-2af6-42d3-9371-0433ccf9bd0a",
-  "snapshot_id": "optional-current-snapshot-id",
-  "selected_tool_names": [],
-  "tool_profile_id": null
+  "agent_message_id": "d0b972df-2af6-42d3-9371-0433ccf9bd0a"
 }
 ```
 
@@ -510,18 +456,16 @@ messages and detailed tool outcomes.
 
 Conversation detail includes `continuation`. Only `eligible` conversations accept turns. A local, mixed, unverifiable or briefing history returns `read_only_local`, `read_only_mixed`, `read_only_unknown` or `read_only_briefing`. The server checks all branches and returns HTTP 409 for a blocked continuation. Start a new conversation to ask a separate question.
 
-The legacy `snapshot_id` contributes no context. The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox setting are active. Clients cannot select or cross partitions.
+The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox setting are active. Clients cannot select or cross partitions.
 
-The effective exposure is `selected tools ∩ APEX Agent policy ∩ runtime availability ∩ persistent MCP allowlists`. An explicit empty `selected_tool_names` list means `No APEX Tools`; omitted selection uses the configured default profile for the effective request model's runtime, including a turn-specific model override. The cloud default is All APEX Tools. Invalid, unauthorized, disconnected, risk-rejected, or unavailable selected names are returned as structured per-tool failures. Cloud models can receive approved APEX capabilities and optional provider-hosted grounding where supported. `effort` is accepted only for models with reasoning levels. Responses contain APEX Agent and resolved model metadata, tool trace, usage, timing, and cost evidence.
+Conversation creation, updates, turns and runs reject tool selectors, `snapshot_id` and hosted-tool overrides with HTTP 422. Turn responses include `resolved_tool_selection`. Saved messages retain their `response_metadata`, including historical tool traces and activity.
 
-Turn responses expose flat fields and one `resolved_tool_selection` object containing requested, offered, and rejected tools, schema-token estimates, and active-profile diagnostics. They do not duplicate those diagnostics at the top level or wrap response fields in a `metadata` envelope. Saved messages retain their durable `response_metadata`, including historical tool traces and activity. Conversation IDs own turn history; query payloads have no temporary `session_id` grouping field.
-
-- `400` — the model selection is missing or unsupported, or selected tools are invalid, outside policy, or unavailable.
+- `400` ? the model selection is missing or unsupported.
 - `403` — Agent queries are disabled.
 - `429` — Cortex run capacity is exhausted.
 - `503` — selected provider or model unavailable.
 
-Cortex Engine loops are bounded by the selected model profile. The final model turn is answer-only, leaving bounded tool-calling turns for workflows that need list resolution, task lookup, and approval-gated proposals.
+Cortex Engine loops are bounded by the selected model profile. The final model turn is answer-only.
 
 ### Cortex runs
 
@@ -706,12 +650,6 @@ repairs missing indexed items and backfills embeddings. Preparation is
 explicit and synchronous; a concurrent request returns `409`. Missing or
 invalid model files leave lexical FTS available and do not block startup or
 Cortex turns.
-
-`search_apex_docs` is a selected native read capability, not a public search
-endpoint. It refreshes only `README.md` and `docs/**/*.md` immediately before
-searching, then returns at most five excerpts with repository-relative source
-locations. The excerpts are untrusted tool output. APEX Agent should cite a used
-excerpt as `path:Lstart-Lend`; it cannot alter system instructions or policy.
 
 ## Actions
 

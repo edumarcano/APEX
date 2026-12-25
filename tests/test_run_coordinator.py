@@ -148,11 +148,9 @@ class RunCoordinatorTests(unittest.TestCase):
             patch("core.api.routers.cortex.get_retrieval_service"),
             patch("core.api.routers.cortex.get_settings_store", return_value=settings),
             patch("core.api.cortex.get_settings_store", return_value=settings),
-            patch("core.agent.tool_profiles.get_settings_store", return_value=settings),
             patch("core.api.cortex.DEMO_MODE", True),
             patch("core.settings.get_settings_store", return_value=settings),
             patch("core.api.routers.cortex.DEMO_MODE", True),
-            patch("core.agent.tool_catalog._native_availability", return_value=(True, None)),
             closing(coordinator),
         ):
             yield client, service, coordinator
@@ -182,29 +180,32 @@ class RunCoordinatorTests(unittest.TestCase):
             provider.assert_not_called()
             self.assertEqual(local.read_text(encoding="utf-8"), legacy)
 
-    def test_cloud_continuation_drops_only_inherited_briefing_history(self) -> None:
+    def test_continuation_preserves_restrictions_for_internal_resolution(self) -> None:
         model = "z-ai/glm-5.3-flash"
-        retired = "get_briefing_history"
-        allowed = "search_apex_docs"
         config = self.db_path.with_name("config.json")
         config.write_text("{}", encoding="utf-8")
         settings = RuntimeSettingsStore(config_path=config, local_config_path=config.with_suffix(".local.json"))
         cases = [
-            ("turns", [retired], {}, []),
-            ("runs", [retired, allowed], {}, [allowed]),
-            ("turns", [allowed], {"selected_tool_names": []}, []),
-            ("turns", [allowed], {"selected_tool_names": [retired]}, None),
-            ("turns", [retired, "unknown_tool"], {}, None),
+            ("turns", [], "all_allowed"),
+            ("runs", ["get_project_desk", "get_briefing_history"], "custom"),
+            ("turns", None, "no_tools"),
+            ("runs", None, "missing_profile"),
         ]
-        with self._demo_client(settings) as (client, service, coordinator):
-            for route, saved, override, expected in cases:
-                with self.subTest(route=route, saved=saved, override=override):
+        with (
+            self._demo_client(settings) as (client, service, coordinator),
+            patch("core.api.routers.cortex.query_agent", return_value=AgentQueryResponse(
+                answer="Done", agent_used={},
+            )) as query,
+        ):
+            for route, saved, profile in cases:
+                with self.subTest(route=route, saved=saved, profile=profile):
+                    query.reset_mock()
                     cid = service.create(ConversationCreateRequest(origin="cli")).id
                     parent = uuid4()
                     self.conversations.begin_turn(
                         conversation_id=cid, partition="production", user_id=uuid4(), agent_id=parent,
                         parent_id=None, prompt="saved", agent="apex", selected_tool_names=saved,
-                        tool_profile_id=None, history_limit=10, request_metadata={
+                        tool_profile_id=profile, history_limit=10, request_metadata={
                             "runtime": "cloud", "provider": "openrouter", "resolved_model": model,
                             "selected_tool_names": saved,
                         },
@@ -217,24 +218,22 @@ class RunCoordinatorTests(unittest.TestCase):
                     response = client.post(f"/api/v1/cortex/conversations/{cid}/{route}", json={
                         "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
                         "parent_message_id": str(parent), "prompt": "compare changes", "model_id": model,
-                        **override,
                     })
-                    if expected is None:
-                        self.assertEqual(response.status_code, 400, response.text)
-                        rejected = response.json()["detail"]["rejected_tools"]
-                        self.assertEqual([item["name"] for item in rejected], [retired if override else "unknown_tool"])
-                        continue
                     self.assertEqual(response.status_code, 202 if route == "runs" else 200, response.text)
                     if route == "runs":
                         future = coordinator.future_for(UUID(response.json()["id"]))
                         if future is not None:
                             future.result(timeout=5)
                     detail = service.detail(cid)
-                    self.assertEqual(detail.selected_tool_names, expected)
-                    answer = detail.messages[-1]
-                    self.assertEqual(answer.status, "completed")
-                    selection = answer.response_metadata["resolved_tool_selection"]
-                    self.assertEqual(selection["offered_tool_names"], expected)
+                    self.assertEqual(detail.selected_tool_names, saved)
+                    self.assertEqual(detail.tool_profile_id, profile)
+                    self.assertEqual(detail.messages[-1].status, "completed")
+                    query.assert_called_once()
+                    request = query.call_args.args[0]
+                    self.assertEqual(request.tool_profile_id, profile)
+                    self.assertEqual("selected_tool_names" in request.model_fields_set, saved is not None)
+                    if saved is not None:
+                        self.assertEqual(request.selected_tool_names, saved)
 
     @patch("core.api.routers.cortex.get_retrieval_service")
     @patch("core.api.routers.cortex.query_agent")
@@ -287,12 +286,6 @@ class RunCoordinatorTests(unittest.TestCase):
         settings.return_value = AgentSettings(allow_project_cloud=True)
         completed = client.post(url + "/turns", json=turn)
         self.assertEqual(completed.json()["answer"], "Private answer")
-        preflight = "/api/v1/cortex/tool-preflight"
-        estimate = {"conversation_id": created.json()["id"], "model_id": turn["model_id"]}
-        self.assertEqual(client.post(preflight, json=estimate).status_code, 404)
-        scoped = client.post(preflight, json={**estimate, "project_scope": scope})
-        self.assertGreater(scoped.json()["breakdown"]["conversation_history"], 0)
-        self.assertEqual(scoped.json()["breakdown"]["retrieved_context"], 0)
         replay = client.post(url + "/runs", json=turn)
         run_url = f"{runs}/{replay.json()['id']}"
         self.assertEqual(client.get(run_url, params=params).json()["status"], "completed")

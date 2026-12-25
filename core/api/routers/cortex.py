@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from concurrent.futures import Future
 from uuid import UUID, uuid4
 
@@ -16,18 +15,8 @@ from core.agent.model_catalog import ModelProfile, get_model_profile
 from core.agent.types import (
     AgentKey,
     AgentQueryRequest,
-    ToolCatalogResponse,
-    ToolProfileMetadata,
-    ToolPreflightResponse,
 )
-from core.agent.tool_catalog import build_tool_catalog
-from core.agent.tool_profiles import get_tool_profile, list_tool_profiles
-from core.settings import (
-    SettingsPatch,
-    ToolProfile,
-    ToolProfilesPatch,
-    get_settings_store,
-)
+from core.settings import get_settings_store
 from core.config import (
     APEX_CONTEXT_VAULT_PATH,
     CORTEX_RUNS_MAX_ELAPSED_SECONDS,
@@ -41,7 +30,6 @@ from core.api.cortex import (
     require_turn_credentials,
     resolve_query_model,
     authorize_project_turn,
-    build_tool_preflight,
     query_agent,
     verify_cloud_model_endpoint,
 )
@@ -94,11 +82,6 @@ from core.api.models import (
     ModelVerificationRequest,
     ActionResponse,
     CloudModelVerificationResponse,
-    ToolProfileCreateRequest,
-    ToolProfileDefaultRequest,
-    ToolProfileUpdateRequest,
-    ToolPreflightRequest,
-    ToolProfilesResponse,
     RetrievalPrepareResponse,
     RetrievalStatusResponse,
     ContextCaptureRequest,
@@ -123,7 +106,6 @@ from core.api.models import (
 )
 
 router = APIRouter(tags=["cortex"])
-_PROFILE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
 
 
 def _resolved_turn_metadata(payload: ConversationTurnRequest, profile: ModelProfile) -> dict[str, object]:
@@ -677,57 +659,6 @@ def propose_context_action(payload: ContextActionRequest) -> ActionResponse:
         raise _context_error(exc) from exc
 
 
-def _ensure_agent_api_access(agent_key: str) -> None:
-    """Reject unknown Agent keys at public API boundaries."""
-    if agent_key not in AGENT_SPECS:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Requested Agent is not available.",
-        )
-
-
-def _normalize_profile_id(value: str) -> str:
-    candidate = value.strip().lower()
-    if not _PROFILE_ID_PATTERN.fullmatch(candidate):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=(
-                "Profile IDs must start with a letter and contain only lowercase "
-                "letters, numbers, and underscores."
-            ),
-        )
-    return candidate
-
-
-def _normalized_tool_names(names: list[str]) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(name.strip() for name in names if name.strip()))
-
-
-def _normalize_profile_name(value: str) -> str:
-    candidate = " ".join(value.split())
-    if not candidate:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Profile names must contain at least one non-whitespace character.",
-        )
-    if len(candidate) > 80:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Profile names may contain at most 80 characters after normalization.",
-        )
-    return candidate
-
-
-@router.get(
-    "/api/v1/cortex/tool-catalog",
-    response_model=ToolCatalogResponse,
-)
-def tool_catalog(model_id: str | None = None) -> ToolCatalogResponse:
-    """Return the resolved tool catalog for the selected or requested model."""
-    profile = resolve_query_model("apex", model_id)
-    return build_tool_catalog("apex", model_id=profile.model_id)
-
-
 def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess | None:
     displayed = request.headers.getlist("X-APEX-Portfolio-Mode")
     if scope and displayed and displayed != [current_mode()]:
@@ -753,25 +684,6 @@ def _query_access(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid project scope.") from exc
     return _admit_scope(request, scope)
-
-
-@router.post(
-    "/api/v1/cortex/tool-preflight",
-    response_model=ToolPreflightResponse,
-)
-def tool_preflight(request: Request, payload: ToolPreflightRequest) -> ToolPreflightResponse:
-    """Estimate the next request using model-facing selected tool schemas."""
-    _ensure_agent_api_access(payload.agent)
-    try:
-        with bind_project(_admit_scope(request, payload.project_scope)):
-            return build_tool_preflight(payload)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail="Project model access denied.") from exc
-    except ConversationNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conversation was not found.",
-        ) from exc
 
 
 def _conversation_error(error: Exception) -> HTTPException:
@@ -1062,23 +974,14 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         resolved = _resolved_turn_metadata(payload, profile)
         partition = detail.partition
         agent_key = payload.agent or detail.agent
-        selected_tools = payload.selected_tool_names
-        if "selected_tool_names" not in payload.model_fields_set:
-            selected_tools = detail.selected_tool_names
-            if selected_tools is not None:
-                # Keep an emptied legacy selection explicit so defaults cannot widen access.
-                selected_tools = [name for name in selected_tools if name != "get_briefing_history"]
-        tool_profile_id = (
-            payload.tool_profile_id
-            if "tool_profile_id" in payload.model_fields_set
-            else detail.tool_profile_id
-        )
+        # Preserve legacy restrictions verbatim, including an explicit empty list.
+        selected_tools = detail.selected_tool_names
+        tool_profile_id = detail.tool_profile_id
         request_metadata = {
             "partition": partition,
             "effort": payload.effort,
             "selected_tool_names": selected_tools,
             "tool_profile_id": tool_profile_id,
-            "snapshot_id": payload.snapshot_id,
             **resolved,
         }
         existing = coordinator.admit(
@@ -1135,7 +1038,6 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         "history": history,
         "history_partition": partition,
         "tool_profile_id": tool_profile_id,
-        "snapshot_id": payload.snapshot_id,
     }
     if selected_tools is not None:
         execution_kwargs["selected_tool_names"] = selected_tools
@@ -1338,193 +1240,6 @@ def _turn_result_for_message(conversation_id: UUID, agent_message_id: UUID, *, p
     agent = next(message for message in detail.messages if message.id == agent_message_id)
     user = next(message for message in detail.messages if message.id == agent.parent_message_id)
     return _turn_result(conversation_id, user, agent)
-
-
-def _profile_response(
-    *, affected_profile_id: str | None = None
-) -> ToolProfilesResponse:
-    snapshot = get_settings_store().get_snapshot()
-    return ToolProfilesResponse(
-        profiles=[
-            ToolProfileMetadata(
-                id=profile.id,
-                name=profile.name,
-                description=profile.description,
-                tool_names=list(profile.tool_names),
-                built_in=profile.built_in,
-                dynamic=profile.dynamic,
-            )
-            for profile in list_tool_profiles()
-        ],
-        default_profile_by_runtime=dict(
-            snapshot.tool_profiles.default_profile_by_runtime
-        ),
-        affected_profile_id=affected_profile_id,
-    )
-
-
-def _custom_profile_map() -> dict[str, ToolProfile]:
-    snapshot = get_settings_store().get_snapshot()
-    return {
-        profile.id: profile for profile in snapshot.tool_profiles.custom_profiles
-    }
-
-
-def _persist_custom_profiles(
-    profiles: list[ToolProfile],
-    defaults: dict[str, str] | None = None,
-    *,
-    affected_profile_id: str | None = None,
-) -> ToolProfilesResponse:
-    snapshot = get_settings_store().get_snapshot()
-    get_settings_store().apply_patch(
-        SettingsPatch(
-            tool_profiles=ToolProfilesPatch(
-                custom_profiles=profiles,
-                default_profile_by_runtime=(
-                    defaults
-                    if defaults is not None
-                    else dict(snapshot.tool_profiles.default_profile_by_runtime)
-                ),
-            )
-        )
-    )
-    return _profile_response(affected_profile_id=affected_profile_id)
-
-
-@router.get(
-    "/api/v1/cortex/tool-profiles",
-    response_model=ToolProfilesResponse,
-)
-def tool_profiles() -> ToolProfilesResponse:
-    """Return built-in and settings-backed tool profiles."""
-    return _profile_response()
-
-
-@router.post(
-    "/api/v1/cortex/tool-profiles",
-    response_model=ToolProfilesResponse,
-)
-def create_tool_profile(payload: ToolProfileCreateRequest) -> ToolProfilesResponse:
-    """Persist a custom profile without changing MCP authorization settings."""
-    normalized_name = _normalize_profile_name(payload.name)
-    profile_id = payload.id
-    if profile_id is None:
-        profile_id = re.sub(r"[^a-z0-9]+", "_", normalized_name.lower()).strip("_")
-    if not profile_id:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A profile ID could not be derived from the profile name.",
-        )
-    profile_id = _normalize_profile_id(profile_id)
-    if get_tool_profile(profile_id) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A built-in or saved profile already uses that ID.",
-        )
-    profiles = _custom_profile_map()
-    profiles[profile_id] = ToolProfile(
-        id=profile_id,
-        name=normalized_name,
-        description=payload.description.strip(),
-        tool_names=_normalized_tool_names(payload.tool_names),
-    )
-    return _persist_custom_profiles(
-        list(profiles.values()),
-        affected_profile_id=profile_id,
-    )
-
-
-@router.patch(
-    "/api/v1/cortex/tool-profiles/{profile_id}",
-    response_model=ToolProfilesResponse,
-)
-def update_tool_profile(
-    profile_id: str,
-    payload: ToolProfileUpdateRequest,
-) -> ToolProfilesResponse:
-    """Edit an existing custom profile while preserving stale tool references."""
-    normalized_id = _normalize_profile_id(profile_id)
-    profiles = _custom_profile_map()
-    current = profiles.get(normalized_id)
-    if current is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Only saved custom profiles can be edited.",
-        )
-    normalized_name = (
-        _normalize_profile_name(payload.name) if payload.name is not None else current.name
-    )
-    profiles[normalized_id] = current.model_copy(
-        update={
-            "name": normalized_name,
-            "description": (
-                payload.description.strip()
-                if payload.description is not None
-                else current.description
-            ),
-            "tool_names": (
-                _normalized_tool_names(payload.tool_names)
-                if payload.tool_names is not None
-                else current.tool_names
-            ),
-        }
-    )
-    return _persist_custom_profiles(
-        list(profiles.values()),
-        affected_profile_id=normalized_id,
-    )
-
-
-@router.delete(
-    "/api/v1/cortex/tool-profiles/{profile_id}",
-    response_model=ToolProfilesResponse,
-)
-def delete_tool_profile(profile_id: str) -> ToolProfilesResponse:
-    """Delete a saved custom profile and clear defaults pointing to it."""
-    normalized_id = _normalize_profile_id(profile_id)
-    profiles = _custom_profile_map()
-    if normalized_id not in profiles:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Only saved custom profiles can be deleted.",
-        )
-    profiles.pop(normalized_id)
-    snapshot = get_settings_store().get_snapshot()
-    defaults = {
-        agent: selected
-        for agent, selected in snapshot.tool_profiles.default_profile_by_runtime.items()
-        if selected != normalized_id
-    }
-    return _persist_custom_profiles(
-        list(profiles.values()),
-        defaults,
-        affected_profile_id=normalized_id,
-    )
-
-
-@router.post(
-    "/api/v1/cortex/tool-profiles/default",
-    response_model=ToolProfilesResponse,
-)
-def set_tool_profile_default(
-    payload: ToolProfileDefaultRequest,
-) -> ToolProfilesResponse:
-    """Assign a built-in or saved profile as one Agent's default."""
-    profile_id = _normalize_profile_id(payload.profile_id)
-    if get_tool_profile(profile_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="The requested tool profile does not exist.",
-        )
-    snapshot = get_settings_store().get_snapshot()
-    defaults = dict(snapshot.tool_profiles.default_profile_by_runtime)
-    defaults[payload.runtime] = profile_id
-    return _persist_custom_profiles(
-        list(snapshot.tool_profiles.custom_profiles),
-        defaults,
-        affected_profile_id=profile_id,
-    )
 
 
 @router.get("/api/v1/cortex/agent", response_model=CortexAgentResponse)

@@ -176,13 +176,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(session.calls[2]["json"]["prompt"], "Hello")
 
         code, _, _, session = self._run(
-            ["ask", "Plan", "--model", "z-ai/glm-5.3-flash", "--effort", "high", "--profile", "daily_planning"],
+            ["ask", "Plan", "--model", "z-ai/glm-5.3-flash", "--effort", "high"],
             [self._catalog(None), _Response(201, {"id": "conversation-2"}), response],
         )
         self.assertEqual(code, 0)
         self.assertEqual({key: value for key, value in session.calls[2]["json"].items() if key not in {"user_message_id", "agent_message_id"}}, {
             "prompt": "Plan", "model_id": "z-ai/glm-5.3-flash", "effort": "high",
-            "tool_profile_id": "daily_planning",
         })
         self.assertEqual(session.calls[2]["timeout"], (3.0, 600.0))
 
@@ -664,6 +663,7 @@ class CliTests(unittest.TestCase):
     def test_retired_activity_and_project_scope_are_rejected_before_backend_access(self) -> None:
         for arguments in (
             ["activity", "list"],
+            ["ask", "Hello", "--profile", "all_allowed"],
             ["ask", "Hello", "--project", "atlas"],
             ["briefing"],
             ["briefing", "--project", "atlas"],

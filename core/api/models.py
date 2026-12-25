@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from core.project_scope import ProjectScope
-from core.agent.types import AgentKey, ApexEffort, ToolProfileMetadata
+from core.agent.types import AgentKey, ApexEffort
 from core.voice_cues import VoiceCueName
 from core.settings.models import ContextVaultScopeSettings
 
@@ -535,38 +535,6 @@ class ToolPreflightRequest(BaseModel):
     prompt: str = ""
     conversation_id: str | None = None
     snapshot_id: str | None = None
-
-
-class ToolProfileCreateRequest(BaseModel):
-    """Create or duplicate a custom profile from stable capability names."""
-
-    id: str | None = Field(default=None, min_length=1, max_length=80)
-    name: str = Field(min_length=1)
-    description: str = Field(default="", max_length=240)
-    tool_names: list[str] = Field(default_factory=list)
-
-
-class ToolProfileUpdateRequest(BaseModel):
-    """Edit the name, description, or explicit names of a custom profile."""
-
-    name: str | None = Field(default=None, min_length=1)
-    description: str | None = Field(default=None, max_length=240)
-    tool_names: list[str] | None = None
-
-
-class ToolProfileDefaultRequest(BaseModel):
-    """Assign one existing profile as an Agent default."""
-
-    runtime: Literal["cloud"]
-    profile_id: str
-
-
-class ToolProfilesResponse(BaseModel):
-    """Built-in and persisted tool profiles plus Agent defaults."""
-
-    profiles: list[ToolProfileMetadata] = Field(default_factory=list)
-    default_profile_by_runtime: dict[str, str] = Field(default_factory=dict)
-    affected_profile_id: str | None = None
 
 
 class RetrievalStatusResponse(BaseModel):

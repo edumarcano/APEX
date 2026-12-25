@@ -138,7 +138,6 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
         help="Cloud model reasoning effort override.",
     )
-    ask.add_argument("--profile", help="Saved or built-in tool profile ID.")
     ask.set_defaults(handler=_ask)
 
     context = commands.add_parser("context", help="Inspect, save, or resolve personal context.")
@@ -419,8 +418,6 @@ def _ask(args: argparse.Namespace, client: ApiClient, json_mode: bool) -> int:
         request_payload["model_id"] = args.model
     if args.effort is not None:
         request_payload["effort"] = args.effort
-    if args.profile is not None:
-        request_payload["tool_profile_id"] = args.profile
     conversation = _require_mapping(client.request(
         "POST", "/api/v1/cortex/conversations",
         payload={"origin": "cli", "title": _cli_conversation_title(prompt)},
