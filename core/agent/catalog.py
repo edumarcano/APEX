@@ -156,12 +156,15 @@ def credential_missing_error(
     return f"{profile.credential_env} is missing from environment variables."
 
 
-def resolve_selected_model_profile() -> ModelProfile:
+def resolve_selected_model_profile(*, demo: bool = False) -> ModelProfile:
     """Return the authoritative selected model profile."""
     from core.settings import get_settings_store
 
     settings = get_settings_store().get_snapshot().ask_apex
     model_id = settings.selected_model
+    if demo and model_id is None:
+        # Fixture metadata only. Leave the saved selection untouched.
+        model_id = DEFAULT_APEX_MODEL
     profile = get_model_profile(model_id)
     if profile is None:
         raise ValueError("Choose a supported cloud model before asking Lynx.")

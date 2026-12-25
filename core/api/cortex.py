@@ -487,6 +487,14 @@ def authorize_project_turn(access: ProjectAccess, runtime: str) -> None:
         access.require_model(runtime)
 
 
+def require_turn_credentials(profile: ModelProfile) -> None:
+    if not DEMO_MODE and not model_has_credentials(profile):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=credential_missing_message(profile.model_id, profile),
+        )
+
+
 def resolve_query_model(
     agent_key: str,
     model_id: str | None,
@@ -505,7 +513,7 @@ def resolve_query_model(
             )
     else:
         try:
-            model_profile = resolve_selected_model_profile()
+            model_profile = resolve_selected_model_profile(demo=DEMO_MODE)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     access = current_access()

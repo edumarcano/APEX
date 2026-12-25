@@ -50,6 +50,16 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertFalse(snapshot.ask_apex.allow_project_cloud)
         self.assertFalse(snapshot.ask_apex.allow_project_search)
 
+    def test_selected_model_effort_takes_precedence_over_shipped_last_model(self) -> None:
+        _write_json(self.local_path, {"ask_apex": {
+            "selected_model": "openai/gpt-6-luna", "cloud": {"effort": "none"},
+        }})
+        store = RuntimeSettingsStore(
+            config_path=Path(__file__).resolve().parents[1] / "config.json",
+            local_config_path=self.local_path,
+        )
+        self.assertEqual(store.get_snapshot().ask_apex.cloud.effort, "none")
+
     def test_shipped_ember_default_preserves_explicit_glm_on_reload(self) -> None:
         store = RuntimeSettingsStore(
             config_path=Path(__file__).resolve().parents[1] / "config.json",

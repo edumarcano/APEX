@@ -511,6 +511,7 @@ class CortexAgentResponse(BaseModel):
     display_name: str = "Lynx"
     description: str
     selected_model: str | None
+    demo_mode_active: bool = False
     model_catalog: list[AgentModelCatalogEntry] = Field(default_factory=list)
 
 

@@ -992,7 +992,8 @@ def snapshot_from_merged(merged: dict[str, Any]) -> RuntimeSettingsSnapshot:
     cloud = agent_settings.get("cloud", {})
     if "effort" in cloud:
         cloud["effort"] = reconcile_model_reasoning(
-            cloud.get("last_model", DEFAULT_APEX_MODEL), cloud["effort"]
+            agent_settings.get("selected_model") or cloud.get("last_model", DEFAULT_APEX_MODEL),
+            cloud["effort"],
         )
     agent_settings_snapshot = AgentSettings.model_validate(agent_settings)
     custom_profiles: list[ToolProfile] = []

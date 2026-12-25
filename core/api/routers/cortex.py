@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from core.agent.catalog import AGENT_SPECS, resolve_effort
-from core.agent.model_catalog import get_model_profile
+from core.agent.model_catalog import ModelProfile, get_model_profile
 from core.agent.types import (
     AgentKey,
     AgentQueryRequest,
@@ -38,6 +38,7 @@ from core.config import (
     is_dev_mode,
 )
 from core.api.cortex import (
+    require_turn_credentials,
     resolve_query_model,
     authorize_project_turn,
     build_tool_preflight,
@@ -125,9 +126,8 @@ router = APIRouter(tags=["cortex"])
 _PROFILE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
 
 
-def _resolved_turn_metadata(payload: ConversationTurnRequest) -> dict[str, object]:
+def _resolved_turn_metadata(payload: ConversationTurnRequest, profile: ModelProfile) -> dict[str, object]:
     """Capture model routing inputs before persisting a replayable turn."""
-    profile = resolve_query_model("apex", payload.model_id)
     return {
         "resolved_model": profile.model_id,
         "runtime": profile.runtime,
@@ -1050,14 +1050,16 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         raise HTTPException(status_code=403, detail="Project scope was not admitted.")
     admitted = False
     try:
-        resolved = _resolved_turn_metadata(payload)
+        profile = resolve_query_model("apex", payload.model_id)
         if project_access is not None:
             try:
-                authorize_project_turn(project_access, str(resolved["runtime"]))
+                authorize_project_turn(project_access, profile.runtime)
             except PermissionError as exc:
                 raise HTTPException(status_code=403, detail="Project model access denied.") from exc
         detail = service.detail(conversation_id, project_access=project_access)
         require_continuation(detail.continuation)
+        require_turn_credentials(profile)
+        resolved = _resolved_turn_metadata(payload, profile)
         partition = detail.partition
         agent_key = payload.agent or detail.agent
         selected_tools = payload.selected_tool_names
@@ -1537,6 +1539,7 @@ def cortex_agent() -> CortexAgentResponse:
         canonical_name=AGENT_SPECS["apex"].canonical_name,
         display_name=resolve_agent_display_name(settings.agent_display_name),
         description=AGENT_SPECS["apex"].description,
+        demo_mode_active=DEMO_MODE,
         selected_model=settings.ask_apex.selected_model,
         model_catalog=catalog,
     )

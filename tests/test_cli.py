@@ -46,7 +46,7 @@ class CliTests(unittest.TestCase):
     def _catalog(selected: str | None = "z-ai/glm-5.3-flash") -> _Response:
         return _Response(200, {
             "selected_model": selected,
-            "model_catalog": [{"model_id": "z-ai/glm-5.3-flash", "runtime": "cloud"}],
+            "model_catalog": [{"model_id": "z-ai/glm-5.3-flash", "runtime": "cloud", "credentials_configured": True}],
         })
 
     def test_ask_rejects_missing_or_unsupported_model_before_saving_a_title(self) -> None:
@@ -56,6 +56,24 @@ class CliTests(unittest.TestCase):
                 self.assertNotEqual(code, 0)
                 self.assertIn("--model", errors)
                 self.assertEqual([call["method"] for call in session.calls], ["GET"])
+
+    def test_missing_credentials_prevent_title_creation_except_in_demo(self) -> None:
+        for demo in (False, True):
+            with self.subTest(demo=demo):
+                catalog = self._catalog(None if demo else "z-ai/glm-5.3-flash").json()
+                catalog["demo_mode_active"] = demo
+                catalog["model_catalog"][0]["credentials_configured"] = False
+                code, _, errors, session = self._run(["ask", "Private"], [
+                    _Response(200, catalog), _Response(201, {"id": "thread"}),
+                    _Response(200, {"answer": "Ready.", "tool_outputs": []}),
+                ])
+                if demo:
+                    self.assertEqual(code, 0, errors)
+                    self.assertNotIn("model_id", session.calls[-1]["json"])
+                else:
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("API key", errors)
+                    self.assertEqual([call["method"] for call in session.calls], ["GET"])
 
     def _run(
         self,

@@ -440,6 +440,8 @@ Returns the single APEX Agent and its ordered model catalog. Its `canonical_name
 
 Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. The catalog remains available when no model is selected.
 
+The top-level `demo_mode_active` flag identifies deterministic fixture responses. Demo requests need neither a selected model nor credentials. Otherwise, both turn and run submissions return `503` before admission if the provider key is missing. The CLI checks `credentials_configured` before creating a conversation.
+
 Registered cloud models include `z-ai/glm-5.3-flash`, `meta/muse-ember-1.1`, `openai/gpt-6-luna`, and `gemini-helium`.
 
 ### POST `/api/v1/cortex/models/verify`

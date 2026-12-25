@@ -401,11 +401,19 @@ def _ask(args: argparse.Namespace, client: ApiClient, json_mode: bool) -> int:
     catalog = _require_mapping(client.request("GET", "/api/v1/cortex/agent"), "model catalog")
     model_id = args.model if args.model is not None else catalog.get("selected_model")
     models = catalog.get("model_catalog")
-    if not isinstance(model_id, str) or not isinstance(models, list) or not any(
-        isinstance(model, dict) and model.get("runtime") == "cloud" and model.get("model_id") == model_id
-        for model in models
-    ):
-        raise CliError("invalid_input", "Choose a cloud model in Lynx or pass --model to apex ask.")
+    demo = catalog.get("demo_mode_active") is True
+    if model_id is not None or not demo:
+        entries = models if isinstance(models, list) else []
+        entry = next((
+            model for model in entries
+            if isinstance(model, dict)
+            and model.get("runtime") == "cloud"
+            and model.get("model_id") == model_id
+        ), None)
+        if not isinstance(model_id, str) or entry is None:
+            raise CliError("invalid_input", "Choose a cloud model in Lynx or pass --model to apex ask.")
+        if not demo and entry.get("credentials_configured") is not True:
+            raise CliError("missing_credentials", "Configure the provider API key before asking Lynx.")
     request_payload: dict[str, object] = {"prompt": prompt}
     if args.model is not None:
         request_payload["model_id"] = args.model

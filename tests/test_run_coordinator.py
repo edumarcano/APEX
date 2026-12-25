@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -22,6 +22,7 @@ from core.portfolio.store import PortfolioStore
 from core.project_scope import current_access, current_mode
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.types import AgentMessage, AgentQueryResponse, TokenUsage
+from core.api.cortex import resolve_query_model
 from core.api.routers.cortex import (
     router,
     _resolved_turn_metadata,
@@ -109,11 +110,79 @@ class RunCoordinatorTests(unittest.TestCase):
             conversations.return_value.begin_turn.assert_not_called()
             generate.assert_not_called()
 
-    def test_cloud_continuation_drops_only_inherited_briefing_history(self) -> None:
+    def test_missing_credentials_refuse_both_routes_before_admission(self) -> None:
+        app = FastAPI()
+        app.include_router(router)
+        with (
+            TestClient(app) as client,
+            patch.dict("os.environ", OPENROUTER_API_KEY="", GEMINI_API_KEY=""),
+            patch("core.api.routers.cortex.get_conversation_service") as conversations,
+            patch("core.api.routers.cortex.get_run_coordinator") as coordinator,
+        ):
+            conversations.return_value.detail.return_value.continuation = "eligible"
+            for endpoint in ("runs", "turns"):
+                for model in ("openai/gpt-6-luna", "gemini-helium"):
+                    with self.subTest(endpoint=endpoint, model=model):
+                        response = client.post(f"/api/v1/cortex/conversations/{uuid4()}/{endpoint}", json={
+                            "model_id": model, "prompt": "private prompt",
+                            "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
+                        })
+                        self.assertEqual(response.status_code, 503, response.text)
+                        self.assertIn("API key", response.json()["detail"])
+            coordinator.return_value.admit.assert_not_called()
+            conversations.return_value.begin_turn.assert_not_called()
+
+    @contextmanager
+    def _demo_client(self, settings):
         app = FastAPI()
         app.include_router(router)
         service = ConversationService(self.conversations, history_limit=20)
         coordinator = CortexRunCoordinator(self.service, max_workers=1)
+        with (
+            TestClient(app) as client,
+            patch.object(service, "partition", return_value="production"),
+            patch("core.api.routers.cortex.get_conversation_service", return_value=service),
+            patch("core.api.routers.cortex.get_run_service", return_value=self.service),
+            patch("core.api.routers.cortex.get_run_coordinator", return_value=coordinator),
+            patch("core.api.routers.cortex.get_knowledge_service"),
+            patch("core.api.routers.cortex.get_retrieval_service"),
+            patch("core.api.routers.cortex.get_settings_store", return_value=settings),
+            patch("core.api.cortex.get_settings_store", return_value=settings),
+            patch("core.agent.tool_profiles.get_settings_store", return_value=settings),
+            patch("core.api.cortex.DEMO_MODE", True),
+            patch("core.settings.get_settings_store", return_value=settings),
+            patch("core.api.routers.cortex.DEMO_MODE", True),
+            patch("core.agent.tool_catalog._native_availability", return_value=(True, None)),
+            closing(coordinator),
+        ):
+            yield client, service, coordinator
+
+    def test_demo_after_gemma_migration_needs_no_selection_key_or_preference_write(self) -> None:
+        config = self.db_path.with_name("config.json")
+        config.write_text("{}", encoding="utf-8")
+        local = config.with_suffix(".local.json")
+        legacy = json.dumps({"ask_apex": {"selected_model": "gemma-4-E2B-Q4_K_M.gguf"}})
+        local.write_text(legacy, encoding="utf-8")
+        settings = RuntimeSettingsStore(config_path=config, local_config_path=local)
+        self.assertIsNone(settings.get_snapshot().ask_apex.selected_model)
+        with (
+            self._demo_client(settings) as (client, service, _),
+            patch.dict("os.environ", OPENROUTER_API_KEY="", GEMINI_API_KEY=""),
+            patch("core.api.cortex._create_provider") as provider,
+        ):
+            catalog = client.get("/api/v1/cortex/agent").json()
+            self.assertTrue(catalog["demo_mode_active"])
+            self.assertIsNone(catalog["selected_model"])
+            cid = service.create(ConversationCreateRequest(origin="cli")).id
+            demo = client.post(f"/api/v1/cortex/conversations/{cid}/turns", json={
+                "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()), "prompt": "hello",
+            })
+            self.assertEqual(demo.status_code, 200, demo.text)
+            self.assertEqual(service.detail(cid).messages[-1].status, "completed")
+            provider.assert_not_called()
+            self.assertEqual(local.read_text(encoding="utf-8"), legacy)
+
+    def test_cloud_continuation_drops_only_inherited_briefing_history(self) -> None:
         model = "z-ai/glm-5.3-flash"
         retired = "get_briefing_history"
         allowed = "search_apex_docs"
@@ -127,21 +196,7 @@ class RunCoordinatorTests(unittest.TestCase):
             ("turns", [allowed], {"selected_tool_names": [retired]}, None),
             ("turns", [retired, "unknown_tool"], {}, None),
         ]
-        with (
-            TestClient(app) as client,
-            patch.object(service, "partition", return_value="production"),
-            patch("core.api.routers.cortex.get_conversation_service", return_value=service),
-            patch("core.api.routers.cortex.get_run_service", return_value=self.service),
-            patch("core.api.routers.cortex.get_run_coordinator", return_value=coordinator),
-            patch("core.api.routers.cortex.get_knowledge_service"),
-            patch("core.api.routers.cortex.get_retrieval_service"),
-            patch("core.api.routers.cortex.get_settings_store", return_value=settings),
-            patch("core.api.cortex.get_settings_store", return_value=settings),
-            patch("core.agent.tool_profiles.get_settings_store", return_value=settings),
-            patch("core.api.cortex.DEMO_MODE", True),
-            patch("core.agent.tool_catalog._native_availability", return_value=(True, None)),
-            closing(coordinator),
-        ):
+        with self._demo_client(settings) as (client, service, coordinator):
             for route, saved, override, expected in cases:
                 with self.subTest(route=route, saved=saved, override=override):
                     cid = service.create(ConversationCreateRequest(origin="cli")).id
@@ -184,6 +239,7 @@ class RunCoordinatorTests(unittest.TestCase):
     @patch("core.api.routers.cortex.get_retrieval_service")
     @patch("core.api.routers.cortex.query_agent")
     @patch("core.project_scope._agent_settings", return_value=AgentSettings())
+    @patch.dict("os.environ", OPENROUTER_API_KEY="offline")
     def test_project_turn_http_isolation_and_replay(self, settings, query, retrieval) -> None:
         portfolio = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
         self.addCleanup(portfolio.close)
@@ -770,7 +826,7 @@ class RunCoordinatorTests(unittest.TestCase):
             prompt="Hello",
             model_id="z-ai/glm-5.3-flash",
         )
-        metadata_cloud = _resolved_turn_metadata(cloud_payload)
+        metadata_cloud = _resolved_turn_metadata(cloud_payload, resolve_query_model("apex", cloud_payload.model_id))
         self.assertEqual(metadata_cloud["effective_context_window"], 1_048_576)
 
     @patch("core.api.routers.cortex.get_knowledge_service")
@@ -778,6 +834,7 @@ class RunCoordinatorTests(unittest.TestCase):
     @patch("core.api.routers.cortex.is_dev_mode", return_value=True)
     @patch("core.api.routers.cortex.query_agent")
     @patch("core.api.routers.cortex.ContextAssembler")
+    @patch.dict("os.environ", GEMINI_API_KEY="offline")
     def test_submit_run_keeps_context_window_out_of_stop_limit_snapshot(
         self, mock_assembler, mock_query, _dev_mode, _mock_retrieval, _mock_knowledge
     ) -> None:
@@ -822,6 +879,7 @@ class RunCoordinatorTests(unittest.TestCase):
     @patch("core.api.routers.cortex.is_dev_mode", return_value=True)
     @patch("core.api.routers.cortex.query_agent")
     @patch("core.api.routers.cortex.ContextAssembler")
+    @patch.dict("os.environ", GEMINI_API_KEY="offline")
     def test_submitted_run_persists_safe_activity_on_success_failure_and_cancellation(
         self, mock_assembler, mock_query, _dev_mode, _mock_retrieval, _mock_knowledge
     ) -> None:
@@ -955,6 +1013,7 @@ class RunCoordinatorTests(unittest.TestCase):
         self.assertEqual(control.tokens, 120)
         self.assertEqual(handle.get_record().total_tokens, 120)
 
+    @patch.dict("os.environ", GEMINI_API_KEY="offline")
     def test_submit_run_keeps_accepted_context_when_settings_change_during_execution(
         self,
     ) -> None:
@@ -1088,6 +1147,7 @@ class RunCoordinatorTests(unittest.TestCase):
             [],
         )
 
+    @patch.dict("os.environ", OPENROUTER_API_KEY="offline")
     def test_submit_run_uses_admitted_partition_after_context_assembly_changes_settings(
         self,
     ) -> None:
@@ -1098,7 +1158,7 @@ class RunCoordinatorTests(unittest.TestCase):
                 {
                     "ask_apex": {
                         "enabled": True,
-                        "selected_model": "qwen3:1.7b",
+                        "selected_model": "z-ai/glm-5.3-flash",
                         "sandbox_mode": False,
                     }
                 }
@@ -1143,6 +1203,7 @@ class RunCoordinatorTests(unittest.TestCase):
             return response
 
         with (
+            patch("core.settings.get_settings_store", return_value=settings),
             patch("core.api.routers.cortex.get_settings_store", return_value=settings),
             patch("core.api.routers.cortex.is_dev_mode", return_value=True),
             patch("core.conversations.service.get_settings_store", return_value=settings),
