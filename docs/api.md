@@ -9,7 +9,7 @@ The included [`uv run apex`](cli.md) command is a thin loopback client for a foc
 Use the sections below for operation behavior and examples. For a typical integration:
 
 - Check readiness before submitting work.
-- Create a conversation for an Agent request, or a briefing session for a briefing.
+- Create a conversation for an Agent request. Saved briefings are read-only.
 - Poll saved run/session state or subscribe to run events for asynchronous work.
 - Read the current action version or context-review revisions before making a decision.
 
@@ -221,12 +221,9 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | PATCH | `/api/v1/settings` | Persist runtime-setting changes |
 | GET | `/api/v1/google-calendar/calendars` | Readable Google Calendar choices for Runtime Settings |
 | GET | `/api/v1/diagnostics` | Host resource diagnostics |
-| GET | `/api/v1/briefing-profiles` | Built-in briefing profiles and whether each can generate |
-| POST | `/api/v1/briefing-sessions` | Admit an asynchronous generation for an available profile |
 | GET | `/api/v1/briefing-sessions` | Saved briefing-session summaries for the active partition |
 | GET | `/api/v1/briefing-sessions/{session_id}` | Saved briefing-session detail and completed artifact |
 | GET | `/api/v1/briefing-sessions/{session_id}/evidence/{evidence_id}` | Evidence captured by a completed session |
-| POST | `/api/v1/briefing-sessions/{session_id}/presented` | Idempotently acknowledge the first presentation |
 | GET | `/api/v1/actions` | List durable action proposals |
 | GET | `/api/v1/actions/{action_id}` | Inspect one proposal and its audit events |
 | POST | `/api/v1/actions/{action_id}/approve` | Approve, execute, and verify one action |
@@ -320,8 +317,6 @@ Use the generated OpenAPI schema for the full envelope and [Configuration](confi
 
 `football.teams`, `market.symbols`, `calendar`, `context_vault`, `tool_profiles`, and `microsoft_todo.reminder_list_id` are returned in the resolved settings snapshot. APEX Agent settings persist the selected model and independent cloud/local controls; the model catalog derives provider or local runtime. The selected provider/runtime remains in execution metadata and historical records. The optional Microsoft To Do list ID is opaque, bounded to 512 characters, and is never selected or cleared automatically. OpenAPI contains the complete shape. Tool profiles persist through the same settings store, but the dedicated `/api/v1/cortex/tool-profiles` routes are the canonical mutation workflow for built-in/custom profiles and per-runtime defaults.
 
-Briefing profile selection is per session and does not add a Runtime Settings field. The selected model comes from `settings.ask_apex.selected_model`.
-
 ### PATCH `/api/v1/settings`
 
 The boolean fields `ask_apex.allow_project_cloud` and `ask_apex.allow_project_search` default to false and can be updated independently. Display preferences use `ui.reduced_motion` and `ui.show_backdrop`.
@@ -366,68 +361,21 @@ The main API no longer serves telemetry, dashboard preflight, market, reminder, 
 
 ## Project scope for Lynx
 
-Conversation creation, conversation updates, turns, runs, tool preflight and briefing creation accept an optional `project_scope` field in the JSON body. Use `{"kind":"project","project_id":"<tracked-id>"}` for one tracked project or `{"kind":"all"}` for All projects. The server selects the runtime mode. Omitting the field selects the legacy context without project access.
+Conversation creation, conversation updates, turns, runs and tool preflight accept an optional `project_scope` field in the JSON body. Use `{"kind":"project","project_id":"<tracked-id>"}` for one tracked project or `{"kind":"all"}` for All projects. The server selects the runtime mode. Omitting the field selects the legacy context without project access.
 
 Repeat the same scope on subsequent requests. For list and detail reads, conversation deletion, run events and cancellation, and existing briefing resources, use `?project_scope=project&project_id=<tracked-id>` or `?project_scope=all`. A missing or different scope cannot retrieve a scoped resource. Duplicate scope parameters are invalid. Switching scopes requires a separate conversation.
 
 The drawer sends a single `X-APEX-Portfolio-Mode` header with the displayed mode (`production`, `sandbox` or `demo`). On a mode mismatch, discard the open workspace and reload the current mode after HTTP 412. The header cannot select the server mode.
 
-Scoped `catch_up` and `daily` briefing sessions use cached project evidence. Detailed reads cover up to eight projects. Check source coverage before interpreting a missing item as closed or resolved. Citations identify the project and the item by kind and ID. A saved citation can outlive its source.
-
 Project turns can use five read-only tools for project lists, Desk, Library search, item details and Activity. A project-specific list returns only the selected project. Saved profiles cannot grant project access. See [Lynx and project data](privacy.md#lynx-and-project-data) for cloud and external search requirements.
 
 ## Briefing sessions
 
-Briefings use the saved-session API. Each session records its built-in profile, selected APEX Agent model, active partition, canonical artifact, evidence, presentation state, and linked Cortex conversation. Session creation is asynchronous; callers read its detail until it reaches a terminal state. There are no legacy trigger, transcript-history, or fixed-target routes.
-
-### GET `/api/v1/briefing-profiles`
-
-Returns the built-in briefing profiles in a stable order. Each entry includes `id`, `label`, `purpose`, `investigation_required`, `available`, and `unavailable_reason`. `available` reports whether the profile is enabled in this runtime; unavailable profiles include a short reason. Deep is unavailable in demo mode. Model-specific capability and context checks may still reject a Deep run before session creation.
-
-### POST `/api/v1/briefing-sessions`
-
-Admits an asynchronous Daily, Catch Up, or Deep generation using the explicit model from the selected APEX Agent catalog entry. The server captures the active production or sandbox partition, applies the current run limits, and creates a saved session linked to a Cortex conversation. It does not fall back to another model. Demo mode uses deterministic Daily and Catch Up fixtures without contacting a model provider; Deep is unavailable in demo mode. Catch Up uses the current source inventory and the presented source history selected when the run is admitted; it calls no model when the deterministic comparison finds no material changes.
-
-```json
-{
-  "idempotency_key": "ad0b4172-8cd9-4ba2-88c6-90fddc5bdd45",
-  "profile_id": "daily",
-  "model_id": "z-ai/glm-5.3-flash",
-  "reasoning": "high",
-  "context_window": 16384,
-  "origin": "hud"
-}
-```
-
-`local_reasoning_mode` may be supplied for a compatible local model. `origin` is constrained to `hud` or `cli` and records caller provenance; `hud` is the default. The server owns execution limits and creates the linked conversation. A successful new admission returns `202` with a session ID, conversation ID, run ID, and current run status. Replaying the same idempotency key and request returns the existing session with `200`.
-
-- `409` — the idempotency key conflicts with a different request.
-- `422` — the profile is not available, the model or requested controls are unavailable, or its context window cannot fit a useful briefing prompt.
-- `429` — the run coordinator has no free execution slot.
-- `503` — briefing generation is unavailable or shutting down.
-
-Session admission uses the supplied model and controls; it does not save model preferences. Clients that want a persistent selection should update Runtime Settings separately before creating the session. [Architecture](architecture.md#briefing-routes) explains evidence collection and synthesis.
-
-Deep requires capacity for at least two investigation turns, one tool call, and two synthesis turns; insufficient limits return `422` before creating a session. Investigation offers eligible read tools under current policy and availability checks, independently of the saved runtime tool profile. It offers no write, destructive, or provider-hosted tools. The artifact's optional `investigation` field reports completion, limits, or that no additional read was needed. Read results remain untrusted evidence; raw investigation transcripts are not saved. See [Deep investigation](architecture.md#deep-investigation) for execution limits and evidence handling.
-
-### Catch Up comparison history
-
-Catch Up compares each source with compatible completed sessions that the client has marked presented. Admission freezes up to 100 newest eligible sessions in the active partition. Reading a session does not make it a checkpoint; presentation uses the dedicated acknowledgment route.
-
-The newest complete, untruncated inventory is the source's membership checkpoint. A newer partial or capped snapshot does not replace it, and incomplete membership alone cannot establish new items. Changed settings or normalization versions make a baseline incompatible.
-
-The artifact's `comparison` field reports the overall outcome, each source's status, baseline/current observation times, and limitations. Failed, partial, disabled, stale, or missing sources can make the result limited. Missing values or regressed observation times also prevent a supported no-change claim.
-
-
-Comparison uses source observation times. A missing item in partial coverage cannot establish completion. Historical sessions retain their original evidence even when a connector has retired.
+Saved sessions retain their original configuration, comparisons and evidence. Opening a session leaves its presentation timestamp unchanged.
 
 ### GET `/api/v1/briefing-sessions`
 
 Returns up to 100 newest session summaries whose linked Cortex conversations are active in the current production or sandbox partition. Archived conversations are excluded before `limit` and `offset` are applied. `limit` defaults to 25 and accepts 1–100; `offset` defaults to 0. Summaries include run status and the first-presentation timestamp. Listing does not change presentation state. A session linked to an archived conversation remains addressable by ID until that conversation is permanently deleted.
-
-To repeat a session, read its captured configuration and submit a new session request with a new idempotency key. The server gathers current evidence; callers do not replay the saved evidence or context. The saved configuration must still be supported.
-
-The read-only APEX Agent tool `get_briefing_history` uses the same active-partition boundary. Its `limit` is clamped to 1–5; one joined query filters for completed sessions with canonical artifacts before applying the bound. Archived sessions remain available to this history query until their conversations are deleted. Each result includes the session ID, profile, selected model, creation and presentation times, presentation status, up to two concise canonical items, and up to four recorded limitations. Failed and incomplete sessions are omitted. The tool does not fetch full evidence or speech data.
 
 ### GET `/api/v1/briefing-sessions/{session_id}`
 
@@ -435,11 +383,7 @@ Returns session identity, captured model/profile configuration, run status, a sa
 
 ### GET `/api/v1/briefing-sessions/{session_id}/evidence/{evidence_id}`
 
-Returns one immutable evidence snapshot or unavailable-source entry captured with the completed artifact. The Briefing evidence inspector loads these records on demand. The conversation retains the opening artifact in its normal history. Follow-up turns may include up to 500 estimated tokens from evidence cited by that completed briefing artifact, within the selected model's existing retrieved-context budget. Saved personal context, pending reviews, external reports, action evidence, and untrusted Deep read results are included only when personal-context retrieval is enabled for that runtime. The excerpts retain their trust, comparison role, and captured-time labels; they are not fresh reads or approvals. Evidence reads are partition-scoped and have no presentation side effect. A missing session/evidence entry returns `404`; evidence for a session that has not completed returns `409`.
-
-### POST `/api/v1/briefing-sessions/{session_id}/presented`
-
-Records the first time the client presents a completed briefing and returns the session detail. Repeated acknowledgments preserve the original timestamp. The server rejects a session that is pending or did not complete with `409`; a session outside the active partition returns `404`. Clients should call this only after the artifact has actually been shown.
+Returns one immutable evidence snapshot or unavailable-source entry captured with the completed artifact. The Briefing evidence inspector loads these records on demand. The conversation retains the opening artifact in its normal history. Saved evidence stays in the historical reader and is excluded from new turns. Evidence reads are partition-scoped and have no presentation side effect. A missing session/evidence entry returns `404`; evidence for a session that has not completed returns `409`.
 
 ## APEX Agent and local models
 
@@ -600,7 +544,9 @@ messages and detailed tool outcomes.
 
 `model_id`, `context_window`, and `local_reasoning_mode` are optional per-turn overrides. When supplied, the turn uses those values instead of saved model preferences. Briefing follow-ups and their tool preflight use the shared APEX Agent selection: the saved cloud reasoning effort, or the saved local context window and reasoning mode. These per-turn values are ephemeral and are not written back by a follow-up.
 
-The legacy `snapshot_id` field is accepted but contributes no context. A briefing session owns its linked Cortex conversation and canonical opening artifact; callers continue that session by using the returned conversation ID, not by attaching a legacy briefing ID. The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox setting are active; clients cannot select or cross partitions.
+Conversation detail includes `continuation`. Only `eligible` conversations accept turns. A local, mixed, unverifiable or briefing history returns `read_only_local`, `read_only_mixed`, `read_only_unknown` or `read_only_briefing`. The server checks all branches and returns HTTP 409 for a blocked continuation. Start a new conversation to ask a separate question.
+
+The legacy `snapshot_id` contributes no context. The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox setting are active. Clients cannot select or cross partitions.
 
 The effective exposure is `selected tools ∩ APEX Agent policy ∩ runtime availability ∩ persistent MCP allowlists`. An explicit empty `selected_tool_names` list means `No APEX Tools`; omitted selection uses the configured default profile for the effective request model's runtime, including a turn-specific model override. Fresh defaults are All APEX Tools for cloud and No APEX Tools for local. Invalid, unauthorized, disconnected, risk-rejected, or unavailable selected names are returned as structured per-tool failures. Cloud models can receive approved APEX capabilities and optional provider-hosted grounding where supported. `effort` is accepted only for models with reasoning levels. Responses contain APEX Agent and resolved model metadata, tool trace, usage, timing, and cost evidence.
 
@@ -681,7 +627,7 @@ Each event uses the following JSON envelope:
 }
 ```
 
-The closed event types are `run.snapshot`, `run.status`, `briefing.stage`, `briefing.preview`, `model.started`,
+The closed event types are `run.snapshot`, `run.status`, `model.started`,
 `model.completed`, `response.delta`, `response.reset`, `response.completed`,
 `tool.started`, `tool.completed`, `action.proposed`, `usage.updated`,
 `runtime.updated`, and `run.completed`. `run.snapshot` includes `activity_steps`,
@@ -689,19 +635,6 @@ a maximum of 64 sanitized timeline entries with event sequence, timestamp, type,
 and allowlisted fields. Response text is provisional until
 `response.completed`; `response.reset` tells a client to discard provisional
 text after a late tool call.
-
-`briefing.stage` carries a bounded `{ "stage": "investigating", "state": "started" }`
-payload for briefing progress. Valid stages include `preparing`, `collecting`,
-`selecting`, `investigating`, `synthesizing`, and `persisting`; state is
-`started`, `completed`, `failed`, or `cancelled`.
-
-`briefing.preview` carries at most 12 completed, individually validated synthesis
-sections as plain title, category, and body text. It omits evidence identifiers
-and source links. A payload with `reset: true` discards the preview before a
-repair attempt or provider stream rewrite. Failed and cancelled terminal events
-clear it. `run.snapshot` includes the current preview while its process-local
-buffer is retained. A successful run keeps its preview until the caller loads
-the canonical saved artifact.
 
 The stream replays events after the supplied cursor. If that cursor is older
 than the run's bounded replay buffer, APEX sends a fresh `run.snapshot`
