@@ -55,7 +55,7 @@
   font-size: .8rem;
   color: #ded4f8;
 }
-.lynx-scope span, .lynx-history h3, .lynx-message strong {
+.lynx-scope span, .lynx-history h3, .lynx-message > strong {
   font: 600 .7rem/1.5 var(--font-mono, monospace);
   text-transform: uppercase;
   letter-spacing: .08em;
@@ -82,9 +82,28 @@
   color: #e0d0ff;
   font-size: .8rem;
 }
-.lynx-message, .lynx-stream { margin: 0 0 1.4rem; white-space: pre-wrap; }
+.lynx-message { margin: 0 0 1.4rem; }
+.lynx-message > p { white-space: pre-wrap; }
+.lynx-answer { line-height: 1.65; user-select: text; }
+.lynx-answer > * + *, .lynx-answer li > p + p { margin-top: .7em; }
+.lynx-answer :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.35; margin-top: 1em; }
+.lynx-answer > :first-child { margin-top: .35em; }
+.lynx-answer h1 { font-size: 1.3em; }
+.lynx-answer h2 { font-size: 1.16em; }
+.lynx-answer :is(ul, ol) { padding-inline-start: 1.5em; list-style: disc; }
+.lynx-answer ol { list-style: decimal; }
+.lynx-answer .task-list-item { list-style: none; }
+.lynx-answer input { margin-inline-start: -1.35em; accent-color: #c6a8ff; }
+.lynx-answer blockquote { border-left: 2px solid #b995ff80; padding-left: .9em; color: #ded4f8; }
+.lynx-answer a { color: #d5bdff; text-decoration: underline; text-underline-offset: .18em; }
+.lynx-answer code { font: .92em/1.5 var(--font-mono, monospace); }
+.lynx-answer :not(pre) > code { padding: .12em .28em; background: #aa80ff21; border-radius: .25em; }
+.lynx-answer pre, .lynx-table { overflow-x: auto; max-width: 100%; }
+.lynx-answer pre { background: #08061270; padding: .8em; border-radius: .5rem; }
+.lynx-answer :is(th, td) { border: var(--lynx-edge); padding: .35em .6em; overflow-wrap: normal; }
+.lynx-answer th { background: #aa80ff21; text-align: start; }
 .lynx-message[data-role=user] { margin-left: 8%; padding: .85rem 1rem; border-radius: 1rem 1rem .2rem 1rem; background: #aa80ff21; }
-.lynx-message strong { color: #c6a8ff; }
+.lynx-message > strong { color: #c6a8ff; }
 .lynx-footer { width: min(100%, 46rem); margin: 0 auto; padding: .5rem 1rem 1rem; font-size: .8rem; }
 .lynx-footer > p, .lynx-item { margin-bottom: .5rem; color: #eddaff; }
 .lynx-footer [role=alert] { color: #ffbfc6; }

@@ -74,6 +74,7 @@ export function lynxClient(mode: LynxMode, projectId: string | undefined, onConf
     create: (signal: AbortSignal) => json<Conversation>(api.cortexConversations, signal, { project_scope: scope }),
     submit: (id: string, body: object, signal: AbortSignal) =>
       json<RunRecord>(api.cortexConversationRuns(id), signal, { ...body, project_scope: scope }),
+    run: (id: string, signal: AbortSignal) => json<RunRecord>(scoped(api.cortexRuns() + '/' + encodeURIComponent(id)), signal),
     runs: (signal: AbortSignal) => json<RunRecord[]>(scoped(api.cortexRuns({ limit: 100 })), signal),
     events: (url: string, init: RequestInit) => request(scoped(url), init),
     cancel: (id: string, signal: AbortSignal) => json<RunRecord>(scoped(api.cortexRunCancel(id)), signal, undefined, 'POST'),

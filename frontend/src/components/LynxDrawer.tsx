@@ -5,6 +5,7 @@ import { useLynxModel } from '../hooks/useLynxModel'
 import { useLynxThread } from '../hooks/useLynxThread'
 import { lynxClient, type LynxItem, type LynxMode } from '../lib/lynx'
 import { CompactModelSelector } from './CompactModelSelector'
+import { LynxAnswer } from './LynxAnswer'
 import { LynxBriefing } from './LynxBriefing'
 import './LynxDrawer.css'
 
@@ -80,6 +81,8 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
   useLayoutEffect(() => { composer.current?.focus() }, [])
   useLayoutEffect(() => {
     const node = log.current
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed && node?.contains(selection.anchorNode)) return
     if (node && nearEnd.current && (!session?.artifact || thread?.messages.at(-1)?.id !== session.opening_message_id)) {
       node.scrollTop = node.scrollHeight
     }
@@ -142,18 +145,20 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
             </div>
           </div>}
           {thread?.messages.map(message => {
-            if (message.status === 'pending') return null
+            if (message.status === 'pending' && !answer) return null
             if (message.id === session?.opening_message_id && session.artifact) {
               return <LynxBriefing key={message.id} client={client} projectId={projectId} session={session} onCitation={onCitation} />
             }
             return <article key={message.id} className="lynx-message" data-role={message.role}>
               <strong>{message.role === 'user' ? 'You' : name}</strong>
-              <p>{message.status === 'completed' ? message.content : message.status === 'failed'
-                ? 'Request failed. Check the model and project permissions.' : 'Response interrupted.'}</p>
+              {message.role === 'user' ? <p>{message.content}</p>
+                : message.status === 'completed' || message.status === 'pending'
+                  ? <LynxAnswer text={message.status === 'pending' ? answer : message.content} />
+                  : <p>{message.status === 'failed'
+                    ? 'Request failed. Check the model and project permissions.' : 'Response interrupted.'}</p>}
             </article>
           })}
-          {answer && <p className="lynx-stream">{answer}</p>}
-          {phase !== 'ready' && phase !== 'unavailable' && <p role="status">{{
+          {!answer && phase !== 'ready' && phase !== 'unavailable' && <p role="status">{{
             loading: 'Loading conversation…', sending: 'Sending…', running: 'Working…', cancelling: 'Cancelling…',
           }[phase]}</p>}
         </div>

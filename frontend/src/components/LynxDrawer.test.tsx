@@ -96,7 +96,7 @@ it('explains a saved Ember selection and a blocked route before the first reques
 it.each(['unauthorized', 'model_unavailable'])('refreshes the route after a failed turn (%s)', async status => {
   let failed = false
   serve(path => {
-    if (path === 'conversations/c1/runs') return Response.json({ id: 'run' })
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
     if (path === 'runs/run/events') {
       failed = true
       return completed()
@@ -120,7 +120,7 @@ it('saves reasoning before sending a scoped question with only the selected item
   const user = userEvent.setup()
   const fetch = serve((path, init) => {
     if (path === 'settings' && init.method === 'PATCH') return settings({ ...saved, cloud: { effort: 'high' } })
-    if (path === 'conversations/c1/runs') return Response.json({ id: 'run' })
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
   })
   const item = { ...identity, locator: 'file:///private' }
   render(<LynxDrawer {...props} item={item} />)
@@ -159,16 +159,24 @@ it('locks cloud submissions when permission is off and does not echo server erro
 
 it.each(['interrupted', 'failed'])('resumes the last completed exchange after a %s run', async status => {
   const user = userEvent.setup()
-  const fetch = serve(path => {
+  let retry: { user_message_id: string, agent_message_id: string } | undefined
+  const fetch = serve((path, init) => {
+    if (path === 'conversations/c1/runs') {
+      retry = JSON.parse(String(init.body))
+      return Response.json({ id: 'run', agent_message_id: retry?.agent_message_id })
+    }
     if (path === 'conversations/c1') return Response.json({
-      ...detail, active_leaf_message_id: 'stopped', messages: [
+      ...detail, active_leaf_message_id: retry?.agent_message_id ?? 'stopped', messages: [
         message,
         { ...message, id: 'question', parent_message_id: 'm1', role: 'user', content: 'Previous question' },
         { ...message, id: 'stopped', parent_message_id: 'question', status, content: '' },
         { ...message, id: 'other', content: 'Unrelated branch' },
+        ...retry ? [
+          { ...message, id: retry.user_message_id, parent_message_id: 'm1', role: 'user', content: 'Continue' },
+          { ...message, id: retry.agent_message_id, parent_message_id: retry.user_message_id, content: 'Recovered answer' },
+        ] : [],
       ],
     })
-    if (path === 'conversations/c1/runs') return Response.json({ id: 'run' })
   })
   render(<LynxDrawer {...props} />)
   await user.click(screen.getByRole('button', { name: 'Conversations' }))
@@ -178,6 +186,9 @@ it.each(['interrupted', 'failed'])('resumes the last completed exchange after a 
   await user.click(screen.getByRole('button', { name: 'Send' }))
   const submit = fetch.mock.calls.find(([url]) => url.endsWith('/runs'))
   expect(JSON.parse(String(submit?.[1].body)).parent_message_id).toBe('m1')
+  expect(await screen.findByText('Recovered answer')).toBeVisible()
+  expect(screen.queryByText('Previous question')).toBeNull()
+  expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
 })
 
 it('replays the pending branch, cancels in scope and restores the durable result', async () => {
@@ -227,4 +238,223 @@ it('opens saved catch-up evidence and navigates with the server identity', async
   const request = fetch.mock.calls.find(([url]) => url.endsWith('briefing-sessions'))!
   expect(JSON.parse(String(request[1].body))).toMatchObject({ profile_id: 'catch_up', model_id: 'demo/daily-fixture',
     project_scope: { kind: 'project', project_id: 'p1' } })
+})
+
+it('renders a live answer before completion and restores the same Markdown from history', async () => {
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  const content = '## Résumé\n\n- **Check** this\n\n```ts\nconst n = 1'
+  let savedAnswer = false
+  let subscribed = false
+  let release!: (response: Response) => void
+  const held = new Promise<Response>(resolve => { release = resolve })
+  const fetch = serve(path => {
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
+    if (path === 'runs/run/events') {
+      subscribed = true
+      return new Response(stream.readable)
+    }
+    if (path === 'conversations' && subscribed) return Response.json([{ id: 'c1', title: 'New thread' }])
+    if (path === 'conversations/c1') return savedAnswer
+      ? Response.json({ ...detail, messages: [{ ...message, content }] }) : held
+  })
+  render(<LynxDrawer {...props} />)
+  await screen.findByRole('button', { name: /Model: Cloud A/ })
+  const composer = screen.getByRole('textbox')
+  await userEvent.type(composer, '# Literal{Enter}')
+  await screen.findByRole('button', { name: 'Cancel run' })
+  const emit = (event: string, data: object) => act(async () => {
+    await writer.write(new TextEncoder().encode('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'))
+  })
+  await emit('response.delta', { text: 'Discard' })
+  await emit('response.reset', {})
+  await emit('response.delta', { text: content })
+  const verify = async () => {
+    expect(await screen.findByRole('heading', { name: 'Résumé' })).toBeVisible()
+    expect(screen.getByRole('listitem').querySelector('strong')).toHaveTextContent('Check')
+    expect(screen.getByRole('code')).toHaveTextContent('const n = 1')
+    expect(screen.queryByText(/Discard/)).toBeNull()
+  }
+  await verify()
+  expect(screen.getByText('# Literal')).toBeVisible()
+  expect(composer).toHaveFocus()
+  expect(screen.queryByRole('status')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Conversations' }))
+  expect(await screen.findByText('New thread')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Conversations' }))
+  await emit('run.completed', { status: 'completed' })
+  await verify()
+  savedAnswer = true
+  await act(async () => release(Response.json({ ...detail, messages: [{ ...message, content }] })))
+  await waitFor(() => expect(composer).not.toHaveAttribute('readonly'))
+  await verify()
+  await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Conversations' }))
+  await userEvent.click(await screen.findByText('New thread'))
+  await verify()
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/runs'))).toHaveLength(1)
+})
+
+it('preserves selected text and scroll as a paragraph grows and becomes durable', async () => {
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  let done = false
+  serve(path => {
+    if (path === 'conversations/c1') return Response.json({ ...detail, messages: [
+      done ? { ...message, content: 'Alpha beta gamma saved' } : { ...message, status: 'pending' },
+    ] })
+    if (path === 'runs') return Response.json([{ id: 'run', conversation_id: 'c1', agent_message_id: 'm1' }])
+    if (path === 'runs/run/events') return new Response(stream.readable)
+  })
+  render(<LynxDrawer {...props} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Conversations' }))
+  await userEvent.click(await screen.findByText('Old thread'))
+  const emit = (event: string, text = '') => act(async () => {
+    await writer.write(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify({ text })}\n\n`))
+  })
+  await emit('response.delta', 'Alpha beta')
+  const log = screen.getByRole('log')
+  Object.defineProperties(log, { scrollHeight: { value: 500 }, clientHeight: { value: 200 } })
+  log.scrollTop = 275
+  fireEvent.scroll(log)
+  const selection = window.getSelection()!
+  const node = screen.getByText('Alpha beta').firstChild!
+  selection.setBaseAndExtent(node, 5, node, 0)
+  await emit('response.delta', ' gamma')
+  expect(screen.getByText('Alpha beta gamma')).toBeVisible()
+  expect(selection.toString()).toBe('Alpha')
+  expect(log.scrollTop).toBe(275)
+  selection.removeAllRanges()
+  await emit('response.delta', ' live')
+  expect(screen.getByText('Alpha beta gamma live')).toBeVisible()
+  expect(selection.isCollapsed).toBe(true)
+  expect(log.scrollTop).toBe(500)
+  log.scrollTop = 275
+  fireEvent.scroll(log)
+  const live = screen.getByText('Alpha beta gamma live').firstChild!
+  selection.setBaseAndExtent(live, 5, live, 0)
+  done = true
+  await emit('run.completed')
+  expect(await screen.findByText('Alpha beta gamma saved')).toBeVisible()
+  expect(selection.toString()).toBe('Alpha')
+  expect(selection.anchorOffset).toBe(5)
+  expect(log.scrollTop).toBe(275)
+  selection.removeAllRanges()
+  await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+  expect(screen.queryByText(/Alpha beta/)).toBeNull()
+  expect(selection.isCollapsed).toBe(true)
+})
+
+it('replaces a snapshot with safe structured Markdown and ignores late thread events', async () => {
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  serve(path => {
+    if (path === 'conversations/c1') return Response.json({ ...detail, messages: [{ ...message, status: 'pending' }] })
+    if (path === 'runs') return Response.json([{ id: 'run', conversation_id: 'c1', agent_message_id: 'm1' }])
+    if (path === 'runs/run/events') return new Response(stream.readable)
+  })
+  render(<LynxDrawer {...props} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Conversations' }))
+  await userEvent.click(await screen.findByText('Old thread'))
+  const answer = [
+    '> *Ready*', '', '- [x] Done', '  - nested', '', '| A | B |', '|---|---|', '| 1 | 2 |', '',
+    '[safe](https://example.com) [bad](javascript:alert) [file](file:///secret) [relative](/settings)',
+    '[app](t3-thread://secret) [local](http://127.1:8000/) [private](http://192.168.0.1)',
+    '![image](https://example.com/pixel) <img src="https://example.com/raw"> <iframe src="/"></iframe>',
+  ].join('\n')
+  await act(async () => writer.write(new TextEncoder().encode(
+    'id: 1\nevent: response.delta\ndata: {"text":"old"}\n\nid: 4\nevent: run.snapshot\ndata: ' + JSON.stringify({ answer }) + '\n\n',
+  )))
+  expect(await screen.findByRole('table')).toBeVisible()
+  expect(screen.getByRole('checkbox')).toBeDisabled()
+  expect(screen.getByRole('checkbox')).toBeChecked()
+  expect(screen.getAllByRole('list')).toHaveLength(2)
+  expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com/')
+  expect(screen.getByRole('log').querySelector('img,iframe')).toBeNull()
+  expect(screen.getByRole('log')).toHaveTextContent('image')
+  expect(screen.getByRole('log')).not.toHaveTextContent('old')
+  await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+  await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
+})
+
+it('keeps the draft during a terminal cache miss and recovers the submitted run without resending', async () => {
+  let release!: (response: Response) => void
+  const held = new Promise<Response>(resolve => { release = resolve })
+  let first = true
+  const fetch = serve(path => {
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
+    if (path === 'runs/run/events') {
+      if (!first) return new Response('id: 0\nevent: run.snapshot\ndata: {"run":{"status":"completed"},"answer":""}\n\n')
+      first = false
+      return new Response('id: 8\nevent: response.delta\ndata: {"text":"In progress"}\n\n')
+    }
+    if (path === 'runs/run') return Response.json({ id: 'run', conversation_id: 'c1', agent_message_id: 'm1', status: 'completed' })
+    if (path === 'conversations/c1') return held
+  })
+  render(<LynxDrawer {...props} />)
+  await screen.findByRole('button', { name: /Model: Cloud A/ })
+  await userEvent.click(screen.getByText('Open PRs'))
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/runs/run'))).toBe(true))
+  expect(screen.getByText('In progress')).toBeVisible()
+  await act(async () => release(Response.json(detail)))
+  expect(await screen.findByText('Saved answer')).toBeVisible()
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/runs'))).toHaveLength(1)
+})
+
+it('keeps briefing previews separate from ordinary chat text', async () => {
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  serve(path => {
+    if (path === 'briefing-sessions') return Response.json({ id: 's', conversation_id: 'c1', run_id: 'run' })
+    if (path === 'runs/run/events') return new Response(stream.readable)
+  })
+  render(<LynxDrawer {...props} mode="demo" />)
+  await userEvent.click(screen.getByText('Catch me up'))
+  await screen.findByRole('button', { name: 'Cancel run' })
+  await act(async () => writer.write(new TextEncoder().encode(
+    'event: briefing.preview\ndata: {"sections":[{"title":"Preview only","items":[]}]}\n\n',
+  )))
+  expect(screen.getByRole('log')).not.toHaveTextContent('Preview only')
+  await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
+  await screen.findByText('Saved answer')
+})
+
+it('ignores a late cancellation error once the same run has finished', async () => {
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  let release!: (response: Response) => void
+  const held = new Promise<Response>(resolve => { release = resolve })
+  serve(path => {
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
+    if (path === 'runs/run/events') return new Response(stream.readable)
+    if (path === 'runs/run/cancel') return held
+  })
+  render(<LynxDrawer {...props} />)
+  await screen.findByRole('button', { name: /Model: Cloud A/ })
+  await userEvent.click(screen.getByText('Open PRs'))
+  await userEvent.click(await screen.findByRole('button', { name: 'Cancel run' }))
+  await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
+  await screen.findByText('Saved answer')
+  await act(async () => release(new Response(null, { status: 409 })))
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('shows a buffered response once when the provider emits no earlier text', async () => {
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  serve(path => {
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
+    if (path === 'runs/run/events') return new Response(stream.readable)
+  })
+  render(<LynxDrawer {...props} />)
+  await screen.findByRole('button', { name: /Model: Cloud A/ })
+  await userEvent.click(screen.getByText('Open PRs'))
+  await screen.findByRole('button', { name: 'Cancel run' })
+  expect(screen.getByRole('status')).toBeVisible()
+  await act(async () => writer.write(new TextEncoder().encode('event: response.completed\ndata: {"answer":"**Buffered**"}\n\n')))
+  expect(screen.getByText('Buffered', { selector: 'strong' })).toBeVisible()
+  await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
+  await screen.findByText('Saved answer')
 })

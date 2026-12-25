@@ -182,7 +182,8 @@ function assertLoadingBoundaries(build) {
   const markdown = (id) => id.startsWith('node_modules/react-markdown/')
   if (!allModules.some(markdown)) fail('expected Markdown dependency is absent from production build')
   for (const id of [...initialModules, ...homeModules]) {
-    if (markdown(id) || id === 'src/hooks/useCortex.ts') fail(`unexpected startup dependency: ${id}`)
+    if (markdown(id) || id.startsWith('node_modules/remark-gfm/') ||
+      id === 'src/components/LynxAnswer.tsx' || id === 'src/hooks/useCortex.ts') fail(`unexpected startup dependency: ${id}`)
   }
 
   const tauriApiModule = (moduleId) => moduleId.startsWith('node_modules/@tauri-apps/api/')
