@@ -1,6 +1,9 @@
 """Focused checks for the Windows desktop smoke's UI and API observations."""
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +13,27 @@ from scripts import smoke_desktop_shell as smoke
 
 
 class DesktopSmokeTests(unittest.TestCase):
+    def test_demo_staging_requires_matching_build_and_leaves_shipped_backend_intact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            application = root / "APEX.exe"
+            application.write_bytes(b"shell")
+            backend = root / "backend-bundle"
+            backend.mkdir()
+            (backend / "apex-backend.exe").write_bytes(b"production")
+            (backend / "bundle-manifest.json").write_text(json.dumps({"build_id": "current"}))
+            probe = root / "probe" / "apex-bundle-probe.exe"
+            (probe.parent / "_internal").mkdir(parents=True)
+            probe.write_bytes(b"demo")
+            manifest = probe.parent / "bundle-manifest.json"
+            manifest.write_text(json.dumps({"build_id": "older"}))
+            with self.assertRaises(smoke.SmokeFailure):
+                smoke._stage_demo_shell(application, probe, root / "copy")
+            manifest.write_text(json.dumps({"build_id": "current", "files": [{"path": probe.name}]}))
+            copy = smoke._stage_demo_shell(application, probe, root / "copy")
+            self.assertEqual(smoke._expected_backend_image(copy).read_bytes(), b"demo")
+            self.assertEqual(smoke._expected_backend_image(application).read_bytes(), b"production")
+
     def test_active_navigation_alone_does_not_prove_the_project_view_loaded(self):
         driver = Mock(spec=smoke.WebDriver)
         driver.find.side_effect = ["tab", "panel", "tab", "panel", None, "panel"]
@@ -57,6 +81,7 @@ class DesktopSmokeTests(unittest.TestCase):
 
     def test_lynx_event_reads_use_portfolio_scope_and_idle_replay_stays_unscoped(self):
         requests = []
+        cursors = []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -64,22 +89,25 @@ class DesktopSmokeTests(unittest.TestCase):
 
             def do_GET(self):
                 requests.append(urlsplit(self.path))
+                cursors.append(self.headers.get("Last-Event-ID"))
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                self.wfile.write(b"event: response.delta\n\nevent: run.completed\n\n")
+                self.wfile.write(b"id: 7\nevent: response.delta\n\nevent: run.completed\n\n")
 
         with HTTPServer(("127.0.0.1", 0), Handler) as server:
             thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
             try:
                 with patch.object(smoke, "API_ORIGIN", f"http://127.0.0.1:{server.server_port}"):
-                    self.assertTrue(smoke._wait_sse_event_type("turn", "response.delta", timeout=2))
-                    self.assertIn("run.completed", smoke._http_sse_event_types("turn", portfolio=True))
+                    cursor = smoke._wait_sse_event_type("turn", "response.delta", timeout=2)
+                    self.assertEqual(cursor, 7)
+                    self.assertIn("run.completed", smoke._http_sse_event_types("turn", portfolio=True, after=cursor))
                     self.assertTrue(smoke._run_completion_replayed("idle"))
             finally:
                 server.shutdown()
                 thread.join()
+        self.assertEqual(cursors, [None, "7", None])
         self.assertEqual([parse_qs(request.query) for request in requests], [
             {"project_scope": ["all"]}, {"project_scope": ["all"]}, {},
         ])

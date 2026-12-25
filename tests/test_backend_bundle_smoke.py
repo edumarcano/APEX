@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import importlib.util
 import io
@@ -10,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import wave
 import pyttsx3
@@ -37,6 +39,44 @@ _espeak_hook_spec.loader.exec_module(espeak_hook)
 
 
 class BackendBundleSmokeHarnessTests(unittest.TestCase):
+    def test_disposable_demo_waits_for_release_and_checks_cancellation_before_continuing(self):
+        from core.agent.types import AgentMessage
+        from core.runs.coordinator import ExecutionCancelled
+        from scripts.smoke_desktop_shell import DemoStreamFixture
+
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as pool:
+            fixture = DemoStreamFixture(Path(directory))
+            provider = probe.DesktopDemoProvider(Path(directory))
+            for name, prompt in (("cancel", "stream"), ("hidden", "hidden-window fixture.")):
+                control = Mock()
+                if name == "cancel":
+                    control.check_cancelled.side_effect = ExecutionCancelled()
+                deltas = []
+                first = threading.Event()
+
+                def observe(event):
+                    deltas.append(event.text)
+                    first.set()
+
+                result = pool.submit(
+                    provider.generate_turn, [AgentMessage(role="user", content=prompt)], [], None,
+                    stream_observer=observe, execution_control=control,
+                )
+                try:
+                    self.assertTrue(first.wait(5))
+                    self.assertFalse(result.done())
+                    self.assertEqual(len(deltas), 1)
+                finally:
+                    fixture.release(name)
+                if name == "cancel":
+                    with self.assertRaises(ExecutionCancelled):
+                        result.result(timeout=5)
+                    self.assertEqual(len(deltas), 1)
+                else:
+                    self.assertEqual(result.result(timeout=5).message.content, "".join(deltas))
+                    self.assertEqual(len(deltas), 2)
+                self.assertTrue(fixture.started(name))
+
     def test_projects_home_rejects_wrong_mode_or_invalid_payload_after_readiness(self):
         home = {"mode": "production", "revision": 0, "projects": []}
         with patch.object(smoke, "_http_json", return_value=home) as request:

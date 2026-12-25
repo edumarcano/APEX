@@ -636,9 +636,66 @@ def _write_json_line(payload: dict[str, object], stream: object = None) -> None:
     print(json.dumps(payload, ensure_ascii=True, separators=(",", ":")), file=stream if stream is not None else sys.stdout)
 
 
+class DesktopDemoProvider:
+    """Deterministic turns for the disposable desktop build only."""
+
+    def __init__(self, bundle: Path) -> None:
+        self.bundle = bundle
+
+    def generate_turn(self, history, tools, profile, *, stream_observer, execution_control, **kwargs):
+        from core.agent.providers.contract import ProviderStreamEvent, ProviderTurnResult
+        from core.agent.types import AgentMessage, ToolCall
+
+        message = history[-1]
+        if message.role == "tool":
+            return ProviderTurnResult(message=AgentMessage(role="agent", content="Documentation search finished."))
+        prompt = message.content or ""
+        if prompt.rsplit("\n", 1)[-1].startswith("Use search_apex_docs "):
+            # Let the real Agent loop dispatch the capability and persist its result.
+            return ProviderTurnResult(message=AgentMessage(role="agent", tool_calls=[
+                ToolCall(id="demo-search", name="search_apex_docs", arguments={"query": "APEX local first workspace"})
+            ]))
+
+        name = "hidden" if prompt.endswith("hidden-window fixture.") else "cancel"
+        first = "The native WebView received the first streamed segment."
+        stream_observer(ProviderStreamEvent(kind="text", text=first))
+        (self.bundle / f"{name}.started").touch()
+        deadline = time.monotonic() + 90
+        while not (self.bundle / f"{name}.released").exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("desktop smoke did not release the demo stream")
+            time.sleep(0.05)
+        execution_control.check_cancelled()
+        last = " The demo stream finished."
+        stream_observer(ProviderStreamEvent(kind="text", text=last))
+        return ProviderTurnResult(message=AgentMessage(role="agent", content=first + last))
+
+
+def _desktop_demo_host(values: list[str]) -> int:
+    from core import backend_host
+
+    serve = backend_host._serve
+
+    async def serve_demo(**kwargs):
+        # Wait for the host to reserve the port and lease the disposable profile.
+        from core.api import cortex
+
+        provider = DesktopDemoProvider(Path(sys.executable).parent)
+        with (
+            patch.object(cortex, "create_provider", return_value=provider),
+            patch.object(cortex, "model_has_credentials", return_value=True),
+        ):
+            return await serve(**kwargs)
+
+    with patch.object(backend_host, "_serve", serve_demo):
+        return backend_host.main(values)
+
+
 def main(argv: list[str] | None = None) -> int:
     multiprocessing.freeze_support()
     values = list(sys.argv[1:] if argv is None else argv)
+    if getattr(sys, "frozen", False) and Path(sys.executable).name == "apex-backend.exe":
+        return _desktop_demo_host(values)
     if values and values[0] == "import-fixture":
         # Build-only fixture entry point used by the frozen smoke controller.
         # The production backend executable does not include this probe.

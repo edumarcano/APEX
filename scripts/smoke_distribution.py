@@ -812,7 +812,7 @@ def _assert_preservation(probe: Path, data: Path, expected: dict[str, Any], cwd:
         "conversation", "knowledge", "report", "historical_news", "historical_news_readable",
         "speech_audio_bytes", "speech_audio_readable", "action_status", "action_events",
         "action_effects", "vault_ownership", "credentials_and_managed_files",
-        "external_model_references", "ollama_disabled", "microsoft_encrypted_cache",
+        "microsoft_encrypted_cache",
     )
     for field in fields:
         if actual.get(field) != expected.get(field):
@@ -832,6 +832,12 @@ def _preservation_fingerprints(data: Path) -> dict[str, str]:
         "vault_file": data.parent / "external-context-vault" / "fixture.md",
         "dpapi_cache": data.parent / "local-app-data" / "APEX" / "auth" / "microsoft_todo_token_cache.bin",
     }
+    # A previous installer may have left external files that current settings
+    # no longer reference. Verify their bytes without loading any runtime.
+    external = data.parent / "external-models"
+    for path in external.glob("*"):
+        if path.is_file():
+            paths[f"external/{path.name}"] = path
     if any(not path.is_file() for path in paths.values()):
         raise DistributionError("production preservation fixture is missing required files")
     return {name: _sha256(path) for name, path in paths.items()}

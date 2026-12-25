@@ -6,7 +6,6 @@ import argparse
 import ctypes
 from ctypes import wintypes
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import platform
@@ -146,194 +145,56 @@ class _PROCESSENTRY32W(ctypes.Structure):
     ]
 
 
-class LlamaCppStreamFixture:
-    """Loopback OpenAI-compatible stream used to hold a real run at a boundary."""
+class DemoStreamFixture:
+    """File barriers shared only with the disposable frozen smoke probe."""
 
-    def __init__(self, hold_timeout: float = 90.0) -> None:
-        self.first_delta_sent = threading.Event()
-        self.release_cancelled_stream = threading.Event()
-        self.search_tool_requests: set[int] = set()
-        self.active_request_number: int | None = None
-        self.active_request_started = threading.Event()
-        self.release_active_request = threading.Event()
-        self.hold_timeout = hold_timeout
-        self.request_count = 0
-        self.request_metadata: list[dict[str, object]] = []
-        self.response_started_count = 0
-        self.first_delta_error: str | None = None
-        self._lock = threading.Lock()
-        fixture = self
+    def __init__(self, bundle: Path) -> None:
+        self.bundle = bundle
 
-        class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
+    def started(self, name: str) -> bool:
+        return (self.bundle / f"{name}.started").is_file()
 
-            def log_message(self, _format: str, *_args: object) -> None:
-                return
-
-            def _json(self, value: object) -> None:
-                body = json.dumps(value).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_GET(self) -> None:
-                if self.path == "/models":
-                    self._json({"models": [{"name": "gemma-4-e2b-16k", "state": "loaded", "context_window": 16384}]})
-                    return
-                if self.path == "/props":
-                    self._json({"default_generation_settings": {"n_ctx": 16384}})
-                    return
-                self.send_error(404)
-
-            def _write_chunk(self, payload: bytes) -> None:
-                self.wfile.write(f"{len(payload):X}\r\n".encode("ascii"))
-                self.wfile.write(payload)
-                self.wfile.write(b"\r\n")
-                self.wfile.flush()
-
-            def _chunk(self, text: str, *, finish: str | None = None) -> None:
-                payload = {
-                    "model": "gemma-4-e2b-16k",
-                    "choices": [{"delta": {"content": text} if text else {}, "finish_reason": finish}],
-                }
-                data = ("data: " + json.dumps(payload, separators=(",", ":")) + "\n\n").encode("utf-8")
-                self._write_chunk(data)
-
-            def do_POST(self) -> None:
-                if self.path.split("?", 1)[0] != "/v1/chat/completions":
-                    self.send_error(404)
-                    return
-                self.close_connection = True
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
-                    self.send_error(400)
-                    return
-                if length <= 0 or length > MAX_RESPONSE_BYTES:
-                    self.send_error(413)
-                    return
-                request_body = self.rfile.read(length)
-                try:
-                    payload = json.loads(request_body)
-                except (UnicodeError, json.JSONDecodeError):
-                    payload = None
-                messages = payload.get("messages") if isinstance(payload, dict) else None
-                roles: dict[str, int] = {}
-                if isinstance(messages, list):
-                    for message in messages:
-                        role = message.get("role") if isinstance(message, dict) else None
-                        role = role if isinstance(role, str) and role in {"system", "user", "assistant", "tool"} else "other"
-                        roles[role] = roles.get(role, 0) + 1
-                with fixture._lock:
-                    request_number = fixture.request_count
-                    fixture.request_count += 1
-                    fixture.request_metadata.append({
-                        "stream": payload.get("stream") if isinstance(payload, dict) else None,
-                        "message_count": len(messages) if isinstance(messages, list) else None,
-                        "message_roles": roles,
-                        "body_valid": isinstance(payload, dict),
-                    })
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Transfer-Encoding", "chunked")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                try:
-                    with fixture._lock:
-                        fixture.response_started_count += 1
-                    if request_number == 0:
-                        self._chunk("The native WebView received the first streamed segment.")
-                        # requests.iter_lines buffers 512 bytes by default. Pad
-                        # the first transport read so this delta is observable
-                        # before the fixture waits for the UI cancellation.
-                        self._write_chunk(b":" + b" " * 600 + b"\n\n")
-                        fixture.first_delta_sent.set()
-                        if not fixture.release_cancelled_stream.wait(timeout=fixture.hold_timeout):
-                            self.wfile.write(b"0\r\n\r\n")
-                            self.wfile.flush()
-                            return
-                        self._chunk(" The cancellation boundary was released.", finish="stop")
-                        self._write_chunk(b"data: [DONE]\n\n")
-                        self.wfile.write(b"0\r\n\r\n")
-                        self.wfile.flush()
-                    elif request_number == fixture.active_request_number:
-                        self._chunk("The hidden-window completion fixture started.")
-                        fixture.active_request_started.set()
-                        if not fixture.release_active_request.wait(timeout=fixture.hold_timeout):
-                            self.wfile.write(b"0\r\n\r\n")
-                            self.wfile.flush()
-                            return
-                        self._chunk(" The active fixture completed after the window was hidden.", finish="stop")
-                        self._write_chunk(b"data: [DONE]\n\n")
-                        self.wfile.write(b"0\r\n\r\n")
-                        self.wfile.flush()
-                    elif request_number in fixture.search_tool_requests:
-                        payload = {
-                            "model": "gemma-4-e2b-16k",
-                            "choices": [{"delta": {"tool_calls": [{
-                                "index": 0,
-                                "id": "apex-idle-search",
-                                "type": "function",
-                                "function": {"name": "search_apex_docs", "arguments": json.dumps({"query": "APEX local first workspace"}, separators=(",", ":"))},
-                            }]}, "finish_reason": None}],
-                        }
-                        self._write_chunk(("data: " + json.dumps(payload, separators=(",", ":")) + "\n\n").encode("utf-8"))
-                        self._chunk("", finish="tool_calls")
-                        self._write_chunk(b"data: [DONE]\n\n")
-                        self.wfile.write(b"0\r\n\r\n")
-                        self.wfile.flush()
-                    else:
-                        for text in (
-                            "The native WebView received ",
-                            "an incremental provider stream ",
-                            "through the packaged backend.",
-                        ):
-                            self._chunk(text)
-                        self._chunk("", finish="stop")
-                        self._write_chunk(b"data: [DONE]\n\n")
-                        self.wfile.write(b"0\r\n\r\n")
-                        self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError, OSError) as exc:
-                    if request_number == 0:
-                        with fixture._lock:
-                            fixture.first_delta_error = type(exc).__name__
-                    return
-
-        class FixtureHTTPServer(ThreadingHTTPServer):
-            def handle_error(self, request: object, client_address: object) -> None:
-                if isinstance(sys.exc_info()[1], ConnectionResetError):
-                    return
-                super().handle_error(request, client_address)
-
-        self.server = FixtureHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_port}"
+    def release(self, name: str) -> None:
+        (self.bundle / f"{name}.released").touch()
 
     def close(self) -> None:
-        self.release_cancelled_stream.set()
-        self.release_active_request.set()
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
+        self.release("cancel")
+        self.release("hidden")
 
-    def diagnostics(self) -> dict[str, object]:
-        with self._lock:
-            return {
-                "request_count": self.request_count,
-                "requests": list(self.request_metadata[:10]),
-                "response_started_count": self.response_started_count,
-                "first_delta_sent": self.first_delta_sent.is_set(),
-                "first_delta_error_type": self.first_delta_error,
-                "release_sent": self.release_cancelled_stream.is_set(),
-            }
+    def diagnostics(self) -> dict[str, bool]:
+        return {name: self.started(name) for name in ("cancel", "hidden")}
+
+
+def _stage_demo_shell(application: Path, probe: Path, destination: Path) -> Path:
+    """Keep the shipped shell and its backend untouched, including installed copies."""
+    source = application.parent / "backend-bundle"
+    if probe.name != "apex-bundle-probe.exe" or not probe.is_file():
+        raise SmokeFailure("build the matching backend with --with-smoke-probe before desktop smoke")
+
+    def read_manifest(folder: Path) -> dict:
+        manifest = json.loads((folder / "bundle-manifest.json").read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("build_id"), str) or not manifest["build_id"]:
+            raise SmokeFailure("missing desktop smoke build identity")
+        return manifest
+
+    manifest = read_manifest(probe.parent)
+    if read_manifest(source)["build_id"] != manifest["build_id"]:
+        raise SmokeFailure("desktop backend and demo probe builds differ")
+    entries = manifest.get("files")
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise SmokeFailure("invalid demo probe manifest")
+    executable = next((entry for entry in entries if entry.get("path") == probe.name), None)
+    if executable is None:
+        raise SmokeFailure("demo executable absent from probe manifest")
+    executable["path"] = "apex-backend.exe"
+    destination.mkdir()
+    shell = destination / application.name
+    shutil.copy2(application, shell)
+    bundle = destination / "backend-bundle"
+    shutil.copytree(probe.parent / "_internal", bundle / "_internal")
+    shutil.copy2(probe, bundle / "apex-backend.exe")
+    (bundle / "bundle-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return shell
 
 
 class WebDriver:
@@ -756,7 +617,7 @@ def _wait_for_semantic_retrieval_ready(
     }
 
 
-def _exercise_semantic_retrieval(fixture: LlamaCppStreamFixture) -> dict[str, object]:
+def _exercise_semantic_retrieval() -> dict[str, object]:
     conversation_id: str | None = None
     run: dict[str, object] = {}
     terminal: dict[str, object] = {}
@@ -777,7 +638,6 @@ def _exercise_semantic_retrieval(fixture: LlamaCppStreamFixture) -> dict[str, ob
         if not isinstance(conversation_id, str):
             raise SmokeFailure("conversation response omitted its identity")
         stage = "run_submission"
-        fixture.search_tool_requests.add(fixture.request_count)
         run = _start_cortex_run(
             conversation_id,
             "Use search_apex_docs to find the local-first workspace guidance and summarize it.",
@@ -829,7 +689,6 @@ def _exercise_semantic_retrieval(fixture: LlamaCppStreamFixture) -> dict[str, ob
         preparation_wait = _wait_for_semantic_retrieval_ready()
         if preparation_wait["status"] == "ready":
             try:
-                fixture.search_tool_requests.add(fixture.request_count)
                 retry_run = _start_cortex_run(
                     conversation_id,
                     "Use search_apex_docs to locate the local-first workspace guidance and summarize it.",
@@ -928,22 +787,16 @@ def _start_completed_fixture_run(conversation_id: str) -> tuple[threading.Thread
 def _run_idle_workload_scenario(
     report: Report,
     *,
+    driver: WebDriver,
     sampler: OwnedProcessSampler,
     shell_pid: int,
     shell_hwnd: int,
-    fixture: LlamaCppStreamFixture,
+    fixture: DemoStreamFixture,
     assets_ready: bool,
     visible_idle_seconds: float,
     tray_idle_seconds: float,
     timeout: float,
 ) -> None:
-    report.idle_measurements.append({
-        "name": "explicit_local_inference",
-        "status": "fixture",
-        "provider": "loopback_http_fixture",
-        "real_checkpoint": False,
-        "detail": "The desktop smoke exercised a deterministic local provider fixture; no checkpoint was configured.",
-    })
     if not assets_ready:
         report.idle_measurements.append({
             "name": "semantic_retrieval",
@@ -953,7 +806,7 @@ def _run_idle_workload_scenario(
         return
 
     try:
-        first_semantic = _exercise_semantic_retrieval(fixture)
+        first_semantic = _exercise_semantic_retrieval()
     except IdleDemandFailure as exc:
         report.add("idle_semantic_demand", "failed", exc.category)
         report.idle_measurements.append({"name": "semantic_retrieval", "status": "failed", **exc.diagnostics})
@@ -970,14 +823,14 @@ def _run_idle_workload_scenario(
         "retried_tool_after_initial_timeout": first_semantic.get("retried_tool", False),
     })
 
-    _measure_idle_phase(report, sampler, "visible_idle_after_inference", visible_idle_seconds)
+    _measure_idle_phase(report, sampler, "visible_idle_after_retrieval", visible_idle_seconds)
     _hide_native_window(shell_hwnd, min(15.0, timeout))
-    _measure_idle_phase(report, sampler, "tray_idle_after_inference", tray_idle_seconds)
+    _measure_idle_phase(report, sampler, "tray_idle_after_retrieval", tray_idle_seconds)
     _show_native_window(shell_pid, shell_hwnd, min(10.0, timeout))
     report.add("idle_tray_show_after_boundary", "passed", "actual tray Show restored the original native window after idle sampling")
 
     try:
-        second_semantic = _exercise_semantic_retrieval(fixture)
+        second_semantic = _exercise_semantic_retrieval()
     except IdleDemandFailure as exc:
         report.add("idle_repeat_demand_after_tray", "failed", exc.category)
         report.idle_measurements.append({"name": "tray_show_after_idle_and_repeat_demand", "status": "failed", **exc.diagnostics})
@@ -994,15 +847,14 @@ def _run_idle_workload_scenario(
         "retried_tool_after_initial_timeout": second_semantic.get("retried_tool", False),
     })
 
-    fixture.active_request_number = fixture.request_count
     worker, outcome, done = _start_completed_fixture_run(str(first_semantic["conversation_id"]))
-    if not fixture.active_request_started.wait(timeout=min(45.0, timeout)):
-        fixture.release_active_request.set()
+    if not driver.wait_for("hidden demo delta", lambda: fixture.started("hidden"), min(45.0, timeout)):
+        fixture.release("hidden")
         raise SmokeFailure("active fixture did not reach its hidden-window completion boundary")
     try:
         _hide_native_window(shell_hwnd, min(15.0, timeout))
     finally:
-        fixture.release_active_request.set()
+        fixture.release("hidden")
     if not done.wait(timeout=min(120.0, timeout + 60.0)):
         raise SmokeFailure("fixture run submission did not return after the window was hidden")
     worker.join(timeout=1.0)
@@ -1029,10 +881,10 @@ def _run_idle_workload_scenario(
     report.add("idle_tray_show_after_active_completion", "passed", "actual tray Show restored the completed session")
 
 
-def _http_sse_event_types(run_id: str, timeout: float = 15.0, *, portfolio: bool = False) -> list[str]:
+def _http_sse_event_types(run_id: str, timeout: float = 15.0, *, portfolio: bool = False, after: int = 0) -> list[str]:
     request = urllib.request.Request(
         f"{API_ORIGIN}/api/v1/cortex/runs/{run_id}/events" + ("?project_scope=all" if portfolio else ""),
-        headers={"Accept": "text/event-stream"},
+        headers={"Accept": "text/event-stream", **({"Last-Event-ID": str(after)} if after else {})},
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=timeout) as response:
@@ -1046,7 +898,7 @@ def _http_sse_event_types(run_id: str, timeout: float = 15.0, *, portfolio: bool
     ]
 
 
-def _wait_sse_event_type(run_id: str, expected: str, timeout: float) -> bool:
+def _wait_sse_event_type(run_id: str, expected: str, timeout: float) -> int | None:
     request = urllib.request.Request(
         f"{API_ORIGIN}/api/v1/cortex/runs/{run_id}/events?project_scope=all",
         headers={"Accept": "text/event-stream"},
@@ -1059,27 +911,30 @@ def _wait_sse_event_type(run_id: str, expected: str, timeout: float) -> bool:
             raw_socket = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
             if raw_socket is None:
                 raise SmokeFailure("could not apply an overall deadline to the run-event connection")
+            cursor = None
             line = bytearray()
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return False
+                    return None
                 raw_socket.settimeout(remaining)
                 next_byte = response.read(1)
                 if not next_byte:
-                    return False
+                    return None
                 total_bytes += 1
                 if total_bytes > MAX_RESPONSE_BYTES:
                     raise SmokeFailure("run-event wait exceeded the smoke-test byte limit")
                 if next_byte == b"\n":
+                    if line.startswith(b"id:") and line[3:].strip().isdigit():
+                        cursor = int(line[3:])
                     if line.startswith(b"event:") and line[6:].decode("utf-8", "replace").strip() == expected:
-                        return True
+                        return cursor
                     line.clear()
                 else:
                     line.extend(next_byte)
     except (OSError, TimeoutError, urllib.error.URLError):
-        return False
-    return False
+        return None
+    return None
 
 
 def _api_port_available() -> bool:
@@ -1099,7 +954,7 @@ def _available_port() -> int:
         return int(listener.getsockname()[1])
 
 
-def _sanitized_environment(root: Path, *, demo: bool = True, local_model_host: str | None = None) -> dict[str, str]:
+def _sanitized_environment(root: Path, *, demo: bool = True) -> dict[str, str]:
     env = {
         key: os.environ[key]
         for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT")
@@ -1120,21 +975,6 @@ def _sanitized_environment(root: Path, *, demo: bool = True, local_model_host: s
         "DEV_MODE": "false",
         "PYTHONUTF8": "1",
     })
-    if local_model_host is not None:
-        local_config = Path(env["APEX_DATA_DIR"]) / "config.local.json"
-        local_config.write_text(json.dumps({
-            "ask_apex": {
-                "enabled": True,
-                "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
-                "local": {
-                    "last_model": "gemma-4-E2B-Q4_K_M.gguf",
-                    "context_window": 16384,
-                    "reasoning_mode": "none",
-                },
-            },
-            "llama_cpp": {"enabled": True, "managed": False, "host": local_model_host},
-            "ollama": {"enabled": False, "host": "http://127.0.0.1:11434"},
-        }, indent=2) + "\n", encoding="utf-8")
     return env
 
 
@@ -2306,7 +2146,7 @@ def _capture_cortex_stream_failure(
     report: Report,
     *,
     driver: WebDriver,
-    fixture: LlamaCppStreamFixture,
+    fixture: DemoStreamFixture,
     log_paths: list[tuple[str, Path]],
 ) -> None:
     _capture_failure_diagnostics(
@@ -2365,6 +2205,7 @@ def _run_smoke(
     idle_boundary_seconds: float = 360.0,
     fastembed_cache: Path | None = None,
 ) -> Report:
+    shipped_application = application
     report = Report()
     if measure_idle:
         try:
@@ -2381,8 +2222,7 @@ def _run_smoke(
                 "logical_cpu_count": logical_cpu_count,
             },
             "model_resources": {
-                "provider": "loopback_http_fixture",
-                "real_checkpoint_configured": False,
+                "provider": "synthetic_demo",
                 "fastembed_assets_supplied": fastembed_cache is not None,
             },
         }
@@ -2407,7 +2247,7 @@ def _run_smoke(
     idle_shell_hwnd: int | None = None
     driver_process: subprocess.Popen[bytes] | None = None
     driver: WebDriver | None = None
-    fixture: LlamaCppStreamFixture | None = None
+    fixture: DemoStreamFixture | None = None
     driver_log_paths: list[tuple[str, Path]] = []
     held_api_port: socket.socket | None = None
     stream_backend_handle: int | None = None
@@ -2520,10 +2360,8 @@ def _run_smoke(
 
             _exercise_demo_navigation(driver, report, timeout)
 
-            # Cortex streaming and cancellation need a held provider response. Demo
-            # Cortex returns immediately, so end that disposable demo session and
-            # start a second isolated native process against a local HTTP fixture.
-            fixture = LlamaCppStreamFixture()
+            # The first session exercises the shipped demo. Only the second
+            # session uses a disposable copy with build-only stream barriers.
             first_runtime = _runtime_identity(profile_root, min(10.0, timeout))
             first_handle, first_image = _process_image_path(int(first_runtime["pid"]))
             try:
@@ -2557,7 +2395,18 @@ def _run_smoke(
             if not exited or not _wait_port_free(min(30.0, timeout)):
                 raise SmokeFailure("verified demo backend did not exit and release 127.0.0.1:8000")
             stream_root = root / "stream-session"
-            stream_env = _sanitized_environment(stream_root, demo=False, local_model_host=fixture.url)
+            probe = (
+                Path(sys.executable) if getattr(sys, "frozen", False)
+                else _PROJECT_ROOT / "build/backend-bundle/smoke-probe/apex-bundle-probe.exe"
+            )
+            application = _stage_demo_shell(shipped_application, probe, root / "demo-shell")
+            fixture = DemoStreamFixture(application.parent / "backend-bundle")
+            stream_env = _sanitized_environment(stream_root, demo=False)
+            # The synthetic provider runs through the normal project and retrieval
+            # paths. Only this disposable profile allows access to its empty projects.
+            (Path(stream_env["APEX_DATA_DIR"]) / "config.local.json").write_text(
+                json.dumps({"ask_apex": {"allow_project_cloud": True}}), encoding="utf-8"
+            )
             if measure_idle:
                 idle_profile = Path(stream_env["APEX_DATA_DIR"])
                 try:
@@ -2615,7 +2464,7 @@ def _run_smoke(
                 _close_handle(stream_backend_handle)
                 stream_backend_handle = None
                 raise SmokeFailure("fixture runtime identity changed while opening its exact child process handle")
-            report.add("fixture_backend_identity", "passed", "second managed launch used its isolated profile and local provider fixture")
+            report.add("fixture_backend_identity", "passed", "second managed launch used its isolated profile and synthetic demo")
             if measure_idle:
                 report.measurement_metadata["application_build"] = {
                     key: runtime.get(key)
@@ -2666,7 +2515,7 @@ def _run_smoke(
                     else:
                         if not driver.wait_for(
                             "fixture first delta in WebView",
-                            lambda: fixture.first_delta_sent.is_set() and _lynx_delta_visible(driver),
+                            lambda: fixture.started("cancel") and _lynx_delta_visible(driver),
                             min(45.0, timeout),
                         ):
                             _capture_cortex_stream_failure(
@@ -2675,15 +2524,16 @@ def _run_smoke(
                                 fixture=fixture,
                                 log_paths=driver_log_paths,
                             )
-                            report.add("cortex_stream", "failed", "provider fixture did not produce an incremental delta visible in the native WebView")
+                            report.add("cortex_stream", "failed", "demo fixture did not produce an incremental delta visible in the native WebView")
                         else:
                             running = _http_json("/api/v1/cortex/runs?project_scope=all&status=running&limit=5")
                             run_id = next((item.get("id") for item in running if isinstance(item, dict) and isinstance(item.get("id"), str)), None) if isinstance(running, list) else None
                             if run_id is None:
                                 report.add("cortex_stream", "failed", "no running Cortex record was available while the fixture held its stream")
                             else:
-                                if _wait_sse_event_type(run_id, "response.delta", timeout=min(15.0, timeout)):
-                                    report.add("cortex_stream", "passed", "first provider delta rendered in WebView and appeared in the public run-event replay")
+                                cursor = _wait_sse_event_type(run_id, "response.delta", timeout=min(15.0, timeout))
+                                if cursor:
+                                    report.add("cortex_stream", "passed", "first demo delta rendered in WebView and appeared in the public run-event replay")
                                 else:
                                     report.add("cortex_stream", "failed", "WebView rendered fixture text but run-event replay lacked response.delta")
                                 if not _click_button(driver, "Cancel run", min(8.0, timeout), within=LYNX_XPATH):
@@ -2710,18 +2560,18 @@ def _run_smoke(
                                             "failed",
                                             "the public run record did not acknowledge cancellation before the fixture was released",
                                         )
-                                    fixture.release_cancelled_stream.set()
+                                    fixture.release("cancel")
                                     def cancelled() -> bool:
                                         value = _http_json(f"/api/v1/cortex/runs/{run_id}?project_scope=all")
                                         return isinstance(value, dict) and value.get("status") == "cancelled"
 
                                     if cancel_acknowledged:
                                         if driver.wait_for("persisted cancelled Cortex run", cancelled, min(30.0, timeout)):
-                                            terminal_events = _http_sse_event_types(run_id, timeout=min(15.0, timeout), portfolio=True)
-                                            if "run.completed" in terminal_events:
-                                                report.add("cortex_cancel", "passed", "Lynx cancelled the held provider run and replay includes terminal activity")
+                                            terminal_events = _http_sse_event_types(run_id, timeout=min(15.0, timeout), portfolio=True, after=cursor or 0)
+                                            if cursor and "run.completed" in terminal_events and "response.delta" not in terminal_events:
+                                                report.add("cortex_cancel", "passed", "Lynx cancelled the held demo run and replay includes terminal activity")
                                             else:
-                                                report.add("cortex_cancel", "failed", "run was persisted cancelled but terminal event was absent from replay")
+                                                report.add("cortex_cancel", "failed", "reconnecting after the first delta did not replay a clean cancellation")
                                         else:
                                             report.add("cortex_cancel", "failed", "Cancel run did not persist cancellation before the bound expired")
                                     else:
@@ -2738,10 +2588,11 @@ def _run_smoke(
                                         )
             if measure_idle:
                 if idle_sampler is None or idle_shell_pid is None or idle_shell_hwnd is None:
-                    report.idle_measurements.append({"name": "post_inference_idle_measurements", "status": "unverified", "reason": "verified process roots were not available"})
+                    report.idle_measurements.append({"name": "post_retrieval_idle_measurements", "status": "unverified", "reason": "verified process roots were not available"})
                 else:
                     _run_idle_workload_scenario(
                         report,
+                        driver=driver,
                         sampler=idle_sampler,
                         shell_pid=idle_shell_pid,
                         shell_hwnd=idle_shell_hwnd,
@@ -2824,7 +2675,7 @@ def _run_smoke(
                     raise SmokeFailure("window close did not hide the native window while retaining the shell process")
                 after_hide = _runtime_identity(profile_root, 5.0)
                 health_after_hide = _http_json("/api/v1/health/ready")
-                cli = application.parent / "backend-bundle" / "apex.exe"
+                cli = shipped_application.parent / "backend-bundle" / "apex.exe"
                 if not cli.is_file():
                     report.add("close_to_tray", "unverified", "bundled CLI executable was not found for hidden-session access validation")
                     raise SmokeFailure("bundled CLI executable is unavailable")
@@ -3066,7 +2917,7 @@ def _run_smoke(
         )
     else:
         _run_desktop_import_smoke(
-            application=application, tauri_driver=tauri_driver,
+            application=shipped_application, tauri_driver=tauri_driver,
             native_driver=native_driver, timeout=timeout, report=report,
         )
 
@@ -3114,12 +2965,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.measure_idle:
         _append_missing_idle_phases(report, [
-            "explicit_local_inference",
             "semantic_retrieval",
             "cold_visible_idle",
             "cold_tray_idle",
-            "visible_idle_after_inference",
-            "tray_idle_after_inference",
+            "visible_idle_after_retrieval",
+            "tray_idle_after_retrieval",
             "tray_show_after_idle_and_repeat_demand",
             "active_fixture_hidden_completion",
         ])

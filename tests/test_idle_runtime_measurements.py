@@ -229,7 +229,6 @@ class IdleSmokeDiagnosticTests(unittest.TestCase):
         self.assertEqual(exhausted["final_status"]["state"], "preparing")
 
     def test_non_timeout_tool_error_fails_without_waiting_or_retrying(self) -> None:
-        fixture = SimpleNamespace(request_count=0, search_tool_requests=set())
         message = {
             "status": "completed",
             "response_metadata": {
@@ -253,14 +252,13 @@ class IdleSmokeDiagnosticTests(unittest.TestCase):
             patch("scripts.smoke_desktop_shell._wait_for_semantic_retrieval_ready") as wait_ready,
         ):
             with self.assertRaises(IdleDemandFailure) as raised:
-                _exercise_semantic_retrieval(fixture)
+                _exercise_semantic_retrieval()
 
         self.assertEqual(raised.exception.category, "semantic_retrieval_demand_failed")
         self.assertEqual(start_run.call_count, 1)
         wait_ready.assert_not_called()
 
     def test_preparing_timeout_waits_then_retries_once_and_keeps_initial_trace(self) -> None:
-        fixture = SimpleNamespace(request_count=0, search_tool_requests=set())
         initial_message = {
             "status": "completed",
             "response_metadata": {
@@ -296,7 +294,7 @@ class IdleSmokeDiagnosticTests(unittest.TestCase):
             patch("scripts.smoke_desktop_shell._http_json", side_effect=lambda *args, **kwargs: statuses.pop(0)),
             patch("scripts.smoke_desktop_shell._run_completion_replayed", return_value=True),
         ):
-            result = _exercise_semantic_retrieval(fixture)
+            result = _exercise_semantic_retrieval()
 
         self.assertEqual(start_run.call_count, 2)
         self.assertEqual(result["initial_tool_error_category"], "timeout")
