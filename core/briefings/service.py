@@ -436,11 +436,6 @@ def get_briefing_session_queries() -> BriefingSessionQueries:
     return _queries
 
 
-def get_briefing_session_queries_optional() -> BriefingSessionQueries | None:
-    """Allow Cortex turns without a briefing store in isolated runtimes."""
-    return _queries
-
-
 class BriefingSessionQueries:
     """Partition-aware read service with one explicit presentation mutation."""
 

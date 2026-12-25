@@ -7,7 +7,6 @@ from uuid import UUID
 
 from core.knowledge.service import KnowledgeService
 from core.knowledge.store import KnowledgeNotFoundError, KnowledgeStoreError
-from core.retrieval.models import RetrievalHit
 from core.retrieval.service import RetrievalService
 
 MAX_RETRIEVED_CONTEXT_TOKENS = 1_500
@@ -110,10 +109,20 @@ class ContextAssembler:
         conversation_candidates: list[tuple[str, ContextReference]] = []
 
         conversation_hits = self._retrieval.search(prompt, namespace="conversation", partition="production", source_type="message", limit=24)
+        store = self._retrieval.conversation_store
+        excerpts = store.eligible_excerpts(
+            [hit.source_id for hit in conversation_hits], policy.partition, conversation_id,
+        ) if store is not None else {}
         for hit in conversation_hits:
-            if hit.conversation_id == str(conversation_id):
+            source = excerpts.get(hit.source_id)
+            if (source is None or hit.partition != policy.partition
+                    or hit.message_id != hit.source_id or hit.conversation_id != source[0]):
                 continue
-            conversation_candidates.append((self._render_hit("Earlier conversation", hit), ContextReference("conversation", hit.source_type, hit.source_id, hit.locator)))
+            locator = f"conversation/{source[0]}/message/{hit.source_id}"
+            conversation_candidates.append((
+                f"Earlier conversation ({locator}): {source[1]}",
+                ContextReference("conversation", "message", hit.source_id, locator),
+            ))
             if len(conversation_candidates) >= policy.max_conversation_excerpts:
                 break
 
@@ -200,10 +209,6 @@ class ContextAssembler:
         return rendered, ContextReference(
             "personal_context", "record", str(record.id), locator, record.status,
         )
-
-    @staticmethod
-    def _render_hit(label: str, hit: RetrievalHit) -> str:
-        return f"{label} ({hit.locator}): {hit.text}"
 
     @staticmethod
     def _bounded(candidates: list[tuple[str, ContextReference]], max_tokens: int = MAX_RETRIEVED_CONTEXT_TOKENS) -> ContextBundle:

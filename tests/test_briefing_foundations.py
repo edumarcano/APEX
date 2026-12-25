@@ -14,7 +14,9 @@ from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
+
+from fastapi import HTTPException
 
 from core.api.routers.cortex import _submit_run
 from core.agent.capabilities import CapabilityDescriptor
@@ -615,7 +617,7 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
         self.assertIn('"trust":"untrusted"', enabled.rendered)
         self.assertEqual(enabled.references[0].status, "untrusted")
 
-    def test_daily_followup_passes_saved_evidence_to_selected_model(self) -> None:
+    def test_daily_evidence_stays_readable_without_followup_generation(self) -> None:
         started = self._service(lambda *_args: self._output()).start(self._request())
         assert started.future is not None
         started.future.result(timeout=3)
@@ -624,30 +626,20 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
             local_config_path=Path(self.temp_dir.name) / "config.local.json",
         )
         conversations = ConversationService(self.conversations, history_limit=20)
-        captured: dict[str, object] = {}
-
-        def answer(_payload, **kwargs):
-            captured["context"] = kwargs["context_bundle"]
-            return SimpleNamespace(
-                answer="The cited meeting begins at 10:00.", error=None,
-                tool_trace=[], tool_outputs=[], measurements={},
-                model_dump=lambda **_kwargs: {},
-            )
-
+        queries = BriefingSessionQueries(self.session_store, lambda: "production")
+        detail = queries.get(started.session.id)
+        self.assertIsNotNone(detail.artifact)
+        evidence = queries.evidence(detail.id, detail.evidence_ids[0])
+        self.assertIn("A planning meeting begins at 10:00.", evidence.content)
         with (
             patch("core.api.routers.cortex.get_conversation_service", return_value=conversations),
             patch("core.api.routers.cortex.get_run_coordinator", return_value=self.coordinator),
-            patch("core.api.routers.cortex.get_run_service", return_value=self.run_service),
-            patch("core.api.routers.cortex.get_briefing_session_queries_optional", return_value=BriefingSessionQueries(self.session_store, lambda: "production")),
             patch("core.api.routers.cortex.get_settings_store", return_value=settings),
-            patch("core.conversations.service.get_settings_store", return_value=settings),
-            patch("core.api.routers.cortex.is_dev_mode", return_value=False),
             patch("core.conversations.service.is_dev_mode", return_value=False),
-            patch("core.api.routers.cortex.get_retrieval_service", return_value=MagicMock()),
-            patch("core.api.routers.cortex.get_knowledge_service", return_value=MagicMock()),
-            patch("core.api.routers.cortex.query_agent", side_effect=answer),
+            patch("core.api.routers.cortex.query_agent") as query,
+            self.assertRaises(HTTPException) as rejected,
         ):
-            _record, future = _submit_run(
+            _submit_run(
                 started.session.conversation_id,
                 ConversationTurnRequest(
                     user_message_id=uuid4(), agent_message_id=uuid4(),
@@ -655,12 +647,9 @@ class BriefingSessionLifecycleTests(unittest.TestCase):
                     model_id="z-ai/glm-5.3-flash",
                 ),
             )
-            assert future is not None
-            future.result(timeout=3)
-
-        context = captured["context"]
-        self.assertIn("A planning meeting begins at 10:00.", context.rendered)
-        self.assertEqual(context.references[0].namespace, "briefing_session")
+        self.assertEqual(rejected.exception.status_code, 409)
+        self.assertEqual(rejected.exception.detail["continuation"], "read_only_briefing")
+        query.assert_not_called()
 
     def test_saved_news_evidence_remains_available_to_followup_context(self) -> None:
         evidence = [

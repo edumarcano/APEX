@@ -6,7 +6,6 @@ import asyncio
 import json
 import re
 from concurrent.futures import Future
-from dataclasses import replace
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -73,16 +72,16 @@ from core.conversations.store import (
     ConversationBusyError,
     ConversationConflictError,
     ConversationNotFoundError,
+    ConversationReadOnlyError,
+    require_continuation,
 )
 from core.retrieval import RetrievalBusyError, get_retrieval_service
 from core.actions.runtime import get_action_service
 from core.knowledge.capture import CAPABILITY_NAME, ContextCaptureError, reject_secret_text
 from core.knowledge.reconciliation import CAPABILITY_NAME as RECONCILIATION_CAPABILITY_NAME
 from core.knowledge.store import KnowledgeConflictError, KnowledgeNotFoundError, KnowledgeStoreError
-from core.context import ContextAssembler, ContextPolicy
+from core.context import ContextAssembler, ContextBundle, ContextPolicy
 from core.project_scope import ProjectAccess, ProjectScope, admit_project, bind_project, current_mode
-from core.briefings.context import combine_context_bundles, saved_briefing_followup_context
-from core.briefings.service import get_briefing_session_queries_optional
 from core.knowledge import get_knowledge_service
 from core.context_vault.selection import ContextVaultPreview, ContextVaultSelectionService
 from core.context_vault.runtime import (
@@ -797,6 +796,10 @@ def tool_preflight(request: Request, payload: ToolPreflightRequest) -> ToolPrefl
 def _conversation_error(error: Exception) -> HTTPException:
     if isinstance(error, ConversationNotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+    if isinstance(error, ConversationReadOnlyError):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "conversation_read_only", "continuation": error.continuation,
+        })
     if isinstance(error, ConversationBusyError):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail="turn_in_progress")
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
@@ -1073,6 +1076,7 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             except PermissionError as exc:
                 raise HTTPException(status_code=403, detail="Project model access denied.") from exc
         detail = service.detail(conversation_id, project_access=project_access)
+        require_continuation(detail.continuation)
         partition = detail.partition
         agent_key = payload.agent or detail.agent
         selected_tools = (
@@ -1166,33 +1170,10 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
                 settings=get_settings_store().get_snapshot(),
                 model_id=str(request_metadata["resolved_model"]),
             )
-            briefing_queries = get_briefing_session_queries_optional()
-            briefing_record = (
-                briefing_queries.store.find_by_conversation(conversation_id, partition)
-                if briefing_queries is not None else None
-            )
-            saved_evidence = saved_briefing_followup_context(
-                briefing_record, prompt=payload.prompt, policy=context_policy
-            )
-        if project_access is not None:
-            context_bundle = saved_evidence
-        else:
-            remaining_policy = replace(
-                context_policy,
-                max_retrieved_tokens=max(
-                    0, context_policy.max_retrieved_tokens - saved_evidence.estimated_tokens
-                ),
-            )
-            retrieved_context = ContextAssembler(
+            context_bundle = ContextBundle() if project_access is not None else ContextAssembler(
                 get_retrieval_service(), get_knowledge_service()
             ).assemble(
-                prompt=payload.prompt,
-                conversation_id=conversation_id,
-                policy=remaining_policy,
-            )
-            context_bundle = (
-                combine_context_bundles(retrieved_context, saved_evidence)
-                if saved_evidence.enabled else retrieved_context
+                prompt=payload.prompt, conversation_id=conversation_id, policy=context_policy,
             )
     except Exception as exc:
         _compensate_submission_failure(

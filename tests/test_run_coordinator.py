@@ -43,10 +43,11 @@ from core.runs.coordinator import (
 from core.runs.models import RunCompletionEvidence, RunLimitSnapshot
 from core.runs.service import RunService, set_run_service
 from core.runs.store import RunStore
+from core.briefings.store import BriefingSessionStore
 from core.conversations.store import ConversationStore
 from core.retrieval.service import RetrievalService, set_retrieval_service
 from core.retrieval.store import RetrievalStore
-from core.settings.models import SettingsPatch
+from core.settings.models import AgentSettings, SettingsPatch
 from core.settings.store import RuntimeSettingsStore
 
 
@@ -82,7 +83,8 @@ class RunCoordinatorTests(unittest.TestCase):
 
     @patch("core.api.routers.cortex.get_retrieval_service")
     @patch("core.api.routers.cortex.query_agent")
-    def test_project_turn_http_isolation_and_replay(self, query, retrieval) -> None:
+    @patch("core.project_scope._agent_settings", return_value=AgentSettings())
+    def test_project_turn_http_isolation_and_replay(self, settings, query, retrieval) -> None:
         portfolio = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
         self.addCleanup(portfolio.close)
         partition = "production" if current_mode() == "production" else "sandbox"
@@ -121,11 +123,12 @@ class RunCoordinatorTests(unittest.TestCase):
         url = f"{conversations}/{created.json()['id']}"
         turn = {
             "project_scope": scope, "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
-            "prompt": "Private question", "model_id": "gemma-4-E2B-Q4_K_M.gguf",
+            "prompt": "Private question", "model_id": "z-ai/glm-5.3-flash",
         }
-        denied = client.post(url + "/runs", json={**turn, "model_id": "z-ai/glm-5.3-flash"})
+        denied = client.post(url + "/runs", json=turn)
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(client.get(url, params=params).json()["messages"], [])
+        settings.return_value = AgentSettings(allow_project_cloud=True)
         completed = client.post(url + "/turns", json=turn)
         self.assertEqual(completed.json()["answer"], "Private answer")
         preflight = "/api/v1/cortex/tool-preflight"
@@ -163,6 +166,100 @@ class RunCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.conversations.completed_messages_with_partitions(), [])
         self.assertEqual(self.conversations.completed_messages(partition), [])
         retrieval.assert_not_called()
+
+    @patch("core.api.routers.cortex.get_retrieval_service")
+    @patch("core.api.routers.cortex.query_agent")
+    @patch("core.api.routers.cortex.get_run_coordinator")
+    def test_read_only_history_rejected_before_admission_in_both_partitions(
+        self, coordinator, query, retrieval,
+    ) -> None:
+        app = FastAPI()
+        app.include_router(router)
+        service = ConversationService(self.conversations, history_limit=20)
+        sessions = BriefingSessionStore(self.db_path)
+        self.addCleanup(sessions.close)
+        sessions.initialize()
+        cloud = {"runtime": "cloud", "provider": "gemini", "resolved_model": "gemini-3.7-flash"}
+        local = {"runtime": "local", "provider": "ollama", "resolved_model": "qwen3:4b-instruct"}
+        cases = [
+            ("read_only_local", local, None),
+            ("read_only_mixed", local, "sibling"),
+            ("read_only_unknown", {**cloud, "resolved_model": "model.gguf"}, None),
+            ("read_only_briefing", {**local, "briefing_session_id": str(uuid4())}, None),
+            *(("read_only_briefing", cloud, profile) for profile in ("daily", "catch_up", "deep")),
+        ]
+        root = "/api/v1/cortex/conversations"
+        with (
+            TestClient(app) as client,
+            patch("core.api.routers.cortex.get_conversation_service", return_value=service),
+            patch.object(service, "partition") as partition,
+            closing(sqlite3.connect(self.db_path)) as conn,
+        ):
+            conn.execute("PRAGMA foreign_keys=ON")
+            for mode in ("production", "sandbox"):
+                partition.return_value = mode
+                for reason, metadata, link in cases:
+                    with self.subTest(mode=mode, reason=reason, link=link):
+                        created = client.post(root, json={"origin": "cli"}).json()
+                        self.assertEqual(created["continuation"], "eligible")
+                        cid = UUID(created["id"])
+                        url = f"{root}/{cid}"
+                        user, agent, _, _ = self.conversations.begin_turn(
+                            conversation_id=cid, partition=mode, user_id=uuid4(), agent_id=uuid4(),
+                            parent_id=None, prompt="saved", agent="apex", request_metadata=metadata,
+                            selected_tool_names=None, tool_profile_id=None, history_limit=10,
+                        )
+                        if link == "sibling":
+                            with conn:
+                                conn.execute(
+                                    "INSERT INTO conversation_messages VALUES "
+                                    "(?,?,?,'agent','safe','completed','apex',?,NULL,?,?)",
+                                    (str(uuid4()), str(cid), str(user.id), json.dumps(cloud),
+                                     utc_now_iso(), utc_now_iso()),
+                                )
+                        elif link:
+                            run_id = uuid4()
+                            self.store.create_run(
+                                run_id=run_id, conversation_id=cid, partition=mode,
+                                user_message_id=user.id, agent_message_id=agent.id,
+                                requested_model=cloud["resolved_model"], limit_snapshot=self._limits(),
+                            )
+                            with conn:
+                                conn.execute(
+                                    """INSERT INTO briefing_sessions
+                                        (id, partition, idempotency_key, conversation_id, opening_message_id,
+                                         run_id, profile_id, created_at, request_json, configuration_json)
+                                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', '{}')""",
+                                    (str(uuid4()), mode, str(uuid4()), str(cid), str(agent.id),
+                                     str(run_id), link, utc_now_iso()),
+                                )
+                        self.conversations.finalize(
+                            conversation_id=cid, agent_id=agent.id, answer="", status="failed",
+                            response_metadata={},
+                        )
+                        existing_runs = conn.execute("SELECT id FROM cortex_runs").fetchall()
+                        before = client.get(url).json()
+                        self.assertEqual(before["continuation"], reason)
+                        self.assertEqual(before["messages"][0]["content"], "saved")
+                        summaries = {row["id"]: row for row in client.get(root).json()}
+                        self.assertEqual(summaries[str(cid)]["continuation"], reason)
+                        for route in ("turns", "runs"):
+                            response = client.post(f"{url}/{route}", json={
+                                "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
+                                "prompt": "new root", "model_id": "gemini-helium",
+                            })
+                            self.assertEqual(response.status_code, 409)
+                            self.assertEqual(response.json()["detail"], {
+                                "code": "conversation_read_only", "continuation": reason,
+                            })
+                        self.assertEqual(client.get(url).json(), before)
+                        partition.return_value = "sandbox" if mode == "production" else "production"
+                        self.assertEqual(client.get(url).status_code, 404)
+                        partition.return_value = mode
+                        self.assertEqual(conn.execute("SELECT id FROM cortex_runs").fetchall(), existing_runs)
+        coordinator.return_value.admit.assert_not_called()
+        retrieval.assert_not_called()
+        query.assert_not_called()
 
     def _create_run(
         self,

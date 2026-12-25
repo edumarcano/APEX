@@ -14,6 +14,7 @@ from uuid import UUID
 from core.agent.types import AgentMessage
 from core.connectors.models import utc_now_iso
 from core.conversations.models import (
+    Continuation,
     ConversationDetail,
     ConversationMessage,
     ConversationSummary,
@@ -35,6 +36,17 @@ class ConversationConflictError(ConversationStoreError):
     pass
 
 
+class ConversationReadOnlyError(ConversationConflictError):
+    def __init__(self, continuation: Continuation) -> None:
+        self.continuation = continuation
+        super().__init__("This conversation is read-only. Start a new conversation.")
+
+
+def require_continuation(continuation: Continuation) -> None:
+    if continuation != "eligible":
+        raise ConversationReadOnlyError(continuation)
+
+
 class ConversationBusyError(ConversationConflictError):
     pass
 
@@ -50,6 +62,107 @@ def _parse_json(value: str | None) -> Any:
         return json.loads(value)
     except json.JSONDecodeError:
         return None
+
+
+def _metadata(raw: str | None) -> dict[str, Any] | None:
+    value = _parse_json(raw)
+    return value if isinstance(value, dict) else None
+
+
+def _routing(metadata: dict[str, Any], partition: str) -> str:
+    """Interpret saved routes independently of the currently installed models."""
+    runtime = metadata.get("runtime")
+    provider = metadata.get("provider")
+    if metadata.get("partition", partition) != partition:
+        return "unknown"
+    if runtime == "local" and provider in ("ollama", "llama_cpp"):
+        route = "local"
+    elif runtime == "cloud" and provider in ("openrouter", "gemini", "openai", "xai"):
+        route = "cloud"
+    else:
+        return "unknown"
+    model = metadata.get("resolved_model")
+    if model is None:
+        return route
+    if not isinstance(model, str) or not model.strip() or model != model.strip():
+        return "unknown"
+    model = model.lower()
+    if model.endswith(".gguf") or model.startswith("gemma-4-e2b-"):
+        expected = "llama_cpp"
+    elif model.startswith("qwen3:"):
+        expected = "ollama"
+    elif "/" in model:
+        expected = "openrouter"
+    elif model.startswith("gemini-"):
+        expected = "gemini"
+    elif model.startswith("gpt-"):
+        expected = "openai"
+    elif model.startswith("grok-"):
+        expected = "xai"
+    else:
+        return route
+    return route if provider == expected else "unknown"
+
+
+def _classify(rows: list[tuple], partition: str) -> Continuation:
+    users = set()
+    answered = set()
+    routes = set()
+    parents = {}
+    for message_id, parent, role, raw, marker in rows:
+        metadata = _metadata(raw)
+        if marker or (metadata and "briefing_session_id" in metadata):
+            return "read_only_briefing"
+        parents[message_id] = parent
+        if role == "user":
+            users.add(message_id)
+            if metadata and metadata.keys() & {"runtime", "provider", "resolved_model"}:
+                routes.add(_routing(metadata, partition))
+        else:
+            answered.add(parent)
+            routes.add(_routing(metadata or {}, partition))
+    if users != answered or "unknown" in routes:
+        return "read_only_unknown"
+    # Every path must terminate at a root in this conversation.
+    visited = set()
+    for message_id in parents:
+        path = set()
+        while message_id is not None and message_id not in visited:
+            if message_id in path or message_id not in parents:
+                return "read_only_unknown"
+            path.add(message_id)
+            message_id = parents[message_id]
+        visited.update(path)
+    if "local" in routes:
+        return "read_only_mixed" if "cloud" in routes else "read_only_local"
+    return "eligible"
+
+
+def _continuations(conn: sqlite3.Connection, ids: list[str], partition: str) -> dict[str, Continuation]:
+    """Batch all branches, including nonterminal turns and legacy session links."""
+    sessions = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_sessions'"
+    ).fetchone()
+    result = {}
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        placeholders = ",".join("?" for _ in batch)
+        linked = set()
+        if sessions:
+            linked = {row[0] for row in conn.execute(
+                f"SELECT conversation_id FROM briefing_sessions WHERE conversation_id IN ({placeholders})",
+                batch,
+            )}
+        messages = {key: [] for key in batch}
+        for row in conn.execute(
+            f"""SELECT conversation_id,id,parent_message_id,role,request_metadata_json,
+                       json_type(response_metadata_json, '$.briefing_session_id')
+                FROM conversation_messages WHERE conversation_id IN ({placeholders})""", batch,
+        ):
+            messages[row[0]].append(row[1:])
+        for key, rows in messages.items():
+            result[key] = "read_only_briefing" if key in linked else _classify(rows, partition)
+    return result
 
 
 class ConversationStore:
@@ -180,8 +293,9 @@ class ConversationStore:
         return version
 
     @staticmethod
-    def _summary(row: sqlite3.Row | tuple[Any, ...]) -> ConversationSummary:
+    def _summary(row: sqlite3.Row | tuple[Any, ...], continuation: Continuation) -> ConversationSummary:
         return ConversationSummary(
+            continuation=continuation,
             id=UUID(str(row[0])), title=str(row[1]), partition=str(row[2]), origin=str(row[3]),
             agent=str(row[4]), selected_tool_names=_parse_json(row[5]), tool_profile_id=row[6],
             active_leaf_message_id=UUID(str(row[7])) if row[7] else None,
@@ -194,7 +308,7 @@ class ConversationStore:
             id=UUID(str(row[0])), conversation_id=UUID(str(row[1])),
             parent_message_id=UUID(str(row[2])) if row[2] else None,
             role=str(row[3]), content=str(row[4]), status=str(row[5]), agent=row[6],
-            request_metadata=_parse_json(row[7]), response_metadata=_parse_json(row[8]),
+            request_metadata=_metadata(row[7]), response_metadata=_metadata(row[8]),
             created_at=row[9], updated_at=row[10],
         )
 
@@ -255,31 +369,63 @@ class ConversationStore:
         return self._message(user_row), self._message(agent_row)
 
     def list(self, partition: str, archived: bool, *, project_scope_key: str | None = None) -> list[ConversationSummary]:
-        with self._connection() as conn:
+        with self._connection() as conn, conn:
+            conn.execute("BEGIN")
             rows = conn.execute(
                 "SELECT id,title,partition,origin,agent,selected_tool_names_json,tool_profile_id,active_leaf_message_id,created_at,updated_at,archived_at FROM conversations WHERE partition = ? AND project_scope_key IS ? AND archived_at IS %s ORDER BY updated_at DESC" % ("NOT NULL" if archived else "NULL"),
                 (partition, project_scope_key),
             ).fetchall()
-        return [self._summary(row) for row in rows]
+            states = _continuations(conn, [row[0] for row in rows], partition)
+        return [self._summary(row, states[row[0]]) for row in rows]
 
     def get_summary(self, conversation_id: UUID, partition: str, *, project_scope_key: str | None = None) -> ConversationSummary:
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT id,title,partition,origin,agent,selected_tool_names_json,tool_profile_id,active_leaf_message_id,created_at,updated_at,archived_at FROM conversations WHERE id = ? AND partition = ? AND project_scope_key IS ?",
-                (str(conversation_id), partition, project_scope_key),
-            ).fetchone()
+        with self._connection() as conn, conn:
+            conn.execute("BEGIN")
+            return self._read_summary(conn, conversation_id, partition, project_scope_key)
+
+    def _read_summary(
+        self, conn: sqlite3.Connection, conversation_id: UUID, partition: str, project_scope_key: str | None,
+    ) -> ConversationSummary:
+        row = conn.execute(
+            "SELECT id,title,partition,origin,agent,selected_tool_names_json,tool_profile_id,active_leaf_message_id,created_at,updated_at,archived_at FROM conversations WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+            (str(conversation_id), partition, project_scope_key),
+        ).fetchone()
         if row is None:
             raise ConversationNotFoundError("Conversation was not found.")
-        return self._summary(row)
+        return self._summary(row, _continuations(conn, [row[0]], partition)[row[0]])
 
     def detail(self, conversation_id: UUID, partition: str, *, project_scope_key: str | None = None) -> ConversationDetail:
-        summary = self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
-        with self._connection() as conn:
+        with self._connection() as conn, conn:
+            conn.execute("BEGIN")
+            summary = self._read_summary(conn, conversation_id, partition, project_scope_key)
             rows = conn.execute(
                 "SELECT id,conversation_id,parent_message_id,role,content,status,agent,request_metadata_json,response_metadata_json,created_at,updated_at FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
                 (str(conversation_id),),
             ).fetchall()
         return ConversationDetail(**summary.model_dump(), messages=[self._message(row) for row in rows])
+
+    def eligible_excerpts(
+        self, message_ids: list[str], partition: str, current: UUID,
+    ) -> dict[str, tuple[str, str]]:
+        """Resolve a bounded index result to canonical unscoped messages in one snapshot."""
+        if not message_ids:
+            return {}
+        placeholders = ",".join("?" for _ in message_ids)
+        with self._connection() as conn, conn:
+            conn.execute("BEGIN")
+            rows = conn.execute(
+                f"""SELECT m.id,c.id,m.content FROM conversation_messages m
+                    JOIN conversations c ON c.id=m.conversation_id
+                    WHERE m.id IN ({placeholders}) AND m.status='completed'
+                    AND c.partition=? AND c.project_scope_key IS NULL AND c.id<>?""",
+                (*message_ids, partition, str(current)),
+            ).fetchall()
+            states = _continuations(conn, list({row[1] for row in rows}), partition)
+            return {
+                message_id: (conversation_id, content)
+                for message_id, conversation_id, content in rows
+                if states[conversation_id] == "eligible"
+            }
 
     def completed_messages(self, partition: str | None = None) -> list[ConversationMessage]:
         """Return completed user/Agent messages for local secondary indexes."""
@@ -337,8 +483,11 @@ class ConversationStore:
         return str(row[0]) if row else None
 
     def active_history(self, conversation_id: UUID, partition: str, limit: int, *, project_scope_key: str | None = None) -> list[AgentMessage]:
-        summary = self.get_summary(conversation_id, partition, project_scope_key=project_scope_key)
-        with self._connection() as conn:
+        with self._connection() as conn, conn:
+            conn.execute("BEGIN")
+            summary = self._read_summary(conn, conversation_id, partition, project_scope_key)
+            if summary.continuation != "eligible":
+                return []
             return self._history(conn, conversation_id, summary.active_leaf_message_id, limit)
 
     def patch(self, conversation_id: UUID, partition: str, updates: dict[str, Any], *, project_scope_key: str | None = None) -> ConversationSummary:
@@ -566,9 +715,11 @@ class ConversationStore:
         now = utc_now_iso()
         canonical = _json(request_metadata)
         with self._connection() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             conversation = conn.execute("SELECT archived_at FROM conversations WHERE id = ? AND partition = ? AND project_scope_key IS ?", (str(conversation_id), partition, project_scope_key)).fetchone()
             if conversation is None:
                 raise ConversationNotFoundError("Conversation was not found.")
+            require_continuation(_continuations(conn, [str(conversation_id)], partition)[str(conversation_id)])
             if conversation[0] is not None:
                 raise ConversationConflictError("Archived conversations must be unarchived before starting a turn.")
             existing_agent = conn.execute("SELECT id,conversation_id,parent_message_id,role,content,status,agent,request_metadata_json,response_metadata_json,created_at,updated_at FROM conversation_messages WHERE id = ?", (str(agent_id),)).fetchone()

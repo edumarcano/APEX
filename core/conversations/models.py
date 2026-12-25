@@ -12,6 +12,9 @@ from core.project_scope import ProjectScope
 from core.agent.types import AgentKey, ApexEffort, LocalReasoningMode
 
 ConversationPartition = Literal["production", "sandbox"]
+Continuation = Literal[
+    "eligible", "read_only_local", "read_only_mixed", "read_only_unknown", "read_only_briefing",
+]
 ConversationOrigin = Literal["hud", "cli"]
 ConversationRole = Literal["user", "agent"]
 ConversationMessageStatus = Literal["pending", "completed", "failed", "interrupted"]
@@ -100,6 +103,7 @@ class ConversationMessage(BaseModel):
 
 
 class ConversationSummary(BaseModel):
+    continuation: Continuation
     id: UUID
     title: str
     partition: ConversationPartition
