@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from base64 import b64decode, urlsafe_b64encode
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -386,7 +386,9 @@ _SAVED_SOURCES = """
     )
 """
 _REFERENCE_ROWS = f"""
-    SELECT ref.*, p.id AS matched_pin, p.status AS pin_status, p.text AS pin_text, pin_repo.links_blocked AS pin_blocked,
+    SELECT ref.*, i.created_at AS github_created, i.published_at AS github_published,
+           p.created_at AS pin_created, p.updated_at AS pin_updated,
+           p.id AS matched_pin, p.status AS pin_status, p.text AS pin_text, pin_repo.links_blocked AS pin_blocked,
            {_GITHUB_FIELDS}
     FROM portfolio_references ref
     LEFT JOIN portfolio_items i ON ref.source_kind = 'github'
@@ -444,7 +446,7 @@ _LATEST_CACHED_ITEM = " UNION ALL ".join(
 )
 
 # Drive each event lookup from its repository so SQLite can use the indexed time bounds.
-_VISIBLE_ITEMS = f"""
+_VISIBLE_EVENTS = """
     WITH repositories AS (
         SELECT r.partition, r.project_id, r.id
         FROM portfolio_projects p
@@ -453,18 +455,21 @@ _VISIBLE_ITEMS = f"""
           AND (:project_id IS NULL OR p.id = :project_id)
     ),
     events AS (
-        SELECT i.partition, i.id, i.published_at AS event_at FROM repositories r
+        SELECT i.partition, i.id, i.published_at AS event_at, 'published' AS event FROM repositories r
         CROSS JOIN portfolio_items i ON (i.partition, i.project_id, i.repository_id) = (r.partition, r.project_id, r.id)
         WHERE i.kind = 'release' AND i.published_at BETWEEN :start AND :end
         UNION ALL
-        SELECT i.partition, i.id, i.created_at FROM repositories r
+        SELECT i.partition, i.id, i.created_at, 'created' FROM repositories r
         CROSS JOIN portfolio_items i ON (i.partition, i.project_id, i.repository_id) = (r.partition, r.project_id, r.id)
         WHERE i.kind = 'pull_request' AND i.created_at BETWEEN :start AND :end
         UNION ALL
-        SELECT i.partition, i.id, COALESCE(i.merged_at, i.closed_at) FROM repositories r
+        SELECT i.partition, i.id, COALESCE(i.merged_at, i.closed_at),
+               CASE WHEN i.merged_at IS NULL THEN 'closed' ELSE 'merged' END FROM repositories r
         CROSS JOIN portfolio_items i ON (i.partition, i.project_id, i.repository_id) = (r.partition, r.project_id, r.id)
         WHERE i.kind = 'pull_request' AND COALESCE(i.merged_at, i.closed_at) BETWEEN :start AND :end
-    ),
+    )
+"""
+_VISIBLE_ITEMS = _VISIBLE_EVENTS + f""",
     visible AS (
         SELECT partition, id, MAX(event_at) AS latest_at FROM events GROUP BY partition, id
     )
@@ -1067,7 +1072,10 @@ class PortfolioStore:
             raise PortfolioStoreError("Missing project Desk.")
         return row
 
-    def _desk_snapshot(self, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str) -> dict:
+    def _desk_snapshot(
+        self, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str,
+        *, project_reference: Callable[[sqlite3.Row], dict] | None = None,
+    ) -> dict:
         keys = scope, project_id
         row = self._desk_choices(conn, keys)
         rows = conn.execute(
@@ -1075,7 +1083,8 @@ class PortfolioStore:
                 ON (d.partition, d.project_id, d.reference_id) = (ref.partition, ref.project_id, ref.id)
                 WHERE (d.partition, d.project_id) = (?, ?) ORDER BY d.position""", keys,
         )
-        items = [self._reference(row_item) for row_item in rows]
+        project = project_reference or self._reference
+        items = [project(row_item) for row_item in rows]
         waiting = None
         if row["waiting_reference_id"] or row["waiting_reason"]:
             waiting = WaitingChoice(reference_id=row["waiting_reference_id"], reason=row["waiting_reason"])

@@ -8,11 +8,12 @@ from unittest.mock import patch
 
 from core.agent.capabilities import CapabilityError, invoke_capability
 from core.portfolio.lynx import (
-    get_project_activity,
-    get_project_desk,
-    get_project_item,
-    list_portfolio_projects,
-    search_project_library,
+    PROJECT_TOOLS,
+    list_projects,
+    read_activity,
+    read_desk,
+    read_item,
+    search_library,
 )
 from core.portfolio.notion import NotionService
 from core.portfolio.notion_client import NotionClient, NotionNote, NotionPage
@@ -38,51 +39,51 @@ class PortfolioEvidenceTests(unittest.TestCase):
         self.all = ProjectAccess(ProjectScope(kind="all"), "production", self.store)
 
     def search(self, query):
-        return search_project_library(self.access, project_id="beacon", query=query)["items"]
+        return search_library(self.access, project_id="beacon", query=query)["items"]
 
     def test_registry_worker_preserves_scope_and_uses_read_only_storage(self):
         self.conn.execute("PRAGMA query_only=ON")
         with bind_project(self.access):
             for name, args, field in (
-                ("list_portfolio_projects", {}, "projects"),
-                ("get_project_desk", {"project_id": "beacon"}, "queue"),
-                ("get_project_item", {"project_id": "beacon", "kind": "pin", "item_id": "beacon-pin"}, "text"),
-                ("search_project_library", {"project_id": "beacon", "query": "plan"}, "items"),
-                ("get_project_activity", {"project_id": "beacon"}, "items"),
+                ("list_projects", {}, "projects"),
+                ("read_desk", {"project_id": "beacon"}, "queue"),
+                ("read_item", {"project_id": "beacon", "kind": "pin", "item_id": "beacon-pin"}, "text"),
+                ("search_library", {"project_id": "beacon", "query": "plan"}, "items"),
+                ("read_activity", {"project_id": "beacon"}, "items"),
             ):
                 with self.subTest(name=name):
                     result = invoke_capability(name, args)
                     self.assertIn(field, result)
                     self.assertNotIn("cedar", json.dumps(result))
             with self.assertRaises(CapabilityError):
-                invoke_capability("get_project_desk", {"project_id": "cedar"})
+                invoke_capability("read_desk", {"project_id": "cedar"})
 
     def test_scope_and_tracking_checked_on_each_read(self):
-        project, = list_portfolio_projects(self.access)["projects"]
+        project, = list_projects(self.access)["projects"]
         self.assertEqual(project["project_id"], "beacon")
         for tool, extra in (
-            (get_project_desk, {}), (get_project_activity, {}), (search_project_library, {"query": ""}),
-            (get_project_item, {"kind": "pin", "item_id": "atlas-pin"}),
+            (read_desk, {}), (read_activity, {}), (search_library, {"query": ""}),
+            (read_item, {"kind": "pin", "item_id": "atlas-pin"}),
         ):
             with self.subTest(tool=tool), self.assertRaises(PermissionError):
                 tool(self.access, project_id="atlas", **extra)
-        self.assertFalse(get_project_item(
+        self.assertFalse(read_item(
             self.access, project_id="beacon", kind="pin", item_id="atlas-pin",
         )["available"])
         with self.conn:
             self.conn.execute("UPDATE portfolio_projects SET tracked=0 WHERE id='beacon'")
         with self.assertRaises(PermissionError):
-            list_portfolio_projects(self.access)
+            list_projects(self.access)
         with self.assertRaises(PermissionError):
-            get_project_desk(self.all, project_id="beacon")
-        self.assertNotIn("beacon", json.dumps(list_portfolio_projects(self.all)))
+            read_desk(self.all, project_id="beacon")
+        self.assertNotIn("beacon", json.dumps(list_projects(self.all)))
 
     def test_mode_change_and_demo_partition(self):
         self.store.seed_synthetic(NOW)
         self.enterContext(patch("core.config.DEMO_MODE", True))
         with self.assertRaises(PermissionError):
-            list_portfolio_projects(self.all)
-        projects = list_portfolio_projects(ProjectAccess(self.all.scope, "demo", self.store))["projects"]
+            list_projects(self.all)
+        projects = list_projects(ProjectAccess(self.all.scope, "demo", self.store))["projects"]
         self.assertTrue(projects)
         self.assertNotIn("beacon", json.dumps(projects))
 
@@ -93,7 +94,7 @@ class PortfolioEvidenceTests(unittest.TestCase):
                               "('production','cedar','saved-plan','Other role','link','codex://private')")
             self.conn.execute("INSERT INTO portfolio_project_choices VALUES "
                               "('production','cedar',NULL,'saved-plan',NULL,NULL)")
-        beacon, cedar, atlas = list_portfolio_projects(self.all)["projects"]
+        beacon, cedar, atlas = list_projects(self.all)["projects"]
         self.assertEqual([beacon["bucket"], cedar["bucket"], atlas["bucket"]], ["in_focus", "on_deck", "paused"])
         self.assertTrue(atlas["paused"])
         self.assertEqual(beacon["start_here"]["project_id"], "beacon")
@@ -102,14 +103,14 @@ class PortfolioEvidenceTests(unittest.TestCase):
         self.assertEqual(beacon["confirmed_open_issues"], 1)
         with self.conn:
             self.conn.execute("UPDATE portfolio_open_work SET confirmed=0")
-        self.assertEqual(list_portfolio_projects(self.access)["projects"][0]["confirmed_open_issues"], 0)
+        self.assertEqual(list_projects(self.access)["projects"][0]["confirmed_open_issues"], 0)
 
     def test_desk_orders_roles_and_deduplicates_private_pins(self):
         with self.conn:
             self.conn.execute("""INSERT INTO portfolio_pins
                 (partition,id,project_id,text,created_at,updated_at,revision,status)
                 VALUES ('production','another','beacon','Unplaced',?,?,1,'note')""", (NOW.isoformat(), NOW.isoformat()))
-        desk = get_project_desk(self.access, project_id="beacon")
+        desk = read_desk(self.access, project_id="beacon")
         self.assertEqual(desk["queue"][:2], [desk["start_here"], desk["waiting"]])
         self.assertEqual(desk["queue"][2]["pin_id"], "beacon-pin")
         self.assertEqual([pin["text"] for pin in desk["pins"]], ["Unplaced"])
@@ -131,23 +132,26 @@ class PortfolioEvidenceTests(unittest.TestCase):
         generation = service.map_page(KEYS, f"https://www.notion.so/{page.id}").source.generation
         with patch.object(NotionClient, "read", return_value=page):
             notes = service.refresh(KEYS, generation).notes
-        before = self.search("")
+        before = self.search("Keep this")
+        saved = [read_item(self.access, project_id="beacon", kind="reference", item_id=ref)
+                 for ref in ("thread", "file", "saved-plan")]
+        self.assertEqual([item["title"] for item in saved], ["Discussion", "Plan.md", "Original plan"])
         note = next(note for note in notes if note.title == "Keep this")
         service.decide(KEYS, note.id, note.version, "keep")
-        after = self.search("")
+        after = self.search("Keep this")
         self.assertEqual(len(after), len(before) + 1)
         kept, = self.search("KEEP THIS")
         self.assertEqual(kept["url"], note.url)
         for secret in ("hidden-locator", "feeebbbb", "example.test", "Hidden preview", "Pending", "Notebook"):
             self.assertEqual(self.search(secret), [])
-            self.assertNotIn(secret, json.dumps([before, after, list_portfolio_projects(self.access)]))
+            self.assertNotIn(secret, json.dumps([before, after, saved, list_projects(self.access)]))
         for item in after:
             citation = {key: item[key] for key in ("project_id", "kind", "item_id")}
-            self.assertEqual(get_project_item(self.access, **citation), item)
+            self.assertEqual(read_item(self.access, **citation)["url"], item["url"])
         issue, = self.search("example/beacon#11")
         self.assertEqual(issue["state"], "open")
 
-    def test_activity_deduplicates_events_and_supports_typed_lookup(self):
+    def test_activity_separates_events_and_supports_typed_lookup(self):
         with self.conn:
             for number in (1, 90):
                 created = NOW - timedelta(days=number)
@@ -157,10 +161,10 @@ class PortfolioEvidenceTests(unittest.TestCase):
                     (f"pr-{number}", str(number), f"https://github.com/example/beacon/pull/{number}",
                      created.isoformat(), (created + timedelta(hours=1)).isoformat()))
         with patch("core.portfolio.lynx.utc_now", return_value=NOW):
-            items = get_project_activity(self.access, project_id="beacon")["items"]
-        self.assertEqual([item["item_kind"] for item in items], ["pull_request", "release"])
+            items = read_activity(self.access, project_id="beacon")["items"]
+        self.assertEqual([item["event"] for item in items], ["merged", "created", "published"])
         for item in items:
-            detail = get_project_item(self.access, project_id="beacon", kind=item["kind"], item_id=item["item_id"])
+            detail = read_item(self.access, project_id="beacon", kind=item["kind"], item_id=item["item_id"])
             self.assertEqual(detail["title"], item["title"])
 
     def test_bounded_results_filter_before_limiting(self):
@@ -168,7 +172,7 @@ class PortfolioEvidenceTests(unittest.TestCase):
             self.conn.executemany("INSERT INTO portfolio_references VALUES ('production','beacon',?,?,'link',?)", [
                 (f"link-{i}", f"Link {i}", f"https://example.test/{i}") for i in range(50)
             ])
-        result = search_project_library(self.access, project_id="beacon", query="Link")
+        result = search_library(self.access, project_id="beacon", query="Link")
         self.assertTrue(result["truncated"])
         self.assertLess(len(result["items"]), 50)
         self.assertEqual(self.search("Link 49")[0]["item_id"], "link-49")
@@ -177,16 +181,125 @@ class PortfolioEvidenceTests(unittest.TestCase):
         text = "a" * 512 + " Do not deploy"
         with self.conn:
             self.conn.execute("UPDATE portfolio_pins SET text=? WHERE id='beacon-pin'", (text,))
-        desk = get_project_desk(self.access, project_id="beacon")
+        desk = read_desk(self.access, project_id="beacon")
         preview = next(item for item in desk["queue"] if item.get("pin_id") == "beacon-pin")
         self.assertTrue(preview["truncated"])
-        full = get_project_item(self.access, project_id="beacon", kind="pin", item_id=preview["pin_id"])
+        full = read_item(self.access, project_id="beacon", kind="pin", item_id=preview["pin_id"])
         self.assertEqual(full["text"], text)
 
     def test_escaped_pin_text_fits_the_native_tool_budget_without_losing_identity(self):
         with self.conn:
             self.conn.execute("UPDATE portfolio_pins SET text=? WHERE id='beacon-pin'", ("\U0001f4dd" * 2000,))
-        item = get_project_item(self.access, project_id="beacon", kind="pin", item_id="beacon-pin")
+        item = read_item(self.access, project_id="beacon", kind="pin", item_id="beacon-pin")
         self.assertLessEqual(len(json.dumps(item)), 8000)
         self.assertTrue(item["truncated"])
         self.assertEqual(item["item_id"], "beacon-pin")
+
+    def test_activity_filters_each_event_before_limiting_and_clips_to_cache(self):
+        with self.conn:
+            self.conn.executemany("""INSERT INTO portfolio_items
+                (partition,project_id,id,repository_id,kind,source_id,title,url,created_at,merged_at)
+                VALUES ('production','beacon',?,'beacon-repo','pull_request',?,'Title',?,?,?)""", [
+                (f"pr-{i}", str(i), f"https://github.com/example/beacon/pull/{i}",
+                 (NOW - timedelta(days=70)).isoformat(), (NOW - timedelta(hours=i)).isoformat())
+                for i in range(1, 51)
+            ])
+        with patch("core.portfolio.lynx.utc_now", return_value=NOW):
+            result = read_activity(self.access, project_id="beacon", since="2026-11-28", until="2026-11-28")
+            outside = read_activity(self.access, project_id="beacon", until="2025-01-01")
+        self.assertEqual([(e["item_id"], e["event"]) for e in result["items"]],
+                         [("pr-49", "merged"), ("pr-50", "merged")])
+        self.assertFalse(outside["available"])
+        self.assertIsNone(outside["window_start"])
+
+    def test_search_subtypes_and_late_pin_match_round_trip(self):
+        text = "x" * 1500 + " Needle"
+        with self.conn:
+            self.conn.execute("""INSERT INTO portfolio_pins
+                (partition,id,project_id,text,created_at,updated_at,revision,status)
+                VALUES ('production','standalone','beacon',?,?,?,1,'note')""",
+                (text, NOW.isoformat(), NOW.isoformat()))
+        for kind, term, identity in (("pin", "Needle", "pin"), ("issue", "approval", "github"),
+                                    ("release", "v1", "github"), ("reference", "plan", "reference")):
+            with self.subTest(kind=kind):
+                hit, = search_library(self.access, project_id="beacon", query=f" {term} ", kind=kind)["items"]
+                self.assertEqual(hit["kind"], identity)
+                self.assertIn(term, hit["excerpt"])
+                detail = read_item(self.access, **{key: hit[key] for key in ("project_id", "kind", "item_id")})
+                self.assertTrue(detail["available"])
+                if kind == "pin":
+                    self.assertEqual(detail["text"], text)
+                    self.assertTrue(hit["truncated"])
+
+    def test_strict_arguments(self):
+        for tool, args in (
+            (read_activity, {"since": "2026-02-29"}), (read_activity, {"until": "20260101"}),
+            (read_activity, {"since": "2026-02-01", "until": "2026-01-01"}),
+            (read_activity, {"since": None}), (search_library, {"query": " "}),
+            (search_library, {"query": "x"*501}), (search_library, {"query": 1}),
+            (search_library, {"query": "test", "kind": "github"}),
+            (read_item, {"kind": "issue", "item_id": "beacon-issue"}),
+            (read_item, {"kind": "pin", "item_id": "x"*513}),
+        ):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                tool(self.access, project_id="beacon", **args)
+        with self.assertRaises(ValueError):
+            read_desk(self.all, project_id="x"*129)
+
+    def test_mapping_runs_minimal_arguments_under_sqlite_query_only(self):
+        self.conn.execute("PRAGMA query_only=ON")
+        for name, args in (
+            ("list_projects", {}), ("read_desk", {"project_id": "beacon"}),
+            ("search_library", {"project_id": "beacon", "query": "plan"}),
+            ("read_item", {"project_id": "beacon", "kind": "pin", "item_id": "beacon-pin"}),
+            ("read_activity", {"project_id": "beacon"}),
+        ):
+            tool = PROJECT_TOOLS[name]
+            self.assertEqual(set(tool.input_schema["required"]), set(args))
+            self.assertFalse(tool.input_schema["additionalProperties"])
+            result = tool.handler(self.access, **args)
+            self.assertIn("beacon", json.dumps(result))
+            self.assertNotIn("atlas", json.dumps(result))
+
+    def test_stale_partial_and_unavailable_coverage_are_distinct(self):
+        with self.conn:
+            self.conn.execute("UPDATE portfolio_repositories SET status='partial' WHERE id='beacon-repo'")
+        with patch("core.portfolio.lynx.utc_now", return_value=NOW):
+            project, = list_projects(self.access)["projects"]
+            activity = read_activity(self.access, project_id="beacon")
+        self.assertEqual(project["latest_activity_at"], activity["items"][0]["occurred_at"])
+        self.assertEqual(project["coverage"]["activity"], activity["coverage"])
+        self.assertEqual(activity["coverage"]["status"], "partial")
+        self.assertTrue(activity["coverage"]["stale"])
+        self.assertEqual(project["coverage"]["pull_request"]["status"], "unavailable")
+
+    def test_invalidated_repository_hides_saved_title_and_link(self):
+        with self.conn:
+            self.conn.execute("UPDATE portfolio_repositories SET links_blocked=1 WHERE id='beacon-repo'")
+        unavailable = read_item(self.access, project_id="beacon", kind="reference", item_id="saved-review")
+        self.assertFalse(unavailable["available"])
+        self.assertFalse(read_item(self.access, project_id="beacon", kind="github", item_id="beacon-issue")["available"])
+        desk = read_desk(self.access, project_id="beacon")
+        self.assertEqual(desk["waiting"], unavailable)
+        for private in ("Issue for review", "Waiting for approval", "example/beacon"):
+            self.assertEqual(self.search(private), [])
+            self.assertNotIn(private, json.dumps(desk))
+
+    def test_long_queue_preserves_roles_and_marks_shortened_unicode(self):
+        with self.conn:
+            self.conn.execute("UPDATE portfolio_desk_items SET position=position+50 WHERE project_id='beacon'")
+            self.conn.execute("UPDATE portfolio_references SET title=? WHERE id IN ('saved-plan','saved-review')",
+                              ("\U0001f4dd" * 512,))
+            for i in range(30):
+                self.conn.execute("INSERT INTO portfolio_references VALUES ('production','beacon',?,?,'link',?)",
+                                  (f"link-{i}", f"Link {i}", f"https://example.test/{i}"))
+                self.conn.execute("INSERT INTO portfolio_desk_items VALUES ('production','beacon',?,?)",
+                                  (f"link-{i}", i))
+        desk = read_desk(self.access, project_id="beacon")
+        self.assertLessEqual(len(json.dumps(desk)), 8000)
+        self.assertTrue(desk["truncated"])
+        self.assertLessEqual(len(desk["queue"]), 25)
+        self.assertTrue(desk["start_here"]["truncated"])
+        self.assertEqual(desk["start_here"]["item_id"], "saved-plan")
+        self.assertEqual(desk["waiting"]["item_id"], "saved-review")
+        self.assertEqual(desk["waiting_reason"], "Review pending")
