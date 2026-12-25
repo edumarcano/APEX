@@ -116,8 +116,8 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             p.stop()
         self._temp_dir.cleanup()
 
-    def test_saved_google_tools_cannot_restore_disabled_catalog_entries(self) -> None:
-        hidden = {"search_gmail", "get_gmail_message", "get_upcoming_calendar_events"}
+    def test_saved_profiles_cannot_restore_disabled_or_retired_catalog_entries(self) -> None:
+        hidden = {"get_briefing_history", "search_gmail", "get_gmail_message", "get_upcoming_calendar_events"}
         profile = ToolProfile(id="old", name="Old", tool_names=tuple(sorted(hidden)))
         self.store.apply_patch(SettingsPatch(tool_profiles=ToolProfilesPatch(
             custom_profiles=(profile,), default_profile_by_runtime={"cloud": "old"},
@@ -153,10 +153,11 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         )
 
     def test_effective_model_controls_query_and_preflight_tool_defaults(self) -> None:
+        self.enterContext(patch("core.agent.tool_catalog._native_availability", return_value=(True, None)))
         cloud_default = ToolProfile(
             id="cloud_default",
             name="Cloud default",
-            tool_names=("get_briefing_history",),
+            tool_names=("search_apex_docs",),
         )
         self.store.apply_patch(
             SettingsPatch(
@@ -183,7 +184,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         )
         self.assertEqual(
             cloud_response.resolved_tool_selection.offered_tool_names,
-            ["get_briefing_history"],
+            ["search_apex_docs"],
         )
         cloud_preflight = build_tool_preflight(
             ToolPreflightRequest(
@@ -313,7 +314,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             "core.agent.tool_catalog.is_dev_mode", return_value=True
         ):
             store.return_value.get_snapshot.return_value = snapshot
-            selection = resolve_selected_tools("apex", ["get_briefing_history"], model_id="z-ai/glm-5.3-flash")
+            selection = resolve_selected_tools("apex", ["get_upcoming_calendar_events"], model_id="z-ai/glm-5.3-flash")
         self.assertEqual(selection.descriptors, ())
         self.assertEqual(selection.diagnostics.rejected_tools[0].code, "policy")
 
@@ -321,6 +322,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         self.store.apply_patch(
             SettingsPatch.model_validate({"ask_apex": {"sandbox_mode": True}})
         )
+        self.store.apply_patch(SettingsPatch(features={"calendar": True}))
         accepted_partition = "sandbox"
         self.store.apply_patch(
             SettingsPatch.model_validate({"ask_apex": {"sandbox_mode": False}})
@@ -331,13 +333,13 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         ):
             selection = resolve_selected_tools(
                 "apex",
-                ["get_briefing_history"],
+                ["get_upcoming_calendar_events"],
                 model_id="z-ai/glm-5.3-flash",
                 execution_partition=accepted_partition,
             )
 
         self.assertEqual(selection.descriptors, ())
-        self.assertEqual(selection.diagnostics.rejected_tool_names, ["get_briefing_history"])
+        self.assertEqual(selection.diagnostics.rejected_tool_names, ["get_upcoming_calendar_events"])
         self.assertEqual(selection.diagnostics.rejected_tools[0].code, "policy")
 
     def test_sandbox_catalog_disables_personal_native_tools(self) -> None:
@@ -353,12 +355,12 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             store.return_value.get_snapshot.return_value = snapshot
             catalog = build_tool_catalog("apex", model_id="z-ai/glm-5.3-flash")
 
-        history = next(
-            tool for tool in catalog.tools if tool.name == "get_briefing_history"
+        calendar = next(
+            tool for tool in catalog.tools if tool.name == "get_upcoming_calendar_events"
         )
-        self.assertFalse(history.available)
-        self.assertFalse(history.allowed_for_agent)
-        self.assertIn("selected Agent policy", history.unavailable_reason or "")
+        self.assertFalse(calendar.available)
+        self.assertFalse(calendar.allowed_for_agent)
+        self.assertIn("selected Agent policy", calendar.unavailable_reason or "")
 
     def test_sandbox_allows_local_documentation_search(self) -> None:
         self.assertTrue(is_sandbox_capability_allowed("search_apex_docs"))
@@ -520,6 +522,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
         self.assertEqual(result.selection.rejected_tools[0].code, "invalid")
 
     def test_preflight_profile_only_resolution_preserves_empty_and_dynamic_profiles(self) -> None:
+        self.enterContext(patch("core.agent.tool_catalog._native_availability", return_value=(True, None)))
         no_tools = build_tool_preflight(
             ToolPreflightRequest(agent="apex", model_id="z-ai/glm-5.3-flash", tool_profile_id="no_tools")
         )
@@ -595,6 +598,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             )
 
     def test_profile_only_custom_selection_keeps_stale_references_strict(self) -> None:
+        self.enterContext(patch("core.agent.tool_catalog._native_availability", return_value=(True, None)))
         with tempfile.TemporaryDirectory(prefix="apex_tool_profile_resolution_") as directory:
             root = Path(directory)
             config_path = root / "config.json"
@@ -607,7 +611,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             profile = ToolProfile(
                 id="stale_custom",
                 name="Stale Custom",
-                tool_names=("get_briefing_history", "missing_mcp_tool"),
+                tool_names=("search_apex_docs", "missing_mcp_tool"),
             )
             store.apply_patch(
                 SettingsPatch(
@@ -628,7 +632,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
             selection.diagnostics.active_profile_id,
             "stale_custom",
         )
-        self.assertIn("get_briefing_history", selection.diagnostics.offered_tool_names)
+        self.assertIn("search_apex_docs", selection.diagnostics.offered_tool_names)
         self.assertEqual(selection.diagnostics.rejected_tool_names, ["missing_mcp_tool"])
 
     def test_profile_routes_edit_default_and_delete_saved_profiles(self) -> None:
@@ -690,6 +694,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                 config_path=config_path,
                 local_config_path=local_path,
             )
+            store.apply_patch(SettingsPatch(features={"calendar": True}))
             with (
                 patch(
                     "core.api.routers.cortex.get_settings_store",
@@ -704,7 +709,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                     ToolProfileCreateRequest(
                         id="explicit_one",
                         name="  Shared   Display   Name  ",
-                        tool_names=[" get_briefing_history ", "get_briefing_history", ""],
+                        tool_names=[" get_upcoming_calendar_events ", "get_upcoming_calendar_events", ""],
                     )
                 )
                 second = create_tool_profile(
@@ -717,7 +722,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                 resolved_dynamic_names = resolve_profile_names(
                     "all_allowed",
                     available_names={
-                        "get_briefing_history",
+                        "get_upcoming_calendar_events",
                         "search_apex_docs",
                     },
                 )
@@ -766,7 +771,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                     "explicit_one",
                     ToolProfileUpdateRequest(
                         name="  Updated   Name ",
-                        tool_names=[" get_briefing_history ", "missing_tool"],
+                        tool_names=[" get_upcoming_calendar_events ", "missing_tool"],
                     ),
                 )
                 self.assertEqual(updated.affected_profile_id, "explicit_one")
@@ -778,7 +783,7 @@ class UnifiedToolSelectionTests(unittest.TestCase):
                 self.assertEqual(updated_profile.name, "Updated Name")
                 self.assertEqual(
                     updated_profile.tool_names,
-                    ["get_briefing_history", "missing_tool"],
+                    ["get_upcoming_calendar_events", "missing_tool"],
                 )
 
                 with self.assertRaises(HTTPException) as blank_update:

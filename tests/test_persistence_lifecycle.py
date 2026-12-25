@@ -382,7 +382,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
             "set_conversation_service",
             "set_run_service",
             "set_run_coordinator",
-            "set_briefing_service",
             "set_briefing_session_queries",
             "set_retrieval_service",
             "set_knowledge_service",

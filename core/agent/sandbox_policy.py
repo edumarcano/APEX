@@ -8,7 +8,7 @@ from core.agent.capabilities import CapabilityDescriptor
 from core.agent.tools import PROJECT_TOOL_NAMES
 from core.project_scope import current_access
 
-_SCOPED_TOOLS = frozenset({"get_briefing_history", *PROJECT_TOOL_NAMES})
+_SCOPED_TOOLS = frozenset(PROJECT_TOOL_NAMES)
 _SANDBOX_MCP_PREFIXES = ("brave_",)
 
 

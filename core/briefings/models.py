@@ -26,15 +26,12 @@ EvidenceTrust = Literal["observed", "accepted", "pending", "untrusted", "unknown
 EvidenceIdentityKind = Literal["provider", "content", "masked", "fixture", "unknown"]
 EvidenceRevisionKind = Literal["provider", "content", "none"]
 CoverageStatus = Literal["complete", "partial", "unavailable", "disabled", "failed"]
-BriefingStage = Literal["preparing", "collecting", "selecting", "investigating", "synthesizing", "persisting"]
-BriefingStageState = Literal["started", "completed", "failed", "cancelled"]
 SpeechDeliveryStatus = Literal[
     "not_requested", "preparing", "ready", "unavailable", "cancelled"
 ]
 
 MAX_ARTIFACT_BYTES = 64 * 1024
 MAX_EVIDENCE_BYTES = 256 * 1024
-MAX_PROMPT_BYTES = 128 * 1024
 MAX_OUTPUT_TOKENS = 16384
 NORMALIZATION_VERSION = 1
 MAX_EVIDENCE_COUNT = 50
@@ -82,49 +79,9 @@ BUILTIN_BRIEFING_PROFILES: dict[BriefingProfileId, BuiltinBriefingProfile] = {
     ),
 }
 
-AVAILABLE_BRIEFING_PROFILES: frozenset[BriefingProfileId] = frozenset({"daily", "catch_up", "deep"})
-UNAVAILABLE_BRIEFING_PROFILE_REASON = "This briefing profile is not available in this release."
-
-
-class BriefingProfileSummary(BaseModel):
-    """Public catalog entry for a built-in profile and whether it can generate."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    id: BriefingProfileId
-    label: str
-    purpose: str
-    investigation_required: bool
-    available: bool
-    unavailable_reason: str | None = None
-
-
-def briefing_profile_catalog(*, demo_mode: bool = False) -> list[BriefingProfileSummary]:
-    """Return built-in profiles in stable definition order with availability."""
-    available_profiles = (
-        AVAILABLE_BRIEFING_PROFILES - {"deep"} if demo_mode else AVAILABLE_BRIEFING_PROFILES
-    )
-    return [
-        BriefingProfileSummary(
-            id=profile.id,
-            label=profile.label,
-            purpose=profile.purpose,
-            investigation_required=profile.investigation_required,
-            available=profile.id in available_profiles,
-            unavailable_reason=(
-                None if profile.id in available_profiles else (
-                    "Deep briefings are unavailable in demo mode."
-                    if demo_mode and profile.id == "deep"
-                    else UNAVAILABLE_BRIEFING_PROFILE_REASON
-                )
-            ),
-        )
-        for profile in BUILTIN_BRIEFING_PROFILES.values()
-    ]
-
 
 class BriefingGenerationRequest(BaseModel):
-    """Internal generation request; partition, limits, and identity stay server-owned."""
+    """Original request preserved in the session snapshot."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -165,9 +122,6 @@ class BriefingGenerationConfiguration(BaseModel):
     model: BriefingModelConfiguration
     origin: BriefingOrigin
     execution_kind: Literal["model", "demo"] = "model"
-
-
-BriefingSessionGenerateRequest = BriefingGenerationRequest
 
 
 class ExistingRecordReference(BaseModel):
@@ -306,15 +260,6 @@ class BriefingInvestigationMetadata(BaseModel):
         if any(not item.strip() or len(item) > 240 for item in value):
             raise ValueError("Each investigation limitation must contain 1 to 240 characters.")
         return value
-
-
-class BriefingStageProgress(BaseModel):
-    """Current process-local stage exposed while a saved session is running."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    stage: BriefingStage
-    state: BriefingStageState
 
 
 class BriefingSessionHistory(BaseModel):
@@ -457,7 +402,6 @@ class BriefingSessionDetail(BaseModel):
     created_at: datetime
     presented_at: datetime | None = None
     speech_status: SpeechDeliveryStatus = "not_requested"
-    active_stage: BriefingStageProgress | None = None
 
 
 def build_canonical_artifact(

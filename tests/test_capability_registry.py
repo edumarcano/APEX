@@ -46,12 +46,12 @@ class CapabilityRegistryTests(unittest.TestCase):
         ):
             store.return_value.get_snapshot.return_value.features.calendar = True
             self.assertEqual({item.name for item in list_agent_capabilities()}, {
-                "search_apex_docs", "get_upcoming_calendar_events", "get_briefing_history",
+                "search_apex_docs", "get_upcoming_calendar_events",
             })
             with bind_project(access):
                 capabilities = list_agent_capabilities()
         self.assertEqual({item.name for item in capabilities}, {
-            "search_apex_docs", "get_upcoming_calendar_events", "get_briefing_history",
+            "search_apex_docs", "get_upcoming_calendar_events",
             "list_portfolio_projects", "get_project_desk", "search_project_library",
             "get_project_item", "get_project_activity",
         })
@@ -86,15 +86,6 @@ class CapabilityRegistryTests(unittest.TestCase):
             self.assertEqual(asyncio.run(invoke()), access.key)
         self.assertIsNone(asyncio.run(invoke()))
 
-    def test_briefing_history_fails_closed_on_foreign_or_missing_key(self) -> None:
-        access = ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock())
-        with bind_project(access), mock.patch("core.project_scope._mode_for", return_value="production"), mock.patch(
-            "core.briefings.service.get_briefing_session_queries"
-        ) as queries:
-            for key in (None, "production:project:other", "sandbox:all"):
-                queries.return_value.completed_history.return_value = [mock.Mock(project_scope_key=key, artifact=None)]
-                self.assertIn("error", invoke_capability("get_briefing_history"))
-
     def test_calendar_capability_defaults_to_fourteen_days(self) -> None:
         calendar = get_capability_descriptor("get_upcoming_calendar_events")
         self.assertIsNotNone(calendar)
@@ -115,7 +106,7 @@ class CapabilityRegistryTests(unittest.TestCase):
 
     def test_retired_tools_have_no_invocation_descriptor(self) -> None:
         for name in (
-            "search_gmail", "get_gmail_message", "get_active_reminders", "remember_personal_context",
+            "get_briefing_history", "search_gmail", "get_gmail_message", "get_active_reminders", "remember_personal_context",
             "search_activity_reports", "get_activity_report", "get_weather_forecast",
             "get_f1_driver_standings", "get_f1_season_calendar", "list_microsoft_todo_lists",
             "list_microsoft_todo_tasks", "create_microsoft_todo_task", "update_microsoft_todo_task",
@@ -126,7 +117,7 @@ class CapabilityRegistryTests(unittest.TestCase):
 
     def test_duplicate_registration_is_rejected(self) -> None:
         descriptor = CapabilityDescriptor(
-            name="get_briefing_history",
+            name="search_apex_docs",
             title="Duplicate",
             description="Duplicate registration should fail.",
             input_schema={"type": "object", "properties": {}},
@@ -199,16 +190,10 @@ class CapabilityRegistryTests(unittest.TestCase):
             namespaced_capability_name("github", "List-Issues")
 
     def test_gemini_and_ollama_schemas_are_equivalent(self) -> None:
-        capabilities = list_agent_capabilities()
-        history = next(
-            capability
-            for capability in capabilities
-            if capability.name == "get_briefing_history"
-        )
-
-        gemini_tools = _descriptors_to_gemini_tools([history])
+        calendar = get_capability_descriptor("get_upcoming_calendar_events")
+        gemini_tools = _descriptors_to_gemini_tools([calendar])
         gemini_declaration = gemini_tools[0].function_declarations[0]
-        ollama_schema = descriptor_to_openai_schema(history)
+        ollama_schema = descriptor_to_openai_schema(calendar)
 
         self.assertEqual(gemini_declaration.name, ollama_schema["function"]["name"])
         self.assertEqual(
@@ -220,23 +205,23 @@ class CapabilityRegistryTests(unittest.TestCase):
             ollama_schema["function"]["parameters"],
         )
         self.assertEqual(
-            ollama_schema["function"]["parameters"]["properties"]["limit"]["maximum"],
-            5,
+            ollama_schema["function"]["parameters"]["properties"]["days"]["maximum"],
+            14,
         )
 
     def test_invoke_clamps_integer_bounds_and_applies_defaults(self) -> None:
-        with mock.patch("core.briefings.service.get_briefing_session_queries") as queries:
-            queries.return_value.completed_history.return_value = []
-            invoke_capability("get_briefing_history", {"limit": 99})
-            invoke_capability("get_briefing_history", {"limit": 0})
-            invoke_capability("get_briefing_history", {})
-            self.assertEqual(queries.return_value.completed_history.call_args_list, [
-                mock.call(limit=5), mock.call(limit=1), mock.call(limit=5),
-            ])
+        registry = CapabilityRegistry()
+        handler = mock.Mock(return_value={})
+        registry.register(get_capability_descriptor("get_upcoming_calendar_events"), handler)
+        for arguments in ({"days": 99}, {"days": 0}, {}):
+            registry.invoke("get_upcoming_calendar_events", arguments)
+        self.assertEqual(handler.call_args_list, [
+            mock.call(days=14), mock.call(days=1), mock.call(days=14),
+        ])
 
     def test_invoke_invalid_input_and_unavailable_categories(self) -> None:
         with self.assertRaises(CapabilityError) as missing:
-            invoke_capability("get_briefing_history", {"unexpected": True})
+            invoke_capability("search_apex_docs", {"unexpected": True})
         self.assertEqual(
             missing.exception.category,
             CapabilityErrorCategory.INVALID_INPUT,

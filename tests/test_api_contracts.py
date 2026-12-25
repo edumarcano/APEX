@@ -106,8 +106,16 @@ class ApiHttpContractTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertNotIn(path, paths)
-        self.assertIn("/api/v1/briefing-sessions", paths)
-        self.assertIn("/api/v1/briefing-sessions/{session_id}", paths)
+        root = "/api/v1/briefing-sessions"
+        self.assertNotIn("/api/v1/briefing-profiles", paths)
+        self.assertEqual(
+            {path: set(methods) for path, methods in paths.items() if path.startswith(root)},
+            {
+                root: {"get"},
+                root + "/{session_id}": {"get"},
+                root + "/{session_id}/evidence/{evidence_id}": {"get"},
+            },
+        )
 
     def test_retired_routes_are_absent_from_the_public_api(self) -> None:
         response = self.client.get("/openapi.json")

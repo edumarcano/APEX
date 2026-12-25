@@ -41,12 +41,8 @@ from core import database
 from core.conversations import ConversationService, ConversationStore, set_conversation_service
 from core.conversations.retention import purge_expired_archived_conversations
 from core.runs import CortexRunCoordinator, RunService, RunStore, set_run_coordinator, set_run_service
-from core.briefings.daily import generate_briefing_generation
-from core.briefings.runtime import resolve_briefing_configuration
 from core.briefings.service import (
-    BriefingService,
     BriefingSessionQueries,
-    set_briefing_service,
     set_briefing_session_queries,
 )
 from core.briefings.store import BriefingSessionStore
@@ -328,7 +324,6 @@ async def _app_lifespan(_app: FastAPI):
             BriefingSessionQueries(
                 briefing_session_store,
                 partition_getter=conversation_service.partition,
-                coordinator=run_coordinator,
             )
         )
         retrieval_store = RetrievalStore(
@@ -383,20 +378,6 @@ async def _app_lifespan(_app: FastAPI):
             )
             action_service.recover_interrupted()
             set_action_service(action_service)
-        assert briefing_session_store is not None
-        assert conversation_store is not None
-        assert run_coordinator is not None
-        set_briefing_service(
-            BriefingService(
-                store=briefing_session_store,
-                conversations=conversation_store,
-                runs=run_service,
-                coordinator=run_coordinator,
-                partition_getter=conversation_service.partition,
-                resolve_configuration=resolve_briefing_configuration,
-                execute_generation=generate_briefing_generation,
-            )
-        )
         if not DEMO_MODE:
             assert conversation_store is not None
             conversation_retention_stop = asyncio.Event()
@@ -570,7 +551,6 @@ async def _app_lifespan(_app: FastAPI):
         set_conversation_service(None)
         set_run_service(None)
         set_run_coordinator(None)
-        set_briefing_service(None)
         set_briefing_session_queries(None)
         set_retrieval_service(None)
         set_knowledge_service(None)

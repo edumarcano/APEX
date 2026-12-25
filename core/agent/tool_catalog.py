@@ -76,12 +76,6 @@ APEX_TOOL_FAMILIES: tuple[ApexToolFamily, ...] = (
         "Search capabilities from connected public-web providers.",
         (),
     ),
-    ApexToolFamily(
-        "briefings",
-        "Briefings",
-        "Recent persisted APEX briefing history.",
-        ("get_briefing_history",),
-    ),
 )
 
 _FAMILY_BY_TOOL: dict[str, str] = {

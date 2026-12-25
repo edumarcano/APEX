@@ -81,7 +81,7 @@ def list_tool_profiles() -> list[ToolProfile]:
     from core.project_scope import current_access
 
     hidden = {
-        "search_gmail", "get_gmail_message", "get_active_reminders",
+        "get_briefing_history", "search_gmail", "get_gmail_message", "get_active_reminders",
         "get_weather_forecast", "get_f1_driver_standings", "get_f1_season_calendar",
         "search_activity_reports", "get_activity_report", "remember_personal_context",
         "list_microsoft_todo_lists", "list_microsoft_todo_tasks", "create_microsoft_todo_task",

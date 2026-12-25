@@ -2,7 +2,7 @@
 
 from importlib import import_module
 
-_EXPORTS = {"BriefingService": "service", "BriefingSessionStore": "store"}
+_EXPORTS = {"BriefingSessionQueries": "service", "BriefingSessionStore": "store"}
 __all__ = list(_EXPORTS)
 
 

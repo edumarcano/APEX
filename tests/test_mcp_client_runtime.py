@@ -146,7 +146,7 @@ class CapabilityUnregisterTests(unittest.TestCase):
         removed = unregister_capabilities_by_origin("mcp")
         self.assertEqual(removed, ["demo_echo"])
         self.assertIsNone(get_capability_descriptor("demo_echo"))
-        self.assertIsNotNone(get_capability_descriptor("get_briefing_history"))
+        self.assertIsNotNone(get_capability_descriptor("search_apex_docs"))
 
     def test_registry_reads_wait_for_concurrent_mutation_lock(self) -> None:
         from core.agent import capabilities
@@ -431,7 +431,6 @@ class McpClientRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(names.issuperset({
             "search_apex_docs",
             "get_upcoming_calendar_events",
-            "get_briefing_history",
         }))
         self.assertFalse(any(name.startswith("demo_") for name in names))
         snapshot = manager.status_snapshot()
@@ -967,7 +966,7 @@ class McpClientRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await manager.shutdown()
         self._manager = None
         self.assertIsNone(get_capability_descriptor("demo_echo"))
-        self.assertIsNotNone(get_capability_descriptor("get_briefing_history"))
+        self.assertIsNotNone(get_capability_descriptor("search_apex_docs"))
 
     async def test_status_payload_never_includes_secrets(self) -> None:
         config = McpRuntimeConfig(

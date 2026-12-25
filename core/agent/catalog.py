@@ -75,7 +75,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
     "apex": AgentSpec(
         key="apex",
         display_name="Lynx",
-        description="APEX's built-in personal operations assistant for briefings, trusted context, connected services, and APEX actions.",
+        description="APEX's built-in personal operations assistant for trusted context, connected services, and APEX actions.",
         identity_instruction=agent_identity_instruction("Lynx"),
         capability_tags=("APEX", "Personal operations"),
         canonical_name="APEX Agent",

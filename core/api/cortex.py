@@ -108,7 +108,7 @@ from core.context import ContextBundle, ContextPolicy
 
 _LOGGER = logging.getLogger(__name__)
 
-_BUSY_REASON = "Briefing synthesis is using local inference."
+_BUSY_REASON = "Local inference is busy."
 _PROFILE_STATUS_REASONS: dict[AgentAvailabilityStatus, str] = {
     "busy": _BUSY_REASON,
     "disabled": "Local inference is disabled in system settings",
