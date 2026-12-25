@@ -312,7 +312,7 @@ class ConversationStore:
             created_at=row[9], updated_at=row[10],
         )
 
-    def create(self, *, conversation_id: UUID, title: str, partition: str, origin: str, agent: str, selected_tool_names: list[str] | None, tool_profile_id: str | None, project_scope_key: str | None = None) -> ConversationSummary:
+    def create(self, *, conversation_id: UUID, title: str, partition: str, origin: str, agent: str, selected_tool_names: list[str] | None = None, tool_profile_id: str | None = None, project_scope_key: str | None = None) -> ConversationSummary:
         now = utc_now_iso()
         with self._connection() as conn, conn:
             conn.execute(
@@ -709,7 +709,7 @@ class ConversationStore:
             self._delete_archived_conversation(conn, str(conversation_id), partition)
             conn.commit()
 
-    def begin_turn(self, *, conversation_id: UUID, partition: str, user_id: UUID, agent_id: UUID, parent_id: UUID | None, prompt: str, agent: str, request_metadata: dict[str, Any], selected_tool_names: list[str] | None, tool_profile_id: str | None, history_limit: int, project_scope_key: str | None = None) -> tuple[ConversationMessage, ConversationMessage, list[AgentMessage], bool]:
+    def begin_turn(self, *, conversation_id: UUID, partition: str, user_id: UUID, agent_id: UUID, parent_id: UUID | None, prompt: str, agent: str, request_metadata: dict[str, Any], selected_tool_names: list[str] | None = None, tool_profile_id: str | None = None, history_limit: int, project_scope_key: str | None = None) -> tuple[ConversationMessage, ConversationMessage, list[AgentMessage], bool]:
         now = utc_now_iso()
         canonical = _json(request_metadata)
         with self._connection() as conn, conn:
@@ -753,7 +753,15 @@ class ConversationStore:
                     raise ConversationConflictError("Message IDs cannot be reused with different turn content.")
             history = self._history(conn, conversation_id, parent_id, history_limit)
             conn.execute("INSERT INTO conversation_messages VALUES (?, ?, ?, 'agent', '', 'pending', ?, ?, NULL, ?, ?)", (str(agent_id), str(conversation_id), str(user_id), agent, canonical, now, now))
-            conn.execute("UPDATE conversations SET agent=?, selected_tool_names_json=?, tool_profile_id=?, active_leaf_message_id=?, updated_at=? WHERE id=?", (agent, _json(selected_tool_names) if selected_tool_names is not None else None, tool_profile_id, str(agent_id), now, str(conversation_id)))
+            # Historical restrictions are immutable once set, including an empty JSON array.
+            conn.execute(
+                """UPDATE conversations SET agent=?,
+                   selected_tool_names_json=COALESCE(selected_tool_names_json, ?),
+                   tool_profile_id=COALESCE(tool_profile_id, ?),
+                   active_leaf_message_id=?, updated_at=? WHERE id=?""",
+                (agent, _json(selected_tool_names) if selected_tool_names is not None else None,
+                 tool_profile_id, str(agent_id), now, str(conversation_id)),
+            )
             user_row = conn.execute("SELECT id,conversation_id,parent_message_id,role,content,status,agent,request_metadata_json,response_metadata_json,created_at,updated_at FROM conversation_messages WHERE id=?", (str(user_id),)).fetchone()
             agent_row = conn.execute("SELECT id,conversation_id,parent_message_id,role,content,status,agent,request_metadata_json,response_metadata_json,created_at,updated_at FROM conversation_messages WHERE id=?", (str(agent_id),)).fetchone()
         return self._message(user_row), self._message(agent_row), history, False

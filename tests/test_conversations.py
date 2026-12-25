@@ -46,9 +46,22 @@ class ConversationStoreTests(unittest.TestCase):
             partition="production",
             origin="hud",
             agent="apex",
-            selected_tool_names=None,
-            tool_profile_id=None,
         )
+
+    def test_omitted_turn_selectors_preserve_stored_restrictions(self) -> None:
+        cid = uuid4()
+        self.store.create(
+            conversation_id=cid, partition="production", title="Restricted", origin="hud",
+            agent="apex", selected_tool_names=[], tool_profile_id="restricted",
+        )
+        self.store.begin_turn(
+            conversation_id=cid, partition="production", user_id=uuid4(), agent_id=uuid4(),
+            parent_id=None, prompt="Hello", agent="apex", history_limit=6,
+            request_metadata={"runtime": "cloud", "provider": "gemini"},
+        )
+        saved = self.store.detail(cid, "production")
+        self.assertEqual(saved.selected_tool_names, [])
+        self.assertEqual(saved.tool_profile_id, "restricted")
 
     def tearDown(self) -> None:
         self.store.close()

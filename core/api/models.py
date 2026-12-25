@@ -8,8 +8,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from core.project_scope import ProjectScope
-from core.agent.types import AgentKey, ApexEffort
 from core.voice_cues import VoiceCueName
 from core.settings.models import ContextVaultScopeSettings
 
@@ -519,22 +517,6 @@ class ModelVerificationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model_id: str = Field(min_length=1)
-
-
-class ToolPreflightRequest(BaseModel):
-    """Inputs for the next-request tool/context token estimate."""
-
-    model_config = ConfigDict(extra="forbid")
-    project_scope: ProjectScope | None = None
-
-    agent: AgentKey = "apex"
-    effort: ApexEffort | None = None
-    model_id: str | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
-    prompt: str = ""
-    conversation_id: str | None = None
-    snapshot_id: str | None = None
 
 
 class RetrievalStatusResponse(BaseModel):
