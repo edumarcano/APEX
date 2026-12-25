@@ -1079,11 +1079,12 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         require_continuation(detail.continuation)
         partition = detail.partition
         agent_key = payload.agent or detail.agent
-        selected_tools = (
-            payload.selected_tool_names
-            if "selected_tool_names" in payload.model_fields_set
-            else detail.selected_tool_names
-        )
+        selected_tools = payload.selected_tool_names
+        if "selected_tool_names" not in payload.model_fields_set:
+            selected_tools = detail.selected_tool_names
+            if selected_tools is not None:
+                # Keep an emptied legacy selection explicit so defaults cannot widen access.
+                selected_tools = [name for name in selected_tools if name != "get_briefing_history"]
         tool_profile_id = (
             payload.tool_profile_id
             if "tool_profile_id" in payload.model_fields_set

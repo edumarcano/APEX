@@ -81,6 +81,78 @@ class RunCoordinatorTests(unittest.TestCase):
             max_tool_calls=10,
         )
 
+    def test_cloud_continuation_drops_only_inherited_briefing_history(self) -> None:
+        app = FastAPI()
+        app.include_router(router)
+        service = ConversationService(self.conversations, history_limit=20)
+        coordinator = CortexRunCoordinator(self.service, max_workers=1)
+        model = "z-ai/glm-5.3-flash"
+        retired = "get_briefing_history"
+        allowed = "search_apex_docs"
+        config = self.db_path.with_name("config.json")
+        config.write_text("{}", encoding="utf-8")
+        settings = RuntimeSettingsStore(config_path=config, local_config_path=config.with_suffix(".local.json"))
+        cases = [
+            ("turns", [retired], {}, []),
+            ("runs", [retired, allowed], {}, [allowed]),
+            ("turns", [allowed], {"selected_tool_names": []}, []),
+            ("turns", [allowed], {"selected_tool_names": [retired]}, None),
+            ("turns", [retired, "unknown_tool"], {}, None),
+        ]
+        with (
+            TestClient(app) as client,
+            patch.object(service, "partition", return_value="production"),
+            patch("core.api.routers.cortex.get_conversation_service", return_value=service),
+            patch("core.api.routers.cortex.get_run_service", return_value=self.service),
+            patch("core.api.routers.cortex.get_run_coordinator", return_value=coordinator),
+            patch("core.api.routers.cortex.get_knowledge_service"),
+            patch("core.api.routers.cortex.get_retrieval_service"),
+            patch("core.api.routers.cortex.get_settings_store", return_value=settings),
+            patch("core.api.cortex.get_settings_store", return_value=settings),
+            patch("core.agent.tool_profiles.get_settings_store", return_value=settings),
+            patch("core.api.cortex.DEMO_MODE", True),
+            patch("core.agent.tool_catalog._native_availability", return_value=(True, None)),
+            closing(coordinator),
+        ):
+            for route, saved, override, expected in cases:
+                with self.subTest(route=route, saved=saved, override=override):
+                    cid = service.create(ConversationCreateRequest(origin="cli")).id
+                    parent = uuid4()
+                    self.conversations.begin_turn(
+                        conversation_id=cid, partition="production", user_id=uuid4(), agent_id=parent,
+                        parent_id=None, prompt="saved", agent="apex", selected_tool_names=saved,
+                        tool_profile_id=None, history_limit=10, request_metadata={
+                            "runtime": "cloud", "provider": "openrouter", "resolved_model": model,
+                            "selected_tool_names": saved,
+                        },
+                    )
+                    self.conversations.finalize(
+                        conversation_id=cid, agent_id=parent, answer="saved", status="completed",
+                        response_metadata={}, partition="production",
+                    )
+                    self.assertEqual(service.detail(cid).continuation, "eligible")
+                    response = client.post(f"/api/v1/cortex/conversations/{cid}/{route}", json={
+                        "user_message_id": str(uuid4()), "agent_message_id": str(uuid4()),
+                        "parent_message_id": str(parent), "prompt": "compare changes", "model_id": model,
+                        **override,
+                    })
+                    if expected is None:
+                        self.assertEqual(response.status_code, 400, response.text)
+                        rejected = response.json()["detail"]["rejected_tools"]
+                        self.assertEqual([item["name"] for item in rejected], [retired if override else "unknown_tool"])
+                        continue
+                    self.assertEqual(response.status_code, 202 if route == "runs" else 200, response.text)
+                    if route == "runs":
+                        future = coordinator.future_for(UUID(response.json()["id"]))
+                        if future is not None:
+                            future.result(timeout=5)
+                    detail = service.detail(cid)
+                    self.assertEqual(detail.selected_tool_names, expected)
+                    answer = detail.messages[-1]
+                    self.assertEqual(answer.status, "completed")
+                    selection = answer.response_metadata["resolved_tool_selection"]
+                    self.assertEqual(selection["offered_tool_names"], expected)
+
     @patch("core.api.routers.cortex.get_retrieval_service")
     @patch("core.api.routers.cortex.query_agent")
     @patch("core.project_scope._agent_settings", return_value=AgentSettings())
