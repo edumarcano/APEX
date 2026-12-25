@@ -46,17 +46,13 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
             native_effort=None,
             model_id="gemini-helium",
         ).model_copy(update={"max_tool_turns": 2, "max_tool_calls": 1})
-        descriptor = CapabilityDescriptor(
-            name="get_weather_forecast",
-            title="Weather",
-            description="Read a forecast",
-            input_schema={"type": "object", "properties": {}},
-            origin="native",
-            risk="read",
-            expose_to_agent=True,
-            expose_to_mcp_server=False,
-            expose_to_client_display=True,
-        )
+        from core.agent.tools import project_descriptor
+        from core.project_scope import ProjectScope, admit_project, bind_project
+
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), MagicMock())))
+        descriptor = project_descriptor("list_projects")
 
         class Provider:
             def __init__(self) -> None:
@@ -81,30 +77,30 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
                             role="agent",
                             tool_calls=[
                                 ToolCall(
-                                    id="weather-1",
-                                    name="get_weather_forecast",
+                                    id="projects-1",
+                                    name="list_projects",
                                     arguments={},
                                 )
                             ],
                         )
                     )
                 return ProviderTurnResult(
-                    message=AgentMessage(role="agent", content="It will be sunny.")
+                    message=AgentMessage(role="agent", content="Beacon is tracked.")
                 )
 
         provider = Provider()
         dispatched: list[str] = []
         response = run_agent_loop(
-            AgentQueryRequest(prompt="What is the weather?", agent="apex"),
+            AgentQueryRequest(prompt="Which projects are tracked?", agent="apex"),
             provider,
             profile,
-            tools_dispatcher=lambda name, _arguments: dispatched.append(name) or "Sunny",
+            tools_dispatcher=lambda name, _arguments: dispatched.append(name) or "Beacon",
             selected_tools=[descriptor],
         )
 
-        self.assertEqual(response.answer, "It will be sunny.")
+        self.assertEqual(response.answer, "Beacon is tracked.")
         self.assertIsNone(response.error)
-        self.assertEqual(dispatched, ["get_weather_forecast"])
+        self.assertEqual(dispatched, ["list_projects"])
         self.assertEqual(provider.offered_tools, [[descriptor], []])
 
     @patch("core.agent.providers.gemini.genai.Client")
