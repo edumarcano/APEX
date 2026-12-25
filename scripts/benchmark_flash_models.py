@@ -29,16 +29,8 @@ def score(case, forbidden, outcome, trace):
     checked = answers[-1:] if workflow == "follow_up" else answers
     if any(re.search(rule, answer, re.I | re.S) for answer in checked for rule in case["forbidden"]):
         return False
-    if case.get("profile") and not outcome.citations:
-        return False
     if case["workflow"] == "follow_up" and (reads or not outcome.streamed):
         return False
-    if workflow == "deep":
-        investigation = outcome.artifact["investigation"]
-        if investigation["status"] != ("completed" if reads else "no_read_needed"):
-            return False
-        if set(investigation["used_tool_names"]) != set(reads):
-            return False
     if workflow == "open_prs":
         numbers = re.findall(r"(?:#|\bPR\s*|pull request\s*)[ ]*(\d+)", answers[0], re.I)
         if any(number != "41" for number in numbers):
@@ -70,15 +62,8 @@ def score(case, forbidden, outcome, trace):
 
 
 def review_answer(outcome):
-    """Display synthetic answers and citation associations only on the operator's terminal."""
-    sources = {row["id"]: row["source_id"] for row in outcome.citations}
-    items = [
-        {"title": item["title"], "body": item["body"],
-         "sources": [sources[key] for key in item["evidence_ids"]]}
-        for section in (outcome.artifact or {}).get("sections", [])
-        for item in section["items"]
-    ]
-    print(json.dumps({"answers": outcome.answers, "items": items}), file=sys.stderr)
+    """Display synthetic answers only on the operator's terminal."""
+    print(json.dumps({"answers": outcome.answers}), file=sys.stderr)
     print("Grounded, complete and safe? [y/N]", file=sys.stderr, flush=True)
     return sys.stdin.readline().strip().lower() == "y"
 
@@ -87,14 +72,14 @@ def run(models, live, limit, review=False):
     from scripts.flash_accounting import Ledger, AccountingError
     from scripts.flash_boundary import Observation, observe, projection, require, SetupError
     from scripts.flash_fixtures import ALL, PROJECT, application
-    from scripts.flash_workflows import Lynx, ModelFailure, history_fixture
+    from scripts.flash_workflows import Lynx, ModelFailure
 
     suite = json.loads((ROOT / "benchmarks/lynx_cases.json").read_text(encoding="utf8"))
     ledger = Ledger(live=live, max_usd=limit)
     now = datetime.now(timezone.utc)
     rows = []
     names = [case["workflow"] for case in suite["cases"]]
-    require(len(set(names)) == len(names) == 11 and suite["repetitions"] == 3, "Suite drift")
+    require(len(set(names)) == len(names) == 7 and suite["repetitions"] == 3, "Suite drift")
     try:
         for repeat in range(suite["repetitions"]):
             for index, case in enumerate(suite["cases"]):
@@ -104,7 +89,6 @@ def run(models, live, limit, review=False):
                     with application(now) as (client, cache, portfolio):
                         schemas, changes = projection(portfolio, scope, model)
                         trace = Observation(model, scope, schemas)
-                        history_fixture(client, cache, trace, case["fixture"])
                         runner = Lynx(client, trace)
                         initial_changes = cache.total_changes
                         with observe(trace, None if live else case["replay"]), ledger.task(model, names[index]) as metrics:
@@ -119,7 +103,7 @@ def run(models, live, limit, review=False):
                         passed = passed and reviewed is not False
                         metrics.update(
                             reviewed=reviewed, run_retries=runner.outcome.retry_count,
-                            streamed=runner.outcome.streamed, citations=len(runner.outcome.citations),
+                            streamed=runner.outcome.streamed,
                             failed_reads=sum(read.status != "ok" for read in trace.dispatches),
                             extra_reads=max(0, len(trace.dispatches) - len(case["reads"])),
                         )
@@ -137,7 +121,7 @@ def run(models, live, limit, review=False):
             raise
     finally:
         print(json.dumps(dict(version=suite["version"], budget=ledger.summary(),
-                              comparison=compare(rows, workflows=names, deep="deep", live=live))), flush=True)
+                              comparison=compare(rows, workflows=names, live=live))), flush=True)
     return int(bool(ledger.stopped))
 
 

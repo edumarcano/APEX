@@ -6,11 +6,9 @@ import json
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from scripts.flash_boundary import Observation, SetupError, check_scope, observe, require
-from scripts.flash_fixtures import ALL, change_blocker
+from scripts.flash_boundary import Observation, SetupError, require
 
 CONVERSATIONS = "/api/v1/cortex/conversations"
-SESSIONS = "/api/v1/briefing-sessions"
 
 
 class ModelFailure(RuntimeError):
@@ -20,8 +18,6 @@ class ModelFailure(RuntimeError):
 @dataclass
 class Outcome:
     answers: list[str] = field(default_factory=list)
-    citations: list[dict] = field(default_factory=list)
-    artifact: dict | None = None
     retry_count: int = 0
     streamed: bool = False
 
@@ -37,8 +33,8 @@ class Lynx:
         self.parent = None
         self.outcome = Outcome()
 
-    def read(self, path, *, present=False):
-        response = self.client.request("POST" if present else "GET", path, params=self.query)
+    def read(self, path):
+        response = self.client.get(path, params=self.query)
         require(response.status_code == 200, f"Scoped read failed ({response.status_code})")
         return response.json()
 
@@ -96,7 +92,6 @@ class Lynx:
         if self.thread is None:
             self.thread = self.submit(CONVERSATIONS)["id"]
         user_id, answer_id = str(uuid4()), str(uuid4())
-        self.trace.stage = "conversation"
         self.trace.first_request = True
         run = self.submit(
             f"{CONVERSATIONS}/{self.thread}/runs", model_id=self.trace.model, effort="low",
@@ -110,65 +105,8 @@ class Lynx:
         self.outcome.streamed = bool(streamed.strip()) and streamed.strip() == answer["content"].strip()
         self.outcome.answers.append(answer["content"])
 
-    def brief(self, profile, *, present=True):
-        self.trace.stage = profile
-        self.trace.first_request = True
-        started = self.submit(SESSIONS, profile_id=profile, model_id=self.trace.model,
-                              reasoning="low", idempotency_key=str(uuid4()))
-        self.terminal(started["run_id"])
-        url = f"{SESSIONS}/{started['id']}"
-        detail = self.read(url)
-        require(detail["run_status"] == "completed" and not detail["presented_at"], "Invalid saved session")
-        self.thread = started["conversation_id"]
-        self.parent = detail["opening_message_id"]
-        self.leaf(self.parent)
-        artifact = detail["artifact"]
-        self.outcome.artifact = artifact
-        items = [item for section in artifact["sections"] for item in section["items"]]
-        self.outcome.answers.append(" ".join(item["title"] + " " + item["body"] for item in items))
-        for item in items:
-            for key in item["evidence_ids"]:
-                evidence = self.read(f"{url}/evidence/{key}")
-                require(evidence["id"] == key and key in detail["evidence_ids"] and evidence["available"]
-                        and evidence["included_in_synthesis"], "Invalid saved citation")
-                project = evidence["project_id"]
-                if project is not None:
-                    allowed = {self.query["project_id"]} if "project_id" in self.query else {"beacon", "cedar", "atlas"}
-                    require(project in allowed and evidence["source_id"] ==
-                            f"{project}:{evidence['item_kind']}:{evidence['item_id']}", "Wrong citation target")
-                else:
-                    require(profile == "deep" and evidence["source"] in artifact["investigation"]["used_tool_names"],
-                            "Invented read citation")
-                check_scope(evidence, self.trace.scope)
-                self.outcome.citations.append(evidence)
-        if present:
-            require(self.read(url + "/presented", present=True)["presented_at"], "Presentation not recorded")
-        return url
-
     def execute(self, case):
-        if profile := case.get("profile"):
-            self.brief(profile)
         for index, prompt in enumerate(case["prompts"]):
             if index == 0 and "item" in case:
                 prompt += "\n\nProject item " + json.dumps(case["item"], separators=(",", ":"))
             self.ask(prompt)
-
-
-def history_fixture(client, cache, trace, fixture):
-    """Seed history through real sessions with recorded responses, never a billed request."""
-    if fixture not in {"history", "checkpoint"}:
-        return
-    # History is identical for both contenders, including the historical model label.
-    def baseline(scope, present):
-        history = Observation("z-ai/glm-5.3-flash", scope, trace.schemas)
-        with observe(history, ["draft"]):
-            return Lynx(client, history).brief("daily", present=present)
-
-    url = baseline(trace.scope, True)
-    change_blocker(cache, "Silver permit")
-    if fixture == "history":
-        baseline(trace.scope, False)
-        change_blocker(cache, "Copper permit")
-        baseline(ALL, True)
-        change_blocker(cache, "Silver permit")
-    return url

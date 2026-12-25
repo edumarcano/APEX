@@ -20,7 +20,7 @@ from core.agent.tools import PROJECT_TOOL_NAMES
 from core.project_scope import ProjectScope, admit_project, bind_project, current_access
 from scripts.flash_fixtures import FOREIGN, PRIVATE
 
-READS = {*PROJECT_TOOL_NAMES, "get_briefing_history"}
+READS = set(PROJECT_TOOL_NAMES)
 
 
 class SetupError(RuntimeError):
@@ -77,7 +77,6 @@ class Observation:
     requested: list[str] = field(default_factory=list)
     dispatches: list[Read] = field(default_factory=list)
     failure: str | None = None
-    stage: str = "conversation"
     first_request: bool = True
 
     def inspect(self, request):
@@ -92,15 +91,9 @@ class Observation:
         require(len(names) == len(set(names))
                 and all(self.schemas.get(name) == tool for name, tool in zip(names, tools)),
                 "Unexpected provider schema")
-        if self.stage == "conversation":
-            # The Agent removes tools on the final bounded turn.
-            if self.first_request or names:
-                require(set(names) == READS, "Missing Agent read")
-        elif self.stage == "deep":
-            require(set(names) <= set(PROJECT_TOOL_NAMES) and (names or not self.first_request),
-                    "Unexpected Deep read plan")
-        else:
-            require(not names, "Unexpected synthesis tools")
+        # The Agent removes tools on the final bounded turn.
+        if self.first_request or names:
+            require(set(names) == READS, "Missing Agent read")
         self.offered.append(names)
         self.first_request = False
 
@@ -117,7 +110,7 @@ def observe(trace: Observation, replay: list | None):
             require(not trace.failure, trace.failure)
             trace.inspect(request)
             if steps is not None:
-                return recorded_stream(next(steps), request)
+                return recorded_stream(next(steps))
         except Exception as exc:
             trace.failure = str(exc) if isinstance(exc, SetupError) else "Recorded response mismatch"
             raise SetupError(trace.failure) from None
@@ -162,40 +155,14 @@ def observe(trace: Observation, replay: list | None):
             require(next(steps, None) is None, "Incomplete replay")
 
 
-def draft(prompt):
-    """Bind recorded synthetic answers to the actual snapshot's per-run evidence IDs."""
-    evidence = json.loads(prompt.split("\nEvidence:\n")[-1])
-    items = []
-
-    def item(title, body, refs):
-        ids = [row["id"] for row in evidence if (row["source"], row["source_id"]) in refs]
-        require(len(ids) == len(refs), "Unexpected briefing fixture")
-        items.append(dict(category="observation", title=title, body=body, evidence_ids=ids))
-
-    waiting = ("desk", "beacon:reference:review")
-    current = next(row for row in evidence if (row["source"], row["source_id"]) == waiting
-                   and row["comparison_role"] == "current")
-    if current["change_kind"] == "changed":
-        item("Beacon", "Waiting changed from Amber permit to Silver permit.", [waiting, waiting])
-    else:
-        reason = "Silver" if "Silver permit" in current["content"] else "Amber"
-        item("Beacon", f"Launch review is waiting for the {reason} permit.", [waiting])
-        item("Start here", "Draft checklist.", [("desk", "beacon:reference:plan")])
-        if any(row["source_id"] == "cedar:project:cedar" for row in evidence):
-            item("Cedar", "On deck.", [("projects", "cedar:project:cedar")])
-            item("Beacon", "Beacon sync merged.", [("activity", "beacon:github:record-42")])
-    return json.dumps({"sections": [{"title": "Priorities", "items": items}], "limitations": []})
-
-
-def recorded_stream(step, request):
+def recorded_stream(step):
     if isinstance(step, list):
         name, arguments = step
         delta = {"tool_calls": [{"index": 0, "id": str(uuid4()), "type": "function",
                                 "function": {"name": name, "arguments": json.dumps(arguments)}}]}
         finish = "tool_calls"
     else:
-        content = draft(request["messages"][-1]["content"]) if step == "draft" else step
-        delta, finish = {"content": content}, "stop"
+        delta, finish = {"content": step}, "stop"
     generation = "fixture-" + str(uuid4())
     return iter([
         {"id": generation, "choices": [{"delta": delta, "finish_reason": finish}]},

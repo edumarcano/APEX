@@ -59,9 +59,9 @@ Demo uses synthetic projects and deterministic responses. It skips live connecto
 
 ## Everyday workflows
 
-### Prepare a briefing
+### Revisit a saved briefing
 
-Select **Catch me up** to compare cached evidence with an earlier briefing in the same scope. Choose **Portfolio brief** in **All projects** for a saved overview. Follow a source button to inspect the cited item and check coverage for missing or stale data.
+Earlier briefings are read-only. Open a saved conversation to review the original answer and its evidence. Start a new chat to ask Lynx a question. The [local API](docs/api.md) also supports `GET /api/v1/briefing-sessions` to list saved sessions.
 
 ### Ask about an item
 
@@ -77,12 +77,11 @@ The launcher serves the interface at `127.0.0.1:5500` and the API at `127.0.0.1:
 
 ## Use APEX from a terminal
 
-With the backend running, the CLI can inspect status, ask the Agent a question, generate a briefing, and review stored context and actions:
+With the backend running, the CLI can inspect status, ask the Agent a question, and review stored context and actions:
 
 ```powershell
 uv run apex status
 uv run apex ask "What needs my attention?"
-uv run apex briefing --profile catch-up
 uv run apex actions list
 ```
 
@@ -105,8 +104,7 @@ flowchart LR
     API --> DB["Local SQLite storage"]
     API --> C["Connected services and allowed MCP tools"]
     API --> P["Cloud or local models"]
-    API --> B["Briefing sessions"]
-    B --> M["Daily · Catch Up · Deep profiles"]
+    API --> B["Read-only briefings and evidence"]
 ```
 
 The backend uses Python 3.14, FastAPI, and Pydantic, packaged for Windows with PyInstaller. The desktop shell is built with Rust and Tauri v2. The frontend uses React 19, TypeScript 6, Vite 8, and Tailwind CSS 4. Cloud model support includes Google and OpenRouter; local inference uses llama.cpp. See [Configuration](docs/configuration.md) for supported models and optional dependencies, and [Architecture](docs/architecture.md) for runtime ownership and failure behavior.

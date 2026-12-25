@@ -1,0 +1,124 @@
+{
+  "conversations": [
+    {
+      "id": "5a239324-3f82-4bfe-ba79-96d0ec02bbd8",
+      "title": "Daily briefing",
+      "partition": "production",
+      "origin": "hud",
+      "agent": "apex",
+      "selected_tool_names_json": null,
+      "tool_profile_id": null,
+      "active_leaf_message_id": "3425bb84-d524-4dbd-b9f9-ec578a6769a8",
+      "created_at": "2026-12-25T00:32:02.525351+00:00",
+      "updated_at": "2026-12-25T00:32:02.556656+00:00",
+      "archived_at": null,
+      "project_scope_key": null
+    }
+  ],
+  "conversation_messages": [
+    {
+      "id": "1aecdee8-6a14-428b-b777-6aa5b8d8aa06",
+      "conversation_id": "5a239324-3f82-4bfe-ba79-96d0ec02bbd8",
+      "parent_message_id": null,
+      "role": "user",
+      "content": "Prepare a Daily briefing.",
+      "status": "completed",
+      "agent": null,
+      "request_metadata_json": null,
+      "response_metadata_json": null,
+      "created_at": "2026-12-25T00:32:02.525351+00:00",
+      "updated_at": "2026-12-25T00:32:02.525351+00:00"
+    },
+    {
+      "id": "3425bb84-d524-4dbd-b9f9-ec578a6769a8",
+      "conversation_id": "5a239324-3f82-4bfe-ba79-96d0ec02bbd8",
+      "parent_message_id": "1aecdee8-6a14-428b-b777-6aa5b8d8aa06",
+      "role": "agent",
+      "content": "## Historical items\n- **[observation] Saved historical News** Keep this older evidence with the briefing artifact.",
+      "status": "completed",
+      "agent": "apex",
+      "request_metadata_json": "{\"briefing_session_id\":\"e4ed3702-8c18-4f81-b9f6-44d6e7107dff\",\"model_id\":\"fixture/local\",\"profile_id\":\"daily\"}",
+      "response_metadata_json": "{\"activity_steps\":[{\"payload\":{\"status\":\"completed\",\"stop_reason\":\"end_turn\"},\"sequence\":8,\"timestamp\":\"2026-12-25T00:32:02.555351Z\",\"type\":\"run.completed\"}],\"artifact_schema_version\":1,\"briefing_session_id\":\"e4ed3702-8c18-4f81-b9f6-44d6e7107dff\"}",
+      "created_at": "2026-12-25T00:32:02.525351+00:00",
+      "updated_at": "2026-12-25T00:32:02.556656+00:00"
+    }
+  ],
+  "cortex_runs": [
+    {
+      "id": "bd20c0c6-76dc-49d2-a5a8-bfe61ecc7791",
+      "conversation_id": "5a239324-3f82-4bfe-ba79-96d0ec02bbd8",
+      "project_scope_key": null,
+      "partition": "production",
+      "user_message_id": "1aecdee8-6a14-428b-b777-6aa5b8d8aa06",
+      "agent_message_id": "3425bb84-d524-4dbd-b9f9-ec578a6769a8",
+      "requested_model": "fixture/local",
+      "resolved_model": "fixture/local",
+      "provider": "demo",
+      "runtime": "demo",
+      "status": "completed",
+      "stop_reason": "end_turn",
+      "created_at": "2026-12-25T00:32:02.525556+00:00",
+      "started_at": "2026-12-25T00:32:02.541159+00:00",
+      "completed_at": "2026-12-25T00:32:02.556781+00:00",
+      "updated_at": "2026-12-25T00:32:02.556781+00:00",
+      "limit_snapshot_json": "{\"max_elapsed_seconds\":30,\"max_model_turns\":1,\"max_retries\":0,\"max_tool_calls\":1}",
+      "turns_count": 0,
+      "tool_calls_count": 0,
+      "retries_count": 0,
+      "total_tokens": 0,
+      "elapsed_seconds": 0.011,
+      "usage_quality": "unavailable",
+      "runtime_measurements_json": "{\"queue_duration_ms\":13.43,\"total_duration_ms\":11.0}",
+      "final_message_status": "completed",
+      "answer_persisted": 1,
+      "tool_outcome_counts_json": null,
+      "action_ids_json": null,
+      "trace_id": null,
+      "error_code": null
+    }
+  ],
+  "briefing_sessions": [
+    {
+      "id": "e4ed3702-8c18-4f81-b9f6-44d6e7107dff",
+      "partition": "production",
+      "project_scope_key": null,
+      "idempotency_key": "adb7c02e-0b6a-4fb8-863d-12701398f267",
+      "conversation_id": "5a239324-3f82-4bfe-ba79-96d0ec02bbd8",
+      "opening_message_id": "3425bb84-d524-4dbd-b9f9-ec578a6769a8",
+      "run_id": "bd20c0c6-76dc-49d2-a5a8-bfe61ecc7791",
+      "profile_id": "daily",
+      "created_at": "2026-12-25T00:32:02.525866+00:00",
+      "presented_at": "2026-12-25T00:32:02.560305+00:00",
+      "request_json": "{\"context_window\":null,\"idempotency_key\":\"adb7c02e-0b6a-4fb8-863d-12701398f267\",\"local_reasoning_mode\":null,\"model_id\":\"fixture/local\",\"origin\":\"hud\",\"profile_id\":\"daily\",\"reasoning\":null}",
+      "configuration_json": "{\"execution_kind\":\"demo\",\"model\":{\"context_window\":null,\"local_reasoning_mode\":null,\"max_elapsed_seconds\":30,\"max_model_turns\":1,\"max_retries\":0,\"max_tool_calls\":1,\"model_id\":\"fixture/local\",\"output_token_limit\":256,\"provider\":\"demo\",\"reasoning\":null,\"runtime\":\"demo\"},\"origin\":\"hud\",\"profile\":{\"definition_version\":2,\"history_strategy\":\"none\",\"id\":\"daily\",\"investigation_required\":false,\"label\":\"Daily\",\"purpose\":\"A concise view of current information and its supporting evidence.\",\"source_strategy\":\"current\"}}",
+      "history_json": "{\"comparison\":null,\"schema_version\":1,\"selection\":{\"captured_at\":\"2026-12-25T00:32:02.525855Z\",\"schema_version\":1,\"session_ids\":[]}}",
+      "artifact_json": "{\"schema_version\":1,\"session_id\":\"e4ed3702-8c18-4f81-b9f6-44d6e7107dff\",\"created_at\":\"2026-12-25T00:32:02.550046Z\",\"sections\":[{\"id\":\"a4b8faa0-42d4-4ba1-bd7b-61e425e158ac\",\"title\":\"Historical items\",\"items\":[{\"id\":\"6f94caff-e3da-433c-9a90-cd9b9e6b4668\",\"category\":\"observation\",\"title\":\"Saved historical News\",\"body\":\"Keep this older evidence with the briefing artifact.\",\"evidence_ids\":[\"6016d16d-1af1-4d74-b817-aeaa66ac965e\"],\"record_references\":[]}]}],\"coverage\":[{\"source\":\"news\",\"scope\":\"historical\",\"scope_key\":null,\"normalization_version\":null,\"status\":\"complete\",\"observed_at\":null,\"window_start\":null,\"window_end\":null,\"freshness_seconds\":null,\"truncated\":false,\"reason\":null}],\"limitations\":[],\"comparison\":null,\"investigation\":null}",
+      "evidence_json": "[{\"all_day\":false,\"available\":true,\"change_kind\":null,\"comparison_pair_id\":null,\"comparison_role\":\"historical\",\"comparison_state\":null,\"content\":\"A saved historical News item that current collection no longer produces.\",\"effective_at\":null,\"effective_until\":null,\"id\":\"6016d16d-1af1-4d74-b817-aeaa66ac965e\",\"identity_kind\":\"provider\",\"included_in_synthesis\":true,\"item_id\":null,\"item_kind\":null,\"normalization_version\":null,\"observed_at\":null,\"previously_included\":false,\"project_id\":null,\"record_reference\":null,\"revision\":null,\"revision_kind\":\"none\",\"semantic_fingerprint\":null,\"source\":\"news\",\"source_id\":\"historical-news-fixture\",\"time_zone\":null,\"trust\":\"observed\",\"unavailable_reason\":null}]"
+    }
+  ],
+  "briefing_speech": [
+    {
+      "session_id": "e4ed3702-8c18-4f81-b9f6-44d6e7107dff",
+      "partition": "production",
+      "request_id": null,
+      "artifact_sha256": "2f97c857a7ffab0067ed66321734a0310da3293c0fb227055f3298f6131f72c1",
+      "status": "ready",
+      "script_json": "{\"schema_version\": 1, \"text\": \"Rehearsal audio.\"}",
+      "requested_engine": "pyttsx3",
+      "engine": "pyttsx3",
+      "voice_gender": "female",
+      "error_code": null,
+      "duration_seconds": 1.25,
+      "updated_at": "2026-12-25T00:32:02.567456+00:00"
+    }
+  ],
+  "briefing_speech_audio_chunks": [
+    {
+      "session_id": "e4ed3702-8c18-4f81-b9f6-44d6e7107dff",
+      "ordinal": 0,
+      "content_type": "audio/wav",
+      "engine": "pyttsx3",
+      "duration_seconds": 1.25
+    }
+  ]
+}

@@ -60,25 +60,10 @@ def seed(profile: Path) -> dict[str, Any]:
     from core.actions.store import ActionStore
     from core.activity.models import ActivityFinding, ActivityReportContent
     from core.activity.store import ActivityStore
-    from core.briefings.models import (
-        BUILTIN_BRIEFING_PROFILES,
-        BriefingCoverage,
-        BriefingDraft,
-        BriefingEvidence,
-        BriefingGenerationConfiguration,
-        BriefingGenerationRequest,
-        BriefingItemDraft,
-        BriefingModelConfiguration,
-        BriefingSectionDraft,
-    )
-    from core.briefings.service import BriefingGenerationOutput, BriefingService
     from core.briefings.store import BriefingSessionStore
     from core.context_vault.publisher import ContextVaultPublicationStateStore
     from core.conversations.store import ConversationStore
     from core.knowledge.store import KnowledgeStore
-    from core.runs.coordinator import CortexRunCoordinator
-    from core.runs.models import RunLimitSnapshot
-    from core.runs.service import RunService
     from core.runs.store import RunStore
     from core.retrieval.store import RetrievalStore
     from msal_extensions import build_encrypted_persistence
@@ -190,89 +175,19 @@ def seed(profile: Path) -> dict[str, Any]:
         ),
     )
 
-    evidence = BriefingEvidence(
-        source="news",
-        source_id="historical-news-fixture",
-        trust="observed",
-        comparison_role="historical",
-        content="A saved historical News item that current collection no longer produces.",
-    )
-    request = BriefingGenerationRequest(
-        idempotency_key=uuid4(), profile_id="daily", model_id="fixture/local",
-    )
-    configuration = BriefingGenerationConfiguration(
-        profile=BUILTIN_BRIEFING_PROFILES["daily"],
-        model=BriefingModelConfiguration(
-            model_id=request.model_id,
-            provider="demo",
-            runtime="demo",
-            max_elapsed_seconds=30,
-            max_retries=0,
-            max_model_turns=1,
-            max_tool_calls=1,
-            output_token_limit=256,
-        ),
-        origin=request.origin,
-        execution_kind="demo",
-    )
-    output = BriefingGenerationOutput(
-        draft=BriefingDraft(sections=[BriefingSectionDraft(
-            title="Historical items",
-            items=[BriefingItemDraft(
-                category="observation",
-                title="Saved historical News",
-                body="Keep this older evidence with the briefing artifact.",
-                evidence_ids=[evidence.id],
-            )],
-        )]),
-        evidence=[evidence],
-        coverage=[BriefingCoverage(source="news", scope="historical", status="complete")],
-    )
-
-    def resolve(_request: BriefingGenerationRequest) -> BriefingGenerationConfiguration:
-        return configuration
-
-    coordinator = CortexRunCoordinator(RunService(runs), max_workers=1)
-    try:
-        briefing_service = BriefingService(
-            store=briefings,
-            conversations=conversations,
-            runs=RunService(runs),
-            coordinator=coordinator,
-            partition_getter=lambda: "production",
-            resolve_configuration=resolve,
-            execute_generation=lambda *_args: output,
-        )
-        started = briefing_service.start(request)
-        if started.future is None:
-            raise RuntimeError("fixture briefing did not start")
-        started.future.result(timeout=10)
-        session = briefings.mark_presented(started.session.id, "production")
-        if session.artifact is None:
-            raise RuntimeError("fixture briefing did not save a canonical artifact")
-        artifact_sha256 = briefings._speech_artifact_hash(session.artifact.model_dump_json())
-        speech_request_id = uuid4()
-        briefings.begin_speech_preparation(
-            session_id=session.id,
-            partition="production",
-            artifact_sha256=artifact_sha256,
-            request_id=speech_request_id,
-            requested_engine="pyttsx3",
-            voice_gender="female",
-        )
-        if not briefings.complete_speech_preparation(
-            session_id=session.id,
-            partition="production",
-            request_id=speech_request_id,
-            artifact_sha256=artifact_sha256,
-            script_json=json.dumps({"schema_version": 1, "text": "Rehearsal audio."}),
-            engine="pyttsx3",
-            duration_seconds=1.25,
-            chunks=[{"audio": AUDIO_BYTES, "content_type": "audio/wav", "engine": "pyttsx3", "duration_seconds": 1.25}],
-        ):
-            raise RuntimeError("fixture speech audio did not persist")
-    finally:
-        coordinator.close(timeout_seconds=5)
+    # Replay the synthetic pre-retirement rows, including the original serialized
+    # artifact and speech hash. A current writer would conceal decoder regressions.
+    fixture = Path(__file__).with_name("fixtures") / "historical_briefing.json"
+    rows = json.loads(fixture.read_text(encoding="utf-8"))
+    rows["briefing_speech_audio_chunks"][0]["audio_blob"] = AUDIO_BYTES
+    with sqlite3.connect(db_path) as connection:
+        for table, records in rows.items():
+            for row in records:
+                columns = ", ".join(row)
+                placeholders = ", ".join("?" for _ in row)
+                connection.execute(
+                    f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(row.values())
+                )
 
     vault_destination = (profile.parent / "external-context-vault").resolve()
     vault_destination.mkdir(parents=True, exist_ok=True)
@@ -331,7 +246,7 @@ def seed(profile: Path) -> dict[str, Any]:
         "knowledge_source_id": str(source.id),
         "action_id": action_id,
         "report_id": str(report.report.id),
-        "briefing_session_id": str(session.id),
+        "briefing_session_id": rows["briefing_sessions"][0]["id"],
         "vault_destination": str(vault_destination),
         "credential_sha256": hashlib.sha256(EXPECTED_CREDENTIAL.encode()).hexdigest(),
         "microsoft_cache_sha256": _hash(microsoft_cache_path),

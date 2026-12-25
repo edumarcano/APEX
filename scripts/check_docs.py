@@ -418,46 +418,24 @@ def check_frontend_owner_names(
 
 
 
-def check_briefing_profiles(
+def check_briefing_history(
     root: Path,
     *,
     readme_text: str | None = None,
 ) -> list[DocumentationIssue]:
-    """Keep the README diagram aligned with the active briefing profile catalog."""
-    from core.briefings.models import BUILTIN_BRIEFING_PROFILES
-
-    readme_path = root / "README.md"
-    readme = (
-        readme_text
-        if readme_text is not None
-        else readme_path.read_text(encoding="utf-8")
-    )
-    diagram = re.search(
-        r'^\s*B\s+-->\s+M\["([^"]+)"\]\s*$', readme, re.MULTILINE
-    )
-    issues: list[DocumentationIssue] = []
-    if diagram is None:
-        issues.append(
-            DocumentationIssue(
-                readme_path,
-                1,
-                "briefing diagram",
-        "briefing diagram is missing its profile label",
-            )
-        )
-    else:
-        diagram_label = diagram.group(1)
-        diagram_line = readme.count("\n", 0, diagram.start()) + 1
-        for profile in BUILTIN_BRIEFING_PROFILES.values():
-            if profile.label not in diagram_label:
-                issues.append(
-                    DocumentationIssue(
-                        readme_path,
-                        diagram_line,
-                        profile.label,
-                        "briefing diagram omits a built-in profile",
-                    )
-                )
+    """Keep the saved-session read and retired CLI boundary visible in the README."""
+    path = root / "README.md"
+    readme = readme_text if readme_text is not None else path.read_text(encoding="utf-8")
+    issues = []
+    paragraphs = [part.casefold() for part in readme.split("\n\n") if "briefing" in part.casefold()]
+    if not any("read-only" in part and "evidence" in part for part in paragraphs):
+        issues.append(DocumentationIssue(path, 1, "briefings", "missing read-only briefing evidence description"))
+    route = "GET /api/v1/briefing-sessions"
+    if not re.search(r"GET /api/v1/briefing-sessions(?![\w/-])", readme):
+        issues.append(DocumentationIssue(path, 1, route, "missing saved briefing list route"))
+    for line, text in enumerate(readme.splitlines(), 1):
+        if re.search(r"\bapex\s+briefing\b|POST /api/v1/briefing-sessions", text):
+            issues.append(DocumentationIssue(path, line, text.strip(), "retired briefing write"))
     return issues
 
 
@@ -503,7 +481,7 @@ def run(root: Path = ROOT) -> list[DocumentationIssue]:
     issues.extend(check_cors_example(root))
     issues.extend(check_release_version(root))
     issues.extend(check_frontend_owner_names(root))
-    issues.extend(check_briefing_profiles(root))
+    issues.extend(check_briefing_history(root))
     return issues
 
 

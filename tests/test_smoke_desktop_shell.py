@@ -28,17 +28,32 @@ class DesktopSmokeTests(unittest.TestCase):
         self.assertTrue(smoke._lynx_delta_visible(driver))
         driver.element_text.assert_called_with("log")
 
-    def test_completed_brief_requires_daily_in_portfolio_scope(self):
-        sessions = [
-            {"profile_id": "daily", "run_status": "running"},
-            {"profile_id": "catch_up", "run_status": "completed"},
-        ]
-        with patch.object(smoke, "_http_json", return_value=sessions) as read:
-            self.assertFalse(smoke._completed_portfolio_brief())
-            sessions[0]["run_status"] = "completed"
-            self.assertTrue(smoke._completed_portfolio_brief())
-            query = parse_qs(urlsplit(read.call_args.args[0]).query)
-            self.assertEqual(query["project_scope"], ["all"])
+    def test_demo_requires_visible_answer_and_completed_all_projects_run(self):
+        driver = Mock(spec=smoke.WebDriver)
+        driver.find.return_value = "log"
+        driver.is_displayed.return_value = True
+        driver.element_text.side_effect = ["Still waiting", "Saved answer"]
+        run = {"status": "completed", "conversation_id": "chat", "agent_message_id": "reply"}
+        detail = {"messages": [{"id": "reply", "role": "agent", "status": "completed", "content": "Saved answer"}]}
+        with patch.object(smoke, "_http_json", side_effect=[[{"status": "running"}], [run], detail, [run], detail]) as read:
+            self.assertFalse(smoke._demo_answer_visible(driver))
+            self.assertFalse(smoke._demo_answer_visible(driver))
+            self.assertTrue(smoke._demo_answer_visible(driver))
+            for request in read.call_args_list:
+                self.assertEqual(parse_qs(urlsplit(request.args[0]).query)["project_scope"], ["all"])
+            driver.is_displayed.return_value = False
+            self.assertFalse(smoke._demo_answer_visible(driver))
+
+    def test_historical_read_follows_the_imported_evidence_link(self):
+        sessions = [{"id": "saved", "run_status": "completed"}]
+        detail = {"id": "saved", "artifact": {"sections": [{}]}, "evidence_ids": ["item"]}
+        evidence = {"id": "item", "source_id": "historical-news-fixture", "content": "saved"}
+        with patch.object(smoke, "_http_json", side_effect=[sessions, detail, evidence]) as read:
+            smoke._check_historical_briefing("saved")
+            self.assertEqual(read.call_args.args[0], "/api/v1/briefing-sessions/saved/evidence/item")
+        with patch.object(smoke, "_http_json", side_effect=[sessions, detail, dict(evidence, id="other")]):
+            with self.assertRaises(smoke.SmokeFailure):
+                smoke._check_historical_briefing("saved")
 
     def test_lynx_event_reads_use_portfolio_scope_and_idle_replay_stays_unscoped(self):
         requests = []

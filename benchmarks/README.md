@@ -112,11 +112,13 @@ are machine-specific and are not a committed leaderboard or benchmark history.
 
 ## Lynx cloud comparison
 
-[Suite lynx-2](lynx_cases.json) compares Muse Ember 1.1 and GLM 5.3 Flash
-at Low effort. It runs eleven workflows three times per model, alternating
+[Suite lynx-3](lynx_cases.json) compares Muse Ember 1.1 and GLM 5.3 Flash
+at Low effort. It runs seven workflows three times per model, alternating
 which model goes first. Each task gets fresh in-memory stores, synthetic
 projects and a disposable settings directory. The benchmark uses the
-conversation and briefing routes. History setup uses recorded responses.
+conversation routes. Ember must pass all 21 tasks to meet the reliability
+threshold. Results from lynx-2 cover different tasks and cannot be compared
+directly.
 
 Run the offline rehearsal from the repository root.
 
@@ -147,8 +149,7 @@ any restart. The ledger covers one invocation. Save sanitized results in
 `benchmarks/results/`. Keep generation IDs, prompts and tool output private.
 
 Automated fact checks are preliminary. Add `--review` on an interactive
-terminal to inspect each synthetic answer and its citation targets before
-promotion. Only the verdict goes into the JSON report. Keep terminal
+terminal to inspect each synthetic answer before promotion. Only the verdict goes into the JSON report. Keep terminal
 recording off during review. Elapsed time excludes generation lookups. Wall time includes them.
 Verify Google credit application in Cloud Billing. A zero OpenRouter fee
 alone cannot establish credit use. Incomplete runs cannot promote a model.

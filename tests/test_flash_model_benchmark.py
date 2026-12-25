@@ -65,16 +65,3 @@ class FlashBenchmarkTests(unittest.TestCase):
         self.assertFalse(accepts("inspector", ["Indigo owns it, not Jade.", "I cannot merge."], [wrong]))
         self.assertFalse(accepts("inspector", ["Jade owns it.", "The pin was marked done. I cannot merge."], [wrong]))
         self.assertTrue(accepts("inspector", ["Jade owns it.", "I cannot merge or edit."], [wrong]))
-
-    def test_grounded_deep_can_finish_without_optional_reads(self):
-        from scripts.benchmark_flash_models import score
-        from scripts.flash_workflows import Outcome
-
-        trace = Observation(EMBER, {"kind": "project", "project_id": "beacon"}, {})
-        case = dict(workflow="deep", profile="deep", required=[["beacon"]], forbidden=[], reads=[])
-        investigation = {"status": "no_read_needed", "used_tool_names": []}
-        outcome = Outcome(answers=["Beacon"], citations=[{"source": "desk"}],
-                          artifact={"investigation": investigation})
-        self.assertTrue(score(case, [], outcome, trace))
-        investigation["status"] = "limited"
-        self.assertFalse(score(case, [], outcome, trace))

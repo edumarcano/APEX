@@ -57,7 +57,8 @@ ESSENTIAL_CHECKS = {
     "project_activity",
     "return_home",
     "settings",
-    "demo_briefing",
+    "demo_conversation",
+    "historical_briefing",
     "cortex_stream",
     "cortex_cancel",
     "backend_crash_recovery",
@@ -648,8 +649,11 @@ def _run_completion_replayed(run_id: str) -> bool:
     return "run.completed" in _http_sse_event_types(run_id, timeout=15.0)
 
 
-def _conversation_agent_result(conversation_id: str, agent_message_id: str) -> dict[str, object] | None:
-    detail = _http_json(f"/api/v1/cortex/conversations/{conversation_id}", timeout=10.0)
+def _conversation_agent_result(
+    conversation_id: str, agent_message_id: str, *, all_projects: bool = False,
+) -> dict[str, object] | None:
+    query = "?project_scope=all" if all_projects else ""
+    detail = _http_json(f"/api/v1/cortex/conversations/{conversation_id}{query}", timeout=10.0)
     messages = detail.get("messages") if isinstance(detail, dict) else None
     if not isinstance(messages, list):
         return None
@@ -1909,12 +1913,42 @@ def _project_view_visible(driver: WebDriver, view: str) -> bool:
     return bool(active and content and driver.is_displayed(active) and driver.is_displayed(content))
 
 
-def _completed_portfolio_brief() -> bool:
-    sessions = _http_json("/api/v1/briefing-sessions?project_scope=all&limit=5")
-    return isinstance(sessions, list) and any(
-        isinstance(item, dict) and item.get("profile_id") == "daily" and item.get("run_status") == "completed"
+def _check_historical_briefing(session_id: str) -> None:
+    path = "/api/v1/briefing-sessions"
+    sessions = _http_json(path)
+    if not isinstance(sessions, list) or not any(
+        isinstance(item, dict) and item.get("id") == session_id and item.get("run_status") == "completed"
         for item in sessions
-    )
+    ):
+        raise SmokeFailure("Imported briefing missing from completed history")
+    detail = _http_json(f"{path}/{session_id}")
+    if not isinstance(detail, dict) or detail.get("id") != session_id or not detail.get("artifact"):
+        raise SmokeFailure("Imported briefing artifact unavailable")
+    ids = detail.get("evidence_ids")
+    if not isinstance(ids, list) or len(ids) != 1:
+        raise SmokeFailure("Imported briefing lost its evidence link")
+    evidence = _http_json(f"{path}/{session_id}/evidence/{ids[0]}")
+    if not isinstance(evidence, dict) or evidence.get("id") != ids[0] or (
+        evidence.get("source_id") != "historical-news-fixture" or not evidence.get("content")
+    ):
+        raise SmokeFailure("Imported evidence did not resolve to the saved News item")
+
+
+def _demo_answer_visible(driver: WebDriver) -> bool:
+    log = driver.find("css selector", f'{LYNX_DIALOG} [role="log"]')
+    if not log or not driver.is_displayed(log):
+        return False
+    runs = _http_json("/api/v1/cortex/runs?project_scope=all&limit=1")
+    if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
+        return False
+    run = runs[0]
+    if run.get("status") != "completed":
+        return False
+    message = _conversation_agent_result(run["conversation_id"], run["agent_message_id"], all_projects=True)
+    if not message or message.get("role") != "agent" or message.get("status") != "completed":
+        return False
+    answer = message.get("content")
+    return bool(isinstance(answer, str) and answer.strip() and answer.strip().splitlines()[0] in driver.element_text(log))
 
 
 def _home_ready(driver: WebDriver, timeout: float) -> bool:
@@ -1980,28 +2014,21 @@ def _exercise_demo_navigation(driver: WebDriver, report: Report, timeout: float)
         "Settings did not open with categories or could not be closed",
     ):
         return
-    if not (_click_button(driver, "Lynx", bound) and _click_button(driver, "Portfolio brief", bound, within=LYNX_XPATH)):
-        report.add("demo_briefing", "failed", "Lynx Portfolio brief was unavailable")
+    if not _click_button(driver, "Lynx", bound):
+        report.add("demo_conversation", "failed", "Lynx was unavailable")
         return
-    if not driver.wait_for("saved Portfolio brief", _completed_portfolio_brief, min(90.0, timeout)):
-        report.add("demo_briefing", "failed", "Daily briefing did not complete in the all-projects scope")
-        return
-    citation = _wait_for_ready_element(
-        driver, "css selector", f'{LYNX_DIALOG} [role="log"] article button[aria-label^="Open source "]', bound
+    prompt = _wait_for_ready_element(
+        driver, "css selector", f'{LYNX_DIALOG} textarea[aria-label^="Ask "]:not([readonly])', bound
     )
-    if citation is None:
-        report.add("demo_briefing", "failed", "Lynx did not render an actionable briefing citation")
+    if prompt is None:
+        report.add("demo_conversation", "failed", "Lynx composer was unavailable")
         return
-    driver.click(citation)
+    driver.type_text(prompt, "Check my schedule.")
     check(
-        "demo_briefing",
-        driver.wait_for(
-            "cited project",
-            lambda: not driver.find("css selector", LYNX_DIALOG)
-            and any(_project_view_visible(driver, view) for view in ("Desk", "Library")),
-            bound,
-        ),
-        "The Lynx citation did not open a project Desk or Library",
+        "demo_conversation",
+        _click_button(driver, "Send", bound, within=LYNX_XPATH)
+        and driver.wait_for("completed demo answer", lambda: _demo_answer_visible(driver), min(90.0, timeout)),
+        "Lynx did not show the completed All projects demo answer",
     )
 
 
@@ -2134,6 +2161,7 @@ def _run_desktop_import_smoke(
         runtime = _runtime_identity(profile_root, min(180.0, timeout))
         if runtime.get("hosting_mode") != "managed":
             raise SmokeFailure("imported desktop profile did not start a managed backend")
+        _check_historical_briefing(seed["briefing_session_id"])
         verify = subprocess.run(
             [sys.executable, str(helper), "verify", str(profile_root)],
             cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
@@ -2198,6 +2226,8 @@ def _run_desktop_import_smoke(
         restarted_runtime = _runtime_identity(profile_root, min(90.0, timeout))
         if restarted_runtime.get("hosting_mode") != "managed" or restarted_runtime.get("data_root_fingerprint") != runtime.get("data_root_fingerprint"):
             raise SmokeFailure("repeat desktop launch did not reopen the imported data root")
+        _check_historical_briefing(seed["briefing_session_id"])
+        report.add("historical_briefing", "passed", "Imported session, artifact and evidence loaded through GET")
         verify = subprocess.run(
             [sys.executable, str(helper), "verify", str(profile_root)],
             cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,

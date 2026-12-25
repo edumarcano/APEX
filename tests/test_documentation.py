@@ -6,7 +6,7 @@ from pathlib import Path
 from scripts.check_docs import (
     ROOT,
     check_agent_profiles,
-    check_briefing_profiles,
+    check_briefing_history,
     check_frontend_owner_names,
     check_links,
     check_release_version,
@@ -182,18 +182,13 @@ class DocumentationCheckerTests(unittest.TestCase):
 
         self.assertEqual(duplicates, [("POST", "/api/v1/example", 3)])
 
-    def test_readme_briefing_check_requires_current_profiles(self) -> None:
-        issues = check_briefing_profiles(
-            ROOT,
-            readme_text=(
-                "```mermaid\n"
-                'B --> M["Daily"]\n'
-                "```\n"
-            ),
-        )
-
-        missing_profiles = {issue.target for issue in issues}
-        self.assertEqual(missing_profiles, {"Catch Up", "Deep"})
+    def test_readme_briefing_check_requires_history_and_rejects_retired_writes(self) -> None:
+        history = "Read-only briefings and evidence. GET /api/v1/briefing-sessions"
+        self.assertFalse(check_briefing_history(ROOT, readme_text=history))
+        self.assertTrue(check_briefing_history(ROOT, readme_text="Read-only briefings and evidence"))
+        for write in ("uv run apex briefing", "POST /api/v1/briefing-sessions"):
+            with self.subTest(write=write):
+                self.assertTrue(check_briefing_history(ROOT, readme_text=history + "\n" + write))
 
     def test_frontend_owner_names_reports_missing_lynx_model(self) -> None:
         root = Path("virtual-frontend").resolve()
