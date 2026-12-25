@@ -85,21 +85,14 @@ export interface ContextVaultSettings {
   scopes: ContextVaultScopeSettings[]
 }
 
-export interface CloudHostedToolsSettings {
-  google_search: boolean
-  google_maps: boolean
-}
-
 export interface CloudSettings {
   last_model: string
   effort: CloudEffort
   personal_context_enabled: boolean
-  hosted_tools: CloudHostedToolsSettings
 }
 
 export interface AgentSettings {
   allow_project_cloud: boolean
-  allow_project_search: boolean
   enabled: boolean
   selected_model: string | null
   sandbox_mode: boolean
@@ -174,21 +167,14 @@ export interface ContextVaultPatch {
   scopes?: ContextVaultScopeSettings[]
 }
 
-export interface CloudHostedToolsPatch {
-  google_search?: boolean
-  google_maps?: boolean
-}
-
 export interface CloudSettingsPatch {
   last_model?: string
   effort?: CloudEffort
   personal_context_enabled?: boolean
-  hosted_tools?: CloudHostedToolsPatch
 }
 
 export interface AgentSettingsPatch {
   allow_project_cloud?: boolean
-  allow_project_search?: boolean
   enabled?: boolean
   selected_model?: string
   sandbox_mode?: boolean

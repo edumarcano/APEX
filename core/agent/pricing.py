@@ -1,7 +1,7 @@
 """Versioned inference pricing registry and cost estimator.
 
 Estimates cover provider token usage and successful billable provider-hosted
-tool invocations only. MCP connectors (Brave, Alpha Vantage, and similar
+tool invocations only. MCP connectors (GitHub, Brave, and similar
 services) remain outside APEX's provider-cost estimates.
 """
 

@@ -141,22 +141,6 @@ function isVoiceMode(value: unknown): value is VoiceMode {
   )
 }
 
-function parseHostedTools(value: unknown): RuntimeSettings['ask_apex']['cloud']['hosted_tools'] | null {
-  if (!isRecord(value)) {
-    return null
-  }
-  if (
-    typeof value.google_search !== 'boolean' ||
-    typeof value.google_maps !== 'boolean'
-  ) {
-    return null
-  }
-  return {
-    google_search: value.google_search,
-    google_maps: value.google_maps,
-  }
-}
-
 function parseCloudSettings(value: unknown): RuntimeSettings['ask_apex']['cloud'] | null {
   if (!isRecord(value)) {
     return null
@@ -167,15 +151,10 @@ function parseCloudSettings(value: unknown): RuntimeSettings['ask_apex']['cloud'
   if (!isCloudEffort(value.effort)) {
     return null
   }
-  const hostedTools = parseHostedTools(value.hosted_tools)
-  if (!hostedTools) {
-    return null
-  }
   return {
     last_model: value.last_model.trim(),
     effort: value.effort,
     personal_context_enabled: value.personal_context_enabled === true,
-    hosted_tools: hostedTools,
   }
 }
 
@@ -450,7 +429,6 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     context_vault,
     ask_apex: {
       allow_project_cloud: value.ask_apex.allow_project_cloud === true,
-      allow_project_search: value.ask_apex.allow_project_search === true,
       enabled: value.ask_apex.enabled,
       selected_model: selectedModel?.trim() ?? null,
       sandbox_mode: value.ask_apex.sandbox_mode,
@@ -503,7 +481,6 @@ export function cloneRuntimeSettings(settings: RuntimeSettings): RuntimeSettings
       ...settings.ask_apex,
       cloud: {
         ...settings.ask_apex.cloud,
-        hosted_tools: { ...settings.ask_apex.cloud.hosted_tools },
       },
     },
     voice: { ...settings.voice },
@@ -512,7 +489,6 @@ export function cloneRuntimeSettings(settings: RuntimeSettings): RuntimeSettings
       servers: {
         github: { ...settings.mcp.servers.github },
         brave: { ...settings.mcp.servers.brave },
-        alphavantage: { ...settings.mcp.servers.alphavantage },
       },
     },
     microsoft_todo: { ...settings.microsoft_todo },
@@ -647,12 +623,7 @@ export function diffSettingsPatch(
     if (agentSettings.cloud) {
       const before = baseline.ask_apex.cloud
       const after = draft.ask_apex.cloud
-      const cloud = diffSection(before, after)
-      if (cloud?.hosted_tools) {
-        patch.ask_apex.cloud = { ...cloud, hosted_tools: diffSection(before.hosted_tools, after.hosted_tools) }
-      } else {
-        patch.ask_apex.cloud = cloud
-      }
+      patch.ask_apex.cloud = diffSection(before, after)
     }
   }
 

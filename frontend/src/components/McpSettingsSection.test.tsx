@@ -10,7 +10,6 @@ const settings: McpSettings = {
   servers: {
     github: { enabled: true },
     brave: { enabled: false },
-    alphavantage: { enabled: false },
   },
 }
 

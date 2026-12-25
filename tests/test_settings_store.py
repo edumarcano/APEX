@@ -420,6 +420,24 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(saved["briefing"], original["briefing"])
         self.assertEqual(saved["user_designation"], "Operator")
 
+    def test_legacy_restrictions_survive_repair_without_becoming_editable(self) -> None:
+        profiles = {
+            "custom_profiles": [{"id": "desk", "name": "Desk", "tool_names": ["get_project_desk"]}],
+            "default_profile_by_runtime": {"cloud": "desk"},
+        }
+        _write_json(self.local_path, {"tool_profiles": profiles, "ask_apex": "invalid"})
+        store = self._store()
+        self.assertEqual(store.get_snapshot().tool_profiles.default_profile_by_runtime, {"cloud": "desk"})
+        store.apply_patch(SettingsPatch(user_designation="Operator"))
+        snapshot = store.reload()
+        self.assertEqual(snapshot.tool_profiles.custom_profiles[0].tool_names, ("get_project_desk",))
+        self.assertNotIn("tool_profiles", snapshot.model_dump())
+        self.assertEqual(json.loads(self.local_path.read_text())["tool_profiles"], profiles)
+
+    def test_malformed_cloud_profile_cannot_restore_all_tools(self) -> None:
+        _write_json(self.local_path, {"tool_profiles": {"default_profile_by_runtime": {"cloud": ""}}})
+        self.assertEqual(self._store().get_snapshot().tool_profiles.default_profile_by_runtime, {"cloud": "no_tools"})
+
     def test_legacy_agent_tool_defaults_are_not_used_as_runtime_defaults(self) -> None:
         _write_json(self.local_path, {
             "tool_profiles": {"default_profile_by_agent": {"apex": "custom"}},

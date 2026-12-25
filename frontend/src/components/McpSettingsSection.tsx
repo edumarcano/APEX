@@ -61,7 +61,7 @@ export default function McpSettingsSection({
     <section className="space-y-2.5" aria-labelledby={sectionId}>
       <SectionHeading id={sectionId} title="External MCP Tools" />
       <p className="text-[11px] leading-relaxed text-zinc-500">
-        Approved external tools become available to the selected Agent after Save.
+        Save to apply connection changes. Lynx does not use MCP tools.
         Credentials remain outside APEX settings.
       </p>
       {runtime.unavailable ? (
@@ -81,7 +81,7 @@ export default function McpSettingsSection({
           }
         />
         <div className="ml-3 space-y-2 border-l border-white/10 pl-3">
-          {MCP_PROVIDERS.filter(provider => provider.id !== 'alphavantage').map((provider) => {
+          {MCP_PROVIDERS.map((provider) => {
             const providerRuntime = resolveProviderStatus(
               provider.id,
               baseline,

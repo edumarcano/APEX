@@ -190,8 +190,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
           {!demo && !chat.readOnly && model.settings?.selected_model === 'meta/muse-ember-1.1' &&
             <p className="lynx-privacy">OpenRouter Safety Retention may allow storage for abuse prevention.</p>}
           {!demo && model.settings && <p className="lynx-privacy">{model.status === 'saving' ? 'Saving model settings…' :
-            'Project cloud access ' + (model.settings.allow_project_cloud ? 'on' : 'off') +
-            ' · External search ' + (model.settings.allow_project_search ? 'on' : 'off')}</p>}
+            'Project cloud access ' + (model.settings.allow_project_cloud ? 'on' : 'off')}</p>}
         </footer>
       </div>
     </div>

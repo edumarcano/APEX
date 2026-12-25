@@ -59,11 +59,11 @@ describe('assistant boot hydration', () => {
     expect(filterAgentSettingsForDevMode({
       selected_model: 'gemini-helium',
       sandbox_mode: true,
-      cloud: { effort: 'high', hosted_tools: { google_search: false } },
+      cloud: { effort: 'high' },
     })).toEqual({
       selected_model: 'gemini-helium',
       sandbox_mode: true,
-      cloud: { effort: 'high', hosted_tools: { google_search: false } },
+      cloud: { effort: 'high' },
     })
   })
 
@@ -109,13 +109,16 @@ describe('settings response parsing', () => {
 
   it('ignores legacy email and defaults missing project permissions to off even with tools enabled', () => {
     const legacy = structuredClone(buildSettingsResponse())
-    Reflect.deleteProperty(legacy.settings.ask_apex, 'allow_project_search')
+    Object.assign(legacy.settings.ask_apex, { allow_project_search: true })
+    Object.assign(legacy.settings.ask_apex.cloud, { hosted_tools: { google_maps: true } })
     Reflect.deleteProperty(legacy.settings.ask_apex, 'allow_project_cloud')
     Object.assign(legacy.settings.features, { email: true })
     legacy.settings.mcp.enabled = true
     legacy.settings.mcp.servers.brave.enabled = true
     const parsed = parseSettingsResponse(legacy)
-    expect(parsed?.settings.ask_apex).toMatchObject({ allow_project_cloud: false, allow_project_search: false })
+    expect(parsed?.settings.ask_apex).toMatchObject({ allow_project_cloud: false })
+    expect(parsed?.settings.ask_apex).not.toHaveProperty('allow_project_search')
+    expect(parsed?.settings.ask_apex.cloud).not.toHaveProperty('hosted_tools')
     expect(parsed?.settings.features).not.toHaveProperty('email')
   })
 
@@ -304,11 +307,11 @@ describe('settings cloning and mutations', () => {
     })
   })
 
-  it('does not resubmit model, reasoning or provider choices when changing one Gemini tool', () => {
+  it('does not resubmit model, reasoning or provider choices when changing personal context', () => {
     const draft = cloneRuntimeSettings(BASE_SETTINGS)
-    draft.ask_apex.cloud.hosted_tools.google_maps = false
+    draft.ask_apex.cloud.personal_context_enabled = !BASE_SETTINGS.ask_apex.cloud.personal_context_enabled
     expect(diffSettingsPatch(BASE_SETTINGS, draft)).toEqual({
-      ask_apex: { cloud: { hosted_tools: { google_maps: false } } },
+      ask_apex: { cloud: { personal_context_enabled: draft.ask_apex.cloud.personal_context_enabled } },
     })
   })
 

@@ -174,17 +174,25 @@ class SettingsApiTests(unittest.TestCase):
         agent = self.client.get("/api/v1/settings").json()["settings"]["ask_apex"]
         self.assertFalse(agent["allow_project_cloud"])
         self.assertFalse(agent["allow_project_search"])
-        for patch, cloud, search in (
-            ({"allow_project_cloud": True}, True, False),
-            ({"allow_project_search": True}, True, True),
-            ({"allow_project_cloud": False}, False, True),
-        ):
-            response = self.client.patch("/api/v1/settings", json={"ask_apex": patch})
+        for cloud in (True, False):
+            response = self.client.patch("/api/v1/settings", json={"ask_apex": {"allow_project_cloud": cloud}})
             self.assertEqual(response.status_code, 200)
             settings = self.store.reload().ask_apex
             self.assertIs(settings.allow_project_cloud, cloud)
-            self.assertIs(settings.allow_project_search, search)
+            self.assertFalse(settings.allow_project_search)
             self.assertEqual(settings.selected_model, model)
+
+    def test_stale_mcp_server_does_not_discard_other_local_settings(self) -> None:
+        _write_json(self.local_path, {
+            "mcp": {"servers": {"alphavantage": {"enabled": "invalid"}, "github": {"enabled": True}}},
+            "tool_profiles": {"default_profile_by_runtime": {"cloud": "no_tools"}},
+        })
+        self.store.reload()
+        settings = self.client.get("/api/v1/settings").json()["settings"]
+        self.assertNotIn("tool_profiles", settings)
+        self.assertNotIn("alphavantage", settings["mcp"]["servers"])
+        self.assertTrue(settings["mcp"]["servers"]["github"]["enabled"])
+        self.assertEqual(self.store.get_snapshot().tool_profiles.default_profile_by_runtime["cloud"], "no_tools")
 
     def test_rejects_legacy_email_and_coerced_opt_ins(self) -> None:
         for patch in (
@@ -192,6 +200,10 @@ class SettingsApiTests(unittest.TestCase):
             {"features": {"calendar": "true"}},
             {"ask_apex": {"allow_project_cloud": 1}},
             {"ask_apex": {"allow_project_search": "true"}},
+            {"ask_apex": {"allow_project_search": True}},
+            {"ask_apex": {"cloud": {"hosted_tools": {"google_search": True}}}},
+            {"tool_profiles": {"custom_profiles": []}},
+            {"mcp": {"servers": {"alphavantage": {"enabled": True}}}},
         ):
             with self.subTest(patch=patch):
                 response = self.client.patch("/api/v1/settings", json=patch)
@@ -202,10 +214,10 @@ class SettingsApiTests(unittest.TestCase):
         with mock.patch("core.config.DEMO_MODE", False), mock.patch("core.config.is_dev_mode", return_value=False):
             response = self.client.patch(
                 "/api/v1/settings", headers={"X-APEX-Portfolio-Mode": "sandbox"},
-                json={"ask_apex": {"allow_project_search": True}},
+                json={"ask_apex": {"allow_project_cloud": True}},
             )
         self.assertEqual(response.status_code, 412)
-        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_search)
+        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_cloud)
         self.assertFalse(self.local_path.exists())
 
     def test_sandbox_patch_rechecks_mode_when_production_wins_before_merge(self) -> None:
@@ -224,20 +236,20 @@ class SettingsApiTests(unittest.TestCase):
         ):
             response = self.client.patch(
                 "/api/v1/settings", headers={"X-APEX-Portfolio-Mode": "sandbox"},
-                json={"ask_apex": {"allow_project_search": True}},
+                json={"ask_apex": {"allow_project_cloud": True}},
             )
         self.assertEqual(response.status_code, 412)
-        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_search)
+        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_cloud)
         saved = self.store.reload().ask_apex
         self.assertFalse(saved.sandbox_mode)
-        self.assertFalse(saved.allow_project_search)
+        self.assertFalse(saved.allow_project_cloud)
 
     def test_duplicate_mode_headers_reject_settings_write(self) -> None:
         from core.project_scope import current_mode
 
         response = self.client.patch(
             "/api/v1/settings", headers=[("X-APEX-Portfolio-Mode", current_mode())] * 2,
-            json={"ask_apex": {"allow_project_search": True}},
+            json={"ask_apex": {"allow_project_cloud": True}},
         )
         self.assertEqual(response.status_code, 412)
         self.assertFalse(self.local_path.exists())

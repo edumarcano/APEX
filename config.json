@@ -144,30 +144,6 @@
         "timeout_seconds": 30,
         "connect_timeout_seconds": 60,
         "max_output_chars": 20000
-      },
-      "alphavantage": {
-        "enabled": false,
-        "transport": "http",
-        "url": "https://mcp.alphavantage.co/mcp",
-        "oauth": true,
-        "tool_allowlist": [
-          "SYMBOL_SEARCH",
-          "GLOBAL_QUOTE",
-          "TIME_SERIES_DAILY",
-          "COMPANY_OVERVIEW",
-          "NEWS_SENTIMENT"
-        ],
-        "tool_risks": {
-          "SYMBOL_SEARCH": "read",
-          "GLOBAL_QUOTE": "read",
-          "TIME_SERIES_DAILY": "read",
-          "COMPANY_OVERVIEW": "read",
-          "NEWS_SENTIMENT": "read"
-        },
-        "expose_to_client_display": true,
-        "timeout_seconds": 30,
-        "connect_timeout_seconds": 300,
-        "max_output_chars": 20000
       }
     }
   }

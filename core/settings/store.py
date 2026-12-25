@@ -125,6 +125,10 @@ class RuntimeSettingsStore:
                         issues=operator_issues,
                     )
                     if operator_issues.errors:
+                        if "tool_profiles" in operator_normalized:
+                            self._base_ondisk = deep_merge(
+                                self._base_ondisk, {"tool_profiles": operator_normalized["tool_profiles"]}
+                            )
                         warning = (
                             "Invalid operator config.json; using bundled defaults: "
                             + "; ".join(operator_issues.errors)
@@ -162,7 +166,10 @@ class RuntimeSettingsStore:
                             "Invalid config.local.json; using tracked defaults: "
                             + "; ".join(issues.errors)
                         )
-                        local_normalized = {}
+                        local_normalized = {
+                            key: value for key, value in local_normalized.items()
+                            if key == "tool_profiles"
+                        }
                         _LOGGER.warning(warning)
                     else:
                         local_active = True

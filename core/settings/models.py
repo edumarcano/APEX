@@ -37,7 +37,7 @@ VALID_VOICE_ENGINES: frozenset[str] = frozenset({"google", "pyttsx3", "kokoro"})
 VALID_VOICE_GENDERS: frozenset[str] = frozenset({"male", "female"})
 VALID_VOICE_MODES: frozenset[str] = frozenset({"off", "manual", "automatic"})
 
-MCP_PROVIDER_IDS: tuple[str, ...] = ("github", "brave", "alphavantage")
+MCP_PROVIDER_IDS: tuple[str, ...] = ("github", "brave")
 
 class CloudHostedToolsSettings(BaseModel):
     """Provider-hosted grounding toggles for the selected cloud model."""
@@ -212,7 +212,7 @@ class ToolProfile(BaseModel):
 
 
 class ToolProfilesSettings(BaseModel):
-    """Backend-persisted custom profiles and per-runtime defaults."""
+    """Read-only legacy restrictions used when resolving saved tool selections."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -247,9 +247,6 @@ class McpServersSettings(BaseModel):
         default_factory=McpServerEnablementSettings
     )
     brave: McpServerEnablementSettings = Field(
-        default_factory=McpServerEnablementSettings
-    )
-    alphavantage: McpServerEnablementSettings = Field(
         default_factory=McpServerEnablementSettings
     )
 
@@ -395,7 +392,7 @@ class RuntimeSettingsSnapshot(BaseModel):
     calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     context_vault: ContextVaultSettings = Field(default_factory=ContextVaultSettings)
     ask_apex: AgentSettings = Field(default_factory=AgentSettings)
-    tool_profiles: ToolProfilesSettings = Field(default_factory=ToolProfilesSettings)
+    tool_profiles: ToolProfilesSettings = Field(default_factory=ToolProfilesSettings, exclude=True)
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
     microsoft_todo: MicrosoftTodoSettings = Field(default_factory=MicrosoftTodoSettings)
@@ -479,20 +476,12 @@ class ContextVaultPatch(BaseModel):
     scopes: tuple[ContextVaultScopeSettings, ...] | None = Field(default=None, max_length=100)
 
 
-class CloudHostedToolsPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    google_search: bool | None = None
-    google_maps: bool | None = None
-
-
 class CloudSettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     last_model: str | None = None
     effort: CloudEffort | None = None
     personal_context_enabled: bool | None = None
-    hosted_tools: CloudHostedToolsPatch | None = None
 
     @field_validator("last_model")
     @classmethod
@@ -513,7 +502,6 @@ class AgentSettingsPatch(BaseModel):
     selected_model: str | None = None
     sandbox_mode: bool | None = None
     allow_project_cloud: StrictBool | None = None
-    allow_project_search: StrictBool | None = None
     cloud: CloudSettingsPatch | None = None
 
     @field_validator("selected_model")
@@ -522,15 +510,6 @@ class AgentSettingsPatch(BaseModel):
         if value is not None and value not in CLOUD_MODEL_PROFILES:
             raise ValueError(f"Unsupported model: {value!r}")
         return value
-
-
-class ToolProfilesPatch(BaseModel):
-    """Replaceable persisted tool-profile collections."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    custom_profiles: list[ToolProfile] | None = None
-    default_profile_by_runtime: dict[Literal["cloud"], str] | None = None
 
 
 class VoicePatch(BaseModel):
@@ -558,7 +537,6 @@ class McpServersPatch(BaseModel):
 
     github: McpServerEnablementPatch | None = None
     brave: McpServerEnablementPatch | None = None
-    alphavantage: McpServerEnablementPatch | None = None
 
 
 class McpPatch(BaseModel):
@@ -613,7 +591,6 @@ class SettingsPatch(BaseModel):
     calendar: CalendarPatch | None = None
     context_vault: ContextVaultPatch | None = None
     ask_apex: AgentSettingsPatch | None = None
-    tool_profiles: ToolProfilesPatch | None = None
     voice: VoicePatch | None = None
     mcp: McpPatch | None = None
     microsoft_todo: MicrosoftTodoPatch | None = None

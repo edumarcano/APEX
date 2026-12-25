@@ -405,8 +405,7 @@ describe('SettingsPanel', () => {
     expect(screen.queryByLabelText('Cloud profile')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Local profile')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Cloud effort')).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Gemini Google Search' })).toBeChecked()
-    expect(screen.getByRole('switch', { name: 'Gemini Google Maps' })).toBeChecked()
+    expect(screen.queryByRole('switch', { name: /external search|google search|google maps/i })).not.toBeInTheDocument()
   })
 
   it('edits the optional user designation through local settings', async () => {
@@ -473,10 +472,9 @@ describe('SettingsPanel', () => {
     )
   })
 
-  it.each([
-    ['allow_project_cloud', /allow cloud models/i],
-    ['allow_project_search', /allow external search/i],
-  ] as const)('saves %s independently of hosted tools and the other project permission', async (key, label) => {
+  it('saves project cloud access independently of provider preferences', async () => {
+    const key = 'allow_project_cloud'
+    const label = /allow cloud models/i
     const saved = structuredClone(buildSettingsResponse())
     saved.settings.ask_apex[key] = true
     mockSettingsPanelFetches({ patch: jsonResponse(saved) })

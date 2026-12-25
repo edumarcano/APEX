@@ -34,7 +34,6 @@ export const BASE_SETTINGS: RuntimeSettings = {
   },
   ask_apex: {
     allow_project_cloud: false,
-    allow_project_search: false,
     enabled: true,
     selected_model: 'z-ai/glm-5.3-flash',
     sandbox_mode: false,
@@ -42,7 +41,6 @@ export const BASE_SETTINGS: RuntimeSettings = {
       last_model: 'z-ai/glm-5.3-flash',
       effort: 'low',
       personal_context_enabled: false,
-      hosted_tools: { google_search: true, google_maps: true },
     },
   },
   voice: {
@@ -55,7 +53,6 @@ export const BASE_SETTINGS: RuntimeSettings = {
     servers: {
       github: { enabled: false },
       brave: { enabled: false },
-      alphavantage: { enabled: false },
     },
   },
   microsoft_todo: {

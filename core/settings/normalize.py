@@ -63,7 +63,6 @@ EDITABLE_ROOT_KEYS: frozenset[str] = frozenset(
         "calendar",
         "context_vault",
         "ask_apex",
-        "tool_profiles",
         "tts_settings",
         "mcp",
         "microsoft_todo",
@@ -107,6 +106,10 @@ def normalize_layer(
     normalized: dict[str, Any] = {}
 
     for key, value in raw.items():
+        if key == "tool_profiles":
+            # Read legacy restrictions independently of editable layer validation.
+            normalized[key] = _normalize_tool_profiles(value)
+            continue
         if key not in EDITABLE_ROOT_KEYS:
             if key not in (
                 "synthesis",
@@ -175,10 +178,6 @@ def normalize_layer(
             agent_settings = _normalize_agent_settings(value, layer_name, issues)
             if agent_settings:
                 normalized["ask_apex"] = agent_settings
-        elif key == "tool_profiles":
-            tool_profiles = _normalize_tool_profiles(value, layer_name, issues)
-            if tool_profiles:
-                normalized["tool_profiles"] = tool_profiles
         elif key == "tts_settings":
             tts = _normalize_tts_settings(value, layer_name, issues)
             if tts:
@@ -734,29 +733,22 @@ def _record_unsupported_agent_fields(
             )
 
 
-def _normalize_tool_profiles(
-    value: Any, layer_name: str, errors: NormalizationIssues | None
-) -> dict[str, Any]:
-    """Normalize saved tool selections and runtime defaults."""
+def _normalize_tool_profiles(value: Any) -> dict[str, Any]:
+    """Retain historical restrictions without exposing profile editing."""
+    deny = {"default_profile_by_runtime": {"cloud": "no_tools"}}
     if not isinstance(value, dict):
-        _record_error(errors, "tool_profiles must be a JSON object")
-        _LOGGER.warning(
-            'Config key "tool_profiles" in %s must be a JSON object.',
-            layer_name,
-        )
-        return {}
+        return deny
 
     result: dict[str, Any] = {}
-    profiles_raw = value.get("custom_profiles", [])
+    profiles_raw = value.get("custom_profiles")
     if profiles_raw is not None:
         if not isinstance(profiles_raw, list):
-            _record_error(errors, "tool_profiles.custom_profiles must be a list")
+            result["custom_profiles"] = []
         else:
             profiles: list[dict[str, Any]] = []
             seen_ids: set[str] = set()
             for raw_profile in profiles_raw:
                 if not isinstance(raw_profile, dict):
-                    _record_error(errors, "tool profile entries must be objects")
                     continue
                 profile_id = raw_profile.get("id")
                 name = raw_profile.get("name")
@@ -775,12 +767,10 @@ def _normalize_tool_profiles(
                     or not isinstance(tool_names, list)
                     or not all(isinstance(tool_name, str) for tool_name in tool_names)
                 ):
-                    _record_error(errors, "tool profile contains invalid fields")
                     continue
                 normalized_id = profile_id.strip().lower()
                 if normalized_id in seen_ids:
-                    _record_error(errors, "tool profile ids must be unique")
-                    continue
+                    return deny
                 seen_ids.add(normalized_id)
                 deduped_names = list(
                     dict.fromkeys(
@@ -801,30 +791,14 @@ def _normalize_tool_profiles(
                 )
             result["custom_profiles"] = profiles
 
-    defaults_raw = value.get("default_profile_by_runtime", {})
-    if defaults_raw is not None:
-        if not isinstance(defaults_raw, dict):
-            _record_error(
-                errors, "tool_profiles.default_profile_by_runtime must be an object"
-            )
-        else:
-            defaults: dict[str, str] = {}
-            for runtime, profile_id in defaults_raw.items():
-                if isinstance(runtime, str) and runtime.strip().lower() == "local":
-                    continue
-                if (
-                    isinstance(runtime, str)
-                    and runtime.strip().lower() == "cloud"
-                    and isinstance(profile_id, str)
-                    and profile_id.strip()
-                ):
-                    defaults[runtime.strip().lower()] = profile_id.strip().lower()
-                else:
-                    _record_error(
-                        errors,
-                        "tool profile defaults must map runtime names to profile IDs",
-                    )
-            result["default_profile_by_runtime"] = defaults
+    defaults = value.get("default_profile_by_runtime", {})
+    if not isinstance(defaults, dict):
+        return deny
+    for runtime, profile_id in defaults.items():
+        if isinstance(runtime, str) and runtime.strip().lower() == "cloud":
+            if "default_profile_by_runtime" in result or not isinstance(profile_id, str) or not profile_id.strip():
+                return deny
+            result["default_profile_by_runtime"] = {"cloud": profile_id.strip().lower()}
     return result
 
 
@@ -1176,22 +1150,6 @@ def patch_to_ondisk(patch: SettingsPatch) -> dict[str, Any]:
             agent_settings_payload["selected_model"] = patch.ask_apex.selected_model
         if agent_settings_payload:
             ondisk["ask_apex"] = agent_settings_payload
-    if patch.tool_profiles is not None:
-        tool_profiles: dict[str, Any] = {}
-        if patch.tool_profiles.custom_profiles is not None:
-            serialized_profiles: list[dict[str, Any]] = []
-            for profile in patch.tool_profiles.custom_profiles:
-                serialized = profile.model_dump()
-                serialized["tool_names"] = list(profile.tool_names)
-                serialized_profiles.append(serialized)
-            tool_profiles["custom_profiles"] = serialized_profiles
-        if patch.tool_profiles.default_profile_by_runtime is not None:
-            tool_profiles["default_profile_by_runtime"] = {
-                runtime.strip().lower(): profile_id.strip().lower()
-                for runtime, profile_id in patch.tool_profiles.default_profile_by_runtime.items()
-            }
-        if tool_profiles:
-            ondisk["tool_profiles"] = tool_profiles
     if patch.voice is not None:
         tts: dict[str, Any] = {}
         if patch.voice.engine is not None:
