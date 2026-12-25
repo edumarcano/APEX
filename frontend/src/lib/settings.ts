@@ -860,57 +860,12 @@ export function settingsAreEqual(a: RuntimeSettings, b: RuntimeSettings): boolea
   return isSettingsPatchEmpty(diffSettingsPatch(a, b))
 }
 
-export function buildSettingsTimingRuntime(input: {
-  briefingRunning: boolean
-  briefingStep: number | null
-  isSpeaking: boolean
-  isCortexQuerying: boolean
-}): SettingsTimingRuntime {
-  const step = input.briefingStep
-  const briefingActive = input.briefingRunning
-
-  return {
-    briefingActive,
-    briefingStep: step,
-    isSpeaking: input.isSpeaking,
-    isCortexQuerying: input.isCortexQuerying,
-  }
-}
-
 export function resolveEffectiveTiming(
   group: SettingsTimingFieldGroup,
   runtime: SettingsTimingRuntime,
 ): SettingsEffectiveTiming {
-  if (group === 'features' || group === 'modules' || group === 'football') {
-    return runtime.briefingActive ? 'Applies next briefing' : 'Active'
-  }
-
-  if (group === 'market') {
-    return 'Active'
-  }
-
-  if (group === 'calendar') {
-    return runtime.briefingActive ? 'Applies next briefing' : 'Active'
-  }
-
-  if (group === 'agent_queries') {
-    return runtime.isCortexQuerying ? 'Applies next response' : 'Active'
-  }
-
-  if (group === 'mcp' || group === 'llama_cpp') {
-    return 'Active'
-  }
-
-  // voice
-  if (runtime.isSpeaking) {
-    return 'Applies next delivery'
-  }
-
-  const step = runtime.briefingStep
-  if (step !== null && step >= 1 && step <= 3) {
-    return 'Applies this delivery'
-  }
-
+  if (group === 'agent_queries' && runtime.isCortexQuerying) return 'Applies next response'
+  if (group === 'voice' && runtime.isSpeaking) return 'Applies next delivery'
   return 'Active'
 }
 

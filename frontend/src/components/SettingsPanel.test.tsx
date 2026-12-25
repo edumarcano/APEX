@@ -23,8 +23,6 @@ import { API_ENDPOINTS } from '../lib/api'
 const DEFAULT_PROPS: ComponentProps<typeof SettingsPanel> = {
   open: true,
   onClose: vi.fn(),
-  briefingRunning: false,
-  briefingStep: null,
   isSpeaking: false,
   isCortexQuerying: false,
   modelCatalog: [],

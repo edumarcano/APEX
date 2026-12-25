@@ -54,9 +54,7 @@ function completedDemoSession(): BriefingSessionDetail {
 function renderMessage(session = completedDemoSession()) {
   return render(<BriefingArtifactMessage
     session={session}
-    isLoadingSession={false}
     evidence={{ evidenceById: {}, loadingIds: [], errors: {}, onLoadEvidence: vi.fn(async () => {}) }}
-    onMarkPresented={vi.fn(async () => {})}
   />)
 }
 
@@ -212,12 +210,10 @@ describe('BriefingArtifactMessage', () => {
     })
     render(<BriefingArtifactMessage
       session={session}
-      isLoadingSession={false}
       evidence={{
         evidenceById: { 'evidence-1': evidence('event-1', true), 'evidence-2': evidence('event-2', true) },
         loadingIds: [], errors: {}, onLoadEvidence: vi.fn(async () => {}),
       }}
-      onMarkPresented={vi.fn(async () => {})}
     />)
 
     await userEvent.click(screen.getByText('Evidence (1)'))
@@ -239,9 +235,7 @@ describe('BriefingArtifactMessage', () => {
     }
     render(<BriefingArtifactMessage
       session={session}
-      isLoadingSession={false}
       evidence={{ evidenceById: { 'tool-evidence': toolEvidence }, loadingIds: [], errors: {}, onLoadEvidence: vi.fn(async () => {}) }}
-      onMarkPresented={vi.fn(async () => {})}
     />)
 
     await userEvent.click(screen.getByText('Evidence (1)'))
@@ -263,9 +257,7 @@ describe('BriefingArtifactMessage', () => {
     const onLoadEvidence = vi.fn(async () => {})
     render(<BriefingArtifactMessage
       session={session}
-      isLoadingSession={false}
       evidence={{ evidenceById: {}, loadingIds: [], errors: {}, onLoadEvidence }}
-      onMarkPresented={vi.fn(async () => {})}
     />)
 
     const summary = screen.getByText(/Other captured evidence \(1\)/)
@@ -279,9 +271,7 @@ describe('BriefingArtifactMessage', () => {
     const session = completedDemoSession()
     render(<BriefingArtifactMessage
       session={session}
-      isLoadingSession={false}
       evidence={{ evidenceById: {}, loadingIds: [], errors: {}, onLoadEvidence: vi.fn(async () => {}) }}
-      onMarkPresented={vi.fn(async () => {})}
       speech={{
         session_id: session.id,
         artifact_sha256: 'sha',

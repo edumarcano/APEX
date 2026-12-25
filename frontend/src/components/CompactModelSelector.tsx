@@ -450,10 +450,10 @@ export function CompactModelSelector({
               )}
             </ul>
             {presentation === 'composer' && reasoningOptions.length > 0 ? <div className="mt-2 border-t border-white/10 pt-2">
-              <button type="button" aria-label={`Reasoning, currently ${reasoningLabel}`} aria-expanded={reasoningOpen} aria-controls="briefing-reasoning-options" onClick={() => setReasoningOpen((value) => !value)} className="flex min-h-9 w-full items-center justify-between rounded-lg px-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7EB3FF]">
+              <button type="button" aria-label={`Reasoning, currently ${reasoningLabel}`} aria-expanded={reasoningOpen} aria-controls="model-reasoning-options" onClick={() => setReasoningOpen((value) => !value)} className="flex min-h-9 w-full items-center justify-between rounded-lg px-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7EB3FF]">
                 <span>Reasoning</span><span className="flex items-center gap-2 text-zinc-400">{reasoningLabel}<ChevronDown className={`size-3 transition-transform ${reasoningOpen ? 'rotate-180' : ''}`} aria-hidden /></span>
               </button>
-              {reasoningOpen ? <div id="briefing-reasoning-options" role="group" aria-label={selectedModel?.runtime === 'local' ? 'Local reasoning mode' : 'Reasoning effort'} className="mt-1 grid grid-cols-2 gap-1">
+              {reasoningOpen ? <div id="model-reasoning-options" role="group" aria-label={selectedModel?.runtime === 'local' ? 'Local reasoning mode' : 'Reasoning effort'} className="mt-1 grid grid-cols-2 gap-1">
                 {reasoningOptions.map((option) => {
                   const selected = option === selectedReasoning
                   return <button key={option} type="button" aria-pressed={selected} onClick={() => {

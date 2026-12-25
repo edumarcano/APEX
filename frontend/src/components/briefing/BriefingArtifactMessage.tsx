@@ -1,7 +1,6 @@
 import type { ReactElement } from 'react'
 
 import { AgentResponseName } from '../AgentResponseName'
-import { useBriefingPresentation } from '../../hooks/useBriefingPresentation'
 import { formatBriefingTime } from '../../lib/briefingFormat'
 import type { BriefingComparison, BriefingSessionDetail, BriefingSpeechState } from '../../types/briefings'
 import {
@@ -14,9 +13,7 @@ import {
 
 type Props = {
   session: BriefingSessionDetail
-  isLoadingSession: boolean
   evidence: Omit<BriefingEvidenceState, 'sessionId'>
-  onMarkPresented: (sessionId: string) => Promise<void>
   agentDisplayName?: string
   speech?: BriefingSpeechState | null
 }
@@ -56,8 +53,7 @@ function SpokenHighlightsCard({
 }
 
 /** Structured opening message of a completed briefing session's conversation. */
-export function BriefingArtifactMessage({ session, isLoadingSession, evidence, onMarkPresented, agentDisplayName = 'Lynx', speech }: Props): ReactElement | null {
-  const presentationRef = useBriefingPresentation({ session, isLoadingSession, onMarkPresented })
+export function BriefingArtifactMessage({ session, evidence, agentDisplayName = 'Lynx', speech }: Props): ReactElement | null {
   const artifact = session.artifact
   if (!artifact) return null
   const evidenceState: BriefingEvidenceState = { ...evidence, sessionId: session.id }
@@ -68,7 +64,7 @@ export function BriefingArtifactMessage({ session, isLoadingSession, evidence, o
   const investigation = artifact.investigation
   return <article data-testid="briefing-artifact" className="space-y-4" aria-label={`${session.configuration.profile.label} briefing`}>
     <AgentResponseName name={agentDisplayName} />
-    <header ref={presentationRef}>
+    <header>
       <p className="font-orbitron text-[11px] uppercase tracking-[0.15em] text-[#A5C7FF]">{session.configuration.profile.label} briefing</p>
       <p className="mt-1 font-mono text-[10px] text-zinc-500">
         {formatBriefingTime(artifact.created_at)} · {isDemo ? 'Deterministic demo fixture' : session.configuration.model.model_id}

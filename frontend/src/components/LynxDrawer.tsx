@@ -72,7 +72,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
   const chat = useLynxThread(client, projectId && item?.project_id === projectId ? item : undefined,
     demo ? undefined : model.retry)
   const { phase, thread, session, draft, answer } = chat
-  const disabled = phase !== 'ready' || model.status !== 'ready' || !!model.warning
+  const disabled = !!chat.readOnly || phase !== 'ready' || model.status !== 'ready' || !!model.warning
   const name = model.agent?.display_name || 'Lynx'
   const scope = projectId ? project?.name : 'All projects'
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -98,7 +98,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
   function send(prompt: string) {
     if (disabled || !prompt.trim()) return
     nearEnd.current = true
-    void chat.send(model.inputs(false), { prompt: prompt.trim() })
+    void chat.send(model.inputs(), prompt.trim())
   }
 
   return <div className="lynx-panel">
@@ -137,12 +137,6 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
           {!thread && phase === 'ready' && <div className="lynx-welcome">
             <Sparkles aria-hidden /><h3>Ask about {scope}</h3>
             <p>Explore your Desk, Library and recent activity.</p>
-            <div className="lynx-prompts">
-              <button disabled={disabled} onClick={() => void chat.send(model.inputs(true), { profile: 'catch_up' })}>Catch me up</button>
-              {!projectId && <button disabled={disabled} onClick={() => void chat.send(model.inputs(true), { profile: 'daily' })}>Portfolio brief</button>}
-              <button disabled={disabled} onClick={() => send("What's blocked?")}>What's blocked</button>
-              <button disabled={disabled} onClick={() => send('Which pull requests are open?')}>Open PRs</button>
-            </div>
           </div>}
           {thread?.messages.map(message => {
             if (message.status === 'pending' && !answer) return null
@@ -163,6 +157,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
           }[phase]}</p>}
         </div>
         <footer className="lynx-footer">
+          {chat.readOnly && <p role="status">Read-only. {chat.readOnly} Select New conversation to ask a question.</p>}
           {chat.error && <p role="alert">{chat.error}</p>}
           {model.warning && <p role="status">{model.warning}</p>}
           {!model.warning && model.routeError && <p role="status">{model.routeError}</p>}
@@ -172,7 +167,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
           </button>}
           <form onSubmit={event => { event.preventDefault(); send(draft) }}>
             <textarea aria-label={'Ask ' + name} placeholder={'Ask ' + name + '…'} ref={composer} rows={2}
-              maxLength={chat.context ? 9400 : 10000} value={draft} readOnly={phase !== 'ready'}
+              maxLength={chat.context ? 9400 : 10000} value={draft} readOnly={!!chat.readOnly || phase !== 'ready'}
               onChange={event => chat.setDraft(event.target.value)}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -183,7 +178,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
             <div className="lynx-controls">
               {demo ? <span>Demo responses</span> : model.agent && model.settings ?
                 <CompactModelSelector portalTarget={dialog} presentation="composer" catalog={model.agent.model_catalog}
-                  disabled={model.status !== 'ready' || phase !== 'ready'} selectedModelId={model.settings.selected_model}
+                  disabled={!!chat.readOnly || model.status !== 'ready' || phase !== 'ready'} selectedModelId={model.settings.selected_model}
                   cloudEffort={model.effort} localReasoningMode={model.localMode} onModelChange={model.select}
                   onEffortChange={effort => void model.save({ cloud: { effort } })}
                   onLocalReasoningModeChange={reasoning_mode => void model.save({ local: { reasoning_mode } })} />

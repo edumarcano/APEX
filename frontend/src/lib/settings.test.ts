@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  buildSettingsTimingRuntime,
   cloneRuntimeSettings,
   defaultSandboxMode,
   diffSettingsPatch,
@@ -360,13 +359,12 @@ describe('settings cloning and mutations', () => {
   })
 
   it('resolves effective timing for settings groups', () => {
-    const runtime = buildSettingsTimingRuntime({
-      briefingRunning: true,
-      briefingStep: 2,
+    const runtime = {
       isSpeaking: false,
       isCortexQuerying: false,
-    })
-    expect(resolveEffectiveTiming('features', runtime)).toBe('Applies next briefing')
+    }
+    expect(resolveEffectiveTiming('features', runtime)).toBe('Active')
+    expect(resolveEffectiveTiming('voice', { ...runtime, isSpeaking: true })).toBe('Applies next delivery')
     expect(resolveEffectiveTiming('agent_queries', {
       ...runtime,
       isCortexQuerying: true,

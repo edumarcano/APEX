@@ -335,8 +335,6 @@ export interface SettingsResponse {
 
 export type SettingsEffectiveTiming =
   | 'Active'
-  | 'Applies this delivery'
-  | 'Applies next briefing'
   | 'Applies next response'
   | 'Applies next delivery'
 
@@ -375,8 +373,6 @@ export interface McpStatusResponse {
 }
 
 export interface SettingsTimingRuntime {
-  briefingActive: boolean
-  briefingStep: number | null
   isSpeaking: boolean
   isCortexQuerying: boolean
 }

@@ -69,10 +69,10 @@ export function useLynxModel(client: LynxClient, demo: boolean) {
       : { selected_model: id, local: { last_model: id, reasoning_mode: value.localMode } })
   }
 
-  function inputs(briefing: boolean) {
-    if (demo) return { model_id: briefing ? 'demo/daily-fixture' : settings?.selected_model }
+  function inputs() {
+    if (demo) return { model_id: settings?.selected_model }
     const options = cloud
-      ? briefing ? { reasoning: effort } : { effort }
+      ? { effort }
       : { local_reasoning_mode: localMode, context_window: settings?.local.context_window }
     return { model_id: entry?.model_id, ...options }
   }

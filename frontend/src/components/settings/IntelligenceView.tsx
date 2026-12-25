@@ -61,7 +61,7 @@ export default function IntelligenceView({
               id={`${titleId}-designation-help`}
               className="mt-1.5 text-[11px] leading-relaxed text-zinc-500"
             >
-              Optional. APEX uses it when addressing you in future requests and briefings.
+              Optional. APEX uses it when addressing you in future requests.
             </p>
           </div>
 

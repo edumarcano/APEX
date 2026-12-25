@@ -17,7 +17,7 @@ const agent = { display_name: 'Lynx', model_catalog: [{ model_id: 'cloud', displ
   runtime: 'cloud', provider: 'openrouter', reasoning_options: ['low', 'high'] }] }
 const history = [{ id: 'c1', title: 'Old thread' }]
 const message = { id: 'm1', role: 'agent', content: 'Saved answer', status: 'completed', parent_message_id: null }
-const detail = { id: 'c1', active_leaf_message_id: 'm1', messages: [message] }
+const detail = { continuation: 'eligible', id: 'c1', active_leaf_message_id: 'm1', messages: [message] }
 const settings = (values = saved) => Response.json({ settings: { ask_apex: values } })
 const completed = () => new Response('event: run.completed\ndata: {}\n\n')
 
@@ -45,7 +45,8 @@ it('starts a Home star in All projects and attaches its project only after selec
   const user = userEvent.setup()
   const fetch = serve(() => undefined)
   render(<LynxDrawer {...props} item={{ project_id: 'p1', item_kind: 'project', item_id: 'p1' }} />)
-  expect(await screen.findByText('Portfolio brief')).toBeVisible()
+  expect(await screen.findByText('Ask about All projects')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Catch me up|Portfolio brief|Open PRs|What's blocked/ })).toBeNull()
   expect(screen.queryByText(/attached/)).toBeNull()
   expect(fetch.mock.calls.some(([url]) => url.includes('project_scope=all'))).toBe(true)
   expect(fetch.mock.calls.some(([url]) => url.includes('project_id='))).toBe(false)
@@ -60,7 +61,7 @@ it('discards stale history and item context on scope changes and closes on a mod
   const late = new Promise<Response>(resolve => { finish = resolve })
   const fetch = serve((path, _init, url) => {
     if (path === 'conversations' && url.searchParams.has('project_id')) return late
-    if (path === 'briefing-sessions') return new Response('private detail', { status: 412 })
+    if (path === 'conversations' && _init.method === 'POST') return new Response('private detail', { status: 412 })
   })
   render(<LynxDrawer {...props} item={identity} />)
   expect(screen.getByRole('textbox')).toHaveFocus()
@@ -73,11 +74,11 @@ it('discards stale history and item context on scope changes and closes on a mod
   expect(screen.queryByText('Private thread')).toBeNull()
   expect(screen.getByRole('textbox')).toHaveValue('')
   expect(screen.queryByText(/attached/)).toBeNull()
-  await user.click(screen.getByText('Portfolio brief'))
+  await user.type(screen.getByRole('textbox'), 'Hello{Enter}')
   await waitFor(() => expect(props.onModeConflict).toHaveBeenCalledOnce())
   expect(screen.queryByRole('dialog')).toBeNull()
-  const request = fetch.mock.calls.find(([url]) => url.endsWith('briefing-sessions'))!
-  expect(JSON.parse(String(request[1].body))).toMatchObject({ profile_id: 'daily', project_scope: { kind: 'all' } })
+  const request = fetch.mock.calls.find(([, init]) => init.method === 'POST')!
+  expect(JSON.parse(String(request[1].body))).toMatchObject({ project_scope: { kind: 'all' } })
   expect(request[1].body).not.toContain('p1')
 })
 
@@ -110,7 +111,7 @@ it.each(['unauthorized', 'model_unavailable'])('refreshes the route after a fail
   })
   render(<LynxDrawer {...props} />)
   await screen.findByRole('button', { name: /Model: Cloud A/ })
-  await userEvent.click(screen.getByText('Open PRs'))
+  await userEvent.type(screen.getByRole('textbox'), 'Open PRs{Enter}')
   await screen.findByText(/Request failed/)
   expect(await screen.findByText('Check route access.')).toBeVisible()
   expect(screen.queryByText('private detail')).toBeNull()
@@ -127,7 +128,7 @@ it('saves reasoning before sending a scoped question with only the selected item
   await user.click(await screen.findByRole('button', { name: /Model: Cloud A/ }))
   await user.click(screen.getByRole('button', { name: /Reasoning, currently/ }))
   await user.click(screen.getByRole('button', { name: 'High' }))
-  await user.click(screen.getByText('Open PRs'))
+  await user.type(screen.getByRole('textbox'), 'Open PRs{Enter}')
   await screen.findByText('Saved answer')
   await waitFor(() => expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly'))
   const { calls } = fetch.mock
@@ -152,7 +153,6 @@ it('locks cloud submissions when permission is off and does not echo server erro
   await screen.findByText(/Cloud access to project data/)
   await user.click(screen.getByRole('button', { name: 'Conversations' }))
   expect(screen.getByRole('alert')).not.toHaveTextContent('hidden failure')
-  expect(screen.getByText('Catch me up')).toBeDisabled()
   await user.type(screen.getByRole('textbox'), 'question')
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
 })
@@ -217,28 +217,58 @@ it('replays the pending branch, cancels in scope and restores the durable result
   expect(screen.queryByText('Partial')).toBeNull()
 })
 
-it('opens saved catch-up evidence and navigates with the server identity', async () => {
+it.each([true, false])('opens saved catch-up evidence and navigates with the server identity (marker %s)', async marker => {
   const user = userEvent.setup()
   const fetch = serve(path => {
-    if (path === 'briefing-sessions') return Response.json({ id: 's', conversation_id: 'c1', run_id: 'run' })
-    if (path === 'conversations/c1') return Response.json({ ...detail, messages: [{ ...message, request_metadata: { briefing_session_id: 's' } }] })
-    if (path === 'briefing-sessions/s') return Response.json({ id: 's', opening_message_id: 'm1', evidence_ids: ['source'],
+    if (path === 'conversations/c1') return Response.json({
+      ...detail, continuation: 'read_only_briefing',
+      messages: [{ ...message, request_metadata: marker ? { briefing_session_id: 's' } : null }],
+    })
+    if (path === 'briefing-sessions') return Response.json([{ id: 's', conversation_id: 'c1' }])
+    if (path === 'briefing-sessions/s') return Response.json({ id: 's', conversation_id: 'c1', opening_message_id: 'm1', evidence_ids: ['source'],
       configuration: { profile: { id: 'catch_up', label: 'Catch Up' }, execution_kind: 'demo' },
       artifact: { created_at: '2026-01-01', sections: [], coverage: [], limitations: ['Partial coverage'] } })
     if (path === 'briefing-sessions/s/evidence/source') return Response.json({ ...identity, source: 'desk', content: 'Reference text' })
   })
   render(<LynxDrawer {...props} mode="demo" />)
-  await waitFor(() => expect(screen.getByText('Catch me up')).toBeEnabled())
-  await user.click(screen.getByText('Catch me up'))
+  await user.click(screen.getByRole('button', { name: 'Conversations' }))
+  await user.click(await screen.findByText('Old thread'))
   await screen.findByText(/Source coverage and limits/)
   fireEvent.click(screen.getByText(/Other captured evidence/))
   fireEvent.click(screen.getByText(/Inspect source record/))
   await user.click(await screen.findByRole('button', { name: 'Open reference' }))
   expect(props.onCitation).toHaveBeenCalledWith(identity)
-  const request = fetch.mock.calls.find(([url]) => url.endsWith('briefing-sessions'))!
-  expect(JSON.parse(String(request[1].body))).toMatchObject({ profile_id: 'catch_up', model_id: 'demo/daily-fixture',
-    project_scope: { kind: 'project', project_id: 'p1' } })
+  expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+  for (const [url, init] of fetch.mock.calls) {
+    expect(init.method).toBe('GET')
+    if (url.includes('/briefing-sessions') || url.includes('/conversations')) {
+      expect(new URL(url).searchParams.get('project_id')).toBe('p1')
+    }
+  }
 })
+
+it.each(['read_only_local', 'read_only_mixed', 'read_only_unknown', 'read_only_briefing', undefined, 'future'])(
+  'keeps history readable and starts a clean chat for continuation %s', async continuation => {
+    const user = userEvent.setup()
+    const fetch = serve(path => {
+      if (path === 'briefing-sessions') return Response.json([])
+      if (path === 'conversations/c1') return Response.json({ ...detail, continuation })
+    })
+    render(<LynxDrawer {...props} item={identity} />)
+    await user.click(screen.getByRole('button', { name: 'Conversations' }))
+    await user.click(await screen.findByText('Old thread'))
+    expect(await screen.findByText('Saved answer')).toBeVisible()
+    expect(screen.getByText(/Read-only/)).toBeVisible()
+    await user.type(screen.getByRole('textbox'), 'Follow up{Enter}')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'New conversation' }))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.queryByText(/attached/)).toBeNull()
+    await user.type(screen.getByRole('textbox'), 'Fresh')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(fetch.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+  },
+)
 
 it('renders a live answer before completion and restores the same Markdown from history', async () => {
   const stream = new TransformStream()
@@ -395,30 +425,12 @@ it('keeps the draft during a terminal cache miss and recovers the submitted run 
   })
   render(<LynxDrawer {...props} />)
   await screen.findByRole('button', { name: /Model: Cloud A/ })
-  await userEvent.click(screen.getByText('Open PRs'))
+  await userEvent.type(screen.getByRole('textbox'), 'Open PRs{Enter}')
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/runs/run'))).toBe(true))
   expect(screen.getByText('In progress')).toBeVisible()
   await act(async () => release(Response.json(detail)))
   expect(await screen.findByText('Saved answer')).toBeVisible()
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/runs'))).toHaveLength(1)
-})
-
-it('keeps briefing previews separate from ordinary chat text', async () => {
-  const stream = new TransformStream()
-  const writer = stream.writable.getWriter()
-  serve(path => {
-    if (path === 'briefing-sessions') return Response.json({ id: 's', conversation_id: 'c1', run_id: 'run' })
-    if (path === 'runs/run/events') return new Response(stream.readable)
-  })
-  render(<LynxDrawer {...props} mode="demo" />)
-  await userEvent.click(screen.getByText('Catch me up'))
-  await screen.findByRole('button', { name: 'Cancel run' })
-  await act(async () => writer.write(new TextEncoder().encode(
-    'event: briefing.preview\ndata: {"sections":[{"title":"Preview only","items":[]}]}\n\n',
-  )))
-  expect(screen.getByRole('log')).not.toHaveTextContent('Preview only')
-  await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
-  await screen.findByText('Saved answer')
 })
 
 it('ignores a late cancellation error once the same run has finished', async () => {
@@ -433,7 +445,7 @@ it('ignores a late cancellation error once the same run has finished', async () 
   })
   render(<LynxDrawer {...props} />)
   await screen.findByRole('button', { name: /Model: Cloud A/ })
-  await userEvent.click(screen.getByText('Open PRs'))
+  await userEvent.type(screen.getByRole('textbox'), 'Open PRs{Enter}')
   await userEvent.click(await screen.findByRole('button', { name: 'Cancel run' }))
   await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
   await screen.findByText('Saved answer')
@@ -450,7 +462,7 @@ it('shows a buffered response once when the provider emits no earlier text', asy
   })
   render(<LynxDrawer {...props} />)
   await screen.findByRole('button', { name: /Model: Cloud A/ })
-  await userEvent.click(screen.getByText('Open PRs'))
+  await userEvent.type(screen.getByRole('textbox'), 'Open PRs{Enter}')
   await screen.findByRole('button', { name: 'Cancel run' })
   expect(screen.getByRole('status')).toBeVisible()
   await act(async () => writer.write(new TextEncoder().encode('event: response.completed\ndata: {"answer":"**Buffered**"}\n\n')))

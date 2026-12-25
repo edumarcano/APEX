@@ -33,7 +33,6 @@ import { useLlamaCppStatus } from '../hooks/useLlamaCppStatus'
 import { useMcpStatus, type McpStatusState } from '../hooks/useMcpStatus'
 import { useSettingsEditor } from '../hooks/useSettingsEditor'
 import {
-  buildSettingsTimingRuntime,
   resolveEffectiveTiming,
   resolveHistoryPartition,
 } from '../lib/settings'
@@ -49,8 +48,6 @@ interface SettingsPanelProps {
   open: boolean
   onClose: () => void
   restoreFocusRef?: RefObject<HTMLElement | null>
-  briefingRunning: boolean
-  briefingStep: number | null
   isSpeaking: boolean
   isCortexQuerying: boolean
   modelCatalog: ModelCatalogEntry[]
@@ -83,8 +80,6 @@ function SettingsSession({
   onRuntimeRequested,
   onClose,
   restoreFocusRef,
-  briefingRunning,
-  briefingStep,
   isSpeaking,
   isCortexQuerying,
   modelCatalog,
@@ -146,16 +141,7 @@ function SettingsSession({
     if (open && focusTarget) document.getElementById(focusTarget)?.focus()
   }, [open, focusTarget])
 
-  const timingRuntime = useMemo(
-    () =>
-      buildSettingsTimingRuntime({
-        briefingRunning,
-        briefingStep,
-        isSpeaking,
-        isCortexQuerying,
-      }),
-    [briefingRunning, briefingStep, isSpeaking, isCortexQuerying],
-  )
+  const timingRuntime = { isSpeaking, isCortexQuerying }
 
   const calendarTiming = resolveEffectiveTiming('calendar', timingRuntime)
   const agentQueriesTiming = resolveEffectiveTiming('agent_queries', timingRuntime)

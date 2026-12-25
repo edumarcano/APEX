@@ -296,7 +296,6 @@ export interface TelemetryRefreshRequest {
 export type PreflightOperation =
   | 'activate'
   | 'refresh_telemetry'
-  | 'generate_briefing_session'
   | 'cortex_query'
 
 export type PreflightWarningCode =

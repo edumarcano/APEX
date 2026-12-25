@@ -1,14 +1,5 @@
 export type BriefingProfileId = 'daily' | 'catch_up' | 'deep'
 
-export type BriefingProfileSummary = {
-  id: BriefingProfileId
-  label: string
-  purpose: string
-  investigation_required: boolean
-  available: boolean
-  unavailable_reason: string | null
-}
-
 export type BriefingSessionStatus = 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 export type BriefingSpeechStatus = 'not_requested' | 'preparing' | 'ready' | 'unavailable' | 'cancelled' | 'playing' | 'stopping'
 export type BriefingSpeechEngine = 'google' | 'kokoro' | 'pyttsx3'
@@ -29,13 +20,6 @@ export type BriefingSpeechState = {
   engine: BriefingSpeechEngine | null
   script?: { highlights: Array<{ item_id: string; text: string }> } | null
 }
-export type BriefingStage = 'preparing' | 'collecting' | 'selecting' | 'investigating' | 'synthesizing' | 'persisting'
-
-export type BriefingStageProgress = {
-  stage: BriefingStage
-  state: 'started' | 'completed' | 'failed' | 'cancelled'
-}
-
 export type BriefingInvestigationMetadata = {
   status: 'completed' | 'limited' | 'no_read_needed'
   offered_tool_names: string[]
@@ -166,7 +150,6 @@ export type BriefingSessionDetail = {
   created_at: string
   presented_at: string | null
   speech_status: BriefingSpeechStatus
-  active_stage?: BriefingStageProgress | null
 }
 
 export type BriefingSessionWithEvidence = BriefingSessionDetail & {

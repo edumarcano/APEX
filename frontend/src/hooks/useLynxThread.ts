@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { streamRunEvents } from '../lib/cortexStream'
-import { activeMessages, type Conversation, type LynxClient, type LynxItem, type Thread } from '../lib/lynx'
+import { activeMessages, readOnlyReason, type Conversation, type LynxClient, type LynxItem, type Thread } from '../lib/lynx'
 import type { BriefingSessionDetail } from '../types/briefings'
 
 type Phase = 'ready' | 'loading' | 'sending' | 'running' | 'cancelling' | 'unavailable'
@@ -17,6 +17,7 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
   const [runId, setRunId] = useState('')
   const [selected, setSelected] = useState('')
   const [context, setContext] = useState(item)
+  const readOnly = phase === 'ready' ? readOnlyReason(thread) : undefined
   const owner = useRef(new AbortController())
   const listing = useRef<AbortController | null>(null)
 
@@ -39,9 +40,13 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
   }, [refresh])
 
   async function display(detail: Thread, signal: AbortSignal) {
-    const opening = detail.messages.find(message => message.request_metadata?.briefing_session_id)
-    const sessionId = opening?.request_metadata?.briefing_session_id
-    const saved = sessionId ? await client.session(sessionId, signal) : undefined
+    let saved: BriefingSessionDetail | undefined
+    try {
+      saved = await client.threadSession(detail, signal)
+    } catch {
+      signal.throwIfAborted()
+      setError('Saved briefing details are unavailable.')
+    }
     signal.throwIfAborted()
     setThread(detail)
     setSession(saved)
@@ -132,8 +137,8 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
     }
   }
 
-  async function send(model: object, request: { prompt: string } | { profile: 'daily' | 'catch_up' }) {
-    if (phase !== 'ready') return
+  async function send(model: object, question: string) {
+    if (phase !== 'ready' || readOnly) return
     if (owner.current.signal.aborted) owner.current = new AbortController()
     const { signal } = owner.current
     setPhase('sending')
@@ -141,42 +146,32 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
     let accepted = false
     try {
       let id = selected
-      let run: string
-      let messageId: string | undefined
-      if ('profile' in request) {
-        const result = await client.brief({ ...model, profile_id: request.profile, idempotency_key: crypto.randomUUID() }, signal)
-        id = result.conversation_id
-        run = result.run_id
-        setThread(undefined)
-        setSession(undefined)
-      } else {
-        if (!id) {
-          id = (await client.create(signal)).id
-          setSelected(id)
-        }
-        const prompt = context
-          ? request.prompt + '\n\nProject item ' + JSON.stringify({ project_id: context.project_id, item_kind: context.item_kind, item_id: context.item_id })
-          : request.prompt
-        const parent = thread && activeMessages(thread).findLast(
-          message => message.role === 'agent' && message.status === 'completed',
-        )
-        const userId = crypto.randomUUID()
-        const result = await client.submit(id, {
-          ...model, prompt, parent_message_id: parent?.id,
-          user_message_id: userId, agent_message_id: crypto.randomUUID(),
-        }, signal)
-        run = result.id
-        messageId = result.agent_message_id
-        // The POST supplies both identities. No detail request is needed to
-        // render the pending branch or to start following its event stream.
-        const previous = thread && parent ? thread.messages.slice(0, thread.messages.indexOf(parent) + 1) : []
-        setThread({ id, title: thread?.title ?? '', active_leaf_message_id: messageId, messages: [
-          ...previous,
-          { id: userId, parent_message_id: parent?.id ?? null, role: 'user', content: request.prompt, status: 'completed' },
-          { id: messageId, parent_message_id: userId, role: 'agent', content: '', status: 'pending' },
-        ] })
-        setDraft('')
+      if (!id) {
+        id = (await client.create(signal)).id
+        setSelected(id)
       }
+      const prompt = context
+        ? question + '\n\nProject item ' + JSON.stringify({ project_id: context.project_id, item_kind: context.item_kind, item_id: context.item_id })
+        : question
+      const parent = thread && activeMessages(thread).findLast(
+        message => message.role === 'agent' && message.status === 'completed',
+      )
+      const userId = crypto.randomUUID()
+      const result = await client.submit(id, {
+        ...model, prompt, parent_message_id: parent?.id,
+        user_message_id: userId, agent_message_id: crypto.randomUUID(),
+      }, signal)
+      const run = result.id
+      const messageId = result.agent_message_id
+      // The POST supplies both identities. No detail request is needed to
+      // render the pending branch or to start following its event stream.
+      const previous = thread && parent ? thread.messages.slice(0, thread.messages.indexOf(parent) + 1) : []
+      setThread({ id, title: thread?.title ?? '', active_leaf_message_id: messageId, messages: [
+        ...previous,
+        { id: userId, parent_message_id: parent?.id ?? null, role: 'user', content: question, status: 'completed' },
+        { id: messageId, parent_message_id: userId, role: 'agent', content: '', status: 'pending' },
+      ] })
+      setDraft('')
       accepted = true
       setContext(undefined)
       setSelected(id)
@@ -206,6 +201,6 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
     }
   }
 
-  return { history, thread, session, phase, error, draft, answer, selected, context,
+  return { history, thread, session, readOnly, phase, error, draft, answer, selected, context,
     setDraft, setContext, refresh, send, open, cancel }
 }

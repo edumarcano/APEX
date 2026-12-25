@@ -39,7 +39,7 @@ export function ApexLogo({
 
   const isError = status === 'error'
   const isDormant = status === 'idle' && !isCortexQuerying && !isTelemetryCollecting
-  const isBriefingComplete = status === 'success'
+  const isComplete = status === 'success'
 
   // =========================================================
   // DYNAMIC STATE STYLING MATRICES
@@ -64,15 +64,11 @@ export function ApexLogo({
       return 'apex-blue-metal apex-blue-metal--collection-surge'
     }
 
-    if (
-      activity === 'investigating' ||
-      activity === 'speech_playing' ||
-      (activity === 'briefing_ready' && !isTelemetryCollecting)
-    ) {
+    if (activity === 'speech_playing') {
       return `transition-all duration-700 ease-in-out ${activeBlue}`
     }
 
-    const blueMetal = isBriefingComplete || !hasCollectedTelemetry ? activeBlue : baseBlue
+    const blueMetal = isComplete || !hasCollectedTelemetry ? activeBlue : baseBlue
 
     return `transition-all duration-700 ease-in-out ${blueMetal}`
   }
@@ -102,12 +98,8 @@ export function ApexLogo({
   })
 
   const getGoldSegmentClass = (): string => {
-    if (activity === 'preparing' || activity === 'collecting') return greenSurgeCore
-    if (activity === 'selecting') return 'apex-core-metal apex-core-metal--green-active'
-    if (activity === 'investigating' || activity === 'synthesizing' || activity === 'speech_preparing') return purpleSurgeCore
+    if (activity === 'speech_preparing') return purpleSurgeCore
     if (activity === 'speech_playing') return goldActiveCore
-    if (activity === 'persisting') return goldActiveCore
-    if (activity === 'briefing_ready' && !isCortexQuerying && !isTelemetryCollecting) return goldActiveCore
 
     if (pulseActive) {
       return `transition-all duration-300 ease-out ${reminderSurgeCore}`
@@ -133,7 +125,7 @@ export function ApexLogo({
       return `transition-all duration-700 ease-in-out ${redCore}`
     }
 
-    if (isBriefingComplete) {
+    if (isComplete) {
       return `transition-all duration-700 ease-in-out ${goldActiveCore}`
     }
 
