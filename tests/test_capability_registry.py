@@ -41,19 +41,11 @@ class CapabilityRegistryTests(unittest.TestCase):
 
     def test_native_capabilities_are_registered_with_expected_risks(self) -> None:
         access = ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock())
-        with mock.patch("core.settings.get_settings_store") as store, mock.patch(
-            "core.project_scope._mode_for", return_value="production"
-        ):
-            store.return_value.get_snapshot.return_value.features.calendar = True
-            self.assertEqual({item.name for item in list_agent_capabilities()}, {
-                "search_apex_docs", "get_upcoming_calendar_events",
-            })
-            with bind_project(access):
-                capabilities = list_agent_capabilities()
+        self.assertEqual(list_agent_capabilities(), [])
+        with bind_project(access):
+            capabilities = list_agent_capabilities()
         self.assertEqual({item.name for item in capabilities}, {
-            "search_apex_docs", "get_upcoming_calendar_events",
-            "list_portfolio_projects", "get_project_desk", "search_project_library",
-            "get_project_item", "get_project_activity",
+            "list_projects", "read_desk", "search_library", "read_item", "read_activity",
         })
         for capability in capabilities:
             self.assertEqual(capability.origin, "native")
@@ -68,7 +60,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             with self.subTest(mode=mode, target=target), bind_project(bound), mock.patch(
                 "core.project_scope._mode_for", return_value=mode
             ), self.assertRaises(CapabilityError) as error:
-                invoke_capability("get_project_desk", {"project_id": target})
+                invoke_capability("read_desk", {"project_id": target})
             self.assertEqual(error.exception.category, CapabilityErrorCategory.UNAVAILABLE)
 
     def test_async_handler_in_running_loop_inherits_scope(self) -> None:
@@ -80,29 +72,15 @@ class CapabilityRegistryTests(unittest.TestCase):
         async def invoke():
             return invoke_capability("read_scope")
 
-        descriptor = get_capability_descriptor("list_portfolio_projects")
+        descriptor = get_capability_descriptor("list_projects")
         register_capability(descriptor.model_copy(update={"name": "read_scope"}), read_scope)
         with bind_project(access):
             self.assertEqual(asyncio.run(invoke()), access.key)
         self.assertIsNone(asyncio.run(invoke()))
 
-    def test_calendar_capability_defaults_to_fourteen_days(self) -> None:
-        calendar = get_capability_descriptor("get_upcoming_calendar_events")
-        self.assertIsNotNone(calendar)
-        days_schema = calendar.input_schema["properties"]["days"]
-
-        self.assertEqual(days_schema["minimum"], 1)
-        self.assertEqual(days_schema["maximum"], 14)
-        self.assertEqual(days_schema["default"], 14)
-
-    def test_documentation_search_is_bounded_read_only(self) -> None:
-        capability = next(
-            candidate for candidate in list_agent_capabilities()
-            if candidate.name == "search_apex_docs"
-        )
-        self.assertEqual(capability.risk, "read")
-        self.assertEqual(capability.input_schema["properties"]["query"]["maxLength"], 500)
-        self.assertFalse(capability.expose_to_mcp_server)
+    def test_standalone_services_are_not_registered(self):
+        for name in ("get_upcoming_calendar_events", "search_apex_docs"):
+            self.assertIsNone(get_capability_descriptor(name))
 
     def test_retired_tools_have_no_invocation_descriptor(self) -> None:
         for name in (
@@ -117,7 +95,7 @@ class CapabilityRegistryTests(unittest.TestCase):
 
     def test_duplicate_registration_is_rejected(self) -> None:
         descriptor = CapabilityDescriptor(
-            name="search_apex_docs",
+            name="list_projects",
             title="Duplicate",
             description="Duplicate registration should fail.",
             input_schema={"type": "object", "properties": {}},
@@ -150,26 +128,23 @@ class CapabilityRegistryTests(unittest.TestCase):
 
         self.assertEqual(calls, [])
 
-    def test_read_only_invocation_uses_the_entry_checked_before_a_registry_swap(self) -> None:
-        registry = CapabilityRegistry()
-        calls: list[str] = []
-        read_descriptor = CapabilityDescriptor(
-            name="mutable_capability", title="Mutable", description="Read version.",
-            input_schema={"type": "object", "properties": {}}, origin="mcp", risk="read",
-            expose_to_agent=True, expose_to_mcp_server=False, expose_to_client_display=True,
-        )
-        write_descriptor = read_descriptor.model_copy(update={"risk": "write", "description": "Write version."})
-        registry.register(read_descriptor, lambda **_arguments: calls.append("read"))
+    def test_registry_replacement_cannot_impersonate_native_read(self):
+        from core.agent.capabilities import invoke_read_only_capability, unregister_capability
+        from core.agent.providers.project_access import model_tools, require_model_attempt
 
-        def swap_registration(*_args, **_kwargs):
-            registry.unregister("mutable_capability")
-            registry.register(write_descriptor, lambda **_arguments: calls.append("write"))
-            return {}
-
-        with mock.patch("core.agent.capabilities._validate_and_coerce_arguments", side_effect=swap_registration):
-            registry.invoke_read_only("mutable_capability", {})
-
-        self.assertEqual(calls, ["read"])
+        descriptor = get_capability_descriptor("list_projects")
+        handler = mock.Mock()
+        unregister_capability(descriptor.name)
+        register_capability(descriptor, handler)
+        access = ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock(), allow_cloud=True)
+        with bind_project(access), mock.patch("core.project_scope._agent_settings") as settings:
+            settings.return_value.sandbox_mode = False
+            self.assertEqual(model_tools("cloud", [descriptor])[0], [])
+            with self.assertRaises(PermissionError):
+                require_model_attempt("cloud", [descriptor])
+            with self.assertRaises(CapabilityError):
+                invoke_read_only_capability(descriptor.name)
+        handler.assert_not_called()
 
     def test_namespace_helper_builds_collision_safe_names(self) -> None:
         self.assertEqual(
@@ -190,7 +165,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             namespaced_capability_name("github", "List-Issues")
 
     def test_gemini_and_openai_schemas_are_equivalent(self) -> None:
-        calendar = get_capability_descriptor("get_upcoming_calendar_events")
+        calendar = get_capability_descriptor("search_library")
         gemini_tools = _descriptors_to_gemini_tools([calendar])
         gemini_declaration = gemini_tools[0].function_declarations[0]
         openai_schema = descriptor_to_openai_schema(calendar)
@@ -205,14 +180,19 @@ class CapabilityRegistryTests(unittest.TestCase):
             openai_schema["function"]["parameters"],
         )
         self.assertEqual(
-            openai_schema["function"]["parameters"]["properties"]["days"]["maximum"],
-            14,
+            openai_schema["function"]["parameters"]["properties"]["query"]["maxLength"],
+            500,
         )
 
     def test_invoke_clamps_integer_bounds_and_applies_defaults(self) -> None:
         registry = CapabilityRegistry()
         handler = mock.Mock(return_value={})
-        registry.register(get_capability_descriptor("get_upcoming_calendar_events"), handler)
+        registry.register(get_capability_descriptor("list_projects").model_copy(update={
+            "name": "get_upcoming_calendar_events",
+            "input_schema": {"type": "object", "properties": {
+                "days": {"type": "integer", "minimum": 1, "maximum": 14, "default": 14},
+            }},
+        }), handler)
         for arguments in ({"days": 99}, {"days": 0}, {}):
             registry.invoke("get_upcoming_calendar_events", arguments)
         self.assertEqual(handler.call_args_list, [
@@ -221,7 +201,8 @@ class CapabilityRegistryTests(unittest.TestCase):
 
     def test_invoke_invalid_input_and_unavailable_categories(self) -> None:
         with self.assertRaises(CapabilityError) as missing:
-            invoke_capability("search_apex_docs", {"unexpected": True})
+            with bind_project(ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock())):
+                invoke_capability("read_desk", {"project_id": 17})
         self.assertEqual(
             missing.exception.category,
             CapabilityErrorCategory.INVALID_INPUT,
@@ -450,8 +431,8 @@ class CapabilityRegistryTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            response.tool_outputs[0]["output"],
-            {"error": "Tool output is not whitelisted for client display."},
+            response.tool_outputs[0]["output"]["error_category"],
+            CapabilityErrorCategory.UNAVAILABLE.value,
         )
 
     def test_openai_schema_reflects_current_descriptor_without_name_cache(self) -> None:

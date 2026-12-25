@@ -9,9 +9,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from tests.support import LOOPBACK_API_BASE_URL
-from core.agent.capabilities import CapabilityDescriptor
 from core.agent.model_catalog import get_model_profile
-from core.agent.tool_policies import filter_agent_capabilities, hosted_tools_for_model
 from core.agent.types import (
     AgentMessage,
     AgentQueryRequest,
@@ -114,9 +112,8 @@ class SandboxPolicyTests(unittest.TestCase):
         def capture_execution(payload, *_args, **kwargs):
             captured.update(
                 {
-                    "snapshot_id": payload.snapshot_id,
                     "history": list(payload.history),
-                    "disable_tools": kwargs.get("disable_tools"),
+                    "tools": kwargs["selected_tools"],
                 }
             )
             return AgentQueryResponse(answer="ok", agent_used={})
@@ -139,10 +136,6 @@ class SandboxPolicyTests(unittest.TestCase):
                 "core.agent.catalog.resolve_selected_model_profile",
                 return_value=selected_model,
             ),
-            mock.patch(
-                "core.api.cortex.resolve_selected_tools",
-                return_value=mock.Mock(failures=[], descriptors=[], diagnostics=mock.Mock()),
-            ),
             mock.patch("core.api.cortex.model_has_credentials", return_value=True),
         ):
             snapshot = store_mock.return_value.get_snapshot.return_value
@@ -154,76 +147,11 @@ class SandboxPolicyTests(unittest.TestCase):
                     prompt="hello",
                     agent="apex",
                     model_id="openai/gpt-6-luna",
-                    snapshot_id="snap-1",
                     history=[
                         AgentMessage(role="user", content="prior production turn")
                     ],
                 )
             )
 
-        self.assertEqual(captured["snapshot_id"], "snap-1")
         self.assertEqual(captured.get("history"), [])
-        self.assertFalse(captured["disable_tools"])
-
-    def test_sandbox_capability_policy_is_an_explicit_allowlist(self) -> None:
-        def descriptor(name: str) -> CapabilityDescriptor:
-            return CapabilityDescriptor(
-                name=name,
-                title=name,
-                description=name,
-                input_schema={"type": "object", "properties": {}},
-                origin=(
-                    "mcp"
-                    if name.startswith(("brave", "github", "alphavantage"))
-                    else "native"
-                ),
-                risk="read",
-                expose_to_agent=True,
-                expose_to_mcp_server=False,
-                expose_to_client_display=True,
-            )
-
-        filtered = filter_agent_capabilities(
-            "apex",
-            [
-                descriptor("search_apex_docs"),
-                descriptor("get_weather_forecast"),
-                descriptor("get_active_reminders"),
-                descriptor("brave_brave_web_search"),
-                descriptor("alphavantage_quote"),
-                descriptor("github_list_issues"),
-            ],
-            sandbox_mode=True,
-            dev_mode=True,
-        )
-        self.assertEqual(
-            [item.name for item in filtered],
-            [
-                "search_apex_docs",
-                "brave_brave_web_search",
-            ],
-        )
-
-    def test_hosted_tool_policy_matches_selected_models_and_toggles(self) -> None:
-        profile = get_model_profile("gemini-helium")
-        assert profile is not None
-        self.assertEqual(
-            hosted_tools_for_model(profile, google_search_enabled=True),
-            frozenset({"google_search", "google_maps"}),
-        )
-        self.assertEqual(
-            hosted_tools_for_model(profile, google_search_enabled=False),
-            frozenset({"google_maps"}),
-        )
-        self.assertEqual(
-            hosted_tools_for_model(
-                profile,
-                google_search_enabled=False,
-                google_maps_enabled=False,
-            ),
-            frozenset(),
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(captured["tools"], [])

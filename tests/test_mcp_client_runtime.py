@@ -167,12 +167,12 @@ class CapabilityUnregisterTests(unittest.TestCase):
                 registry_lock.release()
                 return False
 
-        def _list_capabilities() -> None:
-            list_agent_capabilities()
+        def _read_descriptor() -> None:
+            get_capability_descriptor("list_projects")
             finished.set()
 
         capabilities._REGISTRY._lock = ObservedLock()
-        worker = threading.Thread(target=_list_capabilities)
+        worker = threading.Thread(target=_read_descriptor)
         try:
             with registry_lock:
                 worker.start()

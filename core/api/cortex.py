@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from contextlib import nullcontext
 from typing import Any, Callable, Literal, Mapping
 
 from fastapi import HTTPException, status
@@ -12,21 +11,8 @@ from core import config
 from core.agent.loop import ExecutionControl, build_agent_failure_details, run_agent_loop
 from core.agent.providers.contract import ProviderStreamObserver
 from core.agent.capabilities import CapabilityDescriptor
-from core.agent.report_access import (
-    ReportReadExecutionContext,
-    bind_report_read_context,
-    make_report_read_context,
-)
-from core.agent.tool_selection import (
-    ResolvedToolSelection,
-    resolve_selected_tools,
-    selection_as_response_fields,
-)
-from core.agent.prompting import (
-    SECURITY_BOUNDARY_DIRECTIVE,
-    build_tool_access_instruction,
-)
-from core.agent.tool_schemas import descriptor_to_openai_schema, estimate_json_tokens
+from core.agent.tool_selection import resolve_selected_tools
+from core.agent.prompting import build_tool_access_instruction
 from core.agent.catalog import (
     ProviderModelProfile,
     build_provider_profile,
@@ -57,21 +43,18 @@ from core.agent.types import (
     AgentMessage,
     AgentQueryRequest,
     AgentQueryResponse,
-    ToolPreflightResponse,
     ToolSelectionDiagnostics,
-    ToolTokenBreakdown,
 )
 from core.api.demo import run_demo_agent_query
 from core.api.models import (
     AgentModelCatalogEntry,
     CloudModelVerificationResponse,
     AgentPricingMetadata,
-    ToolPreflightRequest,
 )
 from core.config import DEMO_MODE, is_dev_mode
 from core.project_scope import ProjectAccess, current_access
 from core.settings import get_settings_store
-from core.context import ContextBundle, ContextPolicy
+from core.context import ContextBundle
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -117,7 +100,7 @@ def _profile_to_catalog_entry(profile: ModelProfile) -> AgentModelCatalogEntry:
         display_name=profile.display_name,
         provider=profile.provider,
         runtime=profile.runtime,
-        hosted_capabilities=sorted(profile.hosted_capabilities),
+        hosted_capabilities=[],
         credentials_configured=model_has_credentials(profile),
         pricing=_model_pricing_metadata(profile),
         reasoning_options=reasoning_options,
@@ -143,14 +126,6 @@ def _is_sandbox_agent_query(
         sandbox_mode=settings.sandbox_mode,
         dev_mode=is_dev_mode(),
     )
-
-
-def _cloud_hosted_tool_settings() -> tuple[bool, bool]:
-    access = current_access()
-    if access is not None and not access.search_allowed():
-        return False, False
-    hosted = get_settings_store().get_snapshot().ask_apex.cloud.hosted_tools
-    return hosted.google_search, hosted.google_maps
 
 
 def build_model_catalog() -> list[AgentModelCatalogEntry]:
@@ -247,7 +222,7 @@ def _prepare_agent_payload(
     model_id: str,
     execution_partition: Literal["production", "sandbox"] | None = None,
 ) -> AgentQueryRequest:
-    """Apply the same bounded history partition used by execution and preflight."""
+    """Apply the same bounded history partition used by execution."""
     prepared = payload.model_copy(
         update={
             "model_id": model_id,
@@ -284,7 +259,6 @@ def _execute_agent_turn(
     execution_control: ExecutionControl | None = None,
     stream_observer: ProviderStreamObserver | None = None,
     activity_observer: Callable[[str, dict[str, Any]], None] | None = None,
-    report_read_context: ReportReadExecutionContext | None = None,
 ) -> AgentQueryResponse:
     """Select the provider and run the bounded agent loop."""
     selected_tools, hosted = model_tools(
@@ -305,7 +279,6 @@ def _execute_agent_turn(
             )
             + build_tool_access_instruction(
                 [descriptor.name for descriptor in selected_tools or []],
-                hosted_tool_names=tuple(sorted(hosted)),
             )
         )
 
@@ -315,25 +288,19 @@ def _execute_agent_turn(
         else:
             execution_payload = payload
 
-        report_context_scope = (
-            bind_report_read_context(report_read_context)
-            if report_read_context is not None
-            else nullcontext()
+        response = run_agent_loop(
+            execution_payload,
+            provider,
+            profile,
+            system_instruction_override=system_instruction,
+            selected_tools=selected_tools,
+            tool_selection=tool_selection,
+            agent_key=agent_key,
+            action_provenance=action_provenance,
+            execution_control=execution_control,
+            stream_observer=stream_observer,
+            activity_observer=activity_observer,
         )
-        with report_context_scope:
-            response = run_agent_loop(
-                execution_payload,
-                provider,
-                profile,
-                system_instruction_override=system_instruction,
-                selected_tools=selected_tools,
-                tool_selection=tool_selection,
-                agent_key=agent_key,
-                action_provenance=action_provenance,
-                execution_control=execution_control,
-                stream_observer=stream_observer,
-                activity_observer=activity_observer,
-            )
         if not response.error:
             record_cloud_request_success(
                 provider=profile.provider,
@@ -399,86 +366,6 @@ def _explicit_selection_names(
     return None
 
 
-def _selection_failure_detail(selection: ResolvedToolSelection) -> dict[str, Any]:
-    """Build a structured HTTP detail without exposing provider internals."""
-    return {
-        "message": "One or more selected tools are invalid or unavailable.",
-        "rejected_tools": [
-            failure.model_dump() for failure in selection.diagnostics.rejected_tools
-        ],
-        "requested_tool_names": selection.diagnostics.requested_tool_names,
-    }
-
-
-def _estimate_agent_request(
-    payload: AgentQueryRequest,
-    profile: ProviderModelProfile,
-    selection: ResolvedToolSelection,
-    *,
-    agent_key: str,
-) -> ToolPreflightResponse:
-    """Estimate the model-facing request from the canonical execution inputs."""
-    policy = ContextPolicy.from_settings(
-        agent=agent_key,
-        partition=payload.history_partition,
-        settings=get_settings_store().get_snapshot(),
-        model_id=payload.model_id,
-    )
-    retrieved_tokens = policy.max_retrieved_tokens if current_access() is None and policy.permits_retrieval else 0
-    base_prompt = config.AGENT_SYSTEM_PROMPT
-    system_instruction = compose_agent_system_instruction(
-        agent_key,
-        base_prompt,
-        user_designation=get_settings_store().get_snapshot().user_designation,
-        agent_display_name=get_settings_store().get_snapshot().agent_display_name,
-    ) + build_tool_access_instruction(
-        [descriptor.name for descriptor in selection.descriptors],
-        hosted_tool_names=tuple(sorted(getattr(profile, "hosted_tools", ()))),
-    )
-    history_payload = [
-        message.model_dump(exclude_none=True, exclude={"provider_output_items"})
-        for message in payload.history
-    ]
-    system_tokens = estimate_json_tokens(
-        system_instruction + SECURITY_BOUNDARY_DIRECTIVE
-    )
-    history_tokens = estimate_json_tokens(history_payload)
-    schema_tokens = (
-        estimate_json_tokens(
-            [
-                descriptor_to_openai_schema(descriptor)
-                for descriptor in selection.descriptors
-            ]
-        )
-        if selection.descriptors
-        else 0
-    )
-    prompt_tokens = estimate_json_tokens(payload.prompt)
-    total = system_tokens + history_tokens + retrieved_tokens + schema_tokens + prompt_tokens
-    can_proceed = not selection.failures
-    warning: str | None = None
-    if selection.failures:
-        warning = (
-            "One or more selected tools are unavailable or unauthorized. "
-            "Remove them before submitting."
-        )
-    return ToolPreflightResponse(
-        agent=agent_key,  # type: ignore[arg-type]
-        selection=selection.diagnostics,
-        breakdown=ToolTokenBreakdown(
-            system_instructions=system_tokens,
-            conversation_history=history_tokens,
-            telemetry_context=0,
-            retrieved_context=retrieved_tokens,
-            selected_tool_schemas=schema_tokens,
-            current_prompt=prompt_tokens,
-            total=total,
-        ),
-        warning=warning,
-        can_proceed=can_proceed,
-    )
-
-
 def authorize_project_turn(access: ProjectAccess, runtime: str) -> None:
     """Demo turns use a local fixture even when the saved model is hosted."""
     if DEMO_MODE and access.mode == "demo":
@@ -522,76 +409,6 @@ def resolve_query_model(
     return model_profile
 
 
-def build_tool_preflight(payload: ToolPreflightRequest) -> ToolPreflightResponse:
-    """Build an Agent-specific estimate without making a provider call."""
-    agent_key = payload.agent
-    model_profile = resolve_query_model(agent_key, payload.model_id)
-    access = current_access()
-    if payload.project_scope and (not access or access.scope != payload.project_scope):
-        raise HTTPException(status_code=403, detail="Project scope was not admitted.")
-
-    google_search, google_maps = _cloud_hosted_tool_settings()
-    resolved_effort = resolve_effort(model_profile, payload.effort)
-    profile = build_provider_profile(
-        native_effort=resolved_effort,
-        google_search_enabled=google_search,
-        google_maps_enabled=google_maps,
-        model_id=model_profile.model_id,
-        agent_display_name=get_settings_store().get_snapshot().agent_display_name,
-    )
-    history: list[AgentMessage] = []
-    history_partition = access.partition if access else "production"
-    if payload.conversation_id:
-        from uuid import UUID
-        from core.conversations import get_conversation_service
-
-        try:
-            conversation_id = UUID(payload.conversation_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="conversation_id must be a UUID.") from exc
-        service = get_conversation_service()
-        if access is None:
-            history = service.active_history(conversation_id)
-            history_partition = service.partition()
-        else:
-            history = service.active_history(conversation_id, project_access=access)
-            history_partition = access.partition
-    query_payload_kwargs: dict[str, Any] = {
-        "prompt": payload.prompt,
-        "agent": agent_key,
-        "model_id": model_profile.model_id,
-        "effort": payload.effort,
-        "tool_profile_id": payload.tool_profile_id,
-        "history": history,
-        "history_partition": history_partition,
-        "snapshot_id": payload.snapshot_id,
-    }
-    if (
-        "selected_tool_names" in payload.model_fields_set
-        and payload.selected_tool_names is not None
-    ):
-        query_payload_kwargs["selected_tool_names"] = list(payload.selected_tool_names)
-    query_payload = _prepare_agent_payload(
-        AgentQueryRequest(**query_payload_kwargs),
-        agent_key=agent_key,
-        model_id=model_profile.model_id,
-        execution_partition=access.partition if access else None,
-    )
-    selection = resolve_selected_tools(
-        agent_key,
-        _explicit_selection_names(query_payload),
-        tool_profile_id=payload.tool_profile_id,
-        model_id=query_payload.model_id,
-        execution_partition=access.partition if access else None,
-    )
-    return _estimate_agent_request(
-        query_payload,
-        profile,
-        selection,
-        agent_key=agent_key,
-    )
-
-
 def query_agent(
     payload: AgentQueryRequest,
     *,
@@ -625,30 +442,11 @@ def query_agent(
             raise PermissionError("Project partition changed.")
         execution_partition = access.partition
 
-    report_partition = execution_partition
-    if report_partition is None:
-        try:
-            from core.conversations import get_conversation_service
-
-            report_partition = get_conversation_service().partition()
-        except RuntimeError:
-            # Some direct/internal callers do not have conversation services.
-            # Keep their existing query behavior and fail report reads closed.
-            report_partition = "unavailable"
-        else:
-            execution_partition = report_partition
-
-    report_read_context = make_report_read_context(
-        model_id=model_profile.model_id,
-        partition=report_partition,
-    )
+        authorize_project_turn(access, model_profile.runtime)
 
     resolved_effort = resolve_effort(model_profile, payload.effort)
-    google_search, google_maps = _cloud_hosted_tool_settings()
     profile = build_provider_profile(
         native_effort=resolved_effort,
-        google_search_enabled=google_search,
-        google_maps_enabled=google_maps,
         model_id=model_profile.model_id,
         agent_display_name=settings.agent_display_name,
     )
@@ -656,14 +454,7 @@ def query_agent(
         agent_key,
         _explicit_selection_names(payload),
         tool_profile_id=payload.tool_profile_id,
-        model_id=model_profile.model_id,
-        execution_partition=execution_partition,
     )
-    if selection.failures:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_selection_failure_detail(selection),
-        )
 
     if DEMO_MODE:
         return run_demo_agent_query(
@@ -687,7 +478,7 @@ def query_agent(
                 hosted_tools=getattr(profile, "hosted_tools", None),
             ),
             error=credential_missing_error(model_profile.model_id, model_profile),
-            **selection_as_response_fields(selection),
+            resolved_tool_selection=selection.diagnostics,
         )
 
     if access is not None:
@@ -720,5 +511,4 @@ def query_agent(
         execution_control=execution_control,
         stream_observer=stream_observer,
         activity_observer=activity_observer,
-        report_read_context=report_read_context,
     )

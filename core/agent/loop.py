@@ -1,18 +1,14 @@
 import logging
 import time
-from uuid import uuid4
 from typing import Any, Callable, Mapping, Protocol, TypeVar, runtime_checkable
 
 from core.agent.capabilities import (
     CapabilityDescriptor,
     CapabilityError,
     CapabilityErrorCategory,
-    invoke_capability,
+    invoke_read_only_capability,
     is_client_display_enabled,
-    validate_capability_arguments,
 )
-from core.actions.runtime import get_action_service
-from core.config import DEMO_MODE
 from core.agent.pricing import estimate_inference_cost
 from core.agent.prompting import FINAL_ANSWER_INSTRUCTION
 from core.agent.tool_schemas import descriptor_to_openai_schema, estimate_json_tokens
@@ -40,8 +36,6 @@ from core.agent.types import (
     ToolResult,
 )
 
-# Import native handlers so capability registration runs at process start.
-import core.agent.tools as _native_agent_tools  # noqa: F401
 from core.tracing import trace_provider_turn, trace_tool_execution
 
 ProviderModelProfile = GeminiModelProfile | ProviderProfile
@@ -105,7 +99,7 @@ class AgentProvider(Protocol[P]):
 
 def default_tools_dispatcher(name: str, arguments: dict[str, Any]) -> Any:
     """Invoke a registered capability through the shared capability registry."""
-    return invoke_capability(name, arguments)
+    return invoke_read_only_capability(name, arguments)
 
 
 def build_agent_failure_details(
@@ -183,8 +177,6 @@ def run_agent_loop(
     provider_tool_events: list[ProviderToolEvent] = []
     total_tool_executions = 0
     last_model_content: str | None = None
-    allowed_tools = {tool.name for tool in resolved_tools}
-    descriptors_by_name = {tool.name: tool for tool in resolved_tools}
     if tool_selection is None:
         requested_names = (
             list(request.selected_tool_names)
@@ -391,8 +383,6 @@ def run_agent_loop(
                 status = "ok"
                 output: Any
                 error_cat: str | None = None
-                action_id: str | None = None
-                action_risk: str | None = None
                 if activity_observer is not None:
                     activity_observer(
                         "tool.started",
@@ -404,112 +394,18 @@ def run_agent_loop(
                     origin="apex",
                 ) as tool_span_ctx:
                     try:
-                        if call.name not in allowed_tools:
+                        if not any(tool.name == call.name for tool in turn_tools):
                             raise CapabilityError(
                                 CapabilityErrorCategory.UNAVAILABLE,
                                 "Tool is outside the resolved Agent tool selection.",
                             )
-                        descriptor = descriptors_by_name.get(call.name)
-                        if descriptor is None:
-                            raise CapabilityError(
-                                CapabilityErrorCategory.UNAVAILABLE,
-                                "Tool is outside the resolved Agent tool selection.",
-                            )
-                        if descriptor.risk == "read":
-                            output = tools_dispatcher(call.name, call.arguments)
-                        else:
-                            if DEMO_MODE:
-                                raise CapabilityError(
-                                    CapabilityErrorCategory.UNAVAILABLE,
-                                    "Action capabilities are unavailable in demo mode.",
-                                )
-                            action_service = get_action_service()
-                            if (
-                                descriptor.origin != "native"
-                                or action_service is None
-                                or not action_service.supports(call.name)
-                            ):
-                                raise CapabilityError(
-                                    CapabilityErrorCategory.UNAVAILABLE,
-                                    "Action capability is unavailable.",
-                                )
-                            arguments = validate_capability_arguments(
-                                call.name, call.arguments
-                            )
-                            if call.name == "remember_personal_context":
-                                from core.knowledge.capture import reject_secret_text, validate_effective_at
-
-                                reject_secret_text(str(arguments.get("text", "")))
-                                validate_effective_at(arguments.get("effective_at"))
-                                if action_provenance is None:
-                                    raise CapabilityError(
-                                        CapabilityErrorCategory.UNAVAILABLE,
-                                        "Personal context capture requires a persisted conversation source.",
-                                    )
-                                arguments["_apex_provenance"] = dict(action_provenance)
-                            if call.name == "remember_personal_context":
-                                from core.knowledge import get_knowledge_service
-
-                                provenance = dict(arguments["_apex_provenance"])
-                                source_kind = str(provenance["source_kind"])
-                                original_text = str(provenance.get("original_text", ""))
-                                if not original_text:
-                                    raise CapabilityError(
-                                        CapabilityErrorCategory.UNAVAILABLE,
-                                        "Personal context capture requires frozen source evidence.",
-                                    )
-                                knowledge = get_knowledge_service()
-                                policy = knowledge.store.capture_decision(
-                                    partition=str(provenance["partition"]),
-                                    **{key: value for key, value in arguments.items() if key != "_apex_provenance"},
-                                )
-                                action_id = str(uuid4())
-                                review = knowledge.create_action_review(
-                                    partition=str(provenance["partition"]), operation="capture",
-                                    proposal={key: value for key, value in arguments.items() if key != "_apex_provenance"},
-                                    evidence={
-                                        "source_kind": source_kind,
-                                        "locator": f"conversation/{provenance['conversation_id']}/message/{provenance['message_id']}",
-                                        "original_text": original_text, "source_origin": "operator_input",
-                                        "derivation": "model_interpretation", "occurred_at": provenance.get("occurred_at"),
-                                    },
-                                    expected_revisions=policy["expected_revisions"], reason_codes=("agent_interpretation", *policy["reason_codes"]), action_id=action_id,
-                                )
-                                arguments["review_id"] = str(review.id)
-                            else:
-                                action_id = None
-                            action = action_service.propose(
-                                agent_key=agent_key or request.agent,
-                                capability_name=call.name,
-                                arguments=arguments,
-                                target=descriptor.title,
-                                risk=descriptor.risk,
-                                summary=f"Approve {descriptor.title}",
-                                action_id=action_id,
-                            )
-                            action_id = action.action_id
-                            action_risk = action.proposal.risk
-                            output = {
-                                "action_id": action.action_id,
-                                "status": action.status,
-                                "message": (
-                                    "Action proposed. It has not been executed and "
-                                    "requires operator approval."
-                                ),
-                                "version": action.version,
-                                "risk": action.proposal.risk,
-                                "summary": action.proposal.summary,
-                                "target": action.proposal.target,
-                            }
-                            if activity_observer is not None:
-                                activity_observer(
-                                    "action.proposed",
-                                    {
-                                        "action_id": action.action_id,
-                                        "status": action.status,
-                                        "risk": action.proposal.risk,
-                                    },
-                                )
+                        access = current_access()
+                        if access is None:
+                            raise PermissionError("Project scope required.")
+                        access.require_model(runtime)
+                        output = tools_dispatcher(call.name, call.arguments)
+                    except PermissionError:
+                        raise
                     except CapabilityError as exc:
                         status = "error"
                         error_cat = exc.category.value
@@ -541,8 +437,6 @@ def run_agent_loop(
                         duration_ms=duration_ms,
                         status=status,
                         error_category=error_cat,
-                        action_id=action_id,
-                        action_risk=action_risk,
                     )
 
                 tool_trace.append(

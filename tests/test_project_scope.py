@@ -86,7 +86,7 @@ class ProjectAdmissionTests(unittest.TestCase):
         allowed.require_model("cloud")
         with self.assertRaises(PermissionError):
             allowed.require_model("local")
-        self.assertTrue(allowed.search_allowed())
+        self.assertFalse(allowed.search_allowed())
         self.agent.allow_project_cloud = self.agent.allow_project_search = False
         with self.assertRaises(PermissionError):
             allowed.require_model("cloud")

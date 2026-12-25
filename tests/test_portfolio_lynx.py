@@ -18,7 +18,7 @@ from core.portfolio.lynx import (
 from core.portfolio.notion import NotionService
 from core.portfolio.notion_client import NotionClient, NotionNote, NotionPage
 from core.portfolio.store import PortfolioStore
-from core.project_scope import ProjectAccess, ProjectScope, bind_project
+from core.project_scope import ProjectAccess, ProjectScope, admit_project, bind_project
 from tests.support.portfolio import add_version_nine_project_choices, seed_version_eight_projects
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -43,7 +43,9 @@ class PortfolioEvidenceTests(unittest.TestCase):
 
     def test_registry_worker_preserves_scope_and_uses_read_only_storage(self):
         self.conn.execute("PRAGMA query_only=ON")
-        with bind_project(self.access):
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        with bind_project(admit_project(self.access.scope, self.store)):
             for name, args, field in (
                 ("list_projects", {}, "projects"),
                 ("read_desk", {"project_id": "beacon"}, "queue"),

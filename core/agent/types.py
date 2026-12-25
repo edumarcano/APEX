@@ -18,8 +18,6 @@ ToolSelectionFailureCode: TypeAlias = Literal[
     "unavailable",
 ]
 
-ToolCatalogGroupKind: TypeAlias = Literal["apex_family", "mcp_server"]
-
 AgentKey: TypeAlias = Literal["apex"]
 ApexEffort: TypeAlias = Literal[
     "none", "minimal", "low", "medium", "high", "xhigh", "max"
@@ -135,91 +133,6 @@ class ToolSelectionDiagnostics(BaseModel):
     active_profile_name: str | None = None
 
 
-class ToolCatalogTool(BaseModel):
-    """Provider-neutral catalog metadata for one model-facing capability."""
-
-    name: str
-    label: str
-    description: str
-    origin: Literal["native", "mcp"]
-    source_id: str
-    apex_family: str | None = None
-    risk: Literal["read", "write", "destructive"] = "read"
-    available: bool
-    unavailable_reason: str | None = None
-    estimated_schema_tokens: int = Field(default=0, ge=0)
-    allowed_for_agent: bool
-
-
-class ToolCatalogGroup(BaseModel):
-    """A curated APEX family or external MCP server group."""
-
-    id: str
-    label: str
-    kind: ToolCatalogGroupKind
-    tool_count: int = Field(ge=0)
-    schema_token_subtotal: int = Field(default=0, ge=0)
-    tools: list[ToolCatalogTool] = Field(default_factory=list)
-
-
-class ToolProfileMetadata(BaseModel):
-    """A built-in or persisted tool profile exposed to the picker."""
-
-    id: str
-    name: str
-    description: str
-    tool_names: list[str] = Field(default_factory=list)
-    built_in: bool = False
-    dynamic: bool = False
-
-
-class ToolCatalogResponse(BaseModel):
-    """Agent-specific tool catalog and current policy/availability metadata."""
-
-    agent: AgentKey
-    groups: list[ToolCatalogGroup] = Field(default_factory=list)
-    tools: list[ToolCatalogTool] = Field(default_factory=list)
-    profiles: list[ToolProfileMetadata] = Field(default_factory=list)
-    default_profile_id: str
-    default_profile_name: str
-    default_selected_tool_names: list[str] = Field(default_factory=list)
-    provider_hosted_tools: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Provider-hosted grounding enabled for this Agent; these tools are "
-            "separate from APEX-managed and MCP schemas."
-        ),
-    )
-    context_window: int | None = Field(default=None, ge=1)
-    reserved_response_tokens: int | None = Field(default=None, ge=0)
-
-
-class ToolTokenBreakdown(BaseModel):
-    """Estimated input-token accounting for one next Agent request."""
-
-    system_instructions: int = Field(default=0, ge=0)
-    conversation_history: int = Field(default=0, ge=0)
-    telemetry_context: int = Field(default=0, ge=0)
-    retrieved_context: int = Field(default=0, ge=0)
-    selected_tool_schemas: int = Field(default=0, ge=0)
-    current_prompt: int = Field(default=0, ge=0)
-    total: int = Field(default=0, ge=0)
-    configured_context_window: int | None = Field(default=None, ge=1)
-    reserved_response_tokens: int | None = Field(default=None, ge=0)
-    remaining_estimated_capacity: int | None = None
-    is_estimate: bool = True
-
-
-class ToolPreflightResponse(BaseModel):
-    """Estimated request budget using the same selected descriptors as execution."""
-
-    agent: AgentKey
-    selection: ToolSelectionDiagnostics
-    breakdown: ToolTokenBreakdown
-    warning: str | None = None
-    can_proceed: bool = True
-
-
 class ToolCall(BaseModel):
     id: str = Field(description="Unique call identifier provided by the model.")
     name: str = Field(description="The matching name of the tool to execute.")
@@ -296,22 +209,12 @@ class AgentQueryRequest(BaseModel):
     selected_tool_names: list[str] = Field(
         default_factory=list,
         description=(
-            "Explicit stable capability names to expose for this turn. An empty "
-            "list means no tools. When omitted, the runtime default profile "
-            "is resolved."
+            "Inherited conversation restriction. An empty list disables every read."
         ),
     )
     tool_profile_id: str | None = Field(
         default=None,
-        description="Optional saved or built-in tool profile used for diagnostics.",
-    )
-    snapshot_id: Optional[str] = Field(
-        default=None,
-        description=(
-            "Optional telemetry snapshot ID. When present and matching the "
-            "current in-memory snapshot, module display text is injected as "
-            "telemetry context. Absent or mismatched IDs inject no snapshot context."
-        ),
+        description="Inherited profile restriction from a saved conversation.",
     )
     model_id: Optional[str] = Field(
         default=None,

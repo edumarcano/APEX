@@ -13,7 +13,6 @@ from core.agent.model_catalog import (
 from core.agent.providers.contract import InferenceProvider
 from core.agent.providers.gemini_models import GeminiModelProfile, GeminiThinkingLevel
 from core.agent.providers.openrouter import OpenRouterModelProfile
-from core.agent.tool_policies import hosted_tools_for_model
 from core.config import (
     AGENT_SYSTEM_PROMPT,
     is_dev_mode,
@@ -57,7 +56,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
     "apex": AgentSpec(
         key="apex",
         display_name="Lynx",
-        description="APEX's built-in personal operations assistant for trusted context, connected services, and APEX actions.",
+        description="APEX's built-in assistant for questions about your projects.",
         identity_instruction=agent_identity_instruction("Lynx"),
         capability_tags=("APEX", "Personal operations"),
         canonical_name="APEX Agent",
@@ -209,11 +208,6 @@ def build_provider_profile(
             max_tool_turns=model_profile.max_tool_turns,
             max_tool_calls=model_profile.max_tool_calls,
             system_instruction=system_instruction,
-            hosted_tools=hosted_tools_for_model(
-                model_profile,
-                google_search_enabled=google_search_enabled,
-                google_maps_enabled=google_maps_enabled,
-            ),
         )
     if model_profile.provider == "openrouter":
         effective_effort = (
@@ -261,10 +255,8 @@ def build_agent_used_metadata(
 
 
 def is_sandbox_query(*, sandbox_mode: bool, dev_mode: bool | None = None) -> bool:
-    from core.agent.sandbox_policy import is_sandbox_active
-
     dev_active = is_dev_mode() if dev_mode is None else dev_mode
-    return is_sandbox_active(sandbox_mode=sandbox_mode, dev_mode=dev_active)
+    return dev_active and sandbox_mode
 
 
 def resolve_model_selection(

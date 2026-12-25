@@ -17,7 +17,7 @@ from core.agent.providers.contract import (
     ProviderStreamEvent,
     ProviderStreamObserver,
 )
-from core.agent.providers.project_access import model_tools, require_model_attempt
+from core.agent.providers.project_access import bind_model_attempt, model_tools
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
@@ -105,6 +105,7 @@ class OpenRouterProvider:
         output_token_limit: int | None = None,
     ) -> ProviderTurnResult:
         tools, _ = model_tools("cloud", tools)
+        check_access = bind_model_attempt("cloud", tools)
         request: dict[str, Any] = {
             "model": profile.api_model,
             "messages": _messages_to_chat(messages, system_instruction_override or profile.system_instruction),
@@ -141,10 +142,15 @@ class OpenRouterProvider:
                     OPENROUTER_REQUEST_TIMEOUT_SECONDS,
                     max(0.1, execution_control.remaining_seconds()),
                 )
-            require_model_attempt("cloud", tools)
+            check_access()
             return self.client.chat.completions.create(
                 **call_request, stream=True, stream_options={"include_usage": True}
             )
+
+        def check_attempt() -> None:
+            if execution_control is not None:
+                execution_control.before_provider_attempt()
+            check_access()
 
         def _consume() -> Any:
             stream = _create()
@@ -225,7 +231,7 @@ class OpenRouterProvider:
                 is_retryable=_is_retryable_error,
                 wait_seconds=_wait_seconds,
                 log_label="openrouter-chat",
-                check=execution_control.before_provider_attempt if execution_control is not None else None,
+                check=check_attempt,
                 before_retry=execution_control.before_retry if execution_control is not None else None,
                 remaining_seconds=execution_control.remaining_seconds if execution_control is not None else None,
                 execution_control=execution_control,

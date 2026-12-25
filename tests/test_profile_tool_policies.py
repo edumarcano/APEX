@@ -25,21 +25,10 @@ from tests.support.agent_fixtures import (
 
 
 class HostedGroundingTests(unittest.TestCase):
-    def test_hosted_grounding_stays_outside_apex_tool_schema_profiles(self) -> None:
-        expected = {
-            GEMINI_HELIUM_MODEL: {"google_search", "google_maps"},
-        }
-        for model_id, hosted_names in expected.items():
-            profile = build_cloud_profile(model=model_id)
-            instruction = build_tool_access_instruction(
-                [],
-                hosted_tool_names=tuple(profile.hosted_tools),
-            )
-
-            self.assertEqual(set(profile.hosted_tools), hosted_names)
-            self.assertIn("No APEX-managed or MCP tool schemas", instruction)
-            self.assertIn("Provider-hosted grounding is enabled separately", instruction)
-            self.assertNotIn("No live tools are attached", instruction)
+    def test_lynx_never_activates_hosted_grounding(self):
+        profile = build_cloud_profile(model=GEMINI_HELIUM_MODEL)
+        self.assertFalse(profile.hosted_tools)
+        self.assertNotIn("google_search", build_tool_access_instruction([]))
 
     def test_gemini_grounding_normalizes_search_and_maps(self) -> None:
         metadata = SimpleNamespace(
@@ -143,45 +132,6 @@ class HostedGroundingTests(unittest.TestCase):
         self.assertEqual(
             response.grounding.search_suggestions_html,
             "<div>Search suggestions</div>",
-        )
-
-
-class ToolAccessInstructionTests(unittest.TestCase):
-    def test_attached_apex_tools_distinguish_reads_from_approval_gated_writes(self) -> None:
-        instruction = build_tool_access_instruction(
-            ["get_weather_forecast"],
-            hosted_tool_names=["google_search"],
-        )
-
-        self.assertIn(
-            "Attached read tools may be used directly when needed.",
-            instruction,
-        )
-        self.assertIn(
-            "native write tool creates a durable proposal only",
-            instruction,
-        )
-        self.assertIn(
-            "requires separate local operator approval",
-            instruction,
-        )
-        self.assertIn(
-            "Provider-hosted grounding is enabled separately",
-            instruction,
-        )
-        self.assertNotIn("No APEX-managed or MCP tool schemas", instruction)
-
-    def test_no_attached_apex_tools_do_not_claim_read_only_authority(self) -> None:
-        instruction = build_tool_access_instruction([])
-
-        self.assertIn("No APEX-managed or MCP tool schemas", instruction)
-        self.assertNotIn(
-            "Attached read tools may be used directly when needed.",
-            instruction,
-        )
-        self.assertNotIn(
-            "requires separate local operator approval",
-            instruction,
         )
 
 
@@ -291,7 +241,7 @@ class SandboxContextTests(unittest.TestCase):
                         message=AgentMessage(
                             role="agent",
                             tool_calls=[
-                                ToolCall(id="call-1", name="get_upcoming_calendar_events", arguments={})
+                                ToolCall(id="call-1", name="list_projects", arguments={})
                             ],
                         )
                     )
@@ -300,7 +250,7 @@ class SandboxContextTests(unittest.TestCase):
                         message=AgentMessage(
                             role="agent",
                             tool_calls=[
-                                ToolCall(id="call-2", name="search_apex_docs", arguments={"query": "setup"})
+                                ToolCall(id="call-2", name="read_desk", arguments={"query": "setup"})
                             ],
                         )
                     )
@@ -308,13 +258,16 @@ class SandboxContextTests(unittest.TestCase):
                     message=AgentMessage(role="agent", content="Final answer.")
                 )
 
-        tool_a_desc = get_capability_descriptor("get_upcoming_calendar_events")
-        tool_b_desc = get_capability_descriptor("search_apex_docs")
+        from core.project_scope import ProjectAccess, ProjectScope, bind_project
+        self.enterContext(bind_project(ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock(), True)))
+        self.enterContext(mock.patch("core.project_scope._agent_settings")).return_value.sandbox_mode = False
+        tool_a_desc = get_capability_descriptor("list_projects")
+        tool_b_desc = get_capability_descriptor("read_desk")
 
         large_payload = {"data": "x" * 1000}
 
         def dispatcher(name: str, _args: dict[str, object]) -> object:
-            if name == "get_upcoming_calendar_events":
+            if name == "list_projects":
                 return large_payload
             return {"result": "step_2_done"}
 

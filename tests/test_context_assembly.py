@@ -517,68 +517,6 @@ class ContextAssemblyTests(unittest.TestCase):
         self.assertIn("Configured storage layer operates in loopback mode.", bundle.rendered)
         self.assertIn(str(record.id), [r.source_id for r in bundle.references])
 
-    def test_tool_preflight_retrieved_context_tokens(self) -> None:
-        from core.api.cortex import build_tool_preflight
-        from core.api.models import ToolPreflightRequest
-        from core.settings.models import (
-            AgentSettingsPatch,
-            CloudSettingsPatch,
-            SettingsPatch,
-        )
-        from core.settings import get_settings_store
-
-        store = get_settings_store()
-        initial_snap = store.get_snapshot()
-        try:
-            # Opt-in enabled for cloud execution.
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model="gemini-helium",
-                        cloud=CloudSettingsPatch(
-                            personal_context_enabled=True
-                        )
-                    )
-                )
-            )
-            resp_enabled = build_tool_preflight(
-                ToolPreflightRequest(
-                    agent="apex",
-                    prompt="Hello world",
-                )
-            )
-            self.assertEqual(resp_enabled.breakdown.retrieved_context, 1500)
-
-            # Opt-in disabled for cloud execution.
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model="gemini-helium",
-                        cloud=CloudSettingsPatch(
-                            personal_context_enabled=False
-                        )
-                    )
-                )
-            )
-            resp_disabled = build_tool_preflight(
-                ToolPreflightRequest(
-                    agent="apex",
-                    prompt="Hello world",
-                )
-            )
-            self.assertEqual(resp_disabled.breakdown.retrieved_context, 0)
-        finally:
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model=initial_snap.ask_apex.selected_model,
-                        cloud=CloudSettingsPatch(
-                            personal_context_enabled=initial_snap.ask_apex.cloud.personal_context_enabled
-                        )
-                    )
-                )
-            )
-
     def test_unselected_model_disables_personal_context_even_with_cloud_consent(self) -> None:
         from core.settings.models import AgentSettings, CloudSettings
         from types import SimpleNamespace

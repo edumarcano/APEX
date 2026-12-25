@@ -59,6 +59,9 @@ class StableAgentErrorTests(unittest.TestCase):
         self.assertNotIn("private-provider-detail", str(result))
 
     def test_dispatcher_exception_is_stable_for_model_and_public_output(self) -> None:
+        from core.project_scope import ProjectAccess, ProjectScope, bind_project
+        self.enterContext(bind_project(ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock(), True)))
+        self.enterContext(mock.patch("core.project_scope._agent_settings")).return_value.sandbox_mode = False
         class Provider:
             def __init__(self) -> None:
                 self.calls = 0
@@ -89,7 +92,7 @@ class StableAgentErrorTests(unittest.TestCase):
                             tool_calls=[
                                 ToolCall(
                                     id="call-1",
-                                    name="get_upcoming_calendar_events",
+                                    name="list_projects",
                                     arguments={"days": 1},
                                 )
                             ],
@@ -116,7 +119,7 @@ class StableAgentErrorTests(unittest.TestCase):
             provider,
             cloud_profile,
             tools_dispatcher=failing_dispatcher,
-            selected_tools=[get_capability_descriptor("get_upcoming_calendar_events")],  # type: ignore[list-item]
+            selected_tools=[get_capability_descriptor("list_projects")],  # type: ignore[list-item]
         )
 
         expected_error = {

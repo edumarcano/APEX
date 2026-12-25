@@ -19,7 +19,7 @@ from core.agent.providers.contract import (
     merge_token_usage,
 )
 from core.agent.providers.gemini_models import GeminiModelProfile
-from core.agent.providers.project_access import model_tools, require_model_attempt
+from core.agent.providers.project_access import bind_model_attempt, model_tools
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
@@ -354,7 +354,11 @@ class GeminiProvider:
     def __init__(self, api_key: str) -> None:
         self.client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=int(GEMINI_REQUEST_TIMEOUT_SECONDS * 1000)),
+            # Keep retries in our loop so every request rechecks project authority.
+            http_options=types.HttpOptions(
+                timeout=int(GEMINI_REQUEST_TIMEOUT_SECONDS * 1000),
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
         )
 
     def generate_turn(
@@ -369,7 +373,8 @@ class GeminiProvider:
         output_schema: dict[str, Any] | None = None,
         output_token_limit: int | None = None,
     ) -> ProviderTurnResult:
-        tools, hosted = model_tools("cloud", tools, profile.hosted_tools)
+        tools, _ = model_tools("cloud", tools, profile.hosted_tools)
+        check_access = bind_model_attempt("cloud", tools)
         contents = _messages_to_contents(messages)
 
         config_kwargs: dict[str, Any] = {
@@ -395,14 +400,6 @@ class GeminiProvider:
         if output_token_limit is not None:
             config_kwargs["max_output_tokens"] = output_token_limit
 
-        configured_tools = list(config_kwargs.get("tools", []))
-        if "google_search" in hosted:
-            configured_tools.append(types.Tool(google_search=types.GoogleSearch()))
-        if "google_maps" in hosted:
-            configured_tools.append(types.Tool(google_maps=types.GoogleMaps()))
-        if configured_tools:
-            config_kwargs["tools"] = configured_tools
-
         config = types.GenerateContentConfig(**config_kwargs)
 
         def _request_config() -> types.GenerateContentConfig:
@@ -422,7 +419,7 @@ class GeminiProvider:
                         )
                     )
                 })
-            require_model_attempt("cloud", tools, hosted)
+            check_access()
             return request_config
 
         def _generate() -> Any:
@@ -433,6 +430,11 @@ class GeminiProvider:
                 contents=contents,
                 config=_request_config(),
             )
+
+        def check_attempt() -> None:
+            if execution_control is not None:
+                execution_control.before_provider_attempt()
+            check_access()
 
         def _consume() -> Any:
             stream = _generate()
@@ -517,7 +519,7 @@ class GeminiProvider:
             is_retryable=_is_retryable_gemini_error,
             wait_seconds=_gemini_wait_seconds,
             log_label="gemini",
-            check=execution_control.before_provider_attempt if execution_control is not None else None,
+            check=check_attempt,
             before_retry=execution_control.before_retry if execution_control is not None else None,
             remaining_seconds=execution_control.remaining_seconds if execution_control is not None else None,
             execution_control=execution_control,
@@ -553,6 +555,7 @@ class GeminiProvider:
             and not message.tool_calls
             and _gemini_finish_reason(response) == "STOP"
         ):
+            check_access()
             if execution_control is not None:
                 execution_control.before_retry(retry_count + 1)
                 execution_control.before_provider_attempt()
