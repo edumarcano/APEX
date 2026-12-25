@@ -68,7 +68,7 @@ Select a star to open its **Desk**. When you first upgrade from a version withou
 
 Select **Lynx** or press **Ctrl+K** to open a conversation over your workspace. Home starts in **All projects**. Desk, Library and Activity start in the current project. Select **Ask Lynx** in the inspector to include the selected item. Changing scope switches conversations. Expand the drawer to browse conversation history.
 
-Choose **Catch me up** for a saved comparison in the current scope. **Portfolio brief** is available in **All projects**. **What's blocked** and **Open PRs** stay in the conversation. Select an evidence chip to open an item in Library or a project summary on Desk. If an item is gone, Library reports it as unavailable. Expand **Source coverage and limits** to check which cached records the briefing used.
+Ask a question about the selected scope. Earlier briefings and chats that used local models are read-only. Start a new chat to ask another question.
 
 The composer remembers your model and reasoning preferences. Review [project data permissions](privacy.md#lynx-and-project-data) before using a cloud model or external search.
 
@@ -128,7 +128,7 @@ Read [Privacy](privacy.md) before connecting personal services or using cloud mo
 uv run python launcher.py
 ```
 
-Once APEX is running, open Runtime Settings to choose a model and enable the features you intend to use. [Configuration](configuration.md) explains the required credentials and local model setup. APEX can open without a model provider credential, but live Agent responses and generated briefings need an available model.
+Open **Settings → Lynx & Models** to review project access. For live answers, choose a cloud model and configure its [provider credential](configuration.md#models-and-credentials). You can browse cached projects without a model credential.
 
 The launcher:
 
@@ -207,11 +207,11 @@ The desktop app asks whether to start fresh or copy an existing APEX data folder
 
 Choose **Fresh Start** to start the selected profile without importing another folder. Existing files in that profile are preserved and may still be used; Fresh Start does not delete or reset a checkout, another profile, or files outside the selected desktop data folder. You can keep using the source checkout separately.
 
-The preview lists the managed files that will be copied. External Context vault and model paths stay where configured. Correct any reported credential reference after setup. See [Configuration](configuration.md#desktop-first-run-and-import) for profile and path rules.
+The preview lists the managed files that will be copied. An external Context vault stays where configured. Correct any reported credential reference after setup. See [Configuration](configuration.md#desktop-first-run-and-import) for profile and path rules.
 
 ## Explore the workspaces
 
-Open a project from Home. Use Desk to pick your next action, Library to find a saved item and Activity to review recent releases and merges. Press **Ctrl+K** and choose **Catch me up** to compare the current project with earlier saved evidence.
+Open a project from Home. Use Desk to pick your next action, Library to find a saved item and Activity to review recent releases and merges.
 
 Normal sessions are stored in the local `apex_memory.db`; demo sessions are temporary. If you are opening an existing database, see [Persistence compatibility](architecture.md#persistence-compatibility) for the supported versions and startup checks.
 
@@ -239,9 +239,9 @@ Stop the existing APEX process or other service using the port. APEX intentional
 
 `GET /api/v1/health/ready` checks the runtime settings snapshot and a lightweight SQLite query. Inspect the API terminal and database access. Runtime Settings reports invalid local overrides and falls back to tracked defaults. Optional external providers do not affect readiness.
 
-### A local model is unavailable
+### Lynx needs a model
 
-Confirm the llama.cpp backend is running and the router lists the selected model-based runtime alias. Cold loads can also be blocked by the model's CPU or RAM gate.
+If your previous model is unavailable after an upgrade or import, choose a cloud model in the composer. Check its provider credential and enable cloud access for project questions. Start a new chat if the old conversation is read-only.
 
 ### Live connectors return no data
 

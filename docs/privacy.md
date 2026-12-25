@@ -16,7 +16,7 @@ In production, Portfolio checks due repositories after the local Projects home r
 
 Opening a GitHub issue in Portfolio sends its issue number to GitHub for that repository. APEX displays the description, labels, and milestone without saving them to the profile, fetching comments, or loading remote images. Demo and the development sandbox use local data for refreshes and synthetic content for issue and file previews.
 
-Windows desktop completion notifications are off by default. When enabled, they reveal only that an APEX run completed, using the fixed title `APEX` and body `An APEX run has completed.`; they omit prompts, answers, run identifiers, and provider details. Only successful committed Cortex and Briefing completions qualify, and each completion is notified at most once per app session. Notifications are shown only while the desktop window is hidden or minimized. The preference is stored locally with other Runtime Settings.
+Windows desktop completion notifications are off by default. When enabled, they reveal only that an APEX run completed, using the fixed title `APEX` and body `An APEX run has completed.`; they omit prompts, answers, run identifiers, and provider details. Only successful committed Cortex completions qualify, and each completion is notified at most once per app session. Notifications are shown only while the desktop window is hidden or minimized. The preference is stored locally with other Runtime Settings.
 
 When you refresh [Notion project notes](configuration.md#notion-project-notes), the backend sends the connection token and page IDs to Notion. It reads the selected parent and direct child pages without searching the workspace, writing to Notion or sending content to a model. Opening Projects does not refresh Notion.
 
@@ -32,28 +32,23 @@ Credentials use separate storage:
 
 Keep credential files, tokens, databases, and local overrides out of source control. Files copied by backups or sync services are governed by those services, including copies of the database or exported notes.
 
-The Windows desktop Import flow copies a selected source profile into its private data folder and leaves the source unchanged. Its preview shows managed file categories and safe labels, not credential values or external absolute paths. External Context vault and model paths stay where configured. Later backup or sync copies follow those services' retention and access controls. See [Configuration](configuration.md#desktop-first-run-and-import) for import and recovery behavior.
+The Windows desktop Import flow copies a selected source profile into its private data folder and leaves the source unchanged. Its preview shows managed file categories and safe labels, not credential values or external absolute paths. An external Context vault stays where configured. Later backup or sync copies follow those services' retention and access controls. See [Configuration](configuration.md#desktop-first-run-and-import) for import and recovery behavior.
 
 ## Lynx and project data
 
 Lynx can read a tracked project only when the request selects that project or **All projects**. APEX checks the selection against the current production, sandbox or demo data. Each selection has its own conversation and briefing history. A request without a selection, including a legacy thread or CLI request, has no project access. A saved tool profile cannot grant it.
 
-In **Settings → Lynx & Models**, two independent permissions control where project data can go. Both start off, including after an upgrade.
+In **Settings → Lynx & Models**, project cloud access and external search are separate permissions. Both default to off. Live project questions require cloud access, which can send earlier messages in an eligible conversation and scoped records, including private pins, to the model. You can still browse cached projects with cloud access off.
 
-| Cloud access | External search | What a project request can use |
-| --- | --- | --- |
-| Off | Off | A local model and scoped local evidence |
-| Off | On | A local model and enabled external search tools |
-| On | Off | Local or cloud models with scoped evidence, including private pins |
-| On | On | Local or cloud models and enabled external search tools |
+Search can send project-derived queries to an external service such as Brave Search, Gemini Search or Gemini Maps. Each service also needs its own configuration. Enabling search alone does not authorize a cloud model.
 
-Cloud access applies to earlier messages and saved evidence too. Switching a conversation from a local model to a cloud model requires cloud access even if the next question contains no project details. Search can send project-derived queries to an external service such as Brave Search, Gemini Search or Gemini Maps. Each service also needs its own configuration. Enabling search alone does not authorize a cloud model.
+APEX keeps local, mixed and unverifiable conversation histories read-only even when you enable cloud access. Start a new chat and include only the details you want to send.
 
 Project tools read cached data. They exclude local file contents, private file locations and pending Notion previews. Kept Notion references expose only their titles and URLs. Text you type or paste into a message is part of that message.
 
 ## Models and connected services
 
-A cloud model request can include your message, selected conversation history, tool definitions, and the evidence allowed for that request. Local models receive those inputs at the configured llama.cpp endpoint. Choosing a local model does not make connected services local: a connector or MCP tool can still contact its external service.
+A cloud model request can include your message, selected conversation history, tool definitions and the evidence allowed for that request. Upgrading from a local model leaves the model selection empty. Choose a cloud model explicitly before asking Lynx.
 
 For OpenRouter, APEX requests `zdr: true`, `data_collection: "deny"` and `require_parameters: true` on every attempt. Muse Ember 1.1 uses only Google Vertex Global. [OpenRouter's Safety Retention policy](https://openrouter.ai/docs/guides/features/zdr) can allow storage for abuse prevention even when the route appears in the ZDR list. Strict zero-retention settings can block this route. Check your account and workspace policies before sending project data. APEX keeps the restrictions in place on failure. You can select another model in Lynx.
 
@@ -67,15 +62,13 @@ Tools send the arguments needed for their operation to the relevant service, and
 
 ## Personal context
 
-Cloud and local personal-context retrieval are independently disabled by default. When enabled, selected current claims can enter model prompts with concise provenance and effective-time labels. Normal claim retrieval excludes full source evidence, knowledge history, and pending replacement text as current knowledge.
-
-Unscoped briefings have an additional evidence path. When personal context is enabled, they can include pending review text, selected external report excerpts, and verified action outcomes alongside accepted claims. Pending proposals remain labeled as pending; external reports remain untrusted. Neither becomes accepted knowledge merely because it was included in a briefing.
+Cloud personal context is off by default. APEX never transfers permission from a retired local model setting. Local embedding and search can run without granting cloud access. With cloud personal context enabled, selected current claims can enter model prompts with concise provenance and effective-time labels. Normal claim retrieval excludes full source evidence, knowledge history, and pending replacement text as current knowledge.
 
 Original evidence, normalized claims, provenance, and knowledge history are stored locally. Corrections and retractions preserve earlier evidence and history. Records have a sensitivity classification, which carries forward through corrections and conflict resolution when a predecessor is sensitive. Changing that classification adds a history event. The Context vault uses sensitivity to control export; its opt-in is separate from the runtime switches that permit model retrieval.
 
 ## External activity reports
 
-Importing a report stores its findings and Markdown locally without accepting them as personal knowledge. When personal context is enabled, APEX can select relevant, non-dismissed report excerpts for unscoped briefing evidence and send them to the chosen model. Cloud models receive the excerpts included in their requests.
+Importing a report stores its findings and Markdown locally without accepting them as personal knowledge.
 
 Project Activity shows repository events. Lynx cannot search or open external reports. The main API has no report routes and APEX does not scan folders.
 
@@ -85,11 +78,7 @@ The [standalone submission gateway](configuration.md#external-activity-gateway) 
 
 ## Briefings
 
-Daily, Catch Up, and Deep use the selected APEX Agent model. Their requests can include evidence permitted for the request scope. Catch Up and Deep can also include historical evidence from previously presented briefings. Cloud providers receive the evidence included in these calls; local inference uses the configured endpoint. APEX does not silently fall back to another model.
-
-Catch Up compares compatible checkpoints separately for each source. It can save a deterministic no-change result without calling a model. Saved artifacts and evidence remain available for local inspection. Follow-up conversation turns can send a limited selection of cited briefing evidence to the model chosen for that turn, including a cloud model.
-
-Deep offers a curated set of permitted read-only tools, separate from the saved Agent tool profile. A model may request reads from enabled connectors or allowlisted MCP services, and bounded results are returned to it. Write, destructive, and provider-hosted tools are excluded. Selected read results are saved with their source trust and capture time; the raw investigation transcript is not persisted. See [Architecture](architecture.md#briefing-routes) for execution and evidence limits.
+Saved briefings and their evidence remain readable in the original scope. Reading a session does not contact a provider. New conversations do not inherit its evidence. See [retention and deletion](#retention-and-deletion) before removing a conversation.
 
 ## Speech
 
@@ -127,6 +116,6 @@ The current tracing contexts can also record exceptions that escape them, includ
 
 ## Development and demo
 
-`DEV_MODE` masks Calendar content before briefing prompts and saved evidence. It does not make every operation offline. The development sandbox uses restricted non-personal tools and separate history. An accepted Cortex run keeps its original production or sandbox partition even if the setting changes while it is running.
+`DEV_MODE` does not make every operation offline. The development sandbox uses restricted non-personal tools and separate history. An accepted Cortex run keeps its original production or sandbox partition even if the setting changes while it is running.
 
 `DEMO_MODE` uses temporary storage and deterministic Daily and Catch Up fixtures. Demo paths skip live connectors and model providers, and cannot write to the production Context vault.

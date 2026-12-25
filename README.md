@@ -6,7 +6,7 @@
 
 APEX is a local-first workspace for tracking projects. Organize saved references and pins, review cached GitHub activity and ask Lynx about the work behind each update.
 
-Run APEX as a Windows desktop app with tray controls or open it in a browser from source. History stays on your machine. You choose which services to connect and whether to use a local or cloud model.
+Run APEX as a Windows desktop app with tray controls or open it in a browser from source. History stays on your machine. You choose which services to connect and whether to send requests to a cloud model.
 
 APEX began as a small experiment in spoken daily briefings, inspired by the Jarvis feeling from *Iron Man*. It remains a personal project and a place for me to learn and experiment with software development using AI tools.
 
@@ -69,9 +69,9 @@ Open the inspector in Library or Activity and select **Ask Lynx**. Check the sco
 
 ## What stays local
 
-APEX stores conversations, briefings and their evidence, personal context, and action history in local SQLite storage. Settings are local too. Personal-context retrieval is disabled by default for both cloud and local models.
+APEX stores conversations, briefings and their evidence, personal context, and action history in local SQLite storage. Settings are local too. Personal-context retrieval is disabled by default.
 
-Enabled connectors contact their services, and cloud model requests send the prompt, history, evidence, and tool results allowed for that operation. Selecting a local model keeps inference on the configured llama.cpp endpoint. Review [Privacy and Data Boundaries](docs/privacy.md) before enabling personal connectors, cloud processing, or context export.
+Enabled connectors contact their services, and cloud model requests send the prompt, history, evidence, and tool results allowed for that operation. Live Lynx answers require a cloud model. After upgrading from a local model, [choose a model](docs/configuration.md#models-and-credentials) and start a new chat. Earlier local conversations stay read-only. Review [Privacy and Data Boundaries](docs/privacy.md) before enabling personal connectors, cloud processing, or context export.
 
 The launcher serves the interface at `127.0.0.1:5500` and the API at `127.0.0.1:8000`. The API has no authentication and is intended for local use; CORS is not an access-control boundary. The launcher limits the environment variables passed to the frontend server and browser processes.
 
@@ -89,7 +89,7 @@ The CLI talks only to the local API and does not start the backend. See the [CLI
 
 ## How it runs
 
-The presentation layer runs either as a native Windows desktop app (Tauri v2 with WebView2) or as a local browser interface (`127.0.0.1:5500`). Both connect to the local FastAPI backend on `127.0.0.1:8000`, which coordinates connectors, model and tool execution, and persistence. The Cortex Engine runs bounded Agent turns, and local generation is limited to one request at a time, with model loading visible in the interface.
+The presentation layer runs either as a native Windows desktop app (Tauri v2 with WebView2) or as a local browser interface (`127.0.0.1:5500`). Both connect to the local FastAPI backend on `127.0.0.1:8000`, which coordinates connectors, model and tool execution, and persistence. The Cortex Engine runs bounded Agent turns.
 
 ```mermaid
 flowchart LR
@@ -103,11 +103,11 @@ flowchart LR
     CLI --> API
     API --> DB["Local SQLite storage"]
     API --> C["Connected services and allowed MCP tools"]
-    API --> P["Cloud or local models"]
+    API --> P["Cloud models"]
     API --> B["Read-only briefings and evidence"]
 ```
 
-The backend uses Python 3.14, FastAPI, and Pydantic, packaged for Windows with PyInstaller. The desktop shell is built with Rust and Tauri v2. The frontend uses React 19, TypeScript 6, Vite 8, and Tailwind CSS 4. Cloud model support includes Google and OpenRouter; local inference uses llama.cpp. See [Configuration](docs/configuration.md) for supported models and optional dependencies, and [Architecture](docs/architecture.md) for runtime ownership and failure behavior.
+The backend uses Python 3.14, FastAPI, and Pydantic, packaged for Windows with PyInstaller. The desktop shell is built with Rust and Tauri v2. The frontend uses React 19, TypeScript 6, Vite 8, and Tailwind CSS 4. Cloud model support includes Google AI Studio and OpenRouter. See [Configuration](docs/configuration.md) for supported models and optional dependencies, and [Architecture](docs/architecture.md) for runtime ownership and failure behavior.
 
 ## Documentation
 
@@ -119,7 +119,7 @@ The backend uses Python 3.14, FastAPI, and Pydantic, packaged for Windows with P
 | Use APEX from other tools | [CLI](docs/cli.md), [API](docs/api.md) |
 | Understand the implementation | [Architecture](docs/architecture.md), [Engineering Decisions](docs/decisions.md) |
 | Work on the interface | [Frontend Guide](frontend/README.md), [Design System](docs/design-system.md) |
-| Compare local models | [Local Model Benchmarking](benchmarks/README.md) |
+| Compare cloud models | [Cloud model benchmarks](benchmarks/README.md) |
 | Understand APEX's identity and development | [Identity and Naming](docs/identity-and-naming.md), [Roadmap](docs/roadmap.md), [Changelog](CHANGELOG.md) |
 
 ## License

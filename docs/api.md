@@ -238,8 +238,6 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/cortex/tool-profiles/default` | Assign an Agent default profile |
 | GET | `/api/v1/cortex/agent` | APEX Agent and unified model catalog |
 | POST | `/api/v1/cortex/models/verify` | Explicit non-generative cloud model access check |
-| POST | `/api/v1/cortex/local-model/load` | Pre-warm a selected local model |
-| POST | `/api/v1/cortex/local-model/unload` | Unload the active local model |
 | GET | `/api/v1/cortex/conversations` | List durable Cortex conversations |
 | POST | `/api/v1/cortex/conversations` | Create a durable Cortex conversation |
 | GET | `/api/v1/cortex/conversations/{conversation_id}` | Read one conversation |
@@ -270,7 +268,6 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | GET | `/api/v1/cortex/retrieval/status` | Show local retrieval readiness and indexing state |
 | POST | `/api/v1/cortex/retrieval/prepare` | Explicitly prepare the local embedding model and backfill vectors |
 | GET | `/api/v1/mcp/status` | Sanitized MCP runtime status |
-| GET | `/api/v1/llama-cpp/status` | Sanitized llama.cpp server ownership status |
 
 ## Service and configuration
 
@@ -307,7 +304,7 @@ The legacy `device_context.location_enabled` preference defaults to `false`. The
 
 ### GET `/api/v1/config`
 
-The top-level `reduced_motion` and `show_backdrop` flags reflect saved display preferences. The response also includes boot-time interface values such as Agent query enablement, the effective model selection, voice defaults, market enablement, message limits, runtime modes, and `cortex_initial_selection` containing `canonical_name` ("APEX Agent"), default or resolved `display_name` ("Lynx"), and the saved model/runtime selection.
+The top-level `reduced_motion` and `show_backdrop` flags reflect saved display preferences. The response also includes boot-time interface values such as Agent query enablement, the effective model selection, voice defaults, market enablement, message limits, runtime modes, and `cortex_initial_selection` containing `canonical_name` ("APEX Agent"), default or resolved `display_name` ("Lynx"), and the saved selection. When no model is selected, `cortex_initial_selection.model_id`, `settings.ask_apex.selected_model` in the settings response and `selected_model` in the Agent catalog are null.
 
 ### GET `/api/v1/settings`
 
@@ -315,7 +312,7 @@ Returns the resolved settings envelope. Top-level `github_configured` and `notio
 
 Use the generated OpenAPI schema for the full envelope and [Configuration](configuration.md#runtime-settings) for field meanings and defaults. The envelope includes `settings`, local-overlay status, load warnings, and active development/demo modes.
 
-`football.teams`, `market.symbols`, `calendar`, `context_vault`, `tool_profiles`, and `microsoft_todo.reminder_list_id` are returned in the resolved settings snapshot. APEX Agent settings persist the selected model and independent cloud/local controls; the model catalog derives provider or local runtime. The selected provider/runtime remains in execution metadata and historical records. The optional Microsoft To Do list ID is opaque, bounded to 512 characters, and is never selected or cleared automatically. OpenAPI contains the complete shape. Tool profiles persist through the same settings store, but the dedicated `/api/v1/cortex/tool-profiles` routes are the canonical mutation workflow for built-in/custom profiles and per-runtime defaults.
+`football.teams`, `market.symbols`, `calendar`, `context_vault`, `tool_profiles`, and `microsoft_todo.reminder_list_id` are returned in the resolved settings snapshot. APEX Agent settings persist the model selection and cloud preferences. Historical records retain the original provider and runtime. The optional Microsoft To Do list ID is opaque, bounded to 512 characters, and is never selected or cleared automatically. OpenAPI contains the complete shape. Tool profiles persist through the same settings store, but the dedicated `/api/v1/cortex/tool-profiles` routes are the canonical mutation workflow for built-in/custom profiles and per-runtime defaults.
 
 ### PATCH `/api/v1/settings`
 
@@ -323,7 +320,7 @@ The boolean fields `ask_apex.allow_project_cloud` and `ask_apex.allow_project_se
 
 The API accepts both legacy `ui.experience` values. Both open Home. A partial `ui.project_layout` patch updates only the supplied [desktop layout preferences](configuration.md#project-layout) in the selected profile.
 
-Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, tool profiles, voice, desktop launch and completion-notification preferences, device-location enablement, llama.cpp enablement, loopback host, optional managed-server paths, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing. Prefer the dedicated Cortex tool-profile routes for profile creation, editing, deletion, and default assignment.
+Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, tool profiles, voice, desktop launch and completion-notification preferences, device-location enablement, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing. Prefer the dedicated Cortex tool-profile routes for profile creation, editing, deletion, and default assignment.
 
 ```json
 {
@@ -335,11 +332,11 @@ Accepts a strict partial patch for the optional user designation, optional agent
 }
 ```
 
-The store validates and transactionally replaces `config.local.json` before publishing the new snapshot. A permanent write failure returns `500` and leaves active settings unchanged. MCP changes reconcile only after persistence succeeds. llama.cpp managed-server transitions run after persistence; changes while a managed server is starting return `409`.
+The store validates and transactionally replaces `config.local.json` before publishing the new snapshot. A permanent write failure returns `500` and leaves active settings unchanged. MCP changes reconcile only after persistence succeeds.
 
-`ask_apex.local.reasoning_mode` accepts `none` or `focused` for llama.cpp models. `focused` is request-level and does not trigger a local model unload/reload; unsupported model/mode combinations return `422`.
+A model selection must name a supported cloud model. Retired local settings are ignored when reading older files and rejected in new patches. Unrelated patches preserve an unselected model.
 
-Environment modes, prompt text, credentials, MCP endpoints and commands, allowlists, and tool risks are not patchable. The optional `user_designation` and `agent_display_name` personalization fields persist to the gitignored local settings overlay. Machine-local llama.cpp `executable_path` and `preset_path` also persist only to `config.local.json`.
+Environment modes, prompt text, credentials, MCP endpoints and commands, allowlists, and tool risks are not patchable. The optional `user_designation` and `agent_display_name` personalization fields persist to the gitignored local settings overlay.
 
 ### GET `/api/v1/google-calendar/calendars`
 
@@ -347,13 +344,9 @@ Returns up to 250 sanitized calendars that APEX can read for event details, incl
 
 ## Runtime status
 
-### GET `/api/v1/llama-cpp/status`
-
-Returns sanitized llama.cpp server ownership for Runtime Settings: `enabled`, `managed`, `ownership` (`none` | `external` | `apex`), `state` (`disabled` | `external_connected` | `managed_running` | `starting` | `managed_stopped` | `startup_failed`), and an optional sanitized `last_error`. Never includes executable paths, preset paths, PIDs, or raw process output.
-
 ### GET `/api/v1/diagnostics`
 
-Returns current CPU, memory, disk, and network diagnostics for the interface. This poll is independent of telemetry and briefing state.
+Returns current CPU, memory, disk, and network diagnostics for the interface. This poll is independent of telemetry.
 
 ## Retired dashboard routes
 
@@ -379,13 +372,13 @@ Returns up to 100 newest session summaries whose linked Cortex conversations are
 
 ### GET `/api/v1/briefing-sessions/{session_id}`
 
-Returns session identity, captured model/profile configuration, run status, a safe `run_error_code` when the run has a classified error, evidence IDs, and the canonical artifact after successful completion. While the run is active, `active_stage` may report the current briefing stage, including `investigating`. The artifact includes source comparison outcome and per-source checkpoint times when history comparison applies. Deep artifacts may include bounded investigation status and limitations in `investigation`; older artifacts omit this field. `invalid_model_output` means the model response failed host validation after one repair attempt. Failed, cancelled, interrupted, and still-running sessions return metadata without an artifact. Reading a session does not mark it presented. A session in another partition or an unknown session returns `404`.
+Returns session identity, captured model/profile configuration, run status, a safe `run_error_code` when the run has a classified error, evidence IDs, and the canonical artifact after successful completion. The artifact includes source comparison outcome and per-source checkpoint times when history comparison applies. Deep artifacts may include bounded investigation status and limitations in `investigation`; older artifacts omit this field. `invalid_model_output` means the model response failed host validation after one repair attempt. Failed, cancelled, interrupted, and still-running sessions return metadata without an artifact. Reading a session does not mark it presented. A session in another partition or an unknown session returns `404`.
 
 ### GET `/api/v1/briefing-sessions/{session_id}/evidence/{evidence_id}`
 
 Returns one immutable evidence snapshot or unavailable-source entry captured with the completed artifact. The Briefing evidence inspector loads these records on demand. The conversation retains the opening artifact in its normal history. Saved evidence stays in the historical reader and is excluded from new turns. Evidence reads are partition-scoped and have no presentation side effect. A missing session/evidence entry returns `404`; evidence for a session that has not completed returns `409`.
 
-## APEX Agent and local models
+## APEX Agent and cloud models
 
 ### GET `/api/v1/cortex/tool-catalog`
 
@@ -394,7 +387,7 @@ include the stable capability name, model-facing label and description, native o
 MCP origin, source/server, risk, availability reason, Agent-policy result, and
 estimated schema tokens. Groups contain curated APEX families or MCP servers with
 tool counts and schema-token subtotals. The response also includes built-in and
-saved profiles, the Agent's default profile, known local context capacity, and
+saved profiles, the Agent's default profile, and
 the active provider-hosted grounding names. Provider-hosted grounding is
 separate from APEX/MCP schema profiles.
 
@@ -404,19 +397,14 @@ policy when `DEV_MODE` and `ask_apex.sandbox_mode` are active.
 
 ### POST `/api/v1/cortex/tool-preflight`
 
-Accepts an Agent, optional model override, optional context window, optional local reasoning mode, selected stable names, optional profile, prompt, optional conversation ID, and an optional current telemetry snapshot ID. The backend reconstructs
+Accepts an Agent, optional model override, optional reasoning effort, selected stable names, optional profile, prompt, optional conversation ID, and an optional current telemetry snapshot ID. The backend reconstructs
 the bounded active branch when a conversation ID is present. It returns estimates for
 system instructions, conversation history, reserved retrieved context, selected schemas,
 prompt, total, configured context, reserved response capacity, and remaining
 capacity. Every value is marked as an estimate by the response contract.
 Rejected selections remain in the response as structured diagnostics with
 `can_proceed=false`; the endpoint does not turn those diagnostics into a
-generic HTTP error. Local context totals are generic UI warnings only. The
-provider serializes the actual request, applies its template allowance and
-safety margin, trims complete older interactions, and is authoritative for
-whether the current interaction fits.
-
-`model_id`, `context_window`, and `local_reasoning_mode` are all optional. When supplied, the estimate uses those values instead of the Agent's saved Cortex presets. Briefing follow-up turns use these fields to estimate token use against the selected model and its ephemeral overrides without touching saved Cortex settings.
+generic HTTP error. Estimates use the saved model unless the request supplies a `model_id` override.
 
 ### GET `/api/v1/cortex/tool-profiles`
 
@@ -444,15 +432,15 @@ Deletes a saved custom profile and clears runtime defaults that pointed to it.
 
 ### POST `/api/v1/cortex/tool-profiles/default`
 
-Assigns an existing built-in or custom profile as the default for one runtime (`cloud` or `local`).
+Assigns an existing built-in or custom profile as the cloud default.
 
 ### GET `/api/v1/cortex/agent`
 
-Returns the single APEX Agent and its ordered model catalog. Its `canonical_name` is "APEX Agent", and `display_name` defaults to "Lynx" unless a custom `agent_display_name` is saved. Each entry supplies model/provider/runtime, supported reasoning and local controls, grounded-tool state, pricing, and availability/lifecycle diagnostics. Provider capability fields describe `streaming` (`native` or `completed_turn`), `structured_output` (`native` or `unavailable`), `usage_reporting` (`reported`, `estimated`, or `unavailable`), and the allowlisted `supported_runtime_measurements`. Native streaming is available for OpenRouter, Google AI Studio (Gemini), and llama.cpp. Structured output is enforced only on final tool-free turns by providers whose `structured_output` capability is `native`.
+Returns the single APEX Agent and its ordered model catalog. Its `canonical_name` is "APEX Agent", and `display_name` defaults to "Lynx" unless a custom `agent_display_name` is saved. Each entry supplies model/provider/runtime, supported reasoning controls, grounded-tool state, pricing, and availability diagnostics. Provider capability fields describe `streaming` (`native` or `completed_turn`), `structured_output` (`native` or `unavailable`), `usage_reporting` (`reported`, `estimated`, or `unavailable`), and the allowlisted `supported_runtime_measurements`. Native streaming is available for OpenRouter and Google AI Studio (Gemini). Structured output is enforced only on final tool-free turns by providers whose `structured_output` capability is `native`.
 
-Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. Local availability distinguishes an unreachable runtime, missing model, loading model, busy execution slot, and provider-reported residency. Local catalog entries publish model-specific context and reasoning values, options, and defaults.
+Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. The catalog remains available when no model is selected.
 
-Registered cloud models include `z-ai/glm-5.3-flash`, `meta/muse-ember-1.1`, `openai/gpt-6-luna`, and `gemini-helium`. The registered local model is `gemma-4-E2B-Q4_K_M.gguf`.
+Registered cloud models include `z-ai/glm-5.3-flash`, `meta/muse-ember-1.1`, `openai/gpt-6-luna`, and `gemini-helium`.
 
 ### POST `/api/v1/cortex/models/verify`
 
@@ -464,34 +452,10 @@ Runs one user-triggered, non-generative metadata check for a visible credential-
 
 Google AI Studio uses the Gemini API model metadata endpoint. OpenRouter uses authenticated `GET /api/v1/endpoints/zdr` and checks the route listing. For Muse Ember 1.1 the same entry must match both the model ID and `google-vertex/global`. A verified listing does not establish account access, strict retention terms or who pays for inference. See [model privacy](privacy.md#models-and-connected-services). The five-second probe sends no prompt, context, or provider tool call. Results are sanitized and cached; polling never triggers a probe.
 
-- `400` / `422` — the model is local or has no supported verification path.
+- `400` / `422` — the model has no supported verification path.
 - `403` — demo mode disallows provider contact.
 - `404` — the model is not registered or visible.
 - `409` — credentials are missing or that model already has a verification in progress.
-
-### POST `/api/v1/cortex/local-model/load`
-
-Pre-warms one installed local model before a request:
-
-```json
-{ "model_id": "gemma-4-E2B-Q4_K_M.gguf" }
-```
-
-`model_id` must be a registered local model. The route uses the same execution lock, resource gates, model-switch policy, and warmup options as a normal local turn. It returns success only after the local runtime confirms residency. Demo mode rejects pre-warming without contacting the local provider.
-
-- `403` — demo mode disallows model calls.
-- `409` — a local generation or lifecycle action is active.
-- `503` — local inference is disabled, gated, unreachable, or could not be verified.
-
-### POST `/api/v1/cortex/local-model/unload`
-
-Canonical provider-neutral manual unload route. Returns success only when no APEX local model is resident or the active model's backend confirms it is absent after the request.
-
-It also rejects a competing lifecycle action, and reports a failed post-action verification as unavailable.
-
-- `403` — manual unload is disabled.
-- `409` — local generation or lifecycle action is in progress.
-- `503` — the unload request or post-action residency verification failed.
 
 ### GET `/api/v1/cortex/conversations`
 
@@ -532,8 +496,6 @@ messages and detailed tool outcomes.
   "agent": "apex",
   "effort": "medium",
   "model_id": null,
-  "context_window": null,
-  "local_reasoning_mode": null,
   "user_message_id": "6dce6f5e-9f1e-4b2f-9930-0ca2668bd248",
   "agent_message_id": "d0b972df-2af6-42d3-9371-0433ccf9bd0a",
   "snapshot_id": "optional-current-snapshot-id",
@@ -542,23 +504,20 @@ messages and detailed tool outcomes.
 }
 ```
 
-`model_id`, `context_window`, and `local_reasoning_mode` are optional per-turn overrides. When supplied, the turn uses those values instead of saved model preferences. Briefing follow-ups and their tool preflight use the shared APEX Agent selection: the saved cloud reasoning effort, or the saved local context window and reasoning mode. These per-turn values are ephemeral and are not written back by a follow-up.
+`model_id` and `effort` override saved preferences for one turn. If neither a saved model nor a supported explicit model is available, the request returns `400` before starting a run.
 
 Conversation detail includes `continuation`. Only `eligible` conversations accept turns. A local, mixed, unverifiable or briefing history returns `read_only_local`, `read_only_mixed`, `read_only_unknown` or `read_only_briefing`. The server checks all branches and returns HTTP 409 for a blocked continuation. Start a new conversation to ask a separate question.
 
 The legacy `snapshot_id` contributes no context. The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox setting are active. Clients cannot select or cross partitions.
 
-The effective exposure is `selected tools ∩ APEX Agent policy ∩ runtime availability ∩ persistent MCP allowlists`. An explicit empty `selected_tool_names` list means `No APEX Tools`; omitted selection uses the configured default profile for the effective request model's runtime, including a turn-specific model override. Fresh defaults are All APEX Tools for cloud and No APEX Tools for local. Invalid, unauthorized, disconnected, risk-rejected, or unavailable selected names are returned as structured per-tool failures. Cloud models can receive approved APEX capabilities and optional provider-hosted grounding where supported. `effort` is accepted only for models with reasoning levels. Responses contain APEX Agent and resolved model metadata, tool trace, usage, timing, and cost evidence.
+The effective exposure is `selected tools ∩ APEX Agent policy ∩ runtime availability ∩ persistent MCP allowlists`. An explicit empty `selected_tool_names` list means `No APEX Tools`; omitted selection uses the configured default profile for the effective request model's runtime, including a turn-specific model override. The cloud default is All APEX Tools. Invalid, unauthorized, disconnected, risk-rejected, or unavailable selected names are returned as structured per-tool failures. Cloud models can receive approved APEX capabilities and optional provider-hosted grounding where supported. `effort` is accepted only for models with reasoning levels. Responses contain APEX Agent and resolved model metadata, tool trace, usage, timing, and cost evidence.
 
 Turn responses expose flat fields and one `resolved_tool_selection` object containing requested, offered, and rejected tools, schema-token estimates, and active-profile diagnostics. They do not duplicate those diagnostics at the top level or wrap response fields in a `metadata` envelope. Saved messages retain their durable `response_metadata`, including historical tool traces and activity. Conversation IDs own turn history; query payloads have no temporary `session_id` grouping field.
 
-- `400` — selected tools are invalid, outside policy, or unavailable.
-- A provider-authoritative local context overflow is returned as an actionable
-  stable response error after history trimming; the generic preflight estimate
-  does not block the request.
+- `400` — the model selection is missing or unsupported, or selected tools are invalid, outside policy, or unavailable.
 - `403` — Agent queries are disabled.
-- `429` — another local generation owns the execution slot.
-- `503` — selected provider/model unavailable, cold-load gate failed, or model load failed.
+- `429` — Cortex run capacity is exhausted.
+- `503` — selected provider or model unavailable.
 
 Cortex Engine loops are bounded by the selected model profile. The final model turn is answer-only, leaving bounded tool-calling turns for workflows that need list resolution, task lookup, and approval-gated proposals.
 
@@ -782,7 +741,7 @@ The status schema is unchanged while the runtime recovers transient provider fai
 - `404` indicates the requested resource or process-local state is absent.
 - `409` indicates stale identity or resource ownership conflict.
 - `422` indicates Pydantic request validation failure.
-- `429` indicates non-blocking local-inference contention or saturated Cortex run capacity.
+- `429` indicates saturated Cortex run capacity.
 - `503` indicates a required local/provider dependency could not perform the selected operation.
 
 Compatibility fields and aliases remain documented where clients can still use them. The retired full-run briefing routes, legacy briefing history and target routes, and `/api/v1/status` are absent. New integrations should prefer canonical routes and the generated OpenAPI contract.

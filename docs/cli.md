@@ -2,7 +2,7 @@
 
 The APEX CLI is a small terminal client for a backend that is already running on `http://127.0.0.1:8000`. Run it from the repository with `uv run apex`. It does not start, configure, or expose the backend, and it never talks to a remote URL.
 
-Use the CLI for readiness checks, one-off Agent requests, briefings, context management, and action review. The backend owns validation, persistence, and execution; commands use the same routes as the interface. See [Getting Started](getting-started.md) to start it.
+Use the CLI for readiness checks, one-off Agent requests, context management, and action review. The backend owns validation, persistence, and execution; commands use the same routes as the interface. See [Getting Started](getting-started.md) to start it.
 
 To run the packaged Windows CLI independently of the source checkout, see [Windows backend bundle](backend-bundle.md).
 
@@ -24,19 +24,7 @@ uv run apex ask "What needs my attention?"
 uv run apex ask "Review my plan" --model z-ai/glm-5.3-flash --effort high --profile no_tools
 ```
 
-Each `ask` invocation creates a saved conversation outside any project and submits one turn. `--model` is optional; omitting it uses the persisted selected model. When `--profile` is omitted, the backend chooses the saved default profile for the selected model runtime.
-
-## Briefings
-
-```powershell
-uv run apex briefing
-uv run apex briefing --profile catch-up
-uv run apex briefing --profile deep --model gemini-helium
-```
-
-`briefing` creates a `cli`-origin session outside any project through `POST /api/v1/briefing-sessions`, then polls that session detail until it completes, fails, is cancelled, or is interrupted. Reading the result in the terminal leaves the briefing unpresented. The default profile is `daily`; `--profile` accepts `daily`, `catch-up`, or `deep`. If `--model` is omitted, the CLI reads `ask_apex.selected_model` from saved Runtime Settings. Use `--json` for the complete terminal session detail; human output shows profile, model, status, canonical sections, and limitations.
-
-Polling stops after ten minutes. Interrupting the command or reaching that timeout leaves backend work running. Use `runs list` to find the run and `runs cancel <run-id>` to request cancellation.
+Each valid `ask` request creates a saved conversation outside any project and submits one turn. `--model` is optional; omitting it uses the persisted selected model. If no model is selected, choose one in Lynx or pass `--model` for this request. The CLI checks the model before creating a conversation. When `--profile` is omitted, the backend chooses the saved default profile for the selected model runtime.
 
 ## Personal context
 
@@ -133,6 +121,6 @@ Pass `--json` before or after a command to print the command result as JSON:
 uv run apex actions list --json
 ```
 
-Handled command and HTTP failures print a small JSON error object in this mode. Invalid command-line usage prints ordinary argument-parser errors and help, even with `--json`. A completed briefing or action with a failed outcome prints its returned result and exits nonzero. Exit code `0` means the requested operation completed successfully, `1` means a backend, runtime, or action outcome failed, and `2` means command-line usage was invalid.
+Handled command and HTTP failures print a small JSON error object in this mode. Invalid command-line usage prints ordinary argument-parser errors and help, even with `--json`. A completed action with a failed outcome prints its returned result and exits nonzero. Exit code `0` means the requested operation completed successfully, `1` means a backend, runtime, or action outcome failed, and `2` means command-line usage was invalid.
 
 See [API](api.md) for the route contracts and [Privacy](privacy.md) for the local trust boundary.
