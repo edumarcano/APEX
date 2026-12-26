@@ -1,23 +1,23 @@
 {
   "managed_files": {
     ".agents/skills/remora-audit-documentation/SKILL.md": "d2607273973f8b94bd01b01b42d80889e15d2a4e3d48cbb5ec721b5b0ae7961d",
-    ".agents/skills/remora-audit-harness/SKILL.md": "be7194aa80a466e9dfc86b85327fee79cc7a832f1a9bc755f5328a4e22dcb0e1",
-    ".agents/skills/remora-audit-tests/SKILL.md": "d262617c9e964e1276d6ce7fd755f35f3732fe4b37d669cfa3cd39ea5b6de45c",
+    ".agents/skills/remora-audit-harness/SKILL.md": "dd1fa1342b68ba74e138894263b86b75b7460866ada8ac72129ba1e5dd55f1cb",
+    ".agents/skills/remora-audit-tests/SKILL.md": "5bc6b7d29280caf52a17ad0b7fffe097c0aa2ae7be37190e45a93dac642637bb",
     ".agents/skills/remora-fix-regression/SKILL.md": "a627f0c181e1bd4f3e4b6dd5967fdeefb9a308c8d9818e788bfdfc7ca6773da7",
     ".agents/skills/remora-implement-plan/SKILL.md": "9802038e2284541e7691609e1f468f84c2ab4003e0873ccd12f2b1d08a486306",
     ".agents/skills/remora-plan-change/SKILL.md": "5d0c8d7caea556b9a88959cbb7874c597fab61827134c5a12b5bc27dc908e4ff",
-    ".agents/skills/remora-prepare-pr/SKILL.md": "ef1af1385ff4f2b79bb2ebb8f03383a28de6cb1c2895799f5407eb6373e5df84",
+    ".agents/skills/remora-prepare-pr/SKILL.md": "8e7046df6e7fff045af13791a49ae71048dd3b8efff24e94e70a9e4b9e7195e9",
     ".agents/skills/remora-prepare-release/SKILL.md": "ac37518e342b54f3ccfffbf475804048c3990a72af5a444782437af81d60e13f",
-    ".agents/skills/remora-remediate-project/SKILL.md": "0fe6fe8add306649a0b5660f3f2c7aa97c7df60fd0df635aea81ed605852efe5",
-    ".agents/skills/remora-review-change/SKILL.md": "444cebe2a26374d92a0212961a7b173759ada1206269759efd798deddb6c9b3e",
+    ".agents/skills/remora-remediate-project/SKILL.md": "7960bc2c7a38cbbbdfc5ea7ee273b7bc24a9ac21284774cdf613a42f50bcc184",
+    ".agents/skills/remora-review-change/SKILL.md": "bae6a4932f43bbf18dab7efb01c60efa60f81c409e11c718d3228c89e378dd3b",
     ".remora/helpers/install.py": "5576bc9be75ffc85c0db2d3b528eff665b3ed1e0730ff2908c06e29d2b6a8588",
     ".remora/profiles/local.md": "d33a310345ba5ae2b1d5b7233041ce0f9d2a3654d7d6c26b70574b1e5ed6fd23",
     ".remora/profiles/python.md": "d7b23638935e4b9e461ea184eab66431b6623e3d7c32dfea19d12b3fa0fc0979",
     ".remora/profiles/typescript.md": "bb04bb3ecacf22e9daa6a21105f04bb38ecd409857222593f23f53ee34cadfc4",
     ".remora/profiles/web.md": "eb63e40b7f9112541a668663012c1d865905b2bb84ec0a4ba97cdbb4d0d39363",
-    ".remora/standards/documentation.md": "af0b961df1dc7f6cef26a8ab87e9f403ffdc3fd6b9fdb4a9cab7e18a00f1e92d",
+    ".remora/standards/documentation.md": "1dd4c5d942d9f3da6d2028a3f940db52501c4fa805b9961457fe391f0e7b4708",
     ".remora/standards/engineering.md": "6b06cf2a3233f6a2a47cb170b6e56b807b93b9d6e4fbb73c48dd60eb380c146c",
-    ".remora/standards/testing.md": "37663e1bba3cb1833696c8253d94ed2cbc5717a64a2d1d77219a35219d5f870b"
+    ".remora/standards/testing.md": "bbc906f09af30361c01fbf8135806ba0ce02e86cb22a3a6e3b2311d827b91285"
   },
   "remora_version": "development",
   "schema_version": 1,
@@ -27,7 +27,7 @@
     "typescript",
     "web"
   ],
-  "source_revision": "ca5d38508e65dfb4547925ba0b17f7aa8a2e8227",
+  "source_revision": "73e6224bcb9791ec1b7571011ef23575c749593b",
   "target_environments": [
     "antigravity",
     "codex",

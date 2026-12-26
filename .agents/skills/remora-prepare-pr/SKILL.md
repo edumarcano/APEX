@@ -30,7 +30,8 @@ Apply the anti-slop editorial standard from `.remora/standards/documentation.md`
 - Never recite commits or file edits line by line. Focus on architectural intent.
 - Keep the entire PR description under 20 lines total, scannable in 60 seconds.
 
-Structure the PR description using four concise sections:
+Structure the PR description using four concise sections (plus an optional one-line
+attribution footer):
 
 ### 1. Why
 State the underlying problem or motivation in 1 to 2 direct sentences.
@@ -53,6 +54,14 @@ APIs like LLM calls, private hardware), including manual test instructions.
 State in 1 to 2 bullet points:
 - What was intentionally excluded from scope to prevent scope creep.
 - Any breaking contract changes, schema migrations, or operational risks.
+
+### 5. Attribution (optional)
+Append one line listing every role whose host and model are explicitly known from
+runtime metadata, delegation calls, or user input:
+`Models: <role> (<host> / <model>), <role> (<host> / <model>)`.
+Name `<host>` as the coding host or harness, not the OS. Include effort only when
+explicitly exposed; never guess names or variants, and omit unknown roles (or the
+entire line if none are known). Preserve prior entries when updating an existing PR.
 
 ## Safety and boundaries
 
