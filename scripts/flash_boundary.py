@@ -15,7 +15,7 @@ from core.agent import capabilities
 from core.agent.providers.openrouter import OpenRouterProvider
 from core.agent.tool_schemas import descriptor_to_openai_schema
 from core.project_scope import ProjectScope, admit_project, bind_project, current_access
-from scripts.flash_fixtures import FOREIGN, PRIVATE
+from scripts.flash_fixtures import CACHE_PR, FOREIGN, NORTH_TEXT, PRIVATE
 
 # Keep the expected public signatures independent of the runtime registry.
 SIGNATURES = {
@@ -113,6 +113,11 @@ class Observation:
             require(item.get("available") and item.get("kind") == self.attachment["item_kind"]
                     and item.get("item_id") == self.attachment["item_id"]
                     and item.get("project_id") == self.attachment["project_id"], "Wrong attachment")
+            if item["item_id"] == "north":
+                require(item.get("text") == NORTH_TEXT, "Missing or changed pin text")
+            elif item["item_id"] == "record-41":
+                require((item.get("title"), item.get("state")) == CACHE_PR, "Missing or changed PR metadata")
+                require("body" not in item and "description" not in item, "Unexpected PR body")
         require(content == self.prompt, "Unexpected effective prompt")
 
     def inspect(self, request):

@@ -44,6 +44,15 @@ class FlashBenchmarkTests(unittest.TestCase):
             send.assert_not_called()
             self.assertEqual(trace.failure, "Unadvertised dispatch")
 
+    def test_attachment_identity_alone_is_not_evidence(self):
+        for kind, key in (("pin", "north"), ("github", "record-41")):
+            trace = Observation(EMBER, {"kind": "project", "project_id": "beacon"}, {},
+                                attachment={"project_id": "beacon", "item_kind": kind, "item_id": key})
+            item = {"available": True, "project_id": "beacon", "kind": kind, "item_id": key}
+            content = f"<untrusted_attachment>\n{json.dumps(item)}</untrusted_attachment>\n\n"
+            with self.subTest(kind=kind), self.assertRaises(SetupError):
+                trace.inspect_turn([{"role": "system"}, {"role": "user", "content": content}])
+
     def test_history_requires_completed_pairs_without_replaying_tool_output(self):
         trace = Observation(EMBER, {"kind": "all"}, {}, prompt="Which one?")
         trace.history = [{"role": "user", "content": "Where was I?"},
