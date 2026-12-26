@@ -73,6 +73,8 @@ class RunEventBuffer:
                 self._record = record
             self._sequence += 1
             safe_payload = _safe_payload(event_type, payload or {})
+            if event_type == "run.snapshot":
+                safe_payload["run"] = self._record.model_dump(mode="json")
             event = RunEvent(
                 sequence=self._sequence,
                 run_id=self.run_id,
@@ -234,7 +236,7 @@ class RunEventRegistry:
                 return existing
             buffer = RunEventBuffer(record, limit=self._replay_limit)
             self._active[record.id] = buffer
-            buffer.publish("run.snapshot", {"run": record.model_dump(mode="json"), "answer": ""})
+            buffer.publish("run.snapshot")
             buffer.publish("run.status", {"status": record.status}, record=record)
             return buffer
 
@@ -304,9 +306,7 @@ class RunEventRegistry:
 def _safe_payload(event_type: RunEventType, payload: dict[str, Any]) -> dict[str, Any]:
     """Allow only the public fields documented for each closed event type."""
     if event_type == "run.snapshot":
-        run = payload.get("run")
         return {
-            "run": run if isinstance(run, dict) else {},
             "answer": _text(payload.get("answer")),
             "activity_steps": _safe_activity_steps(payload.get("activity_steps")),
         }

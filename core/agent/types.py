@@ -222,7 +222,19 @@ class AgentQueryRequest(BaseModel):
     )
 
 
+class ProjectSource(BaseModel):
+    """A local navigation identity, never a locator or a model citation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str = Field(min_length=1, max_length=128)
+    item_kind: Literal["project", "pin", "github", "reference"]
+    item_id: str = Field(min_length=1, max_length=512)
+    label: str = Field(min_length=1, max_length=80)
+
+
 class AgentQueryResponse(BaseModel):
+    sources: list[ProjectSource] = Field(default_factory=list)
     answer: str = Field(description="The final synthesized response from the agent.")
     agent_used: Dict[str, Any] = Field(
         description="Display details of the configured Agent used."

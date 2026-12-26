@@ -293,7 +293,10 @@ class SandboxContextTests(unittest.TestCase):
         step_1_res = turn_history_snapshots[2][0].tool_results[0].output
         self.assertEqual(step_1_res, large_payload)
         self.assertEqual(turn_history_snapshots[2][1].tool_results[0].output, {"result": "step_2_done"})
-        self.assertEqual(response.tool_outputs[0]["output"], large_payload)
+        self.assertEqual(response.tool_outputs, [])
+        self.assertEqual([(s.item_kind, s.item_id) for s in response.sources],
+                         [("project", "first"), ("project", "second")])
+        self.assertNotIn("Awaiting review", response.model_dump_json())
 
 
 if __name__ == "__main__":

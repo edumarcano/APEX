@@ -16,6 +16,7 @@ from core.agent.tool_selection import inherited_tool_restrictions, resolve_selec
 from core.agent.types import (
     AgentKey,
     AgentQueryRequest,
+    ProjectSource,
 )
 from core.settings import get_settings_store
 from core.config import (
@@ -49,6 +50,7 @@ from core.runs import (
     get_run_service,
 )
 from core.runs.events import RunEvent, RunEventRegistry
+from core.portfolio.lynx import merge_sources
 from core.conversations.models import (
     ConversationCreateRequest,
     ConversationDetail,
@@ -783,6 +785,7 @@ def _turn_result(conversation_id, user, agent) -> ConversationTurnResult:
         name: metadata[name]
         for name in (
             "agent_used",
+            "sources",
             "tool_trace",
             "tool_outputs",
             "error",
@@ -981,12 +984,12 @@ def _turn_input(detail: ConversationDetail, payload: ConversationTurnRequest, id
 
 def _attachment_prompt(
     payload: ConversationTurnRequest, access: ProjectAccess | None, detail: ConversationDetail,
-) -> str:
-    from core.portfolio.lynx import read_attachment
+) -> tuple[str, list[ProjectSource]]:
+    from core.portfolio.lynx import project_sources, read_attachment
 
     attachment = payload.attachment
     if attachment is None:
-        return ""
+        return "", []
     if access is None or access.scope.project_id != attachment.project_id:
         raise HTTPException(status_code=403, detail="Attachment outside project scope.")
     with bind_project(access):
@@ -1000,7 +1003,8 @@ def _attachment_prompt(
         except (ValueError, PermissionError) as exc:
             raise HTTPException(status_code=403, detail="Attachment unavailable.") from exc
     data = json.dumps(item, separators=(",", ":")).replace("<", r"\u003c").replace(">", r"\u003e")
-    return f"<untrusted_attachment>\n{data}\n</untrusted_attachment>\n\n"
+    sources = project_sources(required, {"projects": [item]} if required == "list_projects" else item)
+    return f"<untrusted_attachment>\n{data}\n</untrusted_attachment>\n\n", sources
 
 
 def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, project_access: ProjectAccess | None = None) -> tuple[RunRecord, Future[object] | None]:
@@ -1163,9 +1167,9 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             if names is not None:
                 execution_kwargs["selected_tool_names"] = names
             prompt = (user.request_metadata or {})["shortcut_expansion"] if payload.shortcut_id else user.content
-            if payload.attachment:
-                prompt = _attachment_prompt(payload, project_access, detail) + prompt
-            return query_agent(
+            prefix, attached = _attachment_prompt(payload, project_access, detail)
+            prompt = prefix + prompt
+            response = query_agent(
                 AgentQueryRequest(prompt=prompt, **execution_kwargs, tool_profile_id=profile_id),
                 action_provenance={
                     "source_kind": "conversation_message",
@@ -1181,17 +1185,30 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
                 activity_observer=control.publish_activity,
                 execution_partition=partition,
             )
+            if attached and not response.error:
+                return response.model_copy(update={"sources": merge_sources(attached, response.sources)})
+            return response
         except HTTPException as exc:
             raise RunHttpError(status_code=exc.status_code, detail=exc.detail) from exc
 
     def finalize(response, message_status: str, error_code: str | None):
-        response_data = (
-            {"error": error_code}
-            if response is None
-            else response.model_dump(mode="json", exclude={"answer"})
-        )
-        terminal_status = "completed" if message_status == "completed" else "cancelled" if message_status == "interrupted" else "failed"
-        response_data["activity_steps"] = coordinator.events.activity_steps_for_completion(record.id, terminal_status)
+        if project_access is not None:
+            response_data = (
+                {"error": error_code, "sources": []}
+                if response is None
+                else response.model_dump(mode="json", include={
+                    "sources", "agent_used", "error", "resolved_tool_selection",
+                    "resolved_model", "usage", "timing", "cost_estimate",
+                })
+            )
+        else:
+            response_data = (
+                {"error": error_code}
+                if response is None
+                else response.model_dump(mode="json", exclude={"answer"})
+            )
+            terminal_status = "completed" if message_status == "completed" else "cancelled" if message_status == "interrupted" else "failed"
+            response_data["activity_steps"] = coordinator.events.activity_steps_for_completion(record.id, terminal_status)
         completed = service.finalize(
             conversation_id,
             agent_message.id,

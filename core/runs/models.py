@@ -16,6 +16,8 @@ from pydantic import (
     model_validator,
 )
 
+from core.agent.types import ProjectSource
+
 RunStatus = Literal[
     "queued",
     "running",
@@ -193,6 +195,7 @@ class RunRecord(BaseModel):
     runtime_measurements: RunRuntimeMeasurements = Field(
         default_factory=RunRuntimeMeasurements
     )
+    sources: list[ProjectSource] = Field(default_factory=list)
     evidence: RunCompletionEvidence = Field(default_factory=RunCompletionEvidence)
     trace_id: TraceId | None = None
     error: RunError | None = None

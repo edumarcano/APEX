@@ -7,7 +7,6 @@ from core.agent.capabilities import (
     CapabilityError,
     CapabilityErrorCategory,
     invoke_read_only_capability,
-    is_client_display_enabled,
 )
 from core.agent.pricing import estimate_inference_cost
 from core.agent.prompting import LOOKUP_BUDGET_INSTRUCTION
@@ -23,6 +22,7 @@ from core.agent.providers.contract import (
 )
 from core.agent.providers.gemini_models import GeminiModelProfile
 from core.agent.providers.project_access import model_tools
+from core.portfolio.lynx import merge_sources, project_sources
 from core.project_scope import current_access
 from core.agent.types import (
     AgentMessage,
@@ -139,6 +139,7 @@ def run_agent_loop(
 
     tool_trace: list[dict[str, Any]] = []
     tool_outputs: list[dict[str, Any]] = []
+    sources = []
     citations: list[Citation] = []
     grounding: GroundingPresentation | None = None
     provider_tool_events: list[ProviderToolEvent] = []
@@ -200,6 +201,7 @@ def run_agent_loop(
             agent_used=profile.model_dump(),
             tool_trace=tool_trace,
             tool_outputs=tool_outputs,
+            sources=sources if not error else [],
             error=error,
             resolved_tool_selection=tool_selection or ToolSelectionDiagnostics(),
             resolved_model=resolved_model,
@@ -350,6 +352,7 @@ def run_agent_loop(
                 if execution_control is not None:
                     execution_control.before_tool()
 
+                public_name = call.name if call.name in offered_names else "unavailable"
                 tool_started = time.perf_counter()
                 status = "ok"
                 output: Any
@@ -357,11 +360,11 @@ def run_agent_loop(
                 if activity_observer is not None:
                     activity_observer(
                         "tool.started",
-                        {"name": call.name, "origin": "apex"},
+                        {"name": public_name, "origin": "apex"},
                     )
 
                 with trace_tool_execution(
-                    tool_name=call.name,
+                    tool_name=public_name,
                     origin="apex",
                 ) as tool_span_ctx:
                     try:
@@ -382,7 +385,7 @@ def run_agent_loop(
                         error_cat = exc.category.value
                         _LOGGER.warning(
                             "Agent capability failed: tool=%s category=%s",
-                            call.name,
+                            public_name,
                             exc.category.value,
                         )
                         output = exc.as_output()
@@ -391,7 +394,7 @@ def run_agent_loop(
                         error_cat = CapabilityErrorCategory.UPSTREAM_FAILURE.value
                         _LOGGER.warning(
                             "Agent tool execution failed: tool=%s error_type=%s",
-                            call.name,
+                            public_name,
                             type(exc).__name__,
                         )
                         output = {
@@ -412,7 +415,7 @@ def run_agent_loop(
 
                 tool_trace.append(
                     {
-                        "name": call.name,
+                        "name": public_name,
                         "status": status,
                         "duration_ms": duration_ms,
                         "origin": "apex",
@@ -422,7 +425,7 @@ def run_agent_loop(
                     activity_observer(
                         "tool.completed",
                         {
-                            "name": call.name,
+                            "name": public_name,
                             "origin": "apex",
                             "status": status,
                             "duration_ms": duration_ms,
@@ -430,23 +433,14 @@ def run_agent_loop(
                     )
 
                 if status == "ok":
-                    if is_client_display_enabled(call.name):
-                        whitelisted_output: Any = output
-                    else:
-                        whitelisted_output = {
-                            "error": "Tool output is not whitelisted for client display."
-                        }
+                    sources = merge_sources(sources, project_sources(call.name, output))
                 else:
-                    whitelisted_output = output
-
-                tool_outputs.append(
-                    {
-                        "name": call.name,
+                    tool_outputs.append({
+                        "name": public_name,
                         "status": status,
                         "duration_ms": duration_ms,
-                        "output": whitelisted_output,
-                    }
-                )
+                        "output": output,
+                    })
 
                 tool_results.append(
                     ToolResult(id=call.id, name=call.name, output=output)

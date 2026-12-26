@@ -860,18 +860,6 @@ def _render_ask(payload: object) -> None:
     answer = payload.get("answer")
     if isinstance(answer, str) and answer:
         print(answer)
-    for result in payload.get("tool_outputs", []):
-        if not isinstance(result, dict):
-            continue
-        output = result.get("output")
-        if not isinstance(output, dict):
-            continue
-        action_id = output.get("action_id")
-        message = output.get("message")
-        if isinstance(message, str):
-            print(f"\n{message}")
-        if isinstance(action_id, str):
-            print(f"Action ID: {action_id}")
 
 
 def _render_context_list(payload: object) -> None:

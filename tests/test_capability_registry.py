@@ -51,7 +51,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             self.assertEqual(capability.origin, "native")
             self.assertEqual(capability.risk, "read")
             self.assertTrue(capability.expose_to_agent)
-            self.assertTrue(capability.expose_to_client_display)
+            self.assertFalse(capability.expose_to_client_display)
             self.assertFalse(capability.expose_to_mcp_server)
 
     def test_project_invocation_rejects_missing_changed_or_mismatched_scope(self) -> None:

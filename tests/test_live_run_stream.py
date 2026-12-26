@@ -152,6 +152,13 @@ class LiveRunStreamTests(unittest.TestCase):
         self.assertNotIn("arguments", encoded)
         self.assertNotIn("result", encoded)
 
+    def test_snapshot_uses_coordinator_record_instead_of_untrusted_payload(self):
+        record = _record()
+        event = RunEventBuffer(record, limit=2).publish("run.snapshot", {
+            "run": {"sources": [{"item_id": "forged"}], "tool_outputs": ["private"]},
+        })
+        self.assertEqual(event.payload["run"], record.model_dump(mode="json"))
+
     def test_activity_snapshot_and_completion_keep_only_bounded_safe_steps(self) -> None:
         buffer = RunEventBuffer(_record(), limit=2)
         buffer.publish("model.started", {"turn": 1, "prompt": "private prompt"})

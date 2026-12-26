@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import islice
 
+from core.agent.types import ProjectSource
 from core.portfolio.demo import utc_now
 from core.portfolio.models import portfolio_window
 from core.portfolio.store import (
@@ -23,6 +24,53 @@ from core.portfolio.store import (
 from core.project_scope import ProjectAccess
 
 _LIMIT = 25
+_SOURCE_LIMIT = 32
+
+
+def merge_sources(*groups: list[ProjectSource]) -> list[ProjectSource]:
+    unique = {}
+    for group in groups:
+        for source in group:
+            unique.setdefault((source.project_id, source.item_kind, source.item_id), source)
+            if len(unique) == _SOURCE_LIMIT:
+                return list(unique.values())
+    return list(unique.values())
+
+
+def project_sources(name: str, result: object) -> list[ProjectSource]:
+    """Project only complete, returned records. Never parse previews or call arguments."""
+    if not isinstance(result, dict) or result.get("available") is False or "error" in result:
+        return []
+    summary = name in ("list_projects", "read_desk", "read_activity")
+    if name == "list_projects":
+        rows = result.get("projects", [])
+    elif name == "search_library":
+        rows = result.get("items", [])
+    elif name in ("read_desk", "read_activity", "read_item"):
+        rows = [result]
+    else:
+        return []
+
+    sources = []
+    for row in rows:
+        pid = row.get("project_id")
+        if not pid or row.get("available") is False:
+            continue
+        if summary:
+            kind, item_id = "project", pid
+            label = row.get("name") or "Project"
+            if not re.fullmatch(r"[\w -]{1,80}", label) or not label.strip():
+                label = "Project"
+        else:
+            kind, item_id = row.get("kind"), row.get("item_id")
+            if not row.get("available") or not item_id or kind not in _DETAIL:
+                continue
+            # Pin text, titles, paths and search excerpts stay in provider history.
+            label = {"pin": "Pin", "reference": "Saved reference", "github": "GitHub item"}[kind]
+            if kind == "github" and isinstance(row.get("number"), int):
+                label += f" #{row['number']}"
+        sources.append(ProjectSource(project_id=pid, item_kind=kind, item_id=item_id, label=label))
+    return sources
 
 
 # Even a single entry can exceed the budget after Unicode escaping.

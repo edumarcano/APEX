@@ -10,6 +10,8 @@ from core.agent.capabilities import CapabilityError, invoke_capability
 from core.portfolio.lynx import (
     PROJECT_TOOLS,
     list_projects,
+    merge_sources,
+    project_sources,
     read_activity,
     read_desk,
     read_item,
@@ -232,6 +234,25 @@ class PortfolioEvidenceTests(unittest.TestCase):
                 if kind == "pin":
                     self.assertEqual(detail["text"], text)
                     self.assertTrue(hit["truncated"])
+
+    def test_sources_use_only_returned_identities_and_safe_labels(self):
+        for kind, term in (("issue", "approval"), ("reference", "plan")):
+            results = search_library(self.access, project_id="beacon", query=term, kind=kind)
+            hit, = results["items"]
+            detail = read_item(self.access, **{key: hit[key] for key in ("project_id", "kind", "item_id")})
+            source, = merge_sources(project_sources("search_library", results), project_sources("read_item", detail))
+            self.assertEqual((source.project_id, source.item_kind, source.item_id),
+                             (hit["project_id"], hit["kind"], hit["item_id"]))
+            self.assertNotIn(term, source.label)
+        for result in ({"available": False}, {"error": "Too long", "preview": "private"}, {}):
+            self.assertEqual(project_sources("read_item", result), [])
+        rows = [{"project_id": str(i), "name": "<img src=https://example.org>"} for i in range(40)]
+        summaries = merge_sources(project_sources("list_projects", {"projects": rows[:20]}),
+                                  project_sources("list_projects", {"projects": rows[20:]}))
+        self.assertLess(len(summaries), len(rows))
+        self.assertTrue(summaries)
+        self.assertTrue(all(s.item_kind == "project" and s.item_id == s.project_id
+                            and "example.org" not in s.label for s in summaries))
 
     def test_strict_arguments(self):
         for tool, args in (

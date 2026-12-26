@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.project_scope import ProjectScope
-from core.agent.types import AgentKey, ApexEffort
+from core.agent.types import AgentKey, ApexEffort, ProjectSource
 
 ConversationPartition = Literal["production", "sandbox"]
 Continuation = Literal[
@@ -139,6 +139,7 @@ class ConversationTurnResult(BaseModel):
     message_status: ConversationMessageStatus
     answer: str
     agent_used: dict[str, Any] = Field(default_factory=dict)
+    sources: list[ProjectSource] = Field(default_factory=list)
     tool_trace: list[dict[str, Any]] = Field(default_factory=list)
     tool_outputs: list[dict[str, Any]] = Field(default_factory=list)
     error: str | None = None

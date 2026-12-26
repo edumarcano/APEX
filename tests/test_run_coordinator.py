@@ -434,6 +434,52 @@ class RunCoordinatorTests(unittest.TestCase):
             self.assertEqual(retry.json()["answer"], "Joined")
             query.assert_called_once()
 
+    def test_project_sources_survive_replay_without_tool_bodies(self):
+        from core.agent.capabilities import list_agent_capabilities
+        from core.agent.loop import run_agent_loop
+        from core.agent.types import ToolCall
+        from tests.support.agent_fixtures import build_cloud_profile
+
+        with self._project_inputs() as (client, query, access, cid, turn, coordinator):
+            project = access.scope.project_id
+            pin = access.store.create_pin(access.partition, project, PortfolioPinCreate(
+                id=uuid4(), text="private preview"), now=datetime.now(UTC))
+            turn["attachment"] = {"project_id": project, "item_kind": "pin", "item_id": pin.id}
+            provider = MagicMock()
+            provider.generate_turn.side_effect = [
+                ProviderTurnResult(message=AgentMessage(role="agent", tool_calls=[
+                    ToolCall(id="search", name="search_library", arguments={"project_id": project, "query": "preview"}),
+                    ToolCall(id="summary", name="list_projects", arguments={}),
+                ], provider_reasoning_details=[{"text": "private reasoning"}])),
+                ProviderTurnResult(message=AgentMessage(role="agent", content="Answer with fabricated-id")),
+            ]
+            query.side_effect = lambda request, **kwargs: run_agent_loop(
+                request, provider, build_cloud_profile(), selected_tools=list_agent_capabilities(),
+                execution_control=kwargs["execution_control"], activity_observer=kwargs["activity_observer"],
+            )
+            url = f"/api/v1/cortex/conversations/{cid}"
+            result = client.post(url + "/turns", json=turn).json()
+            sources = result["sources"]
+            self.assertEqual([(s["item_kind"], s["item_id"]) for s in sources],
+                             [("pin", pin.id), ("project", project)])
+            self.assertNotIn("fabricated-id", str(sources))
+            params = {"project_scope": "project", "project_id": project}
+            saved = client.get(url, params=params).json()["messages"][-1]["response_metadata"]
+            self.assertEqual(saved["sources"], sources)
+            self.assertFalse(saved.keys() & {"tool_outputs", "tool_trace", "activity_steps"})
+            run = client.get("/api/v1/cortex/runs", params=params).json()[0]
+            self.assertEqual(run["sources"], sources)
+            self.assertEqual(run["evidence"]["tool_outcome_counts"], {"ok": 2})
+            self.assertEqual(run["tool_calls_count"], 2)
+            buffer = coordinator.events.get(UUID(run["id"]))
+            self.assertEqual(buffer.snapshot().payload["run"]["sources"], sources)
+            events = client.get(f"/api/v1/cortex/runs/{run['id']}/events", params=params).text
+            self.assertIn("event: run.completed", events)
+            with closing(sqlite3.connect(self.db_path)) as conn:
+                ledger = conn.execute("SELECT * FROM cortex_runs").fetchall()
+                messages = conn.execute("SELECT response_metadata_json FROM conversation_messages").fetchall()
+            self.assertNotIn("private", str([result, saved, ledger, messages, events]))
+
     def test_attachment_validation_replay_and_history(self):
         with self._project_inputs() as (client, query, access, cid, turn, _):
             url = f"/api/v1/cortex/conversations/{cid}"
@@ -455,7 +501,9 @@ class RunCoordinatorTests(unittest.TestCase):
             detail = self.conversations.detail(cid, access.partition, project_scope_key=access.key)
             self.assertNotIn("Private note", detail.model_dump_json())
             access.store.delete_pin(access.partition, pin.id, pin.revision)
-            self.assertEqual(client.post(url + "/runs", json=turn).status_code, 202)
+            replay = client.post(url + "/runs", json=turn)
+            self.assertEqual(replay.status_code, 202)
+            self.assertEqual(replay.json()["sources"], [{**attachment, "label": "Pin"}])
             query.assert_called_once()
             self.assertEqual(client.post(url + "/runs", json={**turn, "attachment": None}).status_code, 409)
             follow = {**turn, "attachment": None, "user_message_id": str(uuid4()),

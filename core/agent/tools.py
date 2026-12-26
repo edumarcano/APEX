@@ -52,7 +52,7 @@ def project_descriptor(name: str) -> CapabilityDescriptor:
     return CapabilityDescriptor(
         name=name, title=tool.title, description=tool.description, input_schema=tool.input_schema,
         origin="native", risk="read", expose_to_agent=True, expose_to_mcp_server=False,
-        expose_to_client_display=True, timeout_seconds=_NATIVE_TIMEOUT_SECONDS,
+        expose_to_client_display=False, timeout_seconds=_NATIVE_TIMEOUT_SECONDS,
         max_output_chars=_NATIVE_MAX_OUTPUT_CHARS,
     ).model_copy(deep=True)
 

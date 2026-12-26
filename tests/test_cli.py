@@ -165,6 +165,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(default_agent_code, 0)
         self.assertIn("Lynx", default_agent_output)
 
+    def test_ask_omits_legacy_tool_messages_and_actions(self):
+        code, output, _, _ = self._run(["ask", "Review"], [
+            self._catalog(), _Response(201, {"id": "conversation-1"}),
+            _Response(200, {"answer": "Ready.", "tool_outputs": [
+                {"output": {"message": "private preview", "action_id": "forged"}}
+            ]}),
+        ])
+        self.assertEqual(code, 0)
+        self.assertEqual(output.strip(), "Ready.")
+
     def test_ask_preserves_backend_defaults_and_sends_explicit_options(self) -> None:
         conversation = _Response(201, {"id": "conversation-1"})
         response = _Response(200, {"answer": "Ready.", "tool_outputs": []})
