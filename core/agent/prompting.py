@@ -63,6 +63,3 @@ def resolve_shortcut(scope_kind: str, shortcut_id: str, label: str) -> tuple[int
     if entry is None or label != entry[0]:
         raise ValueError("Shortcut does not match the conversation scope and message.")
     return entry[1], entry[2]
-
-SECURITY_BOUNDARY_DIRECTIVE = ""
-FINAL_ANSWER_INSTRUCTION = "\n\n" + LOOKUP_BUDGET_INSTRUCTION
