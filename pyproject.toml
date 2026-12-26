@@ -1,6 +1,6 @@
 [project]
 name = "apex"
-version = "2.2.0a2"
+version = "3.0.0a1"
 description = "Local-first personal intelligence HUD"
 readme = "README.md"
 requires-python = "==3.14.*"

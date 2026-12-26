@@ -2,6 +2,33 @@
 
 ---
 
+## v3.0.0-alpha.1 - Unified Workspace and Lynx
+
+**Released:** December 26, 2026
+
+APEX now opens on Home with your project priorities in view. Press **Ctrl+K** to ask Lynx about all projects, or open a project first to focus the conversation on its work.
+
+**Upgrading from a local model?** Choose a cloud model in **Settings → Lynx & Models** before asking Lynx a question. Project cloud access is off by default. Turn it on to let Lynx use [cached project data](docs/privacy.md#lynx-and-project-data) in its answers.
+
+### Added
+
+- Start a conversation with **Catch me up** or revisit a saved briefing and follow its citations. Each project and **All projects** keep separate histories.
+- Ask Lynx about cached GitHub activity, pins and Desk priorities. Lynx can read the selected projects without changing your work or refreshing repositories.
+
+### Changed
+
+- See up to four project priorities on Home. Open a project to capture a pin on Desk, inspect an item in Library or review Activity by week.
+- Undo a completed pin from Desk. Library and Desk now share the same item inspector.
+- Manage connections and models in one Settings screen. Google access is limited to optional Calendar reads.
+- Muse Ember 1.1 is the default APEX Agent model. Gemini Helium replaces Gemini 3.7 Flash.
+
+### Removed
+
+- Retired the Classic dashboard and its weather and speech controls.
+- Removed the external activity inbox, report folder polling, `apex activity` commands and the main API's report endpoint. The separate activity gateway still accepts reports.
+
+---
+
 ## v2.2.0-alpha.2 - Project Desk, Library and Activity
 
 **Released:** December 18, 2026
