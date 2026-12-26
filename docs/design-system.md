@@ -142,7 +142,9 @@ Put coverage next to the work it describes. **Manage projects** is available in 
 
 ## Lynx controls
 
-Keep the model selector and supported reasoning options beside the composer. Show the active scope above the conversation. Group source links with the saved observation they support and keep coverage limits available in a disclosure.
+Keep the model selector and supported reasoning options beside the composer. Show the active scope above the conversation.
+
+Give the answer the same Markdown layout during streaming and after reload. Keep copy and retry secondary. When a turn has sources, group them under one collapsed **Sources consulted** disclosure. Show unavailable items without a link. Keep historical briefing evidence in its own reader.
 
 ## Motion and Accessibility
 

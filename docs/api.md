@@ -442,11 +442,20 @@ Both `/turns` and `/runs` accept an optional `shortcut_id` with the matching cat
 
 An optional `attachment` accepts only `{project_id, item_kind, item_id}` in the matching single-project scope. Use `project` with the project ID as `item_id` for a summary, or `pin`, `reference` or `github` for a cached item. The server checks the saved read permissions and availability before saving messages and again at dispatch. Follow-ups omit the attachment data. Repeating the same message IDs and inputs rejoins the run even if the item has changed. A different shortcut or attachment requires a new user message ID.
 
+Successful project turns return up to 32 distinct `sources`. Each entry has
+`project_id`, `item_kind`, `item_id` and `label`. The list includes the explicit
+attachment and records returned by authorized lookups. Project, Desk and activity
+summaries use the project identity. Sources describe the whole turn. Clients
+must check current access and availability before opening an item.
+
+The saved Agent message holds the list in `response_metadata.sources`. Completed
+run records read it from that message. New answers omit raw project tool results
+and tool traces. Older messages can still contain these fields.
+
 Finalized Agent messages may include `response_metadata.activity_steps`, a bounded
 chronological list of observable model, tool, retry, action, response-start, and
 terminal events. It contains no prompts, response text, tool arguments or results,
-or provider reasoning. Existing `tool_trace` metadata remains available for older
-messages and detailed tool outcomes.
+or provider reasoning.
 
 ```json
 {

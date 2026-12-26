@@ -44,6 +44,8 @@ APEX keeps local, mixed and unverifiable conversation histories read-only even w
 
 Project tools read cached data. They exclude local file contents, private file locations and pending Notion previews. Saved references can contribute display metadata. Lynx does not open their targets or receive saved locators. Text you type or paste into a message is part of that message.
 
+APEX saves source identifiers and short labels with the answer. The answer itself can quote private material. New project answers omit separate copies of raw tool results. Older conversations can still contain tool results and briefing evidence.
+
 ## Models and connected services
 
 A cloud model request can include your message, selected conversation history, tool definitions and the evidence allowed for that request. Upgrading from a local model leaves the model selection empty. Choose a cloud model explicitly before asking Lynx.
