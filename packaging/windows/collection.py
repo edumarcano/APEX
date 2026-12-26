@@ -25,6 +25,7 @@ _HIDDEN_IMPORTS = (
     "core.actions.service",
     "core.actions.store",
     "core.activity.models",
+    "core.activity.service",
     "core.activity.store",
     "core.briefings.service",
     "core.briefings.store",
