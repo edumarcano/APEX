@@ -41,6 +41,47 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
                 self.assertLessEqual(profile.max_tool_turns, CORTEX_RUNS_MAX_MODEL_TURNS)
                 self.assertLessEqual(profile.max_tool_calls, CORTEX_RUNS_MAX_TOOL_CALLS)
 
+    def test_parallel_batch_reserves_an_answer_and_rejects_final_calls(self) -> None:
+        from core.agent.prompting import LOOKUP_BUDGET_INSTRUCTION
+        from core.agent.tools import project_descriptor
+        from core.project_scope import ProjectScope, admit_project, bind_project
+
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), MagicMock())))
+        profile = _concrete_profile("gemini-helium").model_copy(
+            update={"max_tool_turns": 5, "max_tool_calls": 2}
+        )
+        calls = [
+            ToolCall(id="allowed", name="list_projects", arguments={}),
+            ToolCall(id="unoffered", name="read_desk", arguments={}),
+            ToolCall(id="over", name="list_projects", arguments={}),
+        ]
+        provider = MagicMock()
+        provider.generate_turn.return_value = ProviderTurnResult(
+            message=AgentMessage(role="agent", tool_calls=calls)
+        )
+        dispatcher = MagicMock(return_value={"projects": []})
+        control = MagicMock()
+        response = run_agent_loop(
+            AgentQueryRequest(prompt="What is waiting?", agent="apex"),
+            provider, profile, tools_dispatcher=dispatcher,
+            system_instruction_override="scope", execution_control=control,
+            selected_tools=[project_descriptor("list_projects")],
+        )
+        dispatcher.assert_called_once_with("list_projects", {})
+        self.assertEqual(control.before_tool.call_count, 2)
+        self.assertIsNotNone(response.error)
+        first, final = provider.generate_turn.call_args_list
+        self.assertEqual(first.kwargs["system_instruction_override"], "scope")
+        self.assertEqual(final.args[1], [])
+        self.assertEqual(final.kwargs["system_instruction_override"],
+                         "scope\n\n" + LOOKUP_BUDGET_INSTRUCTION)
+        results = final.args[0][-2].tool_results
+        self.assertEqual([result.id for result in results], [call.id for call in calls])
+        self.assertEqual(results[1].output["error_category"], "unavailable")
+        self.assertIn("error", results[2].output)
+
     def test_loop_leaves_a_final_answer_turn(self) -> None:
         profile = build_provider_profile(
             native_effort=None,

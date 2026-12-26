@@ -511,10 +511,17 @@ class CapabilityRegistryTests(unittest.TestCase):
                     message=AgentMessage(role="agent", content="Recovered.")
                 )
 
+        from core.agent.tools import project_descriptor
+        from core.project_scope import admit_project
+
+        settings = self.enterContext(mock.patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), mock.MagicMock())))
         response = run_agent_loop(
             AgentQueryRequest(prompt="Call missing", agent="apex"),
             Provider(),
             build_cloud_profile(model=GEMINI_HELIUM_MODEL),
+            selected_tools=[project_descriptor("list_projects")],
         )
 
         self.assertEqual(response.answer, "Recovered.")

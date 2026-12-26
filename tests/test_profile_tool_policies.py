@@ -206,7 +206,7 @@ class SandboxContextTests(unittest.TestCase):
             response.tool_outputs[0]["output"]["error_category"], "unavailable"
         )
 
-    def test_multi_step_tool_loop_compacts_earlier_tool_outputs(self) -> None:
+    def test_multi_step_tool_loop_retains_bounded_project_evidence(self) -> None:
         turn_history_snapshots: list[list[AgentMessage]] = []
 
         class MultiTurnProvider:
@@ -263,7 +263,13 @@ class SandboxContextTests(unittest.TestCase):
         tool_a_desc = get_capability_descriptor("list_projects")
         tool_b_desc = get_capability_descriptor("read_desk")
 
-        large_payload = {"data": "x" * 1000}
+        large_payload = {
+            "projects": [
+                {"project_id": "first", "name": "x" * 500},
+                {"project_id": "second", "waiting_reason": "Awaiting review"},
+            ],
+            "truncated": True,
+        }
 
         def dispatcher(name: str, _args: dict[str, object]) -> object:
             if name == "list_projects":
@@ -285,27 +291,9 @@ class SandboxContextTests(unittest.TestCase):
         self.assertEqual(turn_history_snapshots[1][0].tool_results[0].output, large_payload)
         self.assertEqual(len(turn_history_snapshots[2]), 2)
         step_1_res = turn_history_snapshots[2][0].tool_results[0].output
-        self.assertIn("compacted", str(step_1_res))
+        self.assertEqual(step_1_res, large_payload)
         self.assertEqual(turn_history_snapshots[2][1].tool_results[0].output, {"result": "step_2_done"})
         self.assertEqual(response.tool_outputs[0]["output"], large_payload)
-
-    def test_multi_step_turn_tool_compaction_is_idempotent(self) -> None:
-        from core.agent.loop import _compact_tool_result_output
-
-        large_payload = {"data": "x" * 1000}
-        compacted = _compact_tool_result_output(large_payload)
-        self.assertTrue(isinstance(compacted, dict) and compacted.get("compacted") is True)
-
-        # Re-compacting already compacted output must be idempotent (no nested wrapping)
-        recompacted = _compact_tool_result_output(compacted)
-        self.assertEqual(recompacted, compacted)
-
-        # String compaction idempotency
-        large_str = "x" * 1000
-        compacted_str = _compact_tool_result_output(large_str)
-        self.assertTrue(compacted_str.endswith("... [prior step output compacted]"))
-        recompacted_str = _compact_tool_result_output(compacted_str)
-        self.assertEqual(recompacted_str, compacted_str)
 
 
 if __name__ == "__main__":

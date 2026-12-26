@@ -10,8 +10,8 @@ from google.genai import types
 from google.genai.errors import APIError
 
 from core.agent.capabilities import CapabilityDescriptor
-from core.agent.prompting import SECURITY_BOUNDARY_DIRECTIVE
 from core.agent.providers.contract import (
+    wrap_untrusted_tool_output,
     ProviderToolEvent,
     ProviderTurnResult,
     ProviderStreamEvent,
@@ -31,7 +31,6 @@ from core.agent.types import (
     GroundingPresentation,
     TokenUsage,
     ToolCall,
-    ToolResult,
 )
 
 GEMINI_REQUEST_TIMEOUT_SECONDS = 120.0
@@ -90,14 +89,6 @@ def _merge_fragmented_json(existing: dict[str, Any], fragment: str) -> dict[str,
     return existing
 
 
-def _wrap_untrusted_tool_output(result: ToolResult) -> str:
-    return (
-        f"<untrusted_tool_output name='{result.name}'>\n"
-        f"{result.output}\n"
-        f"</untrusted_tool_output>"
-    )
-
-
 def _messages_to_contents(messages: list[AgentMessage]) -> list[types.Content]:
     contents: list[types.Content] = []
 
@@ -118,6 +109,7 @@ def _messages_to_contents(messages: list[AgentMessage]) -> list[types.Content]:
                     part = types.Part.from_function_call(
                         name=call.name, args=call.arguments
                     )
+                    part.function_call.id = call.id
                     if call.thought_signature:
                         try:
                             part.thought_signature = base64.b64decode(
@@ -132,16 +124,22 @@ def _messages_to_contents(messages: list[AgentMessage]) -> list[types.Content]:
         elif message.role == "tool":
             if message.tool_results:
                 for result in message.tool_results:
-                    wrapped_output = _wrap_untrusted_tool_output(result)
-                    parts.append(
-                        types.Part.from_function_response(
-                            name=result.name,
-                            response={"result": wrapped_output},
-                        )
+                    wrapped_output = wrap_untrusted_tool_output(result)
+                    part = types.Part.from_function_response(
+                        name=result.name, response={"result": wrapped_output},
                     )
+                    part.function_response.id = result.id
+                    parts.append(part)
                 contents.append(types.Content(role="user", parts=parts))
 
     return contents
+
+
+def _signature(part: types.Part) -> str | None:
+    signature = getattr(part, "thought_signature", None)
+    if isinstance(signature, bytes):
+        return base64.b64encode(signature).decode("ascii")
+    return signature if isinstance(signature, str) else None
 
 
 def _content_to_agent_message(content: types.Content) -> AgentMessage:
@@ -154,20 +152,12 @@ def _content_to_agent_message(content: types.Content) -> AgentMessage:
         if part.function_call is not None:
             function_call = part.function_call
             call_id = function_call.id or f"{function_call.name}-{len(tool_calls)}"
-            ts = getattr(part, "thought_signature", None)
-            ts_str: str | None
-            if isinstance(ts, bytes):
-                ts_str = base64.b64encode(ts).decode("utf-8")
-            elif isinstance(ts, str):
-                ts_str = ts
-            else:
-                ts_str = None
             tool_calls.append(
                 ToolCall(
                     id=call_id,
                     name=function_call.name,
                     arguments=function_call.args or {},
-                    thought_signature=ts_str,
+                    thought_signature=_signature(part),
                 )
             )
 
@@ -380,17 +370,14 @@ class GeminiProvider:
         config_kwargs: dict[str, Any] = {
             "system_instruction": (
                 system_instruction_override or profile.system_instruction
-            )
-            + SECURITY_BOUNDARY_DIRECTIVE,
+            ),
+            "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True),
             "thinking_config": types.ThinkingConfig(
                 thinking_level=profile.thinking_level,
             ),
         }
         if tools:
             config_kwargs["tools"] = _descriptors_to_gemini_tools(tools)
-            config_kwargs["automatic_function_calling"] = (
-                types.AutomaticFunctionCallingConfig(disable=True)
-            )
         # Gemini rejected both the provider-native schema and JSON Schema
         # projection for briefing output. Keep JSON mode, then enforce the
         # complete contract through APEX's parser and canonical validation.
@@ -469,8 +456,13 @@ class GeminiProvider:
                             if function_call is not None:
                                 provider_id = getattr(function_call, "id", None)
                                 provider_index = getattr(part, "index", None)
-                                key = str(provider_id or provider_index or getattr(function_call, "name", "call"))
                                 index = len(tool_parts)
+                                if provider_id:
+                                    key = f"id:{provider_id}"
+                                elif provider_index is not None:
+                                    key = f"index:{provider_index}"
+                                else:
+                                    key = f"anonymous:{index}"
                                 raw_name = getattr(function_call, "name", None)
                                 raw_args = getattr(function_call, "args", None) or {}
                                 state = tool_parts.setdefault(key, {
@@ -480,6 +472,8 @@ class GeminiProvider:
                                     "arguments_buffer": "",
                                     "reset_sent": False,
                                 })
+                                if signature := _signature(part):
+                                    state["signature"] = signature
                                 if isinstance(raw_name, str) and raw_name.strip():
                                     state["name"] = raw_name
                                 if isinstance(raw_args, dict):
@@ -493,7 +487,10 @@ class GeminiProvider:
                                     stream_observer(ProviderStreamEvent(kind="reset"))
                                     state["reset_sent"] = True
                 normalized_tool_calls = [
-                    ToolCall(id=str(state["id"]), name=state["name"], arguments=state["arguments"])
+                    ToolCall(
+                        id=str(state["id"]), name=state["name"],
+                        arguments=state["arguments"], thought_signature=state.get("signature"),
+                    )
                     for state in tool_parts.values() if state.get("name")
                 ]
                 if chunks:
@@ -529,7 +526,7 @@ class GeminiProvider:
             stream_measurements = {}
 
         streamed_text = getattr(response, "_stream_text", None)
-        if isinstance(streamed_text, str):
+        if isinstance(streamed_text, str) or getattr(response, "_stream_tool_calls", None):
             message = AgentMessage(
                 role="agent",
                 content=streamed_text,

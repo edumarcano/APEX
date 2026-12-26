@@ -167,8 +167,8 @@ class ProviderContractTests(unittest.TestCase):
                             tool_calls=[
                                 ToolCall(
                                     id="call-1",
-                                    name="get_weather_forecast",
-                                    arguments={"days": 1},
+                                    name="list_projects",
+                                    arguments={},
                                 )
                             ],
                         ),
@@ -177,20 +177,27 @@ class ProviderContractTests(unittest.TestCase):
                         provider_ms=12.5,
                     )
                 return ProviderTurnResult(
-                    message=AgentMessage(role="agent", content="Clear skies."),
+                    message=AgentMessage(role="agent", content="No projects."),
                     resolved_model="gemini-helium-rev",
                     usage=TokenUsage(input_tokens=140, output_tokens=30, total_tokens=170),
                     provider_ms=8.0,
                 )
 
+        from core.agent.tools import project_descriptor
+        from core.project_scope import ProjectScope, admit_project, bind_project
+
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), MagicMock())))
         response = run_agent_loop(
-            AgentQueryRequest(prompt="Weather?", agent="apex"),
+            AgentQueryRequest(prompt="Projects?", agent="apex"),
             Provider(),
             profile,
-            tools_dispatcher=lambda _name, _args: {"summary": "clear"},
+            tools_dispatcher=lambda _name, _args: {"projects": []},
+            selected_tools=[project_descriptor("list_projects")],
         )
 
-        self.assertEqual(response.answer, "Clear skies.")
+        self.assertEqual(response.answer, "No projects.")
         self.assertEqual(response.resolved_model, "gemini-helium-rev")
         assert response.usage is not None
         self.assertEqual(response.usage.input_tokens, 240)

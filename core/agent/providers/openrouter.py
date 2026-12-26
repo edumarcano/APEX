@@ -10,9 +10,9 @@ from typing import Any, Literal
 from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 
 from core.agent.capabilities import CapabilityDescriptor
-from core.agent.prompting import SECURITY_BOUNDARY_DIRECTIVE
 from core.agent.providers.cloud_verification import record_cloud_request_failure
 from core.agent.providers.contract import (
+    wrap_untrusted_tool_output,
     ProviderTurnResult,
     ProviderStreamEvent,
     ProviderStreamObserver,
@@ -24,7 +24,7 @@ from core.agent.providers.retries import (
     fixed_backoff_seconds,
 )
 from core.agent.tool_schemas import descriptor_to_openai_schema
-from core.agent.types import AgentMessage, TokenUsage, ToolCall, ToolResult
+from core.agent.types import AgentMessage, TokenUsage, ToolCall
 
 OPENROUTER_API_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_REQUEST_TIMEOUT_SECONDS = 120.0
@@ -277,7 +277,7 @@ class OpenRouterProvider:
 
 
 def _messages_to_chat(messages: list[AgentMessage], system_instruction: str) -> list[dict[str, Any]]:
-    chat: list[dict[str, Any]] = [{"role": "system", "content": system_instruction + SECURITY_BOUNDARY_DIRECTIVE}]
+    chat: list[dict[str, Any]] = [{"role": "system", "content": system_instruction}]
     for message in messages:
         if message.role == "user":
             chat.append({"role": "user", "content": message.content or ""})
@@ -296,17 +296,9 @@ def _messages_to_chat(messages: list[AgentMessage], system_instruction: str) -> 
                 chat.append({
                     "role": "tool",
                     "tool_call_id": result.id,
-                    "content": _wrap_untrusted_tool_output(result),
+                    "content": wrap_untrusted_tool_output(result),
                 })
     return chat
-
-
-def _wrap_untrusted_tool_output(result: ToolResult) -> str:
-    try:
-        rendered = json.dumps(result.output, default=str)
-    except (TypeError, ValueError):
-        rendered = str(result.output)
-    return f"<untrusted_tool_output name='{result.name}'>\n{rendered}\n</untrusted_tool_output>"
 
 
 def _as_dict(value: Any) -> dict[str, Any]:

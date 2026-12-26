@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,10 +12,20 @@ from core.agent.types import (
     Citation,
     GroundingPresentation,
     TokenUsage,
+    ToolResult,
 )
 
 InferenceProvider = Literal["gemini", "openrouter"]
 ToolTraceOrigin = Literal["apex", "provider"]
+
+
+def wrap_untrusted_tool_output(result: ToolResult) -> str:
+    try:
+        rendered = json.dumps(result.output, default=str)
+    except (TypeError, ValueError):
+        rendered = str(result.output)
+    rendered = rendered.replace("<", "\\u003c").replace(">", "\\u003e")
+    return f"<untrusted_tool_output name='{result.name}'>\n{rendered}\n</untrusted_tool_output>"
 
 
 class ProviderStreamEvent(BaseModel):

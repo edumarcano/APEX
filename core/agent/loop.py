@@ -10,7 +10,7 @@ from core.agent.capabilities import (
     is_client_display_enabled,
 )
 from core.agent.pricing import estimate_inference_cost
-from core.agent.prompting import FINAL_ANSWER_INSTRUCTION
+from core.agent.prompting import LOOKUP_BUDGET_INSTRUCTION
 from core.agent.tool_schemas import descriptor_to_openai_schema, estimate_json_tokens
 from core.agent.providers.contract import (
     InferenceProvider,
@@ -116,38 +116,6 @@ def build_agent_failure_details(
     return answer, error_detail
 
 
-_PRIOR_TOOL_OUTPUT_MAX_CHARS = 400
-
-
-def _compact_tool_result_output(
-    output: Any, max_chars: int = _PRIOR_TOOL_OUTPUT_MAX_CHARS
-) -> Any:
-    """Compact an earlier tool result within a multi-turn query to bound prompt growth."""
-    import json
-
-    if isinstance(output, dict) and output.get("compacted") is True:
-        return output
-    if isinstance(output, str):
-        if output.endswith("... [prior step output compacted]"):
-            return output
-        if len(output) <= max_chars:
-            return output
-        return f"{output[:max_chars]}... [prior step output compacted]"
-    if isinstance(output, (dict, list, tuple)):
-        try:
-            serialized = json.dumps(output, default=str)
-        except Exception:
-            serialized = str(output)
-        if len(serialized) <= max_chars:
-            return output
-        preview = serialized[:max_chars]
-        return {
-            "preview": f"{preview}... [prior step output compacted]",
-            "compacted": True,
-        }
-    return output
-
-
 def run_agent_loop(
     request: AgentQueryRequest,
     provider: AgentProvider[P],
@@ -169,7 +137,6 @@ def run_agent_loop(
     history: list[AgentMessage] = list(request.history)
     history.append(AgentMessage(role="user", content=request.prompt))
 
-    turn_tool_messages: list[AgentMessage] = []
     tool_trace: list[dict[str, Any]] = []
     tool_outputs: list[dict[str, Any]] = []
     citations: list[Citation] = []
@@ -249,17 +216,18 @@ def run_agent_loop(
                 execution_control.before_model_turn()
             turn_tools, _ = model_tools(runtime, list(resolved_tools))
 
-            # Withhold tools on the last permitted turn so every provider must
-            # use its final model request to answer from the results already
-            # collected instead of requesting a call that cannot be followed up.
-            is_final_turn = _turn == profile.max_tool_turns - 1
+            is_final_turn = (
+                _turn == profile.max_tool_turns - 1
+                or total_tool_executions >= profile.max_tool_calls
+            )
             turn_instruction = system_instruction_override
-            if is_final_turn:
+            if is_final_turn and turn_tools:
                 turn_tools = []
                 turn_instruction = (
                     system_instruction_override or profile.system_instruction
-                ) + FINAL_ANSWER_INSTRUCTION
+                ) + "\n\n" + LOOKUP_BUDGET_INSTRUCTION
 
+            offered_names = frozenset(tool.name for tool in turn_tools)
             provisional_text = False
 
             def observe_stream(event) -> None:
@@ -365,19 +333,22 @@ def run_agent_loop(
             if provisional_text and activity_observer is not None:
                 activity_observer("response.reset", {})
 
+            if is_final_turn:
+                return response(answer="", error="Provider requested tools during final answer.")
+
             tool_results: list[ToolResult] = []
 
             for call in model_message.tool_calls:
+                if total_tool_executions >= profile.max_tool_calls:
+                    # A parallel batch can cross the limit. Pair every request
+                    # without consuming another execution slot.
+                    tool_results.append(ToolResult(
+                        id=call.id, name=call.name,
+                        output={"error": "Lookup budget exhausted."},
+                    ))
+                    continue
                 if execution_control is not None:
                     execution_control.before_tool()
-                if total_tool_executions >= profile.max_tool_calls:
-                    return response(
-                        answer=last_model_content or "",
-                        error=(
-                            f"Tool execution limit reached "
-                            f"({profile.max_tool_calls} calls)."
-                        ),
-                    )
 
                 tool_started = time.perf_counter()
                 status = "ok"
@@ -394,7 +365,7 @@ def run_agent_loop(
                     origin="apex",
                 ) as tool_span_ctx:
                     try:
-                        if not any(tool.name == call.name for tool in turn_tools):
+                        if call.name not in offered_names:
                             raise CapabilityError(
                                 CapabilityErrorCategory.UNAVAILABLE,
                                 "Tool is outside the resolved Agent tool selection.",
@@ -483,15 +454,12 @@ def run_agent_loop(
                 if execution_control is not None:
                     execution_control.after_tool()
 
-            if turn_tool_messages:
-                for prior_result in turn_tool_messages[-1].tool_results or []:
-                    prior_result.output = _compact_tool_result_output(
-                        prior_result.output
-                    )
+            if not offered_names:
+                return response(answer="", error="Provider requested tools with tools disabled.")
 
-            tool_message = AgentMessage(role="tool", tool_results=tool_results)
-            turn_tool_messages.append(tool_message)
-            history.append(tool_message)
+            # Native reads already project whole records within their schema's
+            # output limit. The call cap bounds cumulative evidence for the run.
+            history.append(AgentMessage(role="tool", tool_results=tool_results))
 
         return response(
             answer=last_model_content or "",
