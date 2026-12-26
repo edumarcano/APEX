@@ -152,7 +152,7 @@ class Branch3StreamingTests(unittest.TestCase):
                 thought_signature=signature,
             )
             for project, identifier, signature in (
-                ("a", "provider-id", b"opaque"), ("b", None, None), ("c", None, None)
+                ("a", "call_1", b"opaque"), ("b", None, None), ("c", None, None)
             )
         ]
         generate = client_cls.return_value.models.generate_content_stream
@@ -176,7 +176,7 @@ class Branch3StreamingTests(unittest.TestCase):
         self.assertTrue(request["config"].automatic_function_calling.disable)
         _, model, tools = request["contents"]
         self.assertEqual(model.parts[0].thought_signature, b"opaque")
-        self.assertEqual(model.parts[0].function_call.id, "provider-id")
+        self.assertEqual(model.parts[0].function_call.id, "call_1")
         self.assertEqual(len({call.id for call in calls}), 3)
         for index, call in enumerate(calls):
             response = tools.parts[index].function_response

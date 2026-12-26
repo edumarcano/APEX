@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import asyncio
+import sqlite3
 import threading
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
-from core.agent.capabilities import CapabilityDescriptor
+from core.agent.capabilities import list_agent_capabilities
+from core.portfolio.store import PortfolioStore
+from core.project_scope import ProjectScope, admit_project, bind_project
 from core.agent.loop import run_agent_loop
 from core.agent.providers.contract import ProviderStreamEvent, ProviderTurnResult
 from core.agent.types import AgentMessage, AgentQueryRequest, ToolCall
@@ -269,6 +273,16 @@ class LiveRunStreamTests(unittest.TestCase):
         self.assertTrue(response.error)
         self.assertNotIn("response.completed", [item[0] for item in activity])
 
+    def _project_tools(self):
+        store = self.enterContext(patch("core.settings.get_settings_store"))
+        settings = store.return_value.get_snapshot.return_value.ask_apex
+        settings.sandbox_mode = False
+        settings.allow_project_cloud = True
+        portfolio = PortfolioStore(sqlite3.connect(":memory:"))
+        self.addCleanup(portfolio.close)
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), portfolio)))
+        return list_agent_capabilities()
+
     def test_loop_accepts_tool_only_provider_turn(self) -> None:
         class Provider:
             calls = 0
@@ -299,7 +313,7 @@ class LiveRunStreamTests(unittest.TestCase):
                             tool_calls=[
                                 ToolCall(
                                     id="call-1",
-                                    name="read_status",
+                                    name="read_desk",
                                     arguments={},
                                 )
                             ],
@@ -310,23 +324,12 @@ class LiveRunStreamTests(unittest.TestCase):
                 )
 
         provider = Provider()
-        descriptor = CapabilityDescriptor(
-            name="read_status",
-            title="Read status",
-            description="Read current status.",
-            input_schema={"type": "object", "properties": {}},
-            origin="native",
-            risk="read",
-            expose_to_agent=True,
-            expose_to_mcp_server=False,
-            expose_to_client_display=True,
-        )
         response = run_agent_loop(
             AgentQueryRequest(prompt="Check status", agent="apex"),
             provider,
             build_cloud_profile(),
             tools_dispatcher=lambda _name, _arguments: "ready",
-            selected_tools=[descriptor],
+            selected_tools=self._project_tools(),
         )
 
         self.assertEqual(provider.calls, 2)
@@ -367,7 +370,7 @@ class LiveRunStreamTests(unittest.TestCase):
             AgentQueryRequest(prompt="Test", agent="apex"),
             Provider(),
             build_cloud_profile(),
-            selected_tools=[],
+            selected_tools=self._project_tools(),
             activity_observer=lambda event_type, payload: activity.append((event_type, payload)),
         )
 

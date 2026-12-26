@@ -142,16 +142,29 @@ def _signature(part: types.Part) -> str | None:
     return signature if isinstance(signature, str) else None
 
 
+def _fallback_ids(reserved: set[str]):
+    index = 0
+    while True:
+        candidate = f"call_{index}"
+        if candidate not in reserved:
+            yield candidate
+        index += 1
+
+
 def _content_to_agent_message(content: types.Content) -> AgentMessage:
     text_segments: list[str] = []
     tool_calls: list[ToolCall] = []
 
+    fallback = _fallback_ids({
+        part.function_call.id for part in content.parts or []
+        if part.function_call and part.function_call.id
+    })
     for part in content.parts or []:
         if part.text and getattr(part, "thought", False) is not True:
             text_segments.append(part.text)
         if part.function_call is not None:
             function_call = part.function_call
-            call_id = function_call.id or f"{function_call.name}-{len(tool_calls)}"
+            call_id = function_call.id or next(fallback)
             tool_calls.append(
                 ToolCall(
                     id=call_id,
@@ -466,7 +479,7 @@ class GeminiProvider:
                                 raw_name = getattr(function_call, "name", None)
                                 raw_args = getattr(function_call, "args", None) or {}
                                 state = tool_parts.setdefault(key, {
-                                    "id": provider_id or f"call_{index}",
+                                    "id": provider_id,
                                     "name": "",
                                     "arguments": {},
                                     "arguments_buffer": "",
@@ -486,9 +499,10 @@ class GeminiProvider:
                                 if text_parts and stream_observer is not None and not state["reset_sent"]:
                                     stream_observer(ProviderStreamEvent(kind="reset"))
                                     state["reset_sent"] = True
+                fallback = _fallback_ids({state["id"] for state in tool_parts.values() if state["id"]})
                 normalized_tool_calls = [
                     ToolCall(
-                        id=str(state["id"]), name=state["name"],
+                        id=state["id"] or next(fallback), name=state["name"],
                         arguments=state["arguments"], thought_signature=state.get("signature"),
                     )
                     for state in tool_parts.values() if state.get("name")
