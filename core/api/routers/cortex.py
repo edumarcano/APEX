@@ -1,33 +1,24 @@
-"""Cortex Engine routes for Agent catalog, queries, and local runtime control."""
+"""Cortex Engine routes for Agent catalog and queries."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import re
 from concurrent.futures import Future
-from dataclasses import replace
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from core.agent.catalog import AGENT_SPECS, resolve_effort
-from core.agent.model_catalog import get_model_profile, visible_cloud_models, visible_local_models
+from core.agent.model_catalog import ModelProfile, get_model_profile
+from core.agent.tool_selection import inherited_tool_restrictions, resolve_selected_tools
 from core.agent.types import (
     AgentKey,
     AgentQueryRequest,
-    ToolCatalogResponse,
-    ToolProfileMetadata,
-    ToolPreflightResponse,
+    ProjectSource,
 )
-from core.agent.tool_profiles import get_tool_profile, list_tool_profiles
-from core.settings import (
-    SettingsPatch,
-    ToolProfile,
-    ToolProfilesPatch,
-    get_settings_store,
-)
+from core.settings import get_settings_store
 from core.config import (
     APEX_CONTEXT_VAULT_PATH,
     CORTEX_RUNS_MAX_ELAPSED_SECONDS,
@@ -38,12 +29,10 @@ from core.config import (
     is_dev_mode,
 )
 from core.api.cortex import (
+    require_turn_credentials,
+    resolve_query_model,
     authorize_project_turn,
-    build_tool_catalog,
-    build_tool_preflight,
-    load_local_model_endpoint,
     query_agent,
-    unload_active_local_model_endpoint,
     verify_cloud_model_endpoint,
 )
 from core.conversations import get_conversation_service
@@ -61,6 +50,7 @@ from core.runs import (
     get_run_service,
 )
 from core.runs.events import RunEvent, RunEventRegistry
+from core.portfolio.lynx import merge_sources
 from core.conversations.models import (
     ConversationCreateRequest,
     ConversationDetail,
@@ -73,16 +63,16 @@ from core.conversations.store import (
     ConversationBusyError,
     ConversationConflictError,
     ConversationNotFoundError,
+    ConversationReadOnlyError,
+    require_continuation,
 )
 from core.retrieval import RetrievalBusyError, get_retrieval_service
 from core.actions.runtime import get_action_service
 from core.knowledge.capture import CAPABILITY_NAME, ContextCaptureError, reject_secret_text
 from core.knowledge.reconciliation import CAPABILITY_NAME as RECONCILIATION_CAPABILITY_NAME
 from core.knowledge.store import KnowledgeConflictError, KnowledgeNotFoundError, KnowledgeStoreError
-from core.context import ContextAssembler, ContextPolicy
+from core.context import ContextAssembler, ContextBundle, ContextPolicy
 from core.project_scope import ProjectAccess, ProjectScope, admit_project, bind_project, current_mode
-from core.briefings.context import combine_context_bundles, saved_briefing_followup_context
-from core.briefings.service import get_briefing_session_queries_optional
 from core.knowledge import get_knowledge_service
 from core.context_vault.selection import ContextVaultPreview, ContextVaultSelectionService
 from core.context_vault.runtime import (
@@ -95,14 +85,6 @@ from core.api.models import (
     ModelVerificationRequest,
     ActionResponse,
     CloudModelVerificationResponse,
-    LocalLoadRequest,
-    LocalLoadResponse,
-    LocalUnloadResponse,
-    ToolProfileCreateRequest,
-    ToolProfileDefaultRequest,
-    ToolProfileUpdateRequest,
-    ToolPreflightRequest,
-    ToolProfilesResponse,
     RetrievalPrepareResponse,
     RetrievalStatusResponse,
     ContextCaptureRequest,
@@ -127,34 +109,16 @@ from core.api.models import (
 )
 
 router = APIRouter(tags=["cortex"])
-_PROFILE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
 
 
-def _resolved_turn_metadata(payload: ConversationTurnRequest) -> dict[str, object]:
+def _resolved_turn_metadata(payload: ConversationTurnRequest, profile: ModelProfile) -> dict[str, object]:
     """Capture model routing inputs before persisting a replayable turn."""
-    settings = get_settings_store().get_snapshot().ask_apex
-    model_id = payload.model_id or settings.selected_model
-    profile = get_model_profile(model_id)
-    if profile is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown model: {model_id!r}")
-    if profile.runtime == "cloud":
-        return {
-            "resolved_model": profile.model_id,
-            "runtime": profile.runtime,
-            "provider": profile.provider,
-            "effective_effort": resolve_effort(profile, payload.effort),
-            "effective_context_window": profile.maximum_context_window,
-            "effective_local_reasoning_mode": None,
-        }
-    if payload.effort is not None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Effort cannot be set for local models.")
     return {
         "resolved_model": profile.model_id,
         "runtime": profile.runtime,
         "provider": profile.provider,
-        "effective_effort": None,
-        "effective_context_window": payload.context_window or settings.local.context_window,
-        "effective_local_reasoning_mode": payload.local_reasoning_mode or settings.local.reasoning_mode,
+        "effective_effort": resolve_effort(profile, payload.effort),
+        "effective_context_window": profile.maximum_context_window,
     }
 
 
@@ -698,56 +662,6 @@ def propose_context_action(payload: ContextActionRequest) -> ActionResponse:
         raise _context_error(exc) from exc
 
 
-def _ensure_agent_api_access(agent_key: str) -> None:
-    """Reject unknown Agent keys at public API boundaries."""
-    if agent_key not in AGENT_SPECS:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Requested Agent is not available.",
-        )
-
-
-def _normalize_profile_id(value: str) -> str:
-    candidate = value.strip().lower()
-    if not _PROFILE_ID_PATTERN.fullmatch(candidate):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=(
-                "Profile IDs must start with a letter and contain only lowercase "
-                "letters, numbers, and underscores."
-            ),
-        )
-    return candidate
-
-
-def _normalized_tool_names(names: list[str]) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(name.strip() for name in names if name.strip()))
-
-
-def _normalize_profile_name(value: str) -> str:
-    candidate = " ".join(value.split())
-    if not candidate:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Profile names must contain at least one non-whitespace character.",
-        )
-    if len(candidate) > 80:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Profile names may contain at most 80 characters after normalization.",
-        )
-    return candidate
-
-
-@router.get(
-    "/api/v1/cortex/tool-catalog",
-    response_model=ToolCatalogResponse,
-)
-def tool_catalog(model_id: str | None = None) -> ToolCatalogResponse:
-    """Return the resolved tool catalog for the selected or requested model."""
-    return build_tool_catalog("apex", model_id=model_id)
-
-
 def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess | None:
     displayed = request.headers.getlist("X-APEX-Portfolio-Mode")
     if scope and displayed and displayed != [current_mode()]:
@@ -775,28 +689,13 @@ def _query_access(
     return _admit_scope(request, scope)
 
 
-@router.post(
-    "/api/v1/cortex/tool-preflight",
-    response_model=ToolPreflightResponse,
-)
-def tool_preflight(request: Request, payload: ToolPreflightRequest) -> ToolPreflightResponse:
-    """Estimate the next request using model-facing selected tool schemas."""
-    _ensure_agent_api_access(payload.agent)
-    try:
-        with bind_project(_admit_scope(request, payload.project_scope)):
-            return build_tool_preflight(payload)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail="Project model access denied.") from exc
-    except ConversationNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conversation was not found.",
-        ) from exc
-
-
 def _conversation_error(error: Exception) -> HTTPException:
     if isinstance(error, ConversationNotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+    if isinstance(error, ConversationReadOnlyError):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "conversation_read_only", "continuation": error.continuation,
+        })
     if isinstance(error, ConversationBusyError):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail="turn_in_progress")
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
@@ -886,6 +785,7 @@ def _turn_result(conversation_id, user, agent) -> ConversationTurnResult:
         name: metadata[name]
         for name in (
             "agent_used",
+            "sources",
             "tool_trace",
             "tool_outputs",
             "error",
@@ -1058,6 +958,55 @@ def _format_sse(event: RunEvent) -> str:
     return f"id: {event.sequence}\nevent: {event.type}\ndata: {data}\n\n"
 
 
+def _turn_input(detail: ConversationDetail, payload: ConversationTurnRequest, identity: dict) -> dict | None:
+    saved = next((m for m in detail.messages if m.id == payload.user_message_id), None)
+    if saved is not None:
+        metadata = saved.request_metadata or {}
+        if (
+            saved.role != "user" or saved.content != payload.prompt
+            or saved.parent_message_id != payload.parent_message_id
+            or any(metadata.get(key) != identity.get(key) for key in ("shortcut_id", "attachment"))
+        ):
+            raise ConversationConflictError("Message IDs cannot be reused with different turn content.")
+        return saved.request_metadata
+    if not payload.shortcut_id:
+        return identity or None
+    from core.agent.prompting import resolve_shortcut
+
+    if payload.project_scope is None:
+        raise HTTPException(status_code=422, detail="A shortcut requires a project scope.")
+    try:
+        version, expansion = resolve_shortcut(payload.project_scope.kind, payload.shortcut_id, payload.prompt)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid shortcut for this scope and prompt.") from exc
+    return {**identity, "shortcut_version": version, "shortcut_expansion": expansion}
+
+
+def _attachment_prompt(
+    payload: ConversationTurnRequest, access: ProjectAccess | None, detail: ConversationDetail,
+) -> tuple[str, list[ProjectSource]]:
+    from core.portfolio.lynx import project_sources, read_attachment
+
+    attachment = payload.attachment
+    if attachment is None:
+        return "", []
+    if access is None or access.scope.project_id != attachment.project_id:
+        raise HTTPException(status_code=403, detail="Attachment outside project scope.")
+    with bind_project(access):
+        names, profile = inherited_tool_restrictions(detail)
+        selection = resolve_selected_tools(selected_tool_names=names, tool_profile_id=profile)
+        required = "list_projects" if attachment.item_kind == "project" else "read_item"
+        if required not in selection.diagnostics.offered_tool_names:
+            raise HTTPException(status_code=403, detail="Attachment read denied.")
+        try:
+            item = read_attachment(access, **attachment.model_dump())
+        except (ValueError, PermissionError) as exc:
+            raise HTTPException(status_code=403, detail="Attachment unavailable.") from exc
+    data = json.dumps(item, separators=(",", ":")).replace("<", r"\u003c").replace(">", r"\u003e")
+    sources = project_sources(required, {"projects": [item]} if required == "list_projects" else item)
+    return f"<untrusted_attachment>\n{data}\n</untrusted_attachment>\n\n", sources
+
+
 def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, project_access: ProjectAccess | None = None) -> tuple[RunRecord, Future[object] | None]:
     """Prepare durable messages and submit one run through the shared coordinator."""
     service = get_conversation_service()
@@ -1066,37 +1015,37 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         raise HTTPException(status_code=403, detail="Project scope was not admitted.")
     admitted = False
     try:
-        resolved = _resolved_turn_metadata(payload)
+        profile = resolve_query_model("apex", payload.model_id)
         if project_access is not None:
             try:
-                authorize_project_turn(project_access, str(resolved["runtime"]))
+                authorize_project_turn(project_access, profile.runtime)
             except PermissionError as exc:
                 raise HTTPException(status_code=403, detail="Project model access denied.") from exc
         detail = service.detail(conversation_id, project_access=project_access)
+        require_continuation(detail.continuation)
+        require_turn_credentials(profile)
+        resolved = _resolved_turn_metadata(payload, profile)
         partition = detail.partition
         agent_key = payload.agent or detail.agent
-        selected_tools = (
-            payload.selected_tool_names
-            if "selected_tool_names" in payload.model_fields_set
-            else detail.selected_tool_names
-        )
-        tool_profile_id = (
-            payload.tool_profile_id
-            if "tool_profile_id" in payload.model_fields_set
-            else detail.tool_profile_id
-        )
+        # Keep the original column values stable for replay identity.
+        selected_tools = detail.selected_tool_names
+        tool_profile_id = detail.tool_profile_id
+        identity = payload.model_dump(include={"shortcut_id", "attachment"}, exclude_none=True)
         request_metadata = {
+            **identity,
             "partition": partition,
             "effort": payload.effort,
             "selected_tool_names": selected_tools,
             "tool_profile_id": tool_profile_id,
-            "snapshot_id": payload.snapshot_id,
             **resolved,
         }
         existing = coordinator.admit(
             conversation_id=conversation_id, agent_message_id=payload.agent_message_id, project_access=project_access
         )
         if existing is not None:
+            # Another submission can persist both rows between the initial read and admission.
+            if not any(m.id == payload.agent_message_id for m in detail.messages):
+                detail = service.detail(conversation_id, project_access=project_access)
             _validate_replayed_turn(
                 detail,
                 payload=payload,
@@ -1106,6 +1055,9 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             )
             return existing, coordinator.future_for(existing.id)
         admitted = True
+        user_metadata = _turn_input(detail, payload, identity)
+        if payload.attachment:
+            _attachment_prompt(payload, project_access, detail)
         user, agent_message, history, replayed = service.begin_turn(
             conversation_id,
             project_access=project_access,
@@ -1115,12 +1067,14 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             prompt=payload.prompt,
             agent=agent_key,
             request_metadata=request_metadata,
+            user_metadata=user_metadata,
             selected_tool_names=selected_tools,
             tool_profile_id=tool_profile_id,
             partition=partition,
         )
         if replayed:
             coordinator.abandon_admission(payload.agent_message_id)
+            admitted = False
             existing = get_run_service().get_run_by_agent_message_id(payload.agent_message_id, project_access=project_access)
             if existing is not None:
                 return existing, coordinator.future_for(existing.id)
@@ -1138,24 +1092,18 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         ) from exc
     except ActiveConversationRunError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A Cortex run is already active for this conversation.") from exc
+    except Exception:
+        if admitted:
+            coordinator.abandon_admission(payload.agent_message_id)
+        raise
 
     execution_kwargs = {
-        "prompt": payload.prompt,
         "agent": agent_key,
         "effort": payload.effort,
         "model_id": request_metadata["resolved_model"],
-        "context_window": request_metadata["effective_context_window"],
-        "local_reasoning_mode": request_metadata["effective_local_reasoning_mode"],
         "history": history,
         "history_partition": partition,
-        "tool_profile_id": tool_profile_id,
-        "snapshot_id": payload.snapshot_id,
     }
-    if selected_tools is not None:
-        execution_kwargs["selected_tool_names"] = selected_tools
-    execution_payload = AgentQueryRequest(
-        **execution_kwargs,
-    )
     try:
         with bind_project(project_access):
             if project_access is not None:
@@ -1166,33 +1114,10 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
                 settings=get_settings_store().get_snapshot(),
                 model_id=str(request_metadata["resolved_model"]),
             )
-            briefing_queries = get_briefing_session_queries_optional()
-            briefing_record = (
-                briefing_queries.store.find_by_conversation(conversation_id, partition)
-                if briefing_queries is not None else None
-            )
-            saved_evidence = saved_briefing_followup_context(
-                briefing_record, prompt=payload.prompt, policy=context_policy
-            )
-        if project_access is not None:
-            context_bundle = saved_evidence
-        else:
-            remaining_policy = replace(
-                context_policy,
-                max_retrieved_tokens=max(
-                    0, context_policy.max_retrieved_tokens - saved_evidence.estimated_tokens
-                ),
-            )
-            retrieved_context = ContextAssembler(
+            context_bundle = ContextBundle() if project_access is not None else ContextAssembler(
                 get_retrieval_service(), get_knowledge_service()
             ).assemble(
-                prompt=payload.prompt,
-                conversation_id=conversation_id,
-                policy=remaining_policy,
-            )
-            context_bundle = (
-                combine_context_bundles(retrieved_context, saved_evidence)
-                if saved_evidence.enabled else retrieved_context
+                prompt=payload.prompt, conversation_id=conversation_id, policy=context_policy,
             )
     except Exception as exc:
         _compensate_submission_failure(
@@ -1238,8 +1163,14 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
 
     def execute_query(control):
         try:
-            return query_agent(
-                execution_payload,
+            names, profile_id = inherited_tool_restrictions(detail)
+            if names is not None:
+                execution_kwargs["selected_tool_names"] = names
+            prompt = (user.request_metadata or {})["shortcut_expansion"] if payload.shortcut_id else user.content
+            prefix, attached = _attachment_prompt(payload, project_access, detail)
+            prompt = prefix + prompt
+            response = query_agent(
+                AgentQueryRequest(prompt=prompt, **execution_kwargs, tool_profile_id=profile_id),
                 action_provenance={
                     "source_kind": "conversation_message",
                     "conversation_id": str(conversation_id),
@@ -1254,17 +1185,30 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
                 activity_observer=control.publish_activity,
                 execution_partition=partition,
             )
+            if attached and not response.error:
+                return response.model_copy(update={"sources": merge_sources(attached, response.sources)})
+            return response
         except HTTPException as exc:
             raise RunHttpError(status_code=exc.status_code, detail=exc.detail) from exc
 
     def finalize(response, message_status: str, error_code: str | None):
-        response_data = (
-            {"error": error_code}
-            if response is None
-            else response.model_dump(mode="json", exclude={"answer"})
-        )
-        terminal_status = "completed" if message_status == "completed" else "cancelled" if message_status == "interrupted" else "failed"
-        response_data["activity_steps"] = coordinator.events.activity_steps_for_completion(record.id, terminal_status)
+        if project_access is not None:
+            response_data = (
+                {"error": error_code, "sources": []}
+                if response is None
+                else response.model_dump(mode="json", include={
+                    "sources", "agent_used", "error", "resolved_tool_selection",
+                    "resolved_model", "usage", "timing", "cost_estimate",
+                })
+            )
+        else:
+            response_data = (
+                {"error": error_code}
+                if response is None
+                else response.model_dump(mode="json", exclude={"answer"})
+            )
+            terminal_status = "completed" if message_status == "completed" else "cancelled" if message_status == "interrupted" else "failed"
+            response_data["activity_steps"] = coordinator.events.activity_steps_for_completion(record.id, terminal_status)
         completed = service.finalize(
             conversation_id,
             agent_message.id,
@@ -1334,6 +1278,8 @@ def _validate_replayed_turn(
         or user.role != "user"
         or user.parent_message_id != payload.parent_message_id
         or user.content != payload.prompt
+        or any((user.request_metadata or {}).get(key) != request_metadata.get(key)
+               for key in ("shortcut_id", "attachment"))
     ):
         raise ConversationConflictError("Message IDs cannot be reused with different turn content.")
 
@@ -1377,205 +1323,21 @@ def _turn_result_for_message(conversation_id: UUID, agent_message_id: UUID, *, p
     return _turn_result(conversation_id, user, agent)
 
 
-def _profile_response(
-    *, affected_profile_id: str | None = None
-) -> ToolProfilesResponse:
-    snapshot = get_settings_store().get_snapshot()
-    return ToolProfilesResponse(
-        profiles=[
-            ToolProfileMetadata(
-                id=profile.id,
-                name=profile.name,
-                description=profile.description,
-                tool_names=list(profile.tool_names),
-                built_in=profile.built_in,
-                dynamic=profile.dynamic,
-            )
-            for profile in list_tool_profiles()
-        ],
-        default_profile_by_runtime=dict(
-            snapshot.tool_profiles.default_profile_by_runtime
-        ),
-        affected_profile_id=affected_profile_id,
-    )
-
-
-def _custom_profile_map() -> dict[str, ToolProfile]:
-    snapshot = get_settings_store().get_snapshot()
-    return {
-        profile.id: profile for profile in snapshot.tool_profiles.custom_profiles
-    }
-
-
-def _persist_custom_profiles(
-    profiles: list[ToolProfile],
-    defaults: dict[str, str] | None = None,
-    *,
-    affected_profile_id: str | None = None,
-) -> ToolProfilesResponse:
-    snapshot = get_settings_store().get_snapshot()
-    get_settings_store().apply_patch(
-        SettingsPatch(
-            tool_profiles=ToolProfilesPatch(
-                custom_profiles=profiles,
-                default_profile_by_runtime=(
-                    defaults
-                    if defaults is not None
-                    else dict(snapshot.tool_profiles.default_profile_by_runtime)
-                ),
-            )
-        )
-    )
-    return _profile_response(affected_profile_id=affected_profile_id)
-
-
-@router.get(
-    "/api/v1/cortex/tool-profiles",
-    response_model=ToolProfilesResponse,
-)
-def tool_profiles() -> ToolProfilesResponse:
-    """Return built-in and settings-backed tool profiles."""
-    return _profile_response()
-
-
-@router.post(
-    "/api/v1/cortex/tool-profiles",
-    response_model=ToolProfilesResponse,
-)
-def create_tool_profile(payload: ToolProfileCreateRequest) -> ToolProfilesResponse:
-    """Persist a custom profile without changing MCP authorization settings."""
-    normalized_name = _normalize_profile_name(payload.name)
-    profile_id = payload.id
-    if profile_id is None:
-        profile_id = re.sub(r"[^a-z0-9]+", "_", normalized_name.lower()).strip("_")
-    if not profile_id:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A profile ID could not be derived from the profile name.",
-        )
-    profile_id = _normalize_profile_id(profile_id)
-    if get_tool_profile(profile_id) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A built-in or saved profile already uses that ID.",
-        )
-    profiles = _custom_profile_map()
-    profiles[profile_id] = ToolProfile(
-        id=profile_id,
-        name=normalized_name,
-        description=payload.description.strip(),
-        tool_names=_normalized_tool_names(payload.tool_names),
-    )
-    return _persist_custom_profiles(
-        list(profiles.values()),
-        affected_profile_id=profile_id,
-    )
-
-
-@router.patch(
-    "/api/v1/cortex/tool-profiles/{profile_id}",
-    response_model=ToolProfilesResponse,
-)
-def update_tool_profile(
-    profile_id: str,
-    payload: ToolProfileUpdateRequest,
-) -> ToolProfilesResponse:
-    """Edit an existing custom profile while preserving stale tool references."""
-    normalized_id = _normalize_profile_id(profile_id)
-    profiles = _custom_profile_map()
-    current = profiles.get(normalized_id)
-    if current is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Only saved custom profiles can be edited.",
-        )
-    normalized_name = (
-        _normalize_profile_name(payload.name) if payload.name is not None else current.name
-    )
-    profiles[normalized_id] = current.model_copy(
-        update={
-            "name": normalized_name,
-            "description": (
-                payload.description.strip()
-                if payload.description is not None
-                else current.description
-            ),
-            "tool_names": (
-                _normalized_tool_names(payload.tool_names)
-                if payload.tool_names is not None
-                else current.tool_names
-            ),
-        }
-    )
-    return _persist_custom_profiles(
-        list(profiles.values()),
-        affected_profile_id=normalized_id,
-    )
-
-
-@router.delete(
-    "/api/v1/cortex/tool-profiles/{profile_id}",
-    response_model=ToolProfilesResponse,
-)
-def delete_tool_profile(profile_id: str) -> ToolProfilesResponse:
-    """Delete a saved custom profile and clear defaults pointing to it."""
-    normalized_id = _normalize_profile_id(profile_id)
-    profiles = _custom_profile_map()
-    if normalized_id not in profiles:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Only saved custom profiles can be deleted.",
-        )
-    profiles.pop(normalized_id)
-    snapshot = get_settings_store().get_snapshot()
-    defaults = {
-        agent: selected
-        for agent, selected in snapshot.tool_profiles.default_profile_by_runtime.items()
-        if selected != normalized_id
-    }
-    return _persist_custom_profiles(
-        list(profiles.values()),
-        defaults,
-        affected_profile_id=normalized_id,
-    )
-
-
-@router.post(
-    "/api/v1/cortex/tool-profiles/default",
-    response_model=ToolProfilesResponse,
-)
-def set_tool_profile_default(
-    payload: ToolProfileDefaultRequest,
-) -> ToolProfilesResponse:
-    """Assign a built-in or saved profile as one Agent's default."""
-    profile_id = _normalize_profile_id(payload.profile_id)
-    if get_tool_profile(profile_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="The requested tool profile does not exist.",
-        )
-    snapshot = get_settings_store().get_snapshot()
-    defaults = dict(snapshot.tool_profiles.default_profile_by_runtime)
-    defaults[payload.runtime] = profile_id
-    return _persist_custom_profiles(
-        list(snapshot.tool_profiles.custom_profiles),
-        defaults,
-        affected_profile_id=profile_id,
-    )
-
-
 @router.get("/api/v1/cortex/agent", response_model=CortexAgentResponse)
 def cortex_agent() -> CortexAgentResponse:
     """Return the native Agent and its unified model catalog."""
     from core.api.cortex import build_model_catalog
     from core.agent.catalog import resolve_agent_display_name
+    from core.agent.prompting import shortcut_catalog
 
     settings = get_settings_store().get_snapshot()
     catalog = build_model_catalog()
     return CortexAgentResponse(
+        shortcuts=shortcut_catalog(),
         canonical_name=AGENT_SPECS["apex"].canonical_name,
         display_name=resolve_agent_display_name(settings.agent_display_name),
         description=AGENT_SPECS["apex"].description,
+        demo_mode_active=DEMO_MODE,
         selected_model=settings.ask_apex.selected_model,
         model_catalog=catalog,
     )
@@ -1591,29 +1353,3 @@ def verify_model(payload: ModelVerificationRequest) -> CloudModelVerificationRes
     if profile is None or profile.runtime != "cloud":
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Only cloud models can be verified.")
     return verify_cloud_model_endpoint(payload.model_id)
-
-
-@router.post(
-    "/api/v1/cortex/local-model/unload",
-    response_model=LocalUnloadResponse,
-    operation_id="unload_active_local_model_endpoint_api_v1_cortex_local_model_unload_post",
-    summary="Unload Active Local Model Endpoint",
-)
-def unload_local_model() -> LocalUnloadResponse:
-    """
-    Manually unload the currently active local model from memory.
-
-    Returns success when no model is active or the unload completes cleanly.
-    """
-    return unload_active_local_model_endpoint()
-
-
-@router.post(
-    "/api/v1/cortex/local-model/load",
-    response_model=LocalLoadResponse,
-    operation_id="load_local_model_endpoint_api_v1_cortex_local_model_load_post",
-    summary="Load Local Model Endpoint",
-)
-def load_local_model(payload: LocalLoadRequest) -> LocalLoadResponse:
-    """Pre-warm a selected local model and confirm it is resident."""
-    return load_local_model_endpoint(payload.model_id)

@@ -6,7 +6,7 @@
 
 APEX is a local-first workspace for tracking projects. Organize saved references and pins, review cached GitHub activity and ask Lynx about the work behind each update.
 
-Run APEX as a Windows desktop app with tray controls or open it in a browser from source. History stays on your machine. You choose which services to connect and whether to use a local or cloud model.
+Run APEX as a Windows desktop app with tray controls or open it in a browser from source. APEX saves history locally. Cloud requests can include earlier messages from the selected conversation. You choose which services to connect and whether to send requests to a cloud model.
 
 APEX began as a small experiment in spoken daily briefings, inspired by the Jarvis feeling from *Iron Man*. It remains a personal project and a place for me to learn and experiment with software development using AI tools.
 
@@ -20,7 +20,7 @@ Start on **Home**. Bring a project into focus to add it to your shortlist. Open 
 | **Library** | Search saved references, pins and cached GitHub items. |
 | **Activity** | Review releases and merges in Feed or group events by week in Timeline. |
 
-Press **Ctrl+K** to open Lynx over your workspace. Home starts in **All projects**. Inside a project, Lynx starts with that project alone.
+Press **Ctrl+K** to open Lynx over your workspace. Home starts in **All projects**. Inside a project, Lynx starts with that project alone. With [cloud access](docs/privacy.md#lynx-and-project-data), Lynx can read cached project records and pins. It cannot refresh a repository, search the web or change your work.
 
 ## Get started
 
@@ -59,30 +59,36 @@ Demo uses synthetic projects and deterministic responses. It skips live connecto
 
 ## Everyday workflows
 
-### Prepare a briefing
+### Revisit a saved briefing
 
-Select **Catch me up** to compare cached evidence with an earlier briefing in the same scope. Choose **Portfolio brief** in **All projects** for a saved overview. Follow a source button to inspect the cited item and check coverage for missing or stale data.
+Earlier briefings are read-only. Open a saved conversation to review the original answer and its evidence. Start a new chat to ask Lynx a question. The [local API](docs/api.md) also supports `GET /api/v1/briefing-sessions` to list saved sessions.
 
-### Ask about an item
+### Ask Lynx
 
-Open the inspector in Library or Activity and select **Ask Lynx**. Check the scope and attached item before sending. **Open PRs** and **What's blocked** start ordinary conversation turns. Expand the drawer to revisit conversations in the selected scope.
+[Set up your first answer](docs/getting-started.md#ask-lynx-about-your-work), then choose a shortcut in an empty conversation. Selecting one sends a question immediately. **Catch me up** asks where to resume across your projects or in the current project. Continue with a follow-up in the same chat.
+
+| Scope | Resume | Review priorities | Plan |
+| --- | --- | --- | --- |
+| All projects | Catch me up | What should I work on? | What's waiting on me? |
+| One project | Catch me up | Where did I leave off? | What should I do next? |
+
+Open the inspector in Library or Activity and select **Ask Lynx**. Check the scope and remove the attachment if you no longer want to include it. After the answer arrives, expand **Sources consulted** to see which records Lynx used. Expand the drawer to revisit conversations in the selected scope.
 
 ## What stays local
 
-APEX stores conversations, briefings and their evidence, personal context, and action history in local SQLite storage. Settings are local too. Personal-context retrieval is disabled by default for both cloud and local models.
+APEX stores conversations, briefings and their evidence, personal context, and action history in local SQLite storage. Settings are local too. Personal-context retrieval is disabled by default.
 
-Enabled connectors contact their services, and cloud model requests send the prompt, history, evidence, and tool results allowed for that operation. Selecting a local model keeps inference on the configured llama.cpp endpoint. Review [Privacy and Data Boundaries](docs/privacy.md) before enabling personal connectors, cloud processing, or context export.
+Enabled connectors contact their services, and cloud model requests send the prompt, history, evidence, and tool results allowed for that operation. Live Lynx answers require a cloud model. After upgrading from a local model, [choose a model](docs/configuration.md#models-and-credentials) and start a new chat. Earlier local conversations stay read-only. Review [Privacy and Data Boundaries](docs/privacy.md) before enabling personal connectors, cloud processing, or context export.
 
 The launcher serves the interface at `127.0.0.1:5500` and the API at `127.0.0.1:8000`. The API has no authentication and is intended for local use; CORS is not an access-control boundary. The launcher limits the environment variables passed to the frontend server and browser processes.
 
 ## Use APEX from a terminal
 
-With the backend running, the CLI can inspect status, ask the Agent a question, generate a briefing, and review stored context and actions:
+With the backend running, the CLI can inspect status, ask the Agent a question, and review stored context and actions:
 
 ```powershell
 uv run apex status
 uv run apex ask "What needs my attention?"
-uv run apex briefing --profile catch-up
 uv run apex actions list
 ```
 
@@ -90,7 +96,7 @@ The CLI talks only to the local API and does not start the backend. See the [CLI
 
 ## How it runs
 
-The presentation layer runs either as a native Windows desktop app (Tauri v2 with WebView2) or as a local browser interface (`127.0.0.1:5500`). Both connect to the local FastAPI backend on `127.0.0.1:8000`, which coordinates connectors, model and tool execution, and persistence. The Cortex Engine runs bounded Agent turns, and local generation is limited to one request at a time, with model loading visible in the interface.
+The presentation layer runs either as a native Windows desktop app (Tauri v2 with WebView2) or as a local browser interface (`127.0.0.1:5500`). Both connect to the local FastAPI backend on `127.0.0.1:8000`, which coordinates connectors, model and tool execution, and persistence. The Cortex Engine runs bounded Agent turns.
 
 ```mermaid
 flowchart LR
@@ -103,13 +109,12 @@ flowchart LR
     UI --> API
     CLI --> API
     API --> DB["Local SQLite storage"]
-    API --> C["Connected services and allowed MCP tools"]
-    API --> P["Cloud or local models"]
-    API --> B["Briefing sessions"]
-    B --> M["Daily · Catch Up · Deep profiles"]
+    API --> C["Connected services"]
+    API --> P["Cloud models"]
+    API --> B["Read-only briefings and evidence"]
 ```
 
-The backend uses Python 3.14, FastAPI, and Pydantic, packaged for Windows with PyInstaller. The desktop shell is built with Rust and Tauri v2. The frontend uses React 19, TypeScript 6, Vite 8, and Tailwind CSS 4. Cloud model support includes Google and OpenRouter; local inference uses llama.cpp. See [Configuration](docs/configuration.md) for supported models and optional dependencies, and [Architecture](docs/architecture.md) for runtime ownership and failure behavior.
+The backend uses Python 3.14, FastAPI, and Pydantic, packaged for Windows with PyInstaller. The desktop shell is built with Rust and Tauri v2. The frontend uses React 19, TypeScript 6, Vite 8, and Tailwind CSS 4. Cloud model support includes Google AI Studio and OpenRouter. See [Configuration](docs/configuration.md) for supported models and optional dependencies, and [Architecture](docs/architecture.md) for runtime ownership and failure behavior.
 
 ## Documentation
 
@@ -121,7 +126,7 @@ The backend uses Python 3.14, FastAPI, and Pydantic, packaged for Windows with P
 | Use APEX from other tools | [CLI](docs/cli.md), [API](docs/api.md) |
 | Understand the implementation | [Architecture](docs/architecture.md), [Engineering Decisions](docs/decisions.md) |
 | Work on the interface | [Frontend Guide](frontend/README.md), [Design System](docs/design-system.md) |
-| Compare local models | [Local Model Benchmarking](benchmarks/README.md) |
+| Compare cloud models | [Cloud model benchmarks](benchmarks/README.md) |
 | Understand APEX's identity and development | [Identity and Naming](docs/identity-and-naming.md), [Roadmap](docs/roadmap.md), [Changelog](CHANGELOG.md) |
 
 ## License

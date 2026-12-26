@@ -1,7 +1,7 @@
 """Versioned inference pricing registry and cost estimator.
 
 Estimates cover provider token usage and successful billable provider-hosted
-tool invocations only. MCP connectors (Brave, Alpha Vantage, and similar
+tool invocations only. MCP connectors (GitHub, Brave, and similar
 services) remain outside APEX's provider-cost estimates.
 """
 
@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from core.agent.providers.contract import (
     InferenceProvider,
     ProviderToolEvent,
-    is_local_inference_provider,
 )
 from core.agent.types import CostCompleteness, CostEstimate, TokenUsage
 
@@ -57,7 +56,6 @@ _MODEL_RATES: dict[str, ModelTokenRates] = {
     "z-ai/glm-5.3-flash": ModelTokenRates(0.15, 0.50, 0.03),
 }
 
-_LOCAL_ZERO = ModelTokenRates(0.0, 0.0, 0.0)
 
 
 _HOSTED_TOOL_RATES: dict[str, HostedToolRate] = {
@@ -69,9 +67,7 @@ _HOSTED_TOOL_RATES: dict[str, HostedToolRate] = {
 def lookup_model_rates(
     model: str | None, *, provider: InferenceProvider | None = None
 ) -> ModelTokenRates | None:
-    """Return standard model rates; local inference has no provider token cost."""
-    if is_local_inference_provider(provider):
-        return _LOCAL_ZERO
+    """Return standard model rates when known."""
     if not model:
         return None
     return _MODEL_RATES.get(model.strip().lower())
@@ -84,8 +80,6 @@ def agent_pricing(
     provider: InferenceProvider,
 ) -> ProfilePricing:
     """Return the authoritative billing basis for an APEX Agent."""
-    if is_local_inference_provider(provider):
-        return ProfilePricing("local", _LOCAL_ZERO)
     return ProfilePricing(
         "standard",
         lookup_model_rates(model, provider=provider) or ModelTokenRates(0.0, 0.0),

@@ -22,8 +22,6 @@ export default function UnifiedSettings({ onClose, open = true, portfolio, manag
       focusTarget={focusTarget}
       onRuntimeRequested={() => setRuntimeRequested(true)}
       onClose={onClose}
-      briefingRunning={false}
-      briefingStep={null}
       isSpeaking={false}
       isCortexQuerying={false}
       modelCatalog={modelCatalog}

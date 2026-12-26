@@ -2,14 +2,14 @@
 
 import unittest
 
-from scripts.flash_comparison import EMBER, GLM, compare
+from scripts.flash_comparison import EMBER, GLM, VERSION, WORKFLOWS, compare
 
 
 class ComparisonTests(unittest.TestCase):
     def setUp(self):
-        self.workflows = [f"lynx-{i}" for i in range(10)] + ["deep"]
+        self.workflows = sorted(WORKFLOWS)
         self.rows = [
-            {"workflow": name, "model": model, "passed": True,
+            {"version": VERSION, "workflow": name, "model": model, "passed": True,
              "metrics": {"gross_usd": cost, "elapsed_ms": 100}}
             for name in self.workflows
             for _ in range(3)
@@ -17,20 +17,26 @@ class ComparisonTests(unittest.TestCase):
         ]
 
     def report(self, live=True):
-        return compare(self.rows, workflows=self.workflows, deep="deep", live=live)
+        return compare(self.rows, workflows=self.workflows, live=live)
 
     def test_offline_and_mismatched_samples_never_qualify(self):
         self.assertEqual(self.report(live=False)["verdict"], "offline")
         self.assertEqual(self.report()["verdict"], "requires manual review")
-        self.rows[0]["workflow"] = "deep"
+        self.rows[0]["workflow"] = self.workflows[-1]
         self.assertEqual(self.report()["verdict"], "incomplete")
 
-    def test_failed_tasks_still_cost_money_and_lynx_has_a_separate_gate(self):
+    def test_previous_suite_is_not_comparable(self):
+        self.rows[0]["version"] = "lynx-4"
+        with self.assertRaises(ValueError):
+            self.report()
+
+    def test_failed_tasks_still_cost_money_and_block_promotion(self):
         self.rows[0]["passed"] = False
         self.rows[-1]["passed"] = False
         result = self.report()
         self.assertIn("reliability", result["holds"])
-        self.assertAlmostEqual(result["models"][EMBER]["gross_per_success_usd"], 0.033 / 32)
+        tasks = len(self.workflows) * 3
+        self.assertAlmostEqual(result["models"][EMBER]["gross_per_success_usd"], 0.001 * tasks / (tasks - 1))
         self.assertIsNone(result["models"][EMBER]["median_ttft_ms"])
         self.rows[0]["metrics"]["gross_usd"] = None
         self.assertIn("unconfirmed cost", self.report()["holds"])

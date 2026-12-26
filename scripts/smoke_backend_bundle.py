@@ -134,7 +134,6 @@ def _sanitized_environment(root: Path, profile: Path, *, dev: bool = False, demo
     local_config = profile / "config.local.json"
     if initialize_local_config and not local_config.exists():
         local_config.write_text(json.dumps({
-            "ollama": {"enabled": False}, "llama_cpp": {"enabled": False},
             "ask_apex": {"sandbox_mode": dev},
         }), encoding="utf-8")
     return env

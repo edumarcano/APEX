@@ -76,13 +76,16 @@ def load_mcp_config(
                     server_id,
                 )
                 continue
+            normalized_id = server_id.strip().lower()
+            # Ignore retired overrides before validating their transport or credentials.
+            if normalized_id == "alphavantage":
+                continue
             if not isinstance(server_value, dict):
                 _LOGGER.warning(
                     "Ignoring MCP server %r; configuration must be a JSON object.",
                     server_id,
                 )
                 continue
-            normalized_id = server_id.strip().lower()
             servers[normalized_id] = parse_server_config(server_value)
 
     return McpRuntimeConfig(enabled=enabled, servers=servers)

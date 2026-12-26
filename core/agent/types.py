@@ -18,10 +18,7 @@ ToolSelectionFailureCode: TypeAlias = Literal[
     "unavailable",
 ]
 
-ToolCatalogGroupKind: TypeAlias = Literal["apex_family", "mcp_server"]
-
 AgentKey: TypeAlias = Literal["apex"]
-LocalReasoningMode: TypeAlias = Literal["none", "focused"]
 ApexEffort: TypeAlias = Literal[
     "none", "minimal", "low", "medium", "high", "xhigh", "max"
 ]
@@ -116,25 +113,6 @@ class CostEstimate(BaseModel):
     completeness: CostCompleteness = "unavailable"
 
 
-class LocalContextUsage(BaseModel):
-    estimated_prompt_tokens: int = Field(
-        ge=0, description="Conservative preflight prompt-token estimate."
-    )
-    peak_prompt_tokens: int | None = Field(
-        default=None,
-        ge=0,
-        description="Largest prompt_eval_count returned across local model turns.",
-    )
-    context_window: int = Field(
-        ge=1, description="Configured local Agent context window."
-    )
-    history_messages_dropped: int = Field(
-        default=0,
-        ge=0,
-        description="Prior session messages omitted to keep the local prompt bounded.",
-    )
-
-
 class ToolSelectionFailure(BaseModel):
     """Structured reason why one requested tool could not be selected."""
 
@@ -153,91 +131,6 @@ class ToolSelectionDiagnostics(BaseModel):
     selected_schema_tokens: int = Field(default=0, ge=0)
     active_profile_id: str | None = None
     active_profile_name: str | None = None
-
-
-class ToolCatalogTool(BaseModel):
-    """Provider-neutral catalog metadata for one model-facing capability."""
-
-    name: str
-    label: str
-    description: str
-    origin: Literal["native", "mcp"]
-    source_id: str
-    apex_family: str | None = None
-    risk: Literal["read", "write", "destructive"] = "read"
-    available: bool
-    unavailable_reason: str | None = None
-    estimated_schema_tokens: int = Field(default=0, ge=0)
-    allowed_for_agent: bool
-
-
-class ToolCatalogGroup(BaseModel):
-    """A curated APEX family or external MCP server group."""
-
-    id: str
-    label: str
-    kind: ToolCatalogGroupKind
-    tool_count: int = Field(ge=0)
-    schema_token_subtotal: int = Field(default=0, ge=0)
-    tools: list[ToolCatalogTool] = Field(default_factory=list)
-
-
-class ToolProfileMetadata(BaseModel):
-    """A built-in or persisted tool profile exposed to the picker."""
-
-    id: str
-    name: str
-    description: str
-    tool_names: list[str] = Field(default_factory=list)
-    built_in: bool = False
-    dynamic: bool = False
-
-
-class ToolCatalogResponse(BaseModel):
-    """Agent-specific tool catalog and current policy/availability metadata."""
-
-    agent: AgentKey
-    groups: list[ToolCatalogGroup] = Field(default_factory=list)
-    tools: list[ToolCatalogTool] = Field(default_factory=list)
-    profiles: list[ToolProfileMetadata] = Field(default_factory=list)
-    default_profile_id: str
-    default_profile_name: str
-    default_selected_tool_names: list[str] = Field(default_factory=list)
-    provider_hosted_tools: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Provider-hosted grounding enabled for this Agent; these tools are "
-            "separate from APEX-managed and MCP schemas."
-        ),
-    )
-    context_window: int | None = Field(default=None, ge=1)
-    reserved_response_tokens: int | None = Field(default=None, ge=0)
-
-
-class ToolTokenBreakdown(BaseModel):
-    """Estimated input-token accounting for one next Agent request."""
-
-    system_instructions: int = Field(default=0, ge=0)
-    conversation_history: int = Field(default=0, ge=0)
-    telemetry_context: int = Field(default=0, ge=0)
-    retrieved_context: int = Field(default=0, ge=0)
-    selected_tool_schemas: int = Field(default=0, ge=0)
-    current_prompt: int = Field(default=0, ge=0)
-    total: int = Field(default=0, ge=0)
-    configured_context_window: int | None = Field(default=None, ge=1)
-    reserved_response_tokens: int | None = Field(default=None, ge=0)
-    remaining_estimated_capacity: int | None = None
-    is_estimate: bool = True
-
-
-class ToolPreflightResponse(BaseModel):
-    """Estimated request budget using the same selected descriptors as execution."""
-
-    agent: AgentKey
-    selection: ToolSelectionDiagnostics
-    breakdown: ToolTokenBreakdown
-    warning: str | None = None
-    can_proceed: bool = True
 
 
 class ToolCall(BaseModel):
@@ -273,9 +166,6 @@ class AgentMessage(BaseModel):
     tool_results: Optional[List[ToolResult]] = Field(
         default=None, description="Tool execution results returned to the model."
     )
-    prompt_tokens: Optional[int] = Field(default=None, exclude=True)
-    estimated_prompt_tokens: Optional[int] = Field(default=None, exclude=True)
-    history_messages_dropped: int = Field(default=0, exclude=True)
     # Opaque provider continuation payload for Responses API adapters
     # (encrypted reasoning / output items). Never serialized to clients.
     provider_output_items: Optional[List[Dict[str, Any]]] = Field(
@@ -291,7 +181,7 @@ class AgentMessage(BaseModel):
 class AgentQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str = Field(description="The user's direct operations query.")
+    prompt: str = Field(description="Effective question or shortcut expansion with any server-resolved attachment.")
     agent: AgentKey = Field(
         default="apex",
         description="The native APEX Agent identity.",
@@ -299,8 +189,7 @@ class AgentQueryRequest(BaseModel):
     effort: ApexEffort | None = Field(
         default=None,
         description=(
-            "Optional cloud reasoning effort override (none, minimal, low, medium, high, xhigh, max). "
-            "Rejected for local models."
+            "Optional cloud reasoning effort override (none, minimal, low, medium, high, xhigh, max)."
         ),
     )
     history: List[AgentMessage] = Field(
@@ -320,37 +209,32 @@ class AgentQueryRequest(BaseModel):
     selected_tool_names: list[str] = Field(
         default_factory=list,
         description=(
-            "Explicit stable capability names to expose for this turn. An empty "
-            "list means no tools. When omitted, the runtime default profile "
-            "is resolved."
+            "Inherited conversation restriction. An empty list disables every read."
         ),
     )
     tool_profile_id: str | None = Field(
         default=None,
-        description="Optional saved or built-in tool profile used for diagnostics.",
-    )
-    snapshot_id: Optional[str] = Field(
-        default=None,
-        description=(
-            "Optional telemetry snapshot ID. When present and matching the "
-            "current in-memory snapshot, module display text is injected as "
-            "telemetry context. Absent or mismatched IDs inject no snapshot context."
-        ),
+        description="Inherited profile restriction from a saved conversation.",
     )
     model_id: Optional[str] = Field(
         default=None,
         description="Optional turn-specific model identifier override.",
     )
-    context_window: Optional[int] = Field(
-        default=None,
-        ge=1,
-        description="Optional turn-specific context window override for local models.",
-    )
-    local_reasoning_mode: Optional[LocalReasoningMode] = Field(
-        default=None,
-        description="Optional turn-specific reasoning mode override for local models.",
-    )
+
+
+class ProjectSource(BaseModel):
+    """A local navigation identity, never a locator or a model citation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str = Field(min_length=1, max_length=128)
+    item_kind: Literal["project", "pin", "github", "reference"]
+    item_id: str = Field(min_length=1, max_length=512)
+    label: str = Field(min_length=1, max_length=80)
+
+
 class AgentQueryResponse(BaseModel):
+    sources: list[ProjectSource] = Field(default_factory=list)
     answer: str = Field(description="The final synthesized response from the agent.")
     agent_used: Dict[str, Any] = Field(
         description="Display details of the configured Agent used."
@@ -369,10 +253,6 @@ class AgentQueryResponse(BaseModel):
     resolved_tool_selection: ToolSelectionDiagnostics = Field(
         default_factory=ToolSelectionDiagnostics,
         description="Exact requested, offered, rejected, and estimated tool selection.",
-    )
-    local_context_usage: LocalContextUsage | None = Field(
-        default=None,
-        description="Local model prompt-window usage; null for cloud models.",
     )
     resolved_model: Optional[str] = Field(
         default=None,

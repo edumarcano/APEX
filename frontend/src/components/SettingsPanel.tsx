@@ -29,11 +29,9 @@ import {
   type SettingsCategoryKey,
 } from './settings/settingsCategories'
 import { useFocusTrap } from '../hooks/useFocusTrap'
-import { useLlamaCppStatus } from '../hooks/useLlamaCppStatus'
 import { useMcpStatus, type McpStatusState } from '../hooks/useMcpStatus'
 import { useSettingsEditor } from '../hooks/useSettingsEditor'
 import {
-  buildSettingsTimingRuntime,
   resolveEffectiveTiming,
   resolveHistoryPartition,
 } from '../lib/settings'
@@ -49,8 +47,6 @@ interface SettingsPanelProps {
   open: boolean
   onClose: () => void
   restoreFocusRef?: RefObject<HTMLElement | null>
-  briefingRunning: boolean
-  briefingStep: number | null
   isSpeaking: boolean
   isCortexQuerying: boolean
   modelCatalog: ModelCatalogEntry[]
@@ -83,8 +79,6 @@ function SettingsSession({
   onRuntimeRequested,
   onClose,
   restoreFocusRef,
-  briefingRunning,
-  briefingStep,
   isSpeaking,
   isCortexQuerying,
   modelCatalog,
@@ -136,7 +130,6 @@ function SettingsSession({
 
   const polledMcpRuntime = useMcpStatus(runtimeOpen && sharedMcpRuntime === undefined)
   const mcpRuntime = sharedMcpRuntime ?? polledMcpRuntime
-  const llamaCppRuntime = useLlamaCppStatus(runtimeOpen)
 
   useFocusTrap(open, dialogRef, restoreFocusRef)
   useLayoutEffect(() => {
@@ -146,21 +139,11 @@ function SettingsSession({
     if (open && focusTarget) document.getElementById(focusTarget)?.focus()
   }, [open, focusTarget])
 
-  const timingRuntime = useMemo(
-    () =>
-      buildSettingsTimingRuntime({
-        briefingRunning,
-        briefingStep,
-        isSpeaking,
-        isCortexQuerying,
-      }),
-    [briefingRunning, briefingStep, isSpeaking, isCortexQuerying],
-  )
+  const timingRuntime = { isSpeaking, isCortexQuerying }
 
   const calendarTiming = resolveEffectiveTiming('calendar', timingRuntime)
   const agentQueriesTiming = resolveEffectiveTiming('agent_queries', timingRuntime)
   const mcpTiming = resolveEffectiveTiming('mcp', timingRuntime)
-  const llamaCppTiming = resolveEffectiveTiming('llama_cpp', timingRuntime)
 
   const dirtyMap = useMemo(
     () => getCategoryDirtyMap(baseline, draft),
@@ -260,11 +243,8 @@ function SettingsSession({
 
   const providerRows = useMemo(() => {
     const cloud = modelCatalog.filter((model) => model.runtime === 'cloud')
-    const local = modelCatalog.filter((model) => model.runtime === 'local')
-    const configuredCloud = cloud.filter((model) => model.status !== 'disabled').length
+    const configuredCloud = cloud.filter((model) => model.credentials_configured !== false && model.status !== 'disabled').length
     const verifiedCloud = cloud.filter((model) => model.status === 'verified').length
-    const localAvailable = local.some((model) => model.status === 'available')
-    const activeLocal = local.find((model) => model.active && model.loaded_model)
 
     return {
       cloud: !cortexAgentHydrated
@@ -275,23 +255,6 @@ function SettingsSession({
               tone: verifiedCloud > 0 ? ('ok' as const) : ('neutral' as const),
             }
           : { value: 'Not configured', tone: 'error' as const },
-      local: !cortexAgentHydrated
-        ? { value: 'Checking…', tone: 'neutral' as const }
-        : localAvailable
-          ? { value: 'Reachable', tone: 'ok' as const }
-          : {
-              value: local.some(
-                (model) =>
-                  model.status === 'provider_unreachable',
-              )
-                ? 'Unreachable'
-                : 'Unavailable',
-              tone: 'error' as const,
-            },
-      activeModel:
-        activeLocal?.loaded_model?.model ??
-        activeLocal?.loaded_model?.name ??
-        'None',
     }
   }, [cortexAgentHydrated, modelCatalog])
 
@@ -464,8 +427,6 @@ function SettingsSession({
                     draft={draft}
                     setDraft={setDraft}
                     agentQueriesTiming={agentQueriesTiming}
-                    llamaCppTiming={llamaCppTiming}
-                    llamaCppRuntime={llamaCppRuntime}
                   />
                 ) : null}
 

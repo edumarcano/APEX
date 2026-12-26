@@ -219,9 +219,6 @@ class RunExecutionControl:
             self.tokens += usage.total_tokens
             if self.usage_quality == "unavailable":
                 self.usage_quality = "reported"
-        elif result.estimated_prompt_tokens is not None:
-            self.tokens += result.estimated_prompt_tokens
-            self.usage_quality = "estimated"
 
         measurements = (
             result.runtime_measurements.model_dump(exclude_none=True)
@@ -311,6 +308,7 @@ class CortexRunCoordinator:
         self._slots = threading.BoundedSemaphore(max_workers)
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="apex-run")
         self._lock = threading.RLock()
+        self._admission_changed = threading.Condition(self._lock)
         self._active: dict[UUID, _ActiveRun] = {}
         self._closing = False
         self._closed = False
@@ -335,6 +333,7 @@ class CortexRunCoordinator:
                 return True
             if not self._closing:
                 self._closing = True
+                self._admission_changed.notify_all()
                 for key, active in list(self._active.items()):
                     active.cancel_event.set()
                     if active.handle is None:
@@ -398,9 +397,15 @@ class CortexRunCoordinator:
     def admit(self, *, conversation_id: UUID, agent_message_id: UUID, project_access: ProjectAccess | None = None) -> RunRecord | None:
         """Reserve capacity before durable conversation mutation, or return a replay."""
         with self._lock:
-            if self._closing:
-                raise RunCoordinatorClosingError()
-            existing = self.service.get_run_by_agent_message_id(agent_message_id, project_access=project_access)
+            while True:
+                if self._closing:
+                    raise RunCoordinatorClosingError()
+                existing = self.service.get_run_by_agent_message_id(agent_message_id, project_access=project_access)
+                pending = self._active.get(agent_message_id)
+                if pending is None or pending.handle is not None or pending.conversation_id != conversation_id:
+                    break
+                # Even a durable row may still be waiting for submit to attach its future.
+                self._admission_changed.wait()
             if existing is not None:
                 return existing
             if agent_message_id in self._active or conversation_id in (active.conversation_id for active in self._active.values()):
@@ -418,6 +423,7 @@ class CortexRunCoordinator:
         with self._lock:
             if self._active.pop(agent_message_id, None) is not None:
                 self._slots.release()
+                self._admission_changed.notify_all()
 
     def submit(
         self,
@@ -441,6 +447,8 @@ class CortexRunCoordinator:
                 if active is None:
                     raise RuntimeError("Run was not admitted.")
                 self._active[handle.run_id] = active
+            # Waiters reacquire the lock after submission succeeds or releases the slot.
+            self._admission_changed.notify_all()
             if self._closing:
                 self._active.pop(handle.run_id, None)
                 self._slots.release()

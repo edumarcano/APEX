@@ -8,7 +8,6 @@ import { CompactModelSelector } from './CompactModelSelector'
 const catalog: ModelCatalogEntry[] = [
   { model_id: 'z-ai/glm-5.3-flash', display_name: 'GLM 5.3 Flash', provider: 'openrouter', runtime: 'cloud', reasoning_options: ['none', 'low', 'high', 'max'], default_reasoning: 'high', pricing: { currency: 'USD', pricing_version: 'test', billing_basis: 'standard', input_per_million: 0.2, output_per_million: 0.4, cached_input_per_million: null, long_context_threshold_tokens: null, long_context_input_per_million: null, long_context_output_per_million: null, long_context_cached_input_per_million: null }, hosted_capabilities: [], status: 'configured' },
   { model_id: 'openai/gpt-6-luna', display_name: 'GPT-6 Luna', provider: 'openrouter', runtime: 'cloud', reasoning_options: ['none', 'low', 'high'], default_reasoning: 'low', hosted_capabilities: [], status: 'verified' },
-  { model_id: 'gemma-4-E2B-Q4_K_M.gguf', display_name: 'Gemma 4 E2B', provider: 'llama_cpp', runtime: 'local', reasoning_options: null, default_reasoning: null, maximum_context_window: 131072, hosted_capabilities: [], status: 'available' },
 ]
 
 describe('CompactModelSelector', () => {
@@ -40,16 +39,16 @@ describe('CompactModelSelector', () => {
     expect(within(listbox).getAllByText(/OpenRouter · Reasoning configurable/i)[0]).toBeInTheDocument()
   })
 
-  it('groups selectable models by cloud and local runtime', async () => {
+  it.each([null, 'retired'])('requires an explicit choice for %s', async selectedModelId => {
     const onModelChange = vi.fn()
     const user = userEvent.setup()
-    render(<CompactModelSelector selectedModelId={catalog[0].model_id} onModelChange={onModelChange} catalog={catalog} />)
-    await user.click(screen.getByRole('button', { name: /model: glm 5\.3 flash/i }))
-    const popover = screen.getByRole('listbox', { name: /select model/i })
-    expect(within(popover).getByRole('group', { name: 'Cloud models' })).toBeInTheDocument()
-    expect(within(popover).getByRole('group', { name: 'Local models' })).toBeInTheDocument()
-    await user.click(within(popover).getByRole('option', { name: /gemma 4 e2b/i }))
-    expect(onModelChange).toHaveBeenCalledWith('gemma-4-E2B-Q4_K_M.gguf')
+    render(<CompactModelSelector selectedModelId={selectedModelId} onModelChange={onModelChange} catalog={catalog} presentation="composer" />)
+    await user.click(screen.getByRole('button', { name: /Model: Select model/i }))
+    expect(screen.queryByRole('option', { selected: true })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Reasoning, currently/ })).toBeNull()
+    expect(onModelChange).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('option', { name: /GLM/ }))
+    expect(onModelChange).toHaveBeenCalledWith(catalog[0].model_id)
   })
 
   it('uses per-model availability without treating another runtime as authoritative', async () => {
@@ -57,14 +56,13 @@ describe('CompactModelSelector', () => {
     const availabilityCatalog: ModelCatalogEntry[] = [
       { ...catalog[0], credentials_configured: false, status: 'disabled' },
       { ...catalog[1], status: 'configured' },
-      { ...catalog[2], status: 'available' },
     ]
     render(<CompactModelSelector selectedModelId={catalog[1].model_id} onModelChange={vi.fn()} catalog={availabilityCatalog} />)
     await user.click(screen.getByRole('button', { name: /model: gpt-6 luna/i }))
     const popover = screen.getByRole('listbox', { name: /select model/i })
     expect(within(popover).getByRole('option', { name: /glm 5\.3 flash/i })).toBeDisabled()
     expect(within(popover).getByText(/OpenRouter · Missing API key/i)).toBeInTheDocument()
-    expect(within(popover).getByRole('option', { name: /gemma 4 e2b/i })).not.toBeDisabled()
+    expect(within(popover).getByRole('option', { name: /gpt-6 luna/i })).not.toBeDisabled()
   })
 
   it('labels the selected cloud LED accessibly and overrides cached green while offline', async () => {
@@ -91,22 +89,6 @@ describe('CompactModelSelector', () => {
 
     rerender(<CompactModelSelector selectedModelId={catalog[0].model_id} onModelChange={vi.fn()} catalog={[{ ...catalog[0], status: 'rate_limited' }]} />)
     expect(screen.getByRole('img', { name: 'Availability: Rate limited' })).toHaveClass('hud-led--error')
-  })
-
-  it('uses the local runtime failure as the accessible availability label', () => {
-    const unavailableLocal = [{ ...catalog[2], status: 'provider_unreachable' as const, active: false, loading: false }]
-    render(<CompactModelSelector selectedModelId={catalog[2].model_id} onModelChange={vi.fn()} catalog={unavailableLocal} />)
-
-    expect(screen.getByRole('img', { name: 'Availability: Unreachable' })).toHaveClass('hud-led--error')
-    expect(screen.getByRole('button', { name: /availability unreachable/i })).toBeInTheDocument()
-  })
-
-  it('describes local providers with their model-specific context behavior', async () => {
-    const user = userEvent.setup()
-    render(<CompactModelSelector selectedModelId="gemma-4-E2B-Q4_K_M.gguf" onModelChange={vi.fn()} catalog={catalog} />)
-    await user.click(screen.getByRole('button', { name: /model: gemma 4 e2b/i }))
-    const popover = screen.getByRole('listbox', { name: /select model/i })
-    expect(within(popover).getByText(/llama\.cpp · 16K context/i)).toBeInTheDocument()
   })
 
   it('integrates the selected model and reasoning value and exposes supported effort choices separately', async () => {
@@ -171,25 +153,13 @@ describe('CompactModelSelector', () => {
     expect(document.activeElement).toBe(reasoningToggle)
   })
 
-  it('offers local reasoning modes and disables both selectors while the thread is running', async () => {
-    const user = userEvent.setup()
-    const localCatalog: ModelCatalogEntry[] = [{ ...catalog[2], reasoning_modes: ['none', 'focused'], default_reasoning_mode: 'none' }]
-    const onLocalReasoningModeChange = vi.fn()
-    const { rerender } = render(<CompactModelSelector
-      selectedModelId={localCatalog[0].model_id}
-      onModelChange={vi.fn()}
-      catalog={localCatalog}
-      presentation="composer"
-      localReasoningMode="none"
-      onLocalReasoningModeChange={onLocalReasoningModeChange}
-    />)
-    const trigger = screen.getByRole('button', { name: /model: gemma 4 e2b, reasoning none/i })
-    await user.click(trigger)
-    await user.click(screen.getByRole('button', { name: 'Reasoning, currently None' }))
-    await user.click(screen.getByRole('button', { name: 'High' }))
-    expect(onLocalReasoningModeChange).toHaveBeenCalledWith('focused')
-    expect(screen.getByRole('button', { name: /model: gemma 4 e2b, reasoning none/i })).toBeEnabled()
-    rerender(<CompactModelSelector selectedModelId={localCatalog[0].model_id} onModelChange={vi.fn()} catalog={localCatalog} presentation="composer" disabled isQuerying />)
-    expect(screen.getByRole('button', { name: /model: gemma 4 e2b/i })).toBeDisabled()
+  it('disables model changes during a run even when the menu was already open', async () => {
+    const props = { selectedModelId: catalog[0].model_id, onModelChange: vi.fn(), catalog }
+    const { rerender } = render(<CompactModelSelector {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: /model: glm/i }))
+    expect(screen.getByRole('listbox')).toBeVisible()
+    rerender(<CompactModelSelector {...props} disabled isQuerying />)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.getByRole('button', { name: /model: glm/i })).toBeDisabled()
   })
 })

@@ -27,17 +27,9 @@ __all__ = [
     "CortexRunsConfig",
     "CORTEX_CONVERSATIONS_ARCHIVED_RETENTION_DAYS",
     "AGENT_SYSTEM_PROMPT",
-    "LOCAL_AGENT_SYSTEM_PROMPT",
     "APEX_CONTEXT_VAULT_PATH",
     "CONFIG_PATH",
-    "LOCAL_MAX_RECENT_CONVERSATION_MESSAGES",
     "MAX_RECENT_CONVERSATION_MESSAGES",
-    "LLAMA_CPP_ENABLED",
-    "LLAMA_CPP_HOST",
-    "LLAMA_CPP_IDLE_UNLOAD_MINUTES",
-    "LLAMA_CPP_MANUAL_UNLOAD_ENABLED",
-    "LLAMA_CPP_REQUEST_TIMEOUT_SECONDS",
-    "LLAMA_CPP_RESOURCE_GATES",
     "CUSTOM_BROWSER_PATH",
     "DEMO_MODE",
     "DEMO_TTS",
@@ -188,10 +180,6 @@ AGENT_SYSTEM_PROMPT: Final[str] = _required_prompt(
     _CONFIG_DATA.get("agent_system_prompt"),
     key="agent_system_prompt",
 )
-LOCAL_AGENT_SYSTEM_PROMPT: Final[str] = _required_prompt(
-    _CONFIG_DATA.get("local_agent_system_prompt"),
-    key="local_agent_system_prompt",
-)
 
 tts_settings = _CONFIG_DATA.get("tts_settings", {})
 if not isinstance(tts_settings, dict):
@@ -249,15 +237,6 @@ _module_map = load_module_flags()
 MODULE_FOOTBALL: Final[bool] = bool(_module_map.get("football", False))
 MODULE_F1: Final[bool] = bool(_module_map.get("f1", False))
 
-def _parse_config_bool(raw: Any, *, key: str, default: bool) -> bool:
-    """Coerce a config value to bool with logging on invalid input."""
-    if isinstance(raw, bool):
-        return raw
-    if raw is None:
-        return default
-    _LOGGER.warning("Config key %r must be a boolean; using default %s.", key, default)
-    return default
-
 
 def _parse_config_int(
     raw: Any,
@@ -304,81 +283,6 @@ def _parse_config_int(
     return coerced
 
 
-def _parse_config_float(
-    raw: Any,
-    *,
-    key: str,
-    default: float,
-    min_value: float = 0.0,
-    max_value: float = 100.0,
-) -> float:
-    """Coerce a config value to float, clamp to bounds, and log on invalid input."""
-    if isinstance(raw, bool):
-        _LOGGER.warning("Config key %r must be a float; using default %s.", key, default)
-        return default
-    if isinstance(raw, (int, float)):
-        coerced = float(raw)
-    elif isinstance(raw, str):
-        try:
-            coerced = float(raw.strip())
-        except ValueError:
-            _LOGGER.warning("Config key %r must be a float; using default %s.", key, default)
-            return default
-    else:
-        _LOGGER.warning("Config key %r must be a float; using default %s.", key, default)
-        return default
-
-    if coerced < min_value:
-        _LOGGER.warning(
-            "Config key %r=%s below minimum %s; clamping.",
-            key,
-            coerced,
-            min_value,
-        )
-        return min_value
-    if coerced > max_value:
-        _LOGGER.warning(
-            "Config key %r=%s above maximum %s; clamping.",
-            key,
-            coerced,
-            max_value,
-        )
-        return max_value
-    return coerced
-
-
-def _parse_resource_gate(
-    gates: Any,
-    *,
-    profile: str,
-    default_ram: float,
-    default_cpu: float,
-    gate_root: str = "ollama",
-) -> tuple[float, float]:
-    """Parse RAM and CPU percentage limits for a single local-profile gate."""
-    root = gate_root.strip() or "ollama"
-    if not isinstance(gates, dict):
-        if gates is not None:
-            _LOGGER.warning(
-                'Config key "%s.resource_gates.%s" must be a JSON object; using defaults.',
-                root,
-                profile,
-            )
-        return default_ram, default_cpu
-
-    ram = _parse_config_float(
-        gates.get("ram_limit"),
-        key=f"{root}.resource_gates.{profile}.ram_limit",
-        default=default_ram,
-    )
-    cpu = _parse_config_float(
-        gates.get("cpu_limit"),
-        key=f"{root}.resource_gates.{profile}.cpu_limit",
-        default=default_cpu,
-    )
-    return ram, cpu
-
-
 try:
     _agent_settings_cfg = _CONFIG_DATA.get("ask_apex", {})
     if not isinstance(_agent_settings_cfg, dict):
@@ -396,7 +300,6 @@ except Exception as exc:
     _LOGGER.warning("Unable to parse ask_apex config: %s; using defaults.", exc)
     MAX_RECENT_CONVERSATION_MESSAGES = 20
 
-LOCAL_MAX_RECENT_CONVERSATION_MESSAGES: Final[int] = 6
 
 @dataclass(frozen=True, slots=True)
 class CortexRunsConfig:
@@ -503,82 +406,3 @@ except Exception as exc:
         "Unable to parse cortex_conversations config: %s; using defaults.", exc
     )
     CORTEX_CONVERSATIONS_ARCHIVED_RETENTION_DAYS = 30
-
-_DEFAULT_LLAMA_CPP_RAM: Final[float] = 82.0
-_DEFAULT_LLAMA_CPP_CPU: Final[float] = 92.0
-
-try:
-    _llama_cpp_cfg = _CONFIG_DATA.get("llama_cpp", {})
-    if not isinstance(_llama_cpp_cfg, dict):
-        _LOGGER.warning(
-            'Config key "llama_cpp" must be a JSON object; using defaults.'
-        )
-        _llama_cpp_cfg = {}
-
-    LLAMA_CPP_ENABLED: Final[bool] = _parse_config_bool(
-        _llama_cpp_cfg.get("enabled"),
-        key="llama_cpp.enabled",
-        default=False,
-    )
-    _llama_configured_host = _llama_cpp_cfg.get("host", "http://127.0.0.1:8080")
-    if isinstance(_llama_configured_host, str) and _llama_configured_host.strip():
-        LLAMA_CPP_HOST: Final[str] = _llama_configured_host.strip()
-    else:
-        if _llama_configured_host is not None:
-            _LOGGER.warning(
-                'Config key "llama_cpp.host" must be a non-empty string; using default.'
-            )
-        LLAMA_CPP_HOST = "http://127.0.0.1:8080"
-
-    LLAMA_CPP_IDLE_UNLOAD_MINUTES: Final[int] = _parse_config_int(
-        _llama_cpp_cfg.get("idle_unload_timeout_minutes"),
-        key="llama_cpp.idle_unload_timeout_minutes",
-        default=5,
-        min_value=1,
-        max_value=60,
-    )
-    LLAMA_CPP_MANUAL_UNLOAD_ENABLED: Final[bool] = _parse_config_bool(
-        _llama_cpp_cfg.get("manual_unload_enabled"),
-        key="llama_cpp.manual_unload_enabled",
-        default=True,
-    )
-    LLAMA_CPP_REQUEST_TIMEOUT_SECONDS: Final[int] = _parse_config_int(
-        _llama_cpp_cfg.get("request_timeout_seconds"),
-        key="llama_cpp.request_timeout_seconds",
-        default=180,
-        min_value=10,
-        max_value=600,
-    )
-
-    _llama_resource_gates = _llama_cpp_cfg.get("resource_gates", {})
-    if not isinstance(_llama_resource_gates, dict):
-        if _llama_resource_gates is not None:
-            _LOGGER.warning(
-                'Config key "llama_cpp.resource_gates" must be a JSON object; '
-                "using defaults."
-            )
-        _llama_resource_gates = {}
-
-    _llama_cpp_resource_limits: dict[str, tuple[float, float]] = {}
-    for model_id in ("gemma-4-E2B-Q4_K_M.gguf",):
-        gate = _llama_resource_gates.get(model_id)
-        _llama_cpp_resource_limits[model_id] = _parse_resource_gate(
-            gate,
-            profile=model_id,
-            default_ram=_DEFAULT_LLAMA_CPP_RAM,
-            default_cpu=_DEFAULT_LLAMA_CPP_CPU,
-            gate_root="llama_cpp",
-        )
-    LLAMA_CPP_RESOURCE_GATES: Final[dict[str, tuple[float, float]]] = (
-        _llama_cpp_resource_limits
-    )
-except Exception as exc:
-    _LOGGER.warning("Unable to parse llama_cpp config: %s; using defaults.", exc)
-    LLAMA_CPP_ENABLED = False
-    LLAMA_CPP_HOST = "http://127.0.0.1:8080"
-    LLAMA_CPP_IDLE_UNLOAD_MINUTES = 5
-    LLAMA_CPP_MANUAL_UNLOAD_ENABLED = True
-    LLAMA_CPP_REQUEST_TIMEOUT_SECONDS = 180
-    LLAMA_CPP_RESOURCE_GATES = {
-        "gemma-4-E2B-Q4_K_M.gguf": (_DEFAULT_LLAMA_CPP_RAM, _DEFAULT_LLAMA_CPP_CPU),
-    }

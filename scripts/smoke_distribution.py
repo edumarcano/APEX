@@ -812,7 +812,7 @@ def _assert_preservation(probe: Path, data: Path, expected: dict[str, Any], cwd:
         "conversation", "knowledge", "report", "historical_news", "historical_news_readable",
         "speech_audio_bytes", "speech_audio_readable", "action_status", "action_events",
         "action_effects", "vault_ownership", "credentials_and_managed_files",
-        "external_model_references", "ollama_disabled", "microsoft_encrypted_cache",
+        "microsoft_encrypted_cache",
     )
     for field in fields:
         if actual.get(field) != expected.get(field):
@@ -832,6 +832,12 @@ def _preservation_fingerprints(data: Path) -> dict[str, str]:
         "vault_file": data.parent / "external-context-vault" / "fixture.md",
         "dpapi_cache": data.parent / "local-app-data" / "APEX" / "auth" / "microsoft_todo_token_cache.bin",
     }
+    # A previous installer may have left external files that current settings
+    # no longer reference. Verify their bytes without loading any runtime.
+    external = data.parent / "external-models"
+    for path in external.glob("*"):
+        if path.is_file():
+            paths[f"external/{path.name}"] = path
     if any(not path.is_file() for path in paths.values()):
         raise DistributionError("production preservation fixture is missing required files")
     return {name: _sha256(path) for name, path in paths.items()}
@@ -1140,43 +1146,29 @@ def _windows_for_pid(pid: int) -> list[int]:
     return found
 
 
-def _completion_briefing(timeout: float) -> str:
-    request = urllib.request.Request(
-        "http://127.0.0.1:8000/api/v1/briefing-sessions",
-        data=json.dumps({
-            "idempotency_key": str(uuid.uuid4()), "profile_id": "daily",
-            "model_id": "demo/daily-fixture", "origin": "hud",
-        }, separators=(",", ":")).encode("utf-8"),
-        headers={"Accept": "application/json", "Content-Type": "application/json"},
-        method="POST",
-    )
+def _completion_demo_run(timeout: float) -> None:
+    from scripts import smoke_desktop_shell as desktop
+
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=min(20.0, timeout)) as response:
-            accepted = json.loads(response.read(1024 * 1024 + 1))
-    except (OSError, TimeoutError, json.JSONDecodeError) as exc:
-        raise DistributionError("production Briefing completion fixture could not be accepted") from exc
-    if not isinstance(accepted, dict) or not isinstance(accepted.get("id"), str):
-        raise DistributionError("production Briefing completion fixture returned no session ID")
-    session_id = accepted["id"]
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        request = urllib.request.Request(
-            "http://127.0.0.1:8000/api/v1/briefing-sessions?limit=50",
-            headers={"Accept": "application/json"},
-        )
-        try:
-            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10) as response:
-                sessions = json.loads(response.read(1024 * 1024 + 1))
-        except (OSError, TimeoutError, json.JSONDecodeError) as exc:
-            raise DistributionError("production Briefing completion fixture status query failed") from exc
-        if isinstance(sessions, list):
-            match = next((item for item in sessions if isinstance(item, dict) and item.get("id") == session_id), None)
-            if match and match.get("run_status") == "completed":
-                return session_id
-            if match and match.get("run_status") in {"failed", "cancelled", "interrupted"}:
-                raise DistributionError("production Briefing completion fixture did not complete")
-        time.sleep(0.25)
-    raise DistributionError("production Briefing completion fixture exceeded its time bound")
+        settings = desktop._http_json("/api/v1/settings")
+        if not isinstance(settings, dict) or settings.get("demo_mode_active") is not True:
+            raise DistributionError("Notification check requires demo mode")
+        path = "/api/v1/cortex/conversations"
+        thread = desktop._http_post_json(path, {"origin": "hud"}, timeout=20)
+        if not isinstance(thread, dict) or not isinstance(thread.get("id"), str):
+            raise DistributionError("Demo conversation was not accepted")
+        run = desktop._http_post_json(f"{path}/{thread['id']}/runs", {
+            "user_message_id": str(uuid.uuid4()),
+            "agent_message_id": str(uuid.uuid4()),
+            "prompt": "Check my schedule.",
+        }, timeout=20)
+        if not isinstance(run, dict) or not isinstance(run.get("id"), str):
+            raise DistributionError("Demo run was not accepted")
+        record = desktop._wait_cortex_run(run["id"], timeout)
+        if record.get("id") != run["id"] or record.get("status") != "completed":
+            raise DistributionError("Demo run did not complete")
+    except (OSError, ValueError, desktop.SmokeFailure) as exc:
+        raise DistributionError("Installed demo completion check failed") from exc
 
 
 def _run_installed_services_gate(
@@ -1315,7 +1307,7 @@ def _run_installed_services_gate(
 
         before_hidden = history
         desktop_smoke._hide_native_window(shell_hwnd, 10)
-        _completion_briefing(90)
+        _completion_demo_run(90)
         deadline = time.monotonic() + 20
         additions: list[str] = []
         while time.monotonic() < deadline:
@@ -1329,7 +1321,7 @@ def _run_installed_services_gate(
         desktop_smoke._show_native_window(shell_pid, shell_hwnd, 10)
 
         before_visible = _notification_history(work)
-        _completion_briefing(90)
+        _completion_demo_run(90)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if _added_toasts(before_visible, _notification_history(work)):

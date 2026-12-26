@@ -1,8 +1,9 @@
 """Recheck project authority when preparing and sending model requests."""
 
-from core.agent.capabilities import CapabilityDescriptor
+from collections.abc import Callable
+
+from core.agent.capabilities import CapabilityDescriptor, list_agent_capabilities
 from core.project_scope import current_access
-from core.settings import get_settings_store
 
 
 def model_tools(
@@ -12,16 +13,11 @@ def model_tools(
 ) -> tuple[list[CapabilityDescriptor], frozenset[str]]:
     access = current_access()
     if access is None:
-        return tools, hosted
+        return [], frozenset()
     access.require_model(runtime)
-    search = (bool(hosted) or any(t.origin == "mcp" for t in tools)) and access.search_allowed()
-    if hosted and search:
-        enabled = get_settings_store().get_snapshot().ask_apex.cloud.hosted_tools
-        hosted = frozenset(name for name in hosted if getattr(enabled, name, False))
-    return [
-        tool for tool in tools
-        if tool.risk == "read" and (tool.origin != "mcp" or search)
-    ], hosted if search else frozenset()
+    if not tools:
+        return [], frozenset()
+    return [tool for tool in list_agent_capabilities() if tool in tools], frozenset()
 
 
 def require_model_attempt(
@@ -31,5 +27,17 @@ def require_model_attempt(
 ) -> None:
     # A retry reuses an already serialized payload. Reject stale declarations.
     allowed, grounding = model_tools(runtime, tools, hosted)
-    if len(allowed) != len(tools) or grounding != hosted:
+    if allowed != tools or grounding != hosted:
         raise PermissionError("Project tool access changed.")
+
+
+def bind_model_attempt(runtime: str, tools: list[CapabilityDescriptor]) -> Callable[[], None]:
+    """Pin even tool-free serialized requests to the access that produced them."""
+    admitted = current_access()
+
+    def check() -> None:
+        if current_access() is not admitted:
+            raise PermissionError("Project scope changed.")
+        require_model_attempt(runtime, tools)
+
+    return check

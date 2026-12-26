@@ -93,6 +93,8 @@ datas.extend(collect_data_files("language_tags"))
 datas.extend(copy_metadata("apex", recursive=True))
 datas.extend(copy_metadata("fastembed"))
 if probe_mode:
+    # The frozen import rehearsal reads this fixture relative to its own module.
+    datas.append((str(ROOT / "scripts" / "fixtures" / "historical_briefing.json"), "scripts/fixtures"))
     hiddenimports.extend([
         "scripts.smoke_backend_bundle",
         "scripts.smoke_distribution",

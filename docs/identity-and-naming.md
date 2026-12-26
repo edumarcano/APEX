@@ -6,7 +6,7 @@ This document explains the origins of APEX's names and logo, what each name refe
 
 **APEX** is a local-first personal intelligence workspace. Its name stands for **Automated Personal Environment Xylem** and draws its meaning primarily from nature.
 
-In a plant, xylem carries water and minerals upward from the roots. In APEX, project records and saved evidence supply the material that flows into a briefing.
+In a plant, xylem carries water and minerals upward from the roots. The name originally evoked the flow of evidence into a briefing.
 
 The word *apex* adds the food-chain imagery: the top of a pyramid and the position of an apex predator. The logo brings these ideas together in an A-shaped food-chain pyramid with an upward xylem channel at its center.
 
@@ -22,31 +22,25 @@ The word *apex* adds the food-chain imagery: the top of a pyramid and the positi
 
 **Lynx** is the default name of the **APEX Agent**, the application's single built-in assistant. The animal connects its name to the predator theme of the pyramid, while the northern constellation connects it to APEX's deep-space aesthetic. Introduced by Johannes Hevelius, the constellation was named for the keen eyesight needed to discern its faint stars. Observation is the link between the two references.
 
-The Lynx drawer gives the Agent access to conversations and briefings within the selected project scope.
+The Lynx drawer lets you read conversations and saved briefings within the selected project scope. **Catch me up** starts a conversation. **Catch Up** names a historical briefing profile.
 
 A local display name preference (`agent_display_name`) can replace Lynx in the interface and the name the assistant uses for itself. Its role remains APEX Agent, with the internal key `apex`.
 
-The selected **model** determines how the Agent runs, including its provider or local runtime, reasoning controls, context limits, and available model capabilities. Changing the model does not select a different Agent. The assistant role and APEX's safety rules remain the same.
+The selected **model** determines how the Agent runs, including its provider, reasoning controls, context limits, and available model capabilities. Changing the model does not select a different Agent. The assistant role and APEX's safety rules remain the same.
 
-**Cortex Engine** names the backend that runs Agent turns and coordinates context, tools, model providers, and local inference.
+**Cortex Engine** names the backend that runs Agent turns and coordinates context, tools and model providers.
 
 ## Screens and workspaces
 
 APEX opens on **Home**, where the owner's shortlist shows **Start here** and **Waiting** choices. **All projects** opens the project list. Inside a project, **Desk** organizes current work and **Library** holds saved items. **Activity** shows releases and merges in **Feed** and groups repository events by local calendar week in **Timeline**.
 
-**Lynx** opens over the workspace. Use **Catch me up** for a scoped comparison and **Portfolio brief** for a saved summary across projects.
+**Lynx** opens over the workspace for conversations about one project or **All projects**.
 
 **Portfolio** names the project data model and API. See [frontend experience settings](configuration.md#frontend-experience) for compatibility with existing profiles.
 
 ## Briefing profiles
 
-**Daily**, **Catch Up**, and **Deep** name the three briefing profiles:
-
-- **Daily** gives an orientation from current sources.
-- **Catch Up** compares current sources with previously presented briefing evidence.
-- **Deep** adds a limited investigation using read-only tools.
-
-These are briefing profiles, not separate Agents or models. See [Configuration](configuration.md#briefing-profiles) for profile settings and [Architecture](architecture.md#briefing-routes) for how sessions run.
+**Daily**, **Catch Up** and **Deep** identify [historical briefing profiles](configuration.md#briefing-profiles). They appear in saved sessions.
 
 ## Naming rules
 

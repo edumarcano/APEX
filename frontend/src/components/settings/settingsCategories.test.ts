@@ -20,7 +20,7 @@ it('groups editable preferences under the five shared tabs', () => {
     'Projects', 'Lynx & Models', 'Sources & MCP', 'App & Display', 'System & Diagnostics',
   ])
   const draft = structuredClone(BASE_SETTINGS)
-  draft.ask_apex.allow_project_search = true
+  draft.ask_apex.allow_project_cloud = true
   draft.features.calendar = true
   draft.ui.reduced_motion = true
   expect(getCategoryDirtyMap(BASE_SETTINGS, draft)).toEqual({

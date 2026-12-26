@@ -23,8 +23,6 @@ import { API_ENDPOINTS } from '../lib/api'
 const DEFAULT_PROPS: ComponentProps<typeof SettingsPanel> = {
   open: true,
   onClose: vi.fn(),
-  briefingRunning: false,
-  briefingStep: null,
   isSpeaking: false,
   isCortexQuerying: false,
   modelCatalog: [],
@@ -38,19 +36,6 @@ function renderPanel(
   overrides: Partial<ComponentProps<typeof SettingsPanel>> = {},
 ) {
   return render(<SettingsPanel {...DEFAULT_PROPS} {...overrides} />)
-}
-
-function buildLlamaCppStatusResponse(
-  overrides: Record<string, unknown> = {},
-) {
-  return {
-    enabled: false,
-    managed: false,
-    ownership: 'none',
-    state: 'disabled',
-    last_error: null,
-    ...overrides,
-  }
 }
 
 function mockSettingsPanelFetches(
@@ -80,9 +65,6 @@ function mockSettingsPanelFetches(
     }
     if (url === API_ENDPOINTS.mcpStatus) {
       return jsonResponse(buildMcpStatusResponse())
-    }
-    if (url === API_ENDPOINTS.llamaCppStatus) {
-      return jsonResponse(buildLlamaCppStatusResponse())
     }
     return jsonResponse({})
   })
@@ -158,9 +140,9 @@ describe('SettingsPanel', () => {
         key: 'apex',
         display_name: 'Lynx',
         description: '',
-        selected_model: 'local',
+        selected_model: null,
         model_catalog: [
-          { runtime: 'local', active: true, status: 'available', loaded_model: { model: 'Test model' } },
+          { runtime: 'cloud', status: 'verified' },
         ],
       }),
     })
@@ -173,7 +155,7 @@ describe('SettingsPanel', () => {
     await user.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: /^app & display/i })).toHaveFocus()
     await user.click(screen.getByRole('tab', { name: /system & diagnostics/i }))
-    expect(await screen.findByText('Test model')).toBeInTheDocument()
+    expect(await screen.findByText(/1 configured .* 1 verified/)).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledOnce()
   })
@@ -291,7 +273,7 @@ describe('SettingsPanel', () => {
     expect(screen.getByRole('tab', { name: /lynx & models/i })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { name: 'Personalization' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Agent queries' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'llama.cpp' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Cloud providers' })).toBeVisible()
 
     // Switch to Integrations
     await user.click(screen.getByRole('tab', { name: /sources & mcp/i }))
@@ -423,36 +405,7 @@ describe('SettingsPanel', () => {
     expect(screen.queryByLabelText('Cloud profile')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Local profile')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Cloud effort')).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Gemini Google Search' })).toBeChecked()
-    expect(screen.getByRole('switch', { name: 'Gemini Google Maps' })).toBeChecked()
-  })
-
-  it('exposes llama.cpp enablement and router URL in Settings', async () => {
-    mockSettingsPanelFetches()
-    const user = userEvent.setup()
-    renderPanel({ cortexAgentHydrated: true })
-
-    await user.click(await screen.findByRole('tab', { name: /lynx & models/i }))
-    expect(await screen.findByRole('heading', { name: 'llama.cpp' })).toBeVisible()
-    expect(screen.getByRole('switch', { name: 'Enable llama.cpp' })).toBeVisible()
-    expect(
-      screen.getByRole('switch', { name: 'Manage server automatically' }),
-    ).toBeVisible()
-    const hostInput = screen.getByLabelText('Router URL')
-    expect(hostInput).toHaveValue('http://127.0.0.1:8080')
-    expect(
-      screen.getByText(/External mode uses a loopback router/i),
-    ).toBeVisible()
-    expect(screen.queryByLabelText('Executable path')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Local model context')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('switch', { name: 'Manage server automatically' }))
-    expect(screen.getByLabelText('Executable path')).toBeVisible()
-    expect(screen.getByLabelText('Preset path')).toBeVisible()
-
-    await user.clear(hostInput)
-    await user.type(hostInput, 'http://localhost:9090')
-    expect(hostInput).toHaveValue('http://localhost:9090')
+    expect(screen.queryByRole('switch', { name: /external search|google search|google maps/i })).not.toBeInTheDocument()
   })
 
   it('edits the optional user designation through local settings', async () => {
@@ -519,10 +472,9 @@ describe('SettingsPanel', () => {
     )
   })
 
-  it.each([
-    ['allow_project_cloud', /allow cloud models/i],
-    ['allow_project_search', /allow external search/i],
-  ] as const)('saves %s independently of hosted tools and the other project permission', async (key, label) => {
+  it('saves project cloud access independently of provider preferences', async () => {
+    const key = 'allow_project_cloud'
+    const label = /allow cloud models/i
     const saved = structuredClone(buildSettingsResponse())
     saved.settings.ask_apex[key] = true
     mockSettingsPanelFetches({ patch: jsonResponse(saved) })

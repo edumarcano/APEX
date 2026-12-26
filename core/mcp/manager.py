@@ -649,7 +649,7 @@ class MCPClientManager:
                 input_schema=input_schema,
                 origin="mcp",
                 risk=risk,
-                expose_to_agent=True,
+                expose_to_agent=False,
                 expose_to_mcp_server=False,
                 expose_to_client_display=config.expose_to_client_display,
                 timeout_seconds=config.timeout_seconds,
@@ -735,17 +735,11 @@ class MCPClientManager:
         arguments: dict[str, Any],
         timeout_seconds: float,
     ) -> Any:
-        access = current_access()
-        if access is not None:
-            try:
-                allowed = await asyncio.to_thread(access.search_allowed)
-            except PermissionError:
-                allowed = False
-            if not allowed or not self._is_active_client(server_id, client):
-                raise CapabilityError(
-                    CapabilityErrorCategory.UNAVAILABLE,
-                    "Project search is unavailable.",
-                )
+        if current_access() is not None or not self._is_active_client(server_id, client):
+            raise CapabilityError(
+                CapabilityErrorCategory.UNAVAILABLE,
+                "MCP tools are unavailable for this request.",
+            )
         try:
             result = await asyncio.wait_for(
                 client.call_tool(remote_name, arguments or {}, raise_on_error=False),

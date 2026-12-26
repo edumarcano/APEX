@@ -92,11 +92,11 @@ class MultipleGoogleCalendarsTests(unittest.TestCase):
             auth.assert_not_called()
 
     def test_enabling_calendar_uses_saved_selection(self) -> None:
-        from core.agent.capabilities import invoke_capability
+        from core.agent.tools import get_upcoming_calendar_events
 
         service = _Service([], {"team": [{"items": []}]})
         with mock.patch("clients.google_auth.get_service", return_value=service) as auth:
-            result = invoke_capability("get_upcoming_calendar_events")
+            result = get_upcoming_calendar_events()
         auth.assert_called_once_with("calendar", "v3")
         self.assertEqual(result["selected_calendar_count"], 1)
         self.assertEqual(service.events().calls[0]["calendarId"], "team")

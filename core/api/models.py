@@ -8,8 +8,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from core.project_scope import ProjectScope
-from core.agent.types import AgentKey, ApexEffort, LocalReasoningMode, ToolProfileMetadata
 from core.voice_cues import VoiceCueName
 from core.settings.models import ContextVaultScopeSettings
 
@@ -394,7 +392,6 @@ class MicrosoftTodoAuthorizationResponse(BaseModel):
 
 AgentAvailabilityStatus = Literal[
     "available",
-    "busy",
     "configured",
     "verifying",
     "verified",
@@ -406,18 +403,15 @@ AgentAvailabilityStatus = Literal[
     "provider_unreachable",
     "provider_error",
     "disabled",
-    "model_not_installed",
-    "insufficient_ram",
-    "cpu_overloaded",
 ]
 
-AgentStatusSource = Literal["configuration", "verification", "request", "runtime"]
+AgentStatusSource = Literal["configuration", "verification", "request"]
 
 
 class AgentPricingMetadata(BaseModel):
     currency: Literal["USD"] = "USD"
     pricing_version: str
-    billing_basis: Literal["standard", "local"]
+    billing_basis: Literal["standard"]
     input_per_million: float = Field(ge=0)
     output_per_million: float = Field(ge=0)
     cached_input_per_million: float | None = Field(default=None, ge=0)
@@ -427,60 +421,16 @@ class AgentPricingMetadata(BaseModel):
     long_context_cached_input_per_million: float | None = Field(default=None, ge=0)
 
 
-class LocalLoadedModelStatus(BaseModel):
-    provider: Literal["llama_cpp"] = Field(
-        default="llama_cpp",
-        description="Local inference provider that reported this loaded model.",
-    )
-    name: str = Field(description="Loaded model tag reported by the local runtime.")
-    model: str = Field(description="Canonical loaded model name reported by the runtime.")
-    state: Literal[
-        "unloaded",
-        "loading",
-        "loaded",
-        "sleeping",
-        "failed",
-        "unknown",
-    ] = Field(
-        default="loaded",
-        description="Normalized residency state for the loaded model.",
-    )
-    context_window: int | None = Field(
-        default=None,
-        description="Numeric context window when reported by the runtime.",
-    )
-    size_bytes: int | None = Field(
-        default=None,
-        description="Total loaded model size in bytes, when reported.",
-    )
-    size_vram_bytes: int | None = Field(
-        default=None,
-        description="Loaded model bytes resident in VRAM, when reported.",
-    )
-    processor: str | None = Field(
-        default=None,
-        description="Processor/offload split reported by the runtime.",
-    )
-    context: str | None = Field(
-        default=None,
-        description="Runtime context length reported by the provider.",
-    )
-    expires_at: str | None = Field(
-        default=None,
-        description="Provider expiration timestamp for the loaded model.",
-    )
-
-
 class AgentModelCatalogEntry(BaseModel):
-    """One selectable cloud or local model exposed in the Agent catalog."""
+    """One selectable cloud model exposed in the Agent catalog."""
 
     model_id: str = Field(description="Stable model identifier from the registry.")
     display_name: str = Field(description="Human-readable model label for the HUD.")
-    provider: Literal["openrouter", "gemini", "llama_cpp"] = Field(
-        description="Inference provider or local runtime for this model.",
+    provider: Literal["openrouter", "gemini"] = Field(
+        description="Inference provider for this model.",
     )
-    runtime: Literal["cloud", "local"] = Field(
-        description="Whether this model runs in the cloud or locally.",
+    runtime: Literal["cloud"] = Field(
+        description="Cloud inference runtime.",
     )
     hosted_capabilities: list[Literal["google_search", "google_maps"]] = (
         Field(
@@ -509,29 +459,9 @@ class AgentModelCatalogEntry(BaseModel):
         default=None,
         description="Default model-native reasoning option for this model.",
     )
-    context_options: list[int] | None = Field(
-        default=None,
-        description="Selectable local context window presets for this model.",
-    )
-    default_context_window: int | None = Field(
-        default=None,
-        description="Default local context window preset for this model.",
-    )
-    high_resource_context_options: list[int] | None = Field(
-        default=None,
-        description="Context presets that carry a high-resource UI label.",
-    )
     maximum_context_window: int | None = Field(
         default=None,
         description="Maximum supported context window for this model.",
-    )
-    reasoning_modes: list[LocalReasoningMode] | None = Field(
-        default=None,
-        description="Selectable local reasoning modes for this model.",
-    )
-    default_reasoning_mode: LocalReasoningMode | None = Field(
-        default=None,
-        description="Default local reasoning mode for this model.",
     )
     supports_encrypted_reasoning: bool = Field(
         default=False,
@@ -555,7 +485,7 @@ class AgentModelCatalogEntry(BaseModel):
     )
     status: AgentAvailabilityStatus = Field(
         default="configured",
-        description="Current model availability derived from provider credentials or local runtime state.",
+        description="Current model availability derived from provider credentials.",
     )
     status_source: AgentStatusSource = Field(
         default="configuration",
@@ -569,22 +499,16 @@ class AgentModelCatalogEntry(BaseModel):
         default=None,
         description="Diagnostic explanation when the model is unavailable or degraded.",
     )
-    active: bool = Field(
-        default=False,
-        description="Whether this local model is resident in its runtime.",
-    )
-    loading: bool = Field(
-        default=False,
-        description="Whether this local model is currently being loaded.",
-    )
-    idle_unload_remaining_seconds: int | None = Field(
-        default=None,
-        description="Seconds until this resident local model is automatically unloaded.",
-    )
-    loaded_model: LocalLoadedModelStatus | None = Field(
-        default=None,
-        description="Sanitized local runtime residency details when available.",
-    )
+
+
+class ShortcutLabel(BaseModel):
+    id: str
+    label: str
+
+
+class ShortcutCatalog(BaseModel):
+    all: list[ShortcutLabel]
+    project: list[ShortcutLabel]
 
 
 class CortexAgentResponse(BaseModel):
@@ -594,7 +518,9 @@ class CortexAgentResponse(BaseModel):
     canonical_name: str = "APEX Agent"
     display_name: str = "Lynx"
     description: str
-    selected_model: str
+    selected_model: str | None
+    demo_mode_active: bool = False
+    shortcuts: ShortcutCatalog
     model_catalog: list[AgentModelCatalogEntry] = Field(default_factory=list)
 
 
@@ -602,56 +528,6 @@ class ModelVerificationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model_id: str = Field(min_length=1)
-
-
-class ToolPreflightRequest(BaseModel):
-    """Inputs for the next-request tool/context token estimate."""
-
-    model_config = ConfigDict(extra="forbid")
-    project_scope: ProjectScope | None = None
-
-    agent: AgentKey = "apex"
-    effort: ApexEffort | None = None
-    model_id: str | None = None
-    context_window: int | None = Field(default=None, ge=1)
-    local_reasoning_mode: LocalReasoningMode | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
-    prompt: str = ""
-    conversation_id: str | None = None
-    snapshot_id: str | None = None
-
-
-class ToolProfileCreateRequest(BaseModel):
-    """Create or duplicate a custom profile from stable capability names."""
-
-    id: str | None = Field(default=None, min_length=1, max_length=80)
-    name: str = Field(min_length=1)
-    description: str = Field(default="", max_length=240)
-    tool_names: list[str] = Field(default_factory=list)
-
-
-class ToolProfileUpdateRequest(BaseModel):
-    """Edit the name, description, or explicit names of a custom profile."""
-
-    name: str | None = Field(default=None, min_length=1)
-    description: str | None = Field(default=None, max_length=240)
-    tool_names: list[str] | None = None
-
-
-class ToolProfileDefaultRequest(BaseModel):
-    """Assign one existing profile as an Agent default."""
-
-    runtime: Literal["cloud", "local"]
-    profile_id: str
-
-
-class ToolProfilesResponse(BaseModel):
-    """Built-in and persisted tool profiles plus Agent defaults."""
-
-    profiles: list[ToolProfileMetadata] = Field(default_factory=list)
-    default_profile_by_runtime: dict[str, str] = Field(default_factory=dict)
-    affected_profile_id: str | None = None
 
 
 class RetrievalStatusResponse(BaseModel):
@@ -679,25 +555,6 @@ class CloudModelVerificationResponse(BaseModel):
     checked_at: datetime
 
 
-class LocalUnloadResponse(BaseModel):
-    status: str = Field(
-        default="success",
-        description="Outcome label for the manual unload operation.",
-    )
-
-
-class LocalLoadRequest(BaseModel):
-    model_id: str = Field(min_length=1)
-
-
-class LocalLoadResponse(BaseModel):
-    status: str = Field(
-        default="success",
-        description="Outcome label for the verified local model load.",
-    )
-    model_id: str = Field(description="Local model confirmed resident by the runtime.")
-
-
 class VoiceSpeakRequest(BaseModel):
     text: str = Field(
         ...,
@@ -721,10 +578,6 @@ class VoiceCueRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     cue: VoiceCueName
-    briefing_profile: Literal["daily", "catch_up", "deep"] | None = Field(
-        default=None,
-        description="Briefing profile named by the briefing_generating cue.",
-    )
 
 
 class VoiceCueResponse(BaseModel):

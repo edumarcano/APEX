@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,8 +18,6 @@ API_ROOT = "http://127.0.0.1:8000"
 _CONNECT_TIMEOUT_SECONDS = 3.0
 _DEFAULT_READ_TIMEOUT_SECONDS = 30.0
 _LONG_READ_TIMEOUT_SECONDS = 600.0
-_BRIEFING_POLL_INTERVAL_SECONDS = 0.5
-_BRIEFING_POLL_TIMEOUT_SECONDS = 600.0
 _CONTEXT_KINDS = (
     "idea",
     "preference",
@@ -135,13 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
     ask = commands.add_parser("ask", help="Run one Agent turn outside any project.")
     _add_json_option(ask)
     ask.add_argument("prompt", help="Prompt for APEX Agent.")
-    ask.add_argument("--model", help="Model ID. Defaults to the backend selection.")
+    ask.add_argument("--model", help="Cloud model ID for this request. Defaults to the saved selection.")
     ask.add_argument(
         "--effort",
         choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
         help="Cloud model reasoning effort override.",
     )
-    ask.add_argument("--profile", help="Saved or built-in tool profile ID.")
     ask.set_defaults(handler=_ask)
 
     context = commands.add_parser("context", help="Inspect, save, or resolve personal context.")
@@ -264,19 +260,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json_option(vault_remove)
     vault_remove.set_defaults(handler=_context_vault_remove)
-
-    briefing = commands.add_parser(
-        "briefing", help="Generate a briefing outside any project.", allow_abbrev=False
-    )
-    _add_json_option(briefing)
-    briefing.add_argument(
-        "--profile",
-        choices=("daily", "catch-up", "deep"),
-        default="daily",
-        help="Briefing profile (default: daily).",
-    )
-    briefing.add_argument("--model", help="Model ID. Defaults to the saved APEX Agent selection.")
-    briefing.set_defaults(handler=_briefing)
 
     actions = commands.add_parser("actions", help="Inspect or resolve action proposals.")
     _add_json_option(actions)
@@ -413,13 +396,28 @@ def _ask(args: argparse.Namespace, client: ApiClient, json_mode: bool) -> int:
     prompt = args.prompt.strip()
     if not prompt:
         raise CliError("invalid_input", "Prompt must contain non-whitespace text.")
+    # Creating a CLI conversation persists a title derived from the prompt.
+    catalog = _require_mapping(client.request("GET", "/api/v1/cortex/agent"), "model catalog")
+    model_id = args.model if args.model is not None else catalog.get("selected_model")
+    models = catalog.get("model_catalog")
+    demo = catalog.get("demo_mode_active") is True
+    if model_id is not None or not demo:
+        entries = models if isinstance(models, list) else []
+        entry = next((
+            model for model in entries
+            if isinstance(model, dict)
+            and model.get("runtime") == "cloud"
+            and model.get("model_id") == model_id
+        ), None)
+        if not isinstance(model_id, str) or entry is None:
+            raise CliError("invalid_input", "Choose a cloud model in Lynx or pass --model to apex ask.")
+        if not demo and entry.get("credentials_configured") is not True:
+            raise CliError("missing_credentials", "Configure the provider API key before asking Lynx.")
     request_payload: dict[str, object] = {"prompt": prompt}
     if args.model is not None:
         request_payload["model_id"] = args.model
     if args.effort is not None:
         request_payload["effort"] = args.effort
-    if args.profile is not None:
-        request_payload["tool_profile_id"] = args.profile
     conversation = _require_mapping(client.request(
         "POST", "/api/v1/cortex/conversations",
         payload={"origin": "cli", "title": _cli_conversation_title(prompt)},
@@ -716,61 +714,6 @@ def _cli_conversation_title(prompt: str) -> str:
     return title if len(title) <= 80 else f"{title[:79]}…"
 
 
-def _briefing(args: argparse.Namespace, client: ApiClient, json_mode: bool) -> int:
-    model_id = args.model
-    if model_id is None:
-        settings_response = _require_mapping(
-            client.request("GET", "/api/v1/settings"), "runtime settings"
-        )
-        settings = settings_response.get("settings")
-        ask_apex = settings.get("ask_apex") if isinstance(settings, dict) else None
-        selected_model = ask_apex.get("selected_model") if isinstance(ask_apex, dict) else None
-        if not isinstance(selected_model, str) or not selected_model.strip():
-            raise CliError(
-                "invalid_response",
-                "APEX settings did not include the saved APEX Agent model selection.",
-            )
-        model_id = selected_model.strip()
-
-    profile_id = {"daily": "daily", "catch-up": "catch_up", "deep": "deep"}[args.profile]
-    created = _require_mapping(
-        client.request(
-            "POST",
-            "/api/v1/briefing-sessions",
-            payload={
-                "idempotency_key": str(uuid.uuid4()),
-                "profile_id": profile_id,
-                "model_id": model_id,
-                "origin": "cli",
-            },
-        ),
-        "briefing session",
-    )
-    session_id = created.get("id")
-    if not isinstance(session_id, str) or not session_id.strip():
-        raise CliError("invalid_response", "APEX did not return a briefing session ID.")
-
-    deadline = time.monotonic() + _BRIEFING_POLL_TIMEOUT_SECONDS
-    while True:
-        detail = _require_mapping(
-            client.request(
-                "GET",
-                f"/api/v1/briefing-sessions/{quote(session_id, safe='')}",
-            ),
-            "briefing session detail",
-        )
-        run_status = detail.get("run_status")
-        if run_status in {"completed", "failed", "cancelled", "interrupted"}:
-            _emit(detail, json_mode, _render_briefing_session)
-            return 0 if run_status == "completed" and isinstance(detail.get("artifact"), dict) else 1
-        if time.monotonic() >= deadline:
-            raise CliError(
-                "briefing_timeout",
-                "APEX briefing generation did not finish within 10 minutes.",
-            )
-        time.sleep(_BRIEFING_POLL_INTERVAL_SECONDS)
-
-
 def _actions_list(_args: argparse.Namespace, client: ApiClient, json_mode: bool) -> int:
     payload = client.request("GET", "/api/v1/actions")
     _require_list(payload, "action list")
@@ -880,6 +823,8 @@ def _render_status(payload: object) -> None:
         print(f"Agent: {description}")
         if isinstance(agent.get("model_id"), str):
             print(f"Model: {agent['model_id']}")
+        else:
+            print("Choose a cloud model in Lynx or pass --model to apex ask.")
 
 
 def _render_models(payload: object) -> None:
@@ -915,18 +860,6 @@ def _render_ask(payload: object) -> None:
     answer = payload.get("answer")
     if isinstance(answer, str) and answer:
         print(answer)
-    for result in payload.get("tool_outputs", []):
-        if not isinstance(result, dict):
-            continue
-        output = result.get("output")
-        if not isinstance(output, dict):
-            continue
-        action_id = output.get("action_id")
-        message = output.get("message")
-        if isinstance(message, str):
-            print(f"\n{message}")
-        if isinstance(action_id, str):
-            print(f"Action ID: {action_id}")
 
 
 def _render_context_list(payload: object) -> None:
@@ -1250,55 +1183,6 @@ def _render_context_vault_settings(payload: object) -> None:
     scopes = payload.get("scopes")
     count = len(scopes) if isinstance(scopes, list) else 0
     print(f"Context vault exports are {enabled} across {count} scope(s).")
-
-
-def _render_briefing_session(payload: object) -> None:
-    if not isinstance(payload, dict):
-        print("APEX returned an unexpected briefing session.")
-        return
-    configuration = payload.get("configuration")
-    configuration = configuration if isinstance(configuration, dict) else {}
-    profile = configuration.get("profile")
-    profile = profile if isinstance(profile, dict) else {}
-    model = configuration.get("model")
-    model = model if isinstance(model, dict) else {}
-    print(f"Briefing: {profile.get('label', profile.get('id', 'Unknown profile'))}")
-    print(f"Model: {model.get('model_id', 'unknown')}")
-    print(f"Status: {payload.get('run_status', 'unknown')}")
-    print(f"Presented: {'yes' if payload.get('presented_at') else 'no'}")
-
-    artifact = payload.get("artifact")
-    if not isinstance(artifact, dict):
-        error = payload.get("run_error_code")
-        if isinstance(error, str) and error:
-            print(f"Details: {error}")
-        return
-    sections = artifact.get("sections")
-    if isinstance(sections, list):
-        for section in sections:
-            if not isinstance(section, dict):
-                continue
-            title = section.get("title")
-            if isinstance(title, str) and title:
-                print(f"\n{title}")
-            items = section.get("items")
-            if not isinstance(items, list):
-                continue
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                item_title = item.get("title")
-                body = item.get("body")
-                if isinstance(item_title, str) and item_title:
-                    print(f"- {item_title}")
-                if isinstance(body, str) and body:
-                    print(f"  {body}")
-    limitations = artifact.get("limitations")
-    if isinstance(limitations, list) and limitations:
-        print("\nLimitations")
-        for limitation in limitations:
-            if isinstance(limitation, str):
-                print(f"- {limitation}")
 
 
 def _render_actions_list(payload: object) -> None:

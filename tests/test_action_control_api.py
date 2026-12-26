@@ -160,9 +160,11 @@ class ActionControlApiTests(unittest.TestCase):
                 lambda: None,
             )
         native = resolve_selected_tools("apex", ["unsupported_write"])
-        self.assertEqual(native.diagnostics.rejected_tools[0].code, "risk-rejected")
+        self.assertEqual(native.descriptors, ())
+        self.assertEqual(native.diagnostics.rejected_tool_names, ["unsupported_write"])
         remote = resolve_selected_tools("apex", ["remote_write"])
-        self.assertEqual(remote.diagnostics.rejected_tools[0].code, "risk-rejected")
+        self.assertEqual(remote.descriptors, ())
+        self.assertEqual(remote.diagnostics.rejected_tool_names, ["remote_write"])
 
     def test_api_list_detail_approve_and_audit(self) -> None:
         action = self._propose()

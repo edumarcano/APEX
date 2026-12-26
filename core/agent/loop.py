@@ -1,20 +1,15 @@
 import logging
 import time
-from uuid import uuid4
-from typing import Any, Callable, Mapping, Protocol, TypeGuard, TypeVar, runtime_checkable
+from typing import Any, Callable, Mapping, Protocol, TypeVar, runtime_checkable
 
 from core.agent.capabilities import (
     CapabilityDescriptor,
     CapabilityError,
     CapabilityErrorCategory,
-    invoke_capability,
-    is_client_display_enabled,
-    validate_capability_arguments,
+    invoke_read_only_capability,
 )
-from core.actions.runtime import get_action_service
-from core.config import DEMO_MODE
 from core.agent.pricing import estimate_inference_cost
-from core.agent.prompting import FINAL_ANSWER_INSTRUCTION
+from core.agent.prompting import LOOKUP_BUDGET_INSTRUCTION
 from core.agent.tool_schemas import descriptor_to_openai_schema, estimate_json_tokens
 from core.agent.providers.contract import (
     InferenceProvider,
@@ -27,23 +22,20 @@ from core.agent.providers.contract import (
 )
 from core.agent.providers.gemini_models import GeminiModelProfile
 from core.agent.providers.project_access import model_tools
+from core.portfolio.lynx import merge_sources, project_sources
 from core.project_scope import current_access
-from core.agent.local_runtime.contract import LocalModelProfile
 from core.agent.types import (
     AgentMessage,
     AgentQueryRequest,
     AgentQueryResponse,
     Citation,
     GroundingPresentation,
-    LocalContextUsage,
     QueryTiming,
     TokenUsage,
     ToolSelectionDiagnostics,
     ToolResult,
 )
 
-# Import native handlers so capability registration runs at process start.
-import core.agent.tools as _native_agent_tools  # noqa: F401
 from core.tracing import trace_provider_turn, trace_tool_execution
 
 ProviderModelProfile = GeminiModelProfile | ProviderProfile
@@ -105,14 +97,9 @@ class AgentProvider(Protocol[P]):
         ...
 
 
-def is_local_profile(profile: object) -> TypeGuard[LocalModelProfile]:
-    """Return whether a profile uses the local Agent runtime contract."""
-    return getattr(profile, "runtime", None) == "local"
-
-
 def default_tools_dispatcher(name: str, arguments: dict[str, Any]) -> Any:
     """Invoke a registered capability through the shared capability registry."""
-    return invoke_capability(name, arguments)
+    return invoke_read_only_capability(name, arguments)
 
 
 def build_agent_failure_details(
@@ -120,75 +107,13 @@ def build_agent_failure_details(
     exc: Exception,
 ) -> tuple[str, str]:
     """Return the sanitized provider-specific failure response."""
-    if is_local_profile(profile):
-        overflow = any(
-            marker in str(exc).lower()
-            for marker in (
-                "local prompt budget exceeded",
-                "context length",
-                "context window",
-                "too many tokens",
-                "prompt is too long",
-                "prompt too long",
-                "input length",
-            )
-        ) or bool(getattr(exc, "is_context_overflow", False))
-        if overflow:
-            return (
-                "The current interaction is too large for the local Agent "
-                "context window after older complete interactions were removed. "
-                "Shorten the prompt, select fewer tools, or start a new session "
-                "and try again.",
-                "Local context overflow: the current interaction did not fit "
-                "after provider-authoritative history trimming.",
-            )
-        answer = (
-            "The APEX Agent encountered an issue reaching the local "
-            "provider or running the requested operations. Please verify that "
-            "the local runtime is available, the model is installed, and system "
-            "resources are sufficient, then try again."
-        )
-        error_detail = f"Local provider error ({type(exc).__name__})."
-    else:
-        answer = (
-            "The APEX Agent encountered an issue reaching the cloud provider "
-            "or running the requested operations. Please check your credentials, "
-            "network status, or quota allocations, and try again."
-        )
-        error_detail = f"Cloud provider error ({type(exc).__name__})."
+    answer = (
+        "The APEX Agent encountered an issue reaching the cloud provider "
+        "or running the requested operations. Please check your credentials, "
+        "network status, or quota allocations, and try again."
+    )
+    error_detail = f"Cloud provider error ({type(exc).__name__})."
     return answer, error_detail
-
-
-_PRIOR_TOOL_OUTPUT_MAX_CHARS = 400
-
-
-def _compact_tool_result_output(
-    output: Any, max_chars: int = _PRIOR_TOOL_OUTPUT_MAX_CHARS
-) -> Any:
-    """Compact an earlier tool result within a multi-turn query to bound prompt growth."""
-    import json
-
-    if isinstance(output, dict) and output.get("compacted") is True:
-        return output
-    if isinstance(output, str):
-        if output.endswith("... [prior step output compacted]"):
-            return output
-        if len(output) <= max_chars:
-            return output
-        return f"{output[:max_chars]}... [prior step output compacted]"
-    if isinstance(output, (dict, list, tuple)):
-        try:
-            serialized = json.dumps(output, default=str)
-        except Exception:
-            serialized = str(output)
-        if len(serialized) <= max_chars:
-            return output
-        preview = serialized[:max_chars]
-        return {
-            "preview": f"{preview}... [prior step output compacted]",
-            "compacted": True,
-        }
-    return output
 
 
 def run_agent_loop(
@@ -207,22 +132,19 @@ def run_agent_loop(
     output_schema: dict[str, Any] | None = None,
     output_token_limit: int | None = None,
 ) -> AgentQueryResponse:
-    is_local = is_local_profile(profile)
-    runtime = "local" if is_local else "cloud"
+    runtime = "cloud"
     resolved_tools, _ = model_tools(runtime, list(selected_tools or []))
     history: list[AgentMessage] = list(request.history)
     history.append(AgentMessage(role="user", content=request.prompt))
 
-    turn_tool_messages: list[AgentMessage] = []
     tool_trace: list[dict[str, Any]] = []
     tool_outputs: list[dict[str, Any]] = []
+    sources = []
     citations: list[Citation] = []
     grounding: GroundingPresentation | None = None
     provider_tool_events: list[ProviderToolEvent] = []
     total_tool_executions = 0
     last_model_content: str | None = None
-    allowed_tools = {tool.name for tool in resolved_tools}
-    descriptors_by_name = {tool.name: tool for tool in resolved_tools}
     if tool_selection is None:
         requested_names = (
             list(request.selected_tool_names)
@@ -244,9 +166,6 @@ def run_agent_loop(
             ),
             active_profile_id=request.tool_profile_id,
         )
-    estimated_prompt_tokens = 0
-    peak_prompt_tokens: int | None = None
-    history_messages_dropped = 0
     aggregated_usage: TokenUsage | None = None
     resolved_model: str | None = profile.api_model
     inference_provider: InferenceProvider | None
@@ -263,14 +182,6 @@ def run_agent_loop(
         answer: str,
         error: str | None = None,
     ) -> AgentQueryResponse:
-        context_usage = None
-        if is_local:
-            context_usage = LocalContextUsage(
-                estimated_prompt_tokens=estimated_prompt_tokens,
-                peak_prompt_tokens=peak_prompt_tokens,
-                context_window=profile.context_window,
-                history_messages_dropped=history_messages_dropped,
-            )
         total_ms = round((time.perf_counter() - started_at) * 1000, 2)
         timing = QueryTiming(
             total_ms=total_ms,
@@ -290,9 +201,9 @@ def run_agent_loop(
             agent_used=profile.model_dump(),
             tool_trace=tool_trace,
             tool_outputs=tool_outputs,
+            sources=sources if not error else [],
             error=error,
             resolved_tool_selection=tool_selection or ToolSelectionDiagnostics(),
-            local_context_usage=context_usage,
             resolved_model=resolved_model,
             usage=aggregated_usage,
             timing=timing,
@@ -307,17 +218,18 @@ def run_agent_loop(
                 execution_control.before_model_turn()
             turn_tools, _ = model_tools(runtime, list(resolved_tools))
 
-            # Withhold tools on the last permitted turn so every provider must
-            # use its final model request to answer from the results already
-            # collected instead of requesting a call that cannot be followed up.
-            is_final_turn = _turn == profile.max_tool_turns - 1
+            is_final_turn = (
+                _turn == profile.max_tool_turns - 1
+                or total_tool_executions >= profile.max_tool_calls
+            )
             turn_instruction = system_instruction_override
-            if is_final_turn:
+            if is_final_turn and turn_tools:
                 turn_tools = []
                 turn_instruction = (
                     system_instruction_override or profile.system_instruction
-                ) + FINAL_ANSWER_INSTRUCTION
+                ) + "\n\n" + LOOKUP_BUDGET_INSTRUCTION
 
+            offered_names = frozenset(tool.name for tool in turn_tools)
             provisional_text = False
 
             def observe_stream(event) -> None:
@@ -402,28 +314,6 @@ def run_agent_loop(
                             },
                         )
 
-            estimated_prompt_tokens = max(
-                estimated_prompt_tokens,
-                turn_result.estimated_prompt_tokens
-                or model_message.estimated_prompt_tokens
-                or 0,
-            )
-            history_messages_dropped = max(
-                history_messages_dropped,
-                turn_result.history_messages_dropped,
-                model_message.history_messages_dropped,
-            )
-            if model_message.prompt_tokens is not None:
-                peak_prompt_tokens = max(
-                    peak_prompt_tokens or 0,
-                    model_message.prompt_tokens,
-                )
-            elif turn_result.usage and turn_result.usage.input_tokens is not None:
-                peak_prompt_tokens = max(
-                    peak_prompt_tokens or 0,
-                    turn_result.usage.input_tokens,
-                )
-
             if model_message.content:
                 last_model_content = model_message.content
 
@@ -445,149 +335,57 @@ def run_agent_loop(
             if provisional_text and activity_observer is not None:
                 activity_observer("response.reset", {})
 
+            if is_final_turn:
+                return response(answer="", error="Provider requested tools during final answer.")
+
             tool_results: list[ToolResult] = []
 
             for call in model_message.tool_calls:
+                if total_tool_executions >= profile.max_tool_calls:
+                    # A parallel batch can cross the limit. Pair every request
+                    # without consuming another execution slot.
+                    tool_results.append(ToolResult(
+                        id=call.id, name=call.name,
+                        output={"error": "Lookup budget exhausted."},
+                    ))
+                    continue
                 if execution_control is not None:
                     execution_control.before_tool()
-                if total_tool_executions >= profile.max_tool_calls:
-                    return response(
-                        answer=last_model_content or "",
-                        error=(
-                            f"Tool execution limit reached "
-                            f"({profile.max_tool_calls} calls)."
-                        ),
-                    )
 
+                public_name = call.name if call.name in offered_names else "unavailable"
                 tool_started = time.perf_counter()
                 status = "ok"
                 output: Any
                 error_cat: str | None = None
-                action_id: str | None = None
-                action_risk: str | None = None
                 if activity_observer is not None:
                     activity_observer(
                         "tool.started",
-                        {"name": call.name, "origin": "apex"},
+                        {"name": public_name, "origin": "apex"},
                     )
 
                 with trace_tool_execution(
-                    tool_name=call.name,
+                    tool_name=public_name,
                     origin="apex",
                 ) as tool_span_ctx:
                     try:
-                        if call.name not in allowed_tools:
+                        if call.name not in offered_names:
                             raise CapabilityError(
                                 CapabilityErrorCategory.UNAVAILABLE,
                                 "Tool is outside the resolved Agent tool selection.",
                             )
-                        descriptor = descriptors_by_name.get(call.name)
-                        if descriptor is None:
-                            raise CapabilityError(
-                                CapabilityErrorCategory.UNAVAILABLE,
-                                "Tool is outside the resolved Agent tool selection.",
-                            )
-                        if descriptor.risk == "read":
-                            output = tools_dispatcher(call.name, call.arguments)
-                        else:
-                            if DEMO_MODE:
-                                raise CapabilityError(
-                                    CapabilityErrorCategory.UNAVAILABLE,
-                                    "Action capabilities are unavailable in demo mode.",
-                                )
-                            action_service = get_action_service()
-                            if (
-                                descriptor.origin != "native"
-                                or action_service is None
-                                or not action_service.supports(call.name)
-                            ):
-                                raise CapabilityError(
-                                    CapabilityErrorCategory.UNAVAILABLE,
-                                    "Action capability is unavailable.",
-                                )
-                            arguments = validate_capability_arguments(
-                                call.name, call.arguments
-                            )
-                            if call.name == "remember_personal_context":
-                                from core.knowledge.capture import reject_secret_text, validate_effective_at
-
-                                reject_secret_text(str(arguments.get("text", "")))
-                                validate_effective_at(arguments.get("effective_at"))
-                                if action_provenance is None:
-                                    raise CapabilityError(
-                                        CapabilityErrorCategory.UNAVAILABLE,
-                                        "Personal context capture requires a persisted conversation source.",
-                                    )
-                                arguments["_apex_provenance"] = dict(action_provenance)
-                            if call.name == "remember_personal_context":
-                                from core.knowledge import get_knowledge_service
-
-                                provenance = dict(arguments["_apex_provenance"])
-                                source_kind = str(provenance["source_kind"])
-                                original_text = str(provenance.get("original_text", ""))
-                                if not original_text:
-                                    raise CapabilityError(
-                                        CapabilityErrorCategory.UNAVAILABLE,
-                                        "Personal context capture requires frozen source evidence.",
-                                    )
-                                knowledge = get_knowledge_service()
-                                policy = knowledge.store.capture_decision(
-                                    partition=str(provenance["partition"]),
-                                    **{key: value for key, value in arguments.items() if key != "_apex_provenance"},
-                                )
-                                action_id = str(uuid4())
-                                review = knowledge.create_action_review(
-                                    partition=str(provenance["partition"]), operation="capture",
-                                    proposal={key: value for key, value in arguments.items() if key != "_apex_provenance"},
-                                    evidence={
-                                        "source_kind": source_kind,
-                                        "locator": f"conversation/{provenance['conversation_id']}/message/{provenance['message_id']}",
-                                        "original_text": original_text, "source_origin": "operator_input",
-                                        "derivation": "model_interpretation", "occurred_at": provenance.get("occurred_at"),
-                                    },
-                                    expected_revisions=policy["expected_revisions"], reason_codes=("agent_interpretation", *policy["reason_codes"]), action_id=action_id,
-                                )
-                                arguments["review_id"] = str(review.id)
-                            else:
-                                action_id = None
-                            action = action_service.propose(
-                                agent_key=agent_key or request.agent,
-                                capability_name=call.name,
-                                arguments=arguments,
-                                target=descriptor.title,
-                                risk=descriptor.risk,
-                                summary=f"Approve {descriptor.title}",
-                                action_id=action_id,
-                            )
-                            action_id = action.action_id
-                            action_risk = action.proposal.risk
-                            output = {
-                                "action_id": action.action_id,
-                                "status": action.status,
-                                "message": (
-                                    "Action proposed. It has not been executed and "
-                                    "requires operator approval."
-                                ),
-                                "version": action.version,
-                                "risk": action.proposal.risk,
-                                "summary": action.proposal.summary,
-                                "target": action.proposal.target,
-                            }
-                            if activity_observer is not None:
-                                activity_observer(
-                                    "action.proposed",
-                                    {
-                                        "action_id": action.action_id,
-                                        "status": action.status,
-                                        "risk": action.proposal.risk,
-                                    },
-                                )
+                        access = current_access()
+                        if access is None:
+                            raise PermissionError("Project scope required.")
+                        access.require_model(runtime)
+                        output = tools_dispatcher(call.name, call.arguments)
+                    except PermissionError:
+                        raise
                     except CapabilityError as exc:
                         status = "error"
                         error_cat = exc.category.value
                         _LOGGER.warning(
                             "Agent capability failed: tool=%s category=%s",
-                            call.name,
+                            public_name,
                             exc.category.value,
                         )
                         output = exc.as_output()
@@ -596,7 +394,7 @@ def run_agent_loop(
                         error_cat = CapabilityErrorCategory.UPSTREAM_FAILURE.value
                         _LOGGER.warning(
                             "Agent tool execution failed: tool=%s error_type=%s",
-                            call.name,
+                            public_name,
                             type(exc).__name__,
                         )
                         output = {
@@ -613,13 +411,11 @@ def run_agent_loop(
                         duration_ms=duration_ms,
                         status=status,
                         error_category=error_cat,
-                        action_id=action_id,
-                        action_risk=action_risk,
                     )
 
                 tool_trace.append(
                     {
-                        "name": call.name,
+                        "name": public_name,
                         "status": status,
                         "duration_ms": duration_ms,
                         "origin": "apex",
@@ -629,7 +425,7 @@ def run_agent_loop(
                     activity_observer(
                         "tool.completed",
                         {
-                            "name": call.name,
+                            "name": public_name,
                             "origin": "apex",
                             "status": status,
                             "duration_ms": duration_ms,
@@ -637,23 +433,14 @@ def run_agent_loop(
                     )
 
                 if status == "ok":
-                    if is_client_display_enabled(call.name):
-                        whitelisted_output: Any = output
-                    else:
-                        whitelisted_output = {
-                            "error": "Tool output is not whitelisted for client display."
-                        }
+                    sources = merge_sources(sources, project_sources(call.name, output))
                 else:
-                    whitelisted_output = output
-
-                tool_outputs.append(
-                    {
-                        "name": call.name,
+                    tool_outputs.append({
+                        "name": public_name,
                         "status": status,
                         "duration_ms": duration_ms,
-                        "output": whitelisted_output,
-                    }
-                )
+                        "output": output,
+                    })
 
                 tool_results.append(
                     ToolResult(id=call.id, name=call.name, output=output)
@@ -661,15 +448,12 @@ def run_agent_loop(
                 if execution_control is not None:
                     execution_control.after_tool()
 
-            if turn_tool_messages:
-                for prior_result in turn_tool_messages[-1].tool_results or []:
-                    prior_result.output = _compact_tool_result_output(
-                        prior_result.output
-                    )
+            if not offered_names:
+                return response(answer="", error="Provider requested tools with tools disabled.")
 
-            tool_message = AgentMessage(role="tool", tool_results=tool_results)
-            turn_tool_messages.append(tool_message)
-            history.append(tool_message)
+            # Native reads already project whole records within their schema's
+            # output limit. The call cap bounds cumulative evidence for the run.
+            history.append(AgentMessage(role="tool", tool_results=tool_results))
 
         return response(
             answer=last_model_content or "",

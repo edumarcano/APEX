@@ -9,12 +9,22 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.project_scope import ProjectScope
-from core.agent.types import AgentKey, ApexEffort, LocalReasoningMode
+from core.agent.types import AgentKey, ApexEffort, ProjectSource
 
 ConversationPartition = Literal["production", "sandbox"]
+Continuation = Literal[
+    "eligible", "read_only_local", "read_only_mixed", "read_only_unknown", "read_only_briefing",
+]
 ConversationOrigin = Literal["hud", "cli"]
 ConversationRole = Literal["user", "agent"]
 ConversationMessageStatus = Literal["pending", "completed", "failed", "interrupted"]
+
+
+def saved_tool_names(value: object) -> list[str]:
+    """A present but malformed selection grants no reads."""
+    if isinstance(value, list) and all(isinstance(name, str) and name.strip() for name in value):
+        return value
+    return []
 
 
 def normalize_title(value: str) -> str:
@@ -33,8 +43,6 @@ class ConversationCreateRequest(BaseModel):
     title: str | None = None
     origin: ConversationOrigin = "hud"
     agent: AgentKey | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
 
     @field_validator("title")
     @classmethod
@@ -50,13 +58,19 @@ class ConversationPatchRequest(BaseModel):
     archived: bool | None = None
     active_leaf_message_id: UUID | None = None
     agent: AgentKey | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
 
     @field_validator("title")
     @classmethod
     def _title(cls, value: str | None) -> str | None:
         return normalize_title(value) if value is not None else None
+
+
+class ConversationAttachment(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str = Field(min_length=1, max_length=128)
+    item_kind: Literal["project", "pin", "reference", "github"]
+    item_id: str = Field(min_length=1, max_length=512)
 
 
 class ConversationTurnRequest(BaseModel):
@@ -66,15 +80,12 @@ class ConversationTurnRequest(BaseModel):
     user_message_id: UUID
     agent_message_id: UUID
     parent_message_id: UUID | None = None
+    shortcut_id: str | None = Field(default=None, min_length=1, max_length=64)
+    attachment: ConversationAttachment | None = None
     prompt: str = Field(min_length=1, max_length=10000)
     agent: AgentKey | None = None
     effort: ApexEffort | None = None
-    selected_tool_names: list[str] | None = None
-    tool_profile_id: str | None = None
     model_id: str | None = None
-    context_window: int | None = Field(default=None, ge=1)
-    local_reasoning_mode: LocalReasoningMode | None = None
-    snapshot_id: str | None = None
 
     @field_validator("prompt")
     @classmethod
@@ -100,6 +111,7 @@ class ConversationMessage(BaseModel):
 
 
 class ConversationSummary(BaseModel):
+    continuation: Continuation
     id: UUID
     title: str
     partition: ConversationPartition
@@ -127,6 +139,7 @@ class ConversationTurnResult(BaseModel):
     message_status: ConversationMessageStatus
     answer: str
     agent_used: dict[str, Any] = Field(default_factory=dict)
+    sources: list[ProjectSource] = Field(default_factory=list)
     tool_trace: list[dict[str, Any]] = Field(default_factory=list)
     tool_outputs: list[dict[str, Any]] = Field(default_factory=list)
     error: str | None = None

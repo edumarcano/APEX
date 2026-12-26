@@ -5,7 +5,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Iterator, Literal, Self
+from threading import Lock
+from typing import Iterable, TYPE_CHECKING, Iterator, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -56,7 +57,16 @@ class ProjectAccess:
     mode: PortfolioMode
     store: PortfolioStore = field(repr=False)
     allow_cloud: bool = False
-    allow_search: bool = False
+    _contributors: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
+    _lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
+
+    def record_contributors(self, project_ids: Iterable[str]) -> None:
+        """Keep the identities behind cached results across worker threads and retries."""
+        ids = set(project_ids)
+        if self.scope.project_id and ids - {self.scope.project_id}:
+            raise PermissionError("Project unavailable.")
+        with self._lock:
+            self._contributors.update(ids)
 
     @property
     def partition(self) -> Literal["production", "sandbox"]:
@@ -85,15 +95,26 @@ class ProjectAccess:
                     pass
             except PortfolioProjectNotFoundError as exc:
                 raise PermissionError("Project unavailable.") from exc
+        else:
+            with self._lock:
+                ids = tuple(self._contributors)
+            if ids:
+                placeholders = ",".join("?" for _ in ids)
+                with self.store._transaction() as conn:
+                    count = conn.execute(
+                        f"SELECT COUNT(*) FROM portfolio_projects WHERE partition=? "
+                        f"AND tracked=1 AND id IN ({placeholders})", (self.partition, *ids),
+                    ).fetchone()[0]
+                if count != len(ids):
+                    raise PermissionError("Project unavailable.")
 
     def require_model(self, runtime: str) -> None:
         settings = self._validated_settings()
-        if runtime != "local" and not (self.allow_cloud and settings.allow_project_cloud):
+        if runtime != "cloud" or not (self.allow_cloud and settings.allow_project_cloud):
             raise PermissionError("Cloud access to project data is disabled.")
 
     def search_allowed(self) -> bool:
-        settings = self._validated_settings()
-        return self.allow_search and settings.allow_project_search
+        return False
 
 
 def admit_project(scope: ProjectScope | None, store: PortfolioStore | None) -> ProjectAccess | None:
@@ -102,7 +123,7 @@ def admit_project(scope: ProjectScope | None, store: PortfolioStore | None) -> P
     if store is None:
         raise PermissionError("Project storage unavailable.")
     settings = _agent_settings()
-    access = ProjectAccess(scope, _mode_for(settings), store, settings.allow_project_cloud, settings.allow_project_search)
+    access = ProjectAccess(scope, _mode_for(settings), store, settings.allow_project_cloud)
     access._validate_target()
     return access
 

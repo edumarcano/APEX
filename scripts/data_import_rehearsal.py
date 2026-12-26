@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -60,31 +61,16 @@ def seed(profile: Path) -> dict[str, Any]:
     from core.actions.store import ActionStore
     from core.activity.models import ActivityFinding, ActivityReportContent
     from core.activity.store import ActivityStore
-    from core.briefings.models import (
-        BUILTIN_BRIEFING_PROFILES,
-        BriefingCoverage,
-        BriefingDraft,
-        BriefingEvidence,
-        BriefingGenerationConfiguration,
-        BriefingGenerationRequest,
-        BriefingItemDraft,
-        BriefingModelConfiguration,
-        BriefingSectionDraft,
-    )
-    from core.briefings.service import BriefingGenerationOutput, BriefingService
     from core.briefings.store import BriefingSessionStore
     from core.context_vault.publisher import ContextVaultPublicationStateStore
     from core.conversations.store import ConversationStore
     from core.knowledge.store import KnowledgeStore
-    from core.runs.coordinator import CortexRunCoordinator
-    from core.runs.models import RunLimitSnapshot
-    from core.runs.service import RunService
     from core.runs.store import RunStore
     from core.retrieval.store import RetrievalStore
     from msal_extensions import build_encrypted_persistence
 
     db_path = profile / "apex_memory.db"
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         database.initialize_db(connection=connection)
 
     conversations = ConversationStore(db_path)
@@ -110,8 +96,6 @@ def seed(profile: Path) -> dict[str, Any]:
         partition="production",
         origin="hud",
         agent="apex",
-        selected_tool_names=[],
-        tool_profile_id=None,
     )
     user_id, agent_id = uuid4(), uuid4()
     conversations.begin_turn(
@@ -123,8 +107,6 @@ def seed(profile: Path) -> dict[str, Any]:
         prompt="Keep this conversation through import.",
         agent="apex",
         request_metadata={"model_id": "fixture/local"},
-        selected_tool_names=[],
-        tool_profile_id=None,
         history_limit=20,
     )
     conversations.finalize(
@@ -190,89 +172,21 @@ def seed(profile: Path) -> dict[str, Any]:
         ),
     )
 
-    evidence = BriefingEvidence(
-        source="news",
-        source_id="historical-news-fixture",
-        trust="observed",
-        comparison_role="historical",
-        content="A saved historical News item that current collection no longer produces.",
-    )
-    request = BriefingGenerationRequest(
-        idempotency_key=uuid4(), profile_id="daily", model_id="fixture/local",
-    )
-    configuration = BriefingGenerationConfiguration(
-        profile=BUILTIN_BRIEFING_PROFILES["daily"],
-        model=BriefingModelConfiguration(
-            model_id=request.model_id,
-            provider="demo",
-            runtime="demo",
-            max_elapsed_seconds=30,
-            max_retries=0,
-            max_model_turns=1,
-            max_tool_calls=1,
-            output_token_limit=256,
-        ),
-        origin=request.origin,
-        execution_kind="demo",
-    )
-    output = BriefingGenerationOutput(
-        draft=BriefingDraft(sections=[BriefingSectionDraft(
-            title="Historical items",
-            items=[BriefingItemDraft(
-                category="observation",
-                title="Saved historical News",
-                body="Keep this older evidence with the briefing artifact.",
-                evidence_ids=[evidence.id],
-            )],
-        )]),
-        evidence=[evidence],
-        coverage=[BriefingCoverage(source="news", scope="historical", status="complete")],
-    )
-
-    def resolve(_request: BriefingGenerationRequest) -> BriefingGenerationConfiguration:
-        return configuration
-
-    coordinator = CortexRunCoordinator(RunService(runs), max_workers=1)
-    try:
-        briefing_service = BriefingService(
-            store=briefings,
-            conversations=conversations,
-            runs=RunService(runs),
-            coordinator=coordinator,
-            partition_getter=lambda: "production",
-            resolve_configuration=resolve,
-            execute_generation=lambda *_args: output,
-        )
-        started = briefing_service.start(request)
-        if started.future is None:
-            raise RuntimeError("fixture briefing did not start")
-        started.future.result(timeout=10)
-        session = briefings.mark_presented(started.session.id, "production")
-        if session.artifact is None:
-            raise RuntimeError("fixture briefing did not save a canonical artifact")
-        artifact_sha256 = briefings._speech_artifact_hash(session.artifact.model_dump_json())
-        speech_request_id = uuid4()
-        briefings.begin_speech_preparation(
-            session_id=session.id,
-            partition="production",
-            artifact_sha256=artifact_sha256,
-            request_id=speech_request_id,
-            requested_engine="pyttsx3",
-            voice_gender="female",
-        )
-        if not briefings.complete_speech_preparation(
-            session_id=session.id,
-            partition="production",
-            request_id=speech_request_id,
-            artifact_sha256=artifact_sha256,
-            script_json=json.dumps({"schema_version": 1, "text": "Rehearsal audio."}),
-            engine="pyttsx3",
-            duration_seconds=1.25,
-            chunks=[{"audio": AUDIO_BYTES, "content_type": "audio/wav", "engine": "pyttsx3", "duration_seconds": 1.25}],
-        ):
-            raise RuntimeError("fixture speech audio did not persist")
-    finally:
-        coordinator.close(timeout_seconds=5)
+    # Replay the synthetic pre-retirement rows, including the original serialized
+    # artifact and speech hash. A current writer would conceal decoder regressions.
+    fixture = Path(__file__).with_name("fixtures") / "historical_briefing.json"
+    rows = json.loads(fixture.read_text(encoding="utf-8"))
+    rows["briefing_speech_audio_chunks"][0]["audio_blob"] = AUDIO_BYTES
+    # Commit and close before fingerprinting so process exit cannot checkpoint
+    # the briefing rows from the WAL into the already-hashed database.
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        for table, records in rows.items():
+            for row in records:
+                columns = ", ".join(row)
+                placeholders = ", ".join("?" for _ in row)
+                connection.execute(
+                    f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(row.values())
+                )
 
     vault_destination = (profile.parent / "external-context-vault").resolve()
     vault_destination.mkdir(parents=True, exist_ok=True)
@@ -290,6 +204,10 @@ def seed(profile: Path) -> dict[str, Any]:
     (profile / "config.json").write_text(json.dumps({"fixture": "data_import_rehearsal"}, indent=2) + "\n", encoding="utf-8")
     (profile / "config.local.json").write_text(json.dumps({
         "context_vault": {"path": str(vault_destination)},
+        "ask_apex": {
+            "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
+            "local": {"personal_context_enabled": True},
+        },
         "llama_cpp": {
             "enabled": False,
             "managed": False,
@@ -331,7 +249,7 @@ def seed(profile: Path) -> dict[str, Any]:
         "knowledge_source_id": str(source.id),
         "action_id": action_id,
         "report_id": str(report.report.id),
-        "briefing_session_id": str(session.id),
+        "briefing_session_id": rows["briefing_sessions"][0]["id"],
         "vault_destination": str(vault_destination),
         "credential_sha256": hashlib.sha256(EXPECTED_CREDENTIAL.encode()).hexdigest(),
         "microsoft_cache_sha256": _hash(microsoft_cache_path),
@@ -424,16 +342,27 @@ def verify(profile: Path) -> dict[str, Any]:
         raise RuntimeError("local credential JSON did not survive import")
     local_config = json.loads((profile / "config.local.json").read_text(encoding="utf-8"))
     external_models = profile.parent / "external-models"
-    if local_config.get("ollama", {}).get("enabled") is not False:
+    # Upgrade smoke also verifies earlier fixtures in place, before any copy import.
+    agent = local_config.get("ask_apex", {})
+    if "llama_cpp" not in local_config:
+        if (
+            "selected_model" not in agent
+            or agent["selected_model"] is not None
+            or "local" in agent
+            or agent.get("cloud", {}).get("personal_context_enabled")
+        ):
+            raise RuntimeError("retired model or private context migrated to cloud")
+    if local_config.get("ollama", {}).get("enabled", False) is not False:
         raise RuntimeError("rehearsal profile did not disable operator-local Ollama discovery")
     for key, name, expected_bytes in (
         ("executable_path", "llama-server.exe", b"synthetic external model server reference"),
         ("preset_path", "apex-local-models.preset.ini", b"# synthetic fixture preset\n"),
     ):
-        expected_reference = str((external_models / name).resolve())
         external_path = external_models / name
-        if local_config.get("llama_cpp", {}).get(key) != expected_reference or not external_path.is_file() or external_path.read_bytes() != expected_bytes:
-            raise RuntimeError(f"external model reference was not preserved: {key}")
+        if "llama_cpp" in local_config and local_config["llama_cpp"].get(key) != str(external_path.resolve()):
+            raise RuntimeError(f"external model reference changed: {key}")
+        if not external_path.is_file() or external_path.read_bytes() != expected_bytes:
+            raise RuntimeError(f"external model file was not preserved: {key}")
     for relative, expected in (
         ("weights/fastembed/fixture-model.bin", FASTEMBED_FIXTURE_BYTES),
         ("core/weights/kokoro/fixture-model.bin", b"managed kokoro fixture bytes"),

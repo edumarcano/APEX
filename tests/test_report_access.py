@@ -52,12 +52,6 @@ class ReportReadAccessTests(unittest.TestCase):
             cloud=False, local=True
         )
 
-        self.assertEqual(
-            report_read_availability(
-                model_id="gemma-4-E2B-Q4_K_M.gguf", partition="production"
-            ),
-            (True, None),
-        )
         allowed, reason = report_read_availability(
             model_id="z-ai/glm-5.3-flash", partition="production"
         )
@@ -150,86 +144,12 @@ class ReportReadAccessTests(unittest.TestCase):
                 "production", "z-ai/glm-5.3-flash", True
             ),
             ReportReadExecutionContext(
-                "production", "gemma-4-E2B-Q4_K_M.gguf", True
+                "production", "gemini-helium", True
             ),
         )
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(invoke, contexts))
         self.assertCountEqual(
             results,
-            ["z-ai/glm-5.3-flash", "gemma-4-E2B-Q4_K_M.gguf"],
+            ["z-ai/glm-5.3-flash", "gemini-helium"],
         )
-
-    def test_query_admission_uses_trusted_partition_not_payload_partition(self) -> None:
-        from core.agent.types import AgentQueryRequest, ToolSelectionDiagnostics
-        from core.api.cortex import query_agent
-
-        settings = mock.Mock()
-        settings.ask_apex.enabled = True
-        settings.user_designation = ""
-        settings.agent_display_name = ""
-        conversation = mock.Mock()
-        conversation.partition.return_value = "production"
-        with (
-            mock.patch("core.api.cortex.DEMO_MODE", True),
-            mock.patch("core.api.cortex.is_dev_mode", return_value=True),
-            mock.patch("core.api.cortex.get_settings_store") as store,
-            mock.patch("core.api.cortex.resolve_selected_tools") as select_tools,
-            mock.patch("core.api.cortex.make_report_read_context") as make_context,
-            mock.patch(
-                "core.conversations.get_conversation_service",
-                return_value=conversation,
-            ),
-        ):
-            store.return_value.get_snapshot.return_value = settings
-            select_tools.return_value = mock.Mock(
-                failures=[], descriptors=[], diagnostics=ToolSelectionDiagnostics()
-            )
-            query_agent(
-                AgentQueryRequest(
-                    prompt="hello",
-                    model_id="openai/gpt-6-luna",
-                    history_partition="sandbox",
-                )
-            )
-
-        conversation.partition.assert_called_once_with()
-        make_context.assert_called_once_with(
-            model_id="openai/gpt-6-luna", partition="production"
-        )
-
-    def test_query_without_conversation_service_keeps_existing_execution_path(self) -> None:
-        from core.agent.types import AgentQueryRequest, ToolSelectionDiagnostics
-        from core.api.cortex import query_agent
-
-        settings = mock.Mock()
-        settings.ask_apex.enabled = True
-        settings.user_designation = ""
-        settings.agent_display_name = ""
-        with (
-            mock.patch("core.api.cortex.DEMO_MODE", True),
-            mock.patch("core.api.cortex.is_dev_mode", return_value=True),
-            mock.patch("core.api.cortex.get_settings_store") as store,
-            mock.patch("core.api.cortex.resolve_selected_tools") as select_tools,
-            mock.patch("core.api.cortex.make_report_read_context") as make_context,
-            mock.patch(
-                "core.conversations.get_conversation_service",
-                side_effect=RuntimeError("not initialized"),
-            ),
-        ):
-            store.return_value.get_snapshot.return_value = settings
-            select_tools.return_value = mock.Mock(
-                failures=[], descriptors=[], diagnostics=ToolSelectionDiagnostics()
-            )
-            response = query_agent(
-                AgentQueryRequest(prompt="hello", model_id="openai/gpt-6-luna")
-            )
-
-        self.assertTrue(response.answer)
-        make_context.assert_called_once_with(
-            model_id="openai/gpt-6-luna", partition="unavailable"
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()

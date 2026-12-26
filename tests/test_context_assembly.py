@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from core.conversations.store import ConversationStore
 from core.context import ContextAssembler, ContextPolicy
 from core.knowledge.service import KnowledgeService
 from core.knowledge.store import KnowledgeStore, KnowledgeStoreError
@@ -22,14 +23,52 @@ class ContextAssemblyTests(unittest.TestCase):
         self.retrieval_store.initialize()
         self.knowledge_store = KnowledgeStore(path)
         self.knowledge_store.initialize()
-        self.retrieval = RetrievalService(self.retrieval_store, enabled=True)
+        self.conversations = ConversationStore(path)
+        self.conversations.initialize()
+        self.retrieval = RetrievalService(self.retrieval_store, self.conversations, enabled=True)
         self.knowledge = KnowledgeService(self.knowledge_store)
         self.assembler = ContextAssembler(self.retrieval, self.knowledge)
 
     def tearDown(self) -> None:
+        self.conversations.close()
         self.knowledge_store.close()
         self.retrieval_store.close()
         self.temp.cleanup()
+
+    def _index_chat(self, conversation_id, prompt, *, metadata=None, partition="production", scope=None):
+        self.conversations.create(
+            conversation_id=conversation_id, partition=partition, origin="hud", title="Sample",
+            agent="apex", selected_tool_names=None, tool_profile_id=None, project_scope_key=scope,
+        )
+        user, _, _, _ = self.conversations.begin_turn(
+            conversation_id=conversation_id, partition=partition, user_id=uuid4(), agent_id=uuid4(),
+            parent_id=None, prompt=prompt, agent="apex", selected_tool_names=None,
+            tool_profile_id=None, history_limit=5, project_scope_key=scope,
+            request_metadata={"runtime": "cloud", "provider": "gemini"} if metadata is None else metadata,
+        )
+        # Deliberately index even foreign hits in production to exercise the read boundary.
+        self.retrieval.index_messages([user], partition="production")
+        return user
+
+    def test_only_canonical_unscoped_cloud_messages_survive_stale_index_entries(self) -> None:
+        self._index_chat(uuid4(), "needle sandbox", partition="sandbox")
+        self._index_chat(uuid4(), "needle scoped", scope="all")
+        self._index_chat(uuid4(), "needle local", metadata={"runtime": "local", "provider": "ollama"})
+        self._index_chat(uuid4(), "needle ambiguous", metadata={})
+        self._index_chat(uuid4(), "needle briefing", metadata={"briefing_session_id": str(uuid4())})
+        allowed = self._index_chat(uuid4(), "needle allowed")
+        self.retrieval_store.upsert_item(RetrievalItem(
+            namespace="conversation", source_type="message", source_id=str(allowed.id),
+            partition="production", conversation_id=str(allowed.conversation_id), message_id=str(allowed.id),
+            role="user", timestamp=allowed.created_at.isoformat(), locator="stale", content_hash="stale",
+            text="needle stale",
+        ))
+        bundle = self.assembler.assemble(
+            prompt="needle", conversation_id=uuid4(), policy=ContextPolicy("apex", "production", True),
+        )
+        self.assertEqual([item.source_id for item in bundle.references], [str(allowed.id)])
+        self.assertIn("needle allowed", bundle.rendered)
+        self.assertNotIn("stale", bundle.rendered)
 
     def test_policy_blocks_context_outside_enabled_production(self) -> None:
         conversation_id = uuid4()
@@ -54,18 +93,8 @@ class ContextAssemblyTests(unittest.TestCase):
     def test_assembles_other_conversations_and_active_personal_context(self) -> None:
         current = uuid4()
         other = uuid4()
-        self.retrieval_store.upsert_item(RetrievalItem(
-            namespace="conversation", source_type="message", source_id="other-message",
-            partition="production", conversation_id=str(other), message_id="other-message",
-            role="user", timestamp="2026-01-01T00:00:00+00:00",
-            locator=f"conversation/{other}/message/other-message", content_hash="other", text="Project Alpha uses SQLite.",
-        ))
-        self.retrieval_store.upsert_item(RetrievalItem(
-            namespace="conversation", source_type="message", source_id="current-message",
-            partition="production", conversation_id=str(current), message_id="current-message",
-            role="user", timestamp="2026-01-01T00:00:00+00:00",
-            locator=f"conversation/{current}/message/current-message", content_hash="current", text="Project Alpha hidden current branch.",
-        ))
+        self._index_chat(other, "Project Alpha uses SQLite.")
+        self._index_chat(current, "Project Alpha hidden current branch.")
         source = self.knowledge_store.create_source(kind="manual", partition="production", locator="manual/test", original_text="Project Alpha preference")
         record = self.knowledge_store.create_record(partition="production", kind="preference", text="Project Alpha prefers concise plans.", source_ids=[source.id])
 
@@ -84,22 +113,7 @@ class ContextAssemblyTests(unittest.TestCase):
     def test_bounds_conversation_and_personal_record_counts(self) -> None:
         current = uuid4()
         for idx in range(5):
-            other_id = uuid4()
-            self.retrieval_store.upsert_item(
-                RetrievalItem(
-                    namespace="conversation",
-                    source_type="message",
-                    source_id=f"msg-{idx}",
-                    partition="production",
-                    conversation_id=str(other_id),
-                    message_id=f"msg-{idx}",
-                    role="user",
-                    timestamp="2026-01-01T00:00:00+00:00",
-                    locator=f"conversation/{other_id}/message/msg-{idx}",
-                    content_hash=f"hash-{idx}",
-                    text=f"Topic Beta conversation excerpt number {idx}",
-                )
-            )
+            self._index_chat(uuid4(), f"Topic Beta conversation excerpt number {idx}")
 
         source = self.knowledge_store.create_source(
             kind="manual",
@@ -143,22 +157,7 @@ class ContextAssemblyTests(unittest.TestCase):
     def test_token_limit_and_truncation(self) -> None:
         current = uuid4()
         other = uuid4()
-        large_text = "word " * 5000  # ~5000 tokens, exceeds 1500 limit
-        self.retrieval_store.upsert_item(
-            RetrievalItem(
-                namespace="conversation",
-                source_type="message",
-                source_id="large-msg",
-                partition="production",
-                conversation_id=str(other),
-                message_id="large-msg",
-                role="user",
-                timestamp="2026-01-01T00:00:00+00:00",
-                locator=f"conversation/{other}/message/large-msg",
-                content_hash="large-hash",
-                text=large_text,
-            )
-        )
+        self._index_chat(other, "word " * 5000)
 
         bundle = self.assembler.assemble(
             prompt="word",
@@ -426,13 +425,7 @@ class ContextAssemblyTests(unittest.TestCase):
         record = self.knowledge_store.create_record(
             partition="production", kind="fact", text="Unverifiable personal claim.", source_ids=[source.id],
         )
-        self.retrieval_store.upsert_item(RetrievalItem(
-            namespace="conversation", source_type="message", source_id="survives-read-error",
-            partition="production", conversation_id=str(other), message_id="survives-read-error",
-            role="user", timestamp="2026-09-10T00:00:00+00:00",
-            locator=f"conversation/{other}/message/survives-read-error", content_hash="survives-read-error",
-            text="Conversation context survives a knowledge read error.",
-        ))
+        self._index_chat(other, "Conversation context survives a knowledge read error.")
         original_get_record = self.knowledge.get_record
 
         def unavailable_record(record_id, *, partition: str):
@@ -462,13 +455,7 @@ class ContextAssemblyTests(unittest.TestCase):
         record = self.knowledge_store.create_record(
             partition="production", kind="fact", text="Claim with unavailable review state.", source_ids=[source.id],
         )
-        self.retrieval_store.upsert_item(RetrievalItem(
-            namespace="conversation", source_type="message", source_id="survives-pending-error",
-            partition="production", conversation_id=str(other), message_id="survives-pending-error",
-            role="user", timestamp="2026-09-10T00:00:00+00:00",
-            locator=f"conversation/{other}/message/survives-pending-error", content_hash="survives-pending-error",
-            text="Conversation context survives a pending-review read error.",
-        ))
+        self._index_chat(other, "Conversation context survives a pending-review read error.")
 
         with patch.object(
             self.knowledge, "pending_reviews_for_record",
@@ -530,161 +517,24 @@ class ContextAssemblyTests(unittest.TestCase):
         self.assertIn("Configured storage layer operates in loopback mode.", bundle.rendered)
         self.assertIn(str(record.id), [r.source_id for r in bundle.references])
 
-    def test_tool_preflight_retrieved_context_tokens(self) -> None:
-        from core.api.cortex import build_tool_preflight
-        from core.api.models import ToolPreflightRequest
-        from core.settings.models import (
-            AgentSettingsPatch,
-            CloudSettingsPatch,
-            SettingsPatch,
+    def test_unselected_model_disables_personal_context_even_with_cloud_consent(self) -> None:
+        from core.settings.models import AgentSettings, CloudSettings
+        from types import SimpleNamespace
+
+        settings = SimpleNamespace(ask_apex=AgentSettings(
+            selected_model=None, cloud=CloudSettings(personal_context_enabled=True),
+        ))
+        policy = ContextPolicy.from_settings(agent="apex", partition="production", settings=settings)
+        self.assertFalse(policy.permits_retrieval)
+        explicit = ContextPolicy.from_settings(
+            agent="apex", partition="production", settings=settings, model_id="gemini-helium"
         )
-        from core.settings import get_settings_store
-
-        store = get_settings_store()
-        initial_snap = store.get_snapshot()
-        try:
-            # Opt-in enabled for cloud execution.
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model="gemini-helium",
-                        cloud=CloudSettingsPatch(
-                            personal_context_enabled=True
-                        )
-                    )
-                )
-            )
-            resp_enabled = build_tool_preflight(
-                ToolPreflightRequest(
-                    agent="apex",
-                    prompt="Hello world",
-                )
-            )
-            self.assertEqual(resp_enabled.breakdown.retrieved_context, 1500)
-
-            # Opt-in disabled for cloud execution.
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model="gemini-helium",
-                        cloud=CloudSettingsPatch(
-                            personal_context_enabled=False
-                        )
-                    )
-                )
-            )
-            resp_disabled = build_tool_preflight(
-                ToolPreflightRequest(
-                    agent="apex",
-                    prompt="Hello world",
-                )
-            )
-            self.assertEqual(resp_disabled.breakdown.retrieved_context, 0)
-        finally:
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model=initial_snap.ask_apex.selected_model,
-                        cloud=CloudSettingsPatch(
-                            personal_context_enabled=initial_snap.ask_apex.cloud.personal_context_enabled
-                        )
-                    )
-                )
-            )
-
-    def test_local_model_retrieval_policy_limits_and_preflight(self) -> None:
-        from core.settings import get_settings_store
-        from core.settings.models import (
-            AgentSettingsPatch,
-            LocalSettingsPatch,
-            SettingsPatch,
-        )
-        from core.api.cortex import build_tool_preflight
-        from core.api.models import ToolPreflightRequest
-
-        store = get_settings_store()
-        initial_snap = store.get_snapshot()
-        try:
-            # Opt-in enabled for local execution
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model="gemma-4-E2B-Q4_K_M.gguf",
-                        local=LocalSettingsPatch(
-                            personal_context_enabled=True,
-                        ),
-                    )
-                )
-            )
-            policy = ContextPolicy.from_settings(
-                agent="apex",
-                partition="production",
-                settings=store.get_snapshot(),
-                model_id="gemma-4-E2B-Q4_K_M.gguf",
-            )
-            self.assertEqual(policy.max_retrieved_tokens, 400)
-            self.assertEqual(policy.max_conversation_excerpts, 1)
-            self.assertEqual(policy.max_personal_records, 2)
-
-            resp_enabled = build_tool_preflight(
-                ToolPreflightRequest(
-                    agent="apex",
-                    prompt="Check local context limit",
-                    model_id="gemma-4-E2B-Q4_K_M.gguf",
-                )
-            )
-            self.assertEqual(resp_enabled.breakdown.retrieved_context, 400)
-
-            # Opt-in disabled for local execution
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model="gemma-4-E2B-Q4_K_M.gguf",
-                        local=LocalSettingsPatch(
-                            personal_context_enabled=False,
-                        ),
-                    )
-                )
-            )
-            resp_disabled = build_tool_preflight(
-                ToolPreflightRequest(
-                    agent="apex",
-                    prompt="Check local context limit",
-                    model_id="gemma-4-E2B-Q4_K_M.gguf",
-                )
-            )
-            self.assertEqual(resp_disabled.breakdown.retrieved_context, 0)
-        finally:
-            store.apply_patch(
-                SettingsPatch(
-                    ask_apex=AgentSettingsPatch(
-                        selected_model=initial_snap.ask_apex.selected_model,
-                        local=LocalSettingsPatch(
-                            personal_context_enabled=initial_snap.ask_apex.local.personal_context_enabled,
-                        ),
-                    )
-                )
-            )
+        self.assertTrue(explicit.permits_retrieval)
 
     def test_personal_records_prioritized_over_conversation_under_tight_budget(self) -> None:
         current = uuid4()
         other = uuid4()
-        # Add conversation hit that takes ~350 tokens
-        self.retrieval_store.upsert_item(
-            RetrievalItem(
-                namespace="conversation",
-                source_type="message",
-                source_id="msg-large",
-                partition="production",
-                conversation_id=str(other),
-                message_id="msg-large",
-                role="user",
-                timestamp="2026-01-01T00:00:00+00:00",
-                locator=f"conversation/{other}/message/msg-large",
-                content_hash="large-hash",
-                text="Earlier conversation detail " * 50,
-            )
-        )
+        self._index_chat(other, "Earlier conversation detail " * 50)
 
         source = self.knowledge_store.create_source(
             kind="manual",
@@ -704,7 +554,6 @@ class ContextAssemblyTests(unittest.TestCase):
             object_value="first",
         )
 
-        # Assemble with local policy (400 tokens)
         policy = ContextPolicy(
             agent="apex",
             partition="production",

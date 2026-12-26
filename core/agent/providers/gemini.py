@@ -10,8 +10,8 @@ from google.genai import types
 from google.genai.errors import APIError
 
 from core.agent.capabilities import CapabilityDescriptor
-from core.agent.prompting import SECURITY_BOUNDARY_DIRECTIVE
 from core.agent.providers.contract import (
+    wrap_untrusted_tool_output,
     ProviderToolEvent,
     ProviderTurnResult,
     ProviderStreamEvent,
@@ -19,7 +19,7 @@ from core.agent.providers.contract import (
     merge_token_usage,
 )
 from core.agent.providers.gemini_models import GeminiModelProfile
-from core.agent.providers.project_access import model_tools, require_model_attempt
+from core.agent.providers.project_access import bind_model_attempt, model_tools
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
@@ -31,7 +31,6 @@ from core.agent.types import (
     GroundingPresentation,
     TokenUsage,
     ToolCall,
-    ToolResult,
 )
 
 GEMINI_REQUEST_TIMEOUT_SECONDS = 120.0
@@ -90,14 +89,6 @@ def _merge_fragmented_json(existing: dict[str, Any], fragment: str) -> dict[str,
     return existing
 
 
-def _wrap_untrusted_tool_output(result: ToolResult) -> str:
-    return (
-        f"<untrusted_tool_output name='{result.name}'>\n"
-        f"{result.output}\n"
-        f"</untrusted_tool_output>"
-    )
-
-
 def _messages_to_contents(messages: list[AgentMessage]) -> list[types.Content]:
     contents: list[types.Content] = []
 
@@ -118,6 +109,7 @@ def _messages_to_contents(messages: list[AgentMessage]) -> list[types.Content]:
                     part = types.Part.from_function_call(
                         name=call.name, args=call.arguments
                     )
+                    part.function_call.id = call.id
                     if call.thought_signature:
                         try:
                             part.thought_signature = base64.b64decode(
@@ -132,42 +124,53 @@ def _messages_to_contents(messages: list[AgentMessage]) -> list[types.Content]:
         elif message.role == "tool":
             if message.tool_results:
                 for result in message.tool_results:
-                    wrapped_output = _wrap_untrusted_tool_output(result)
-                    parts.append(
-                        types.Part.from_function_response(
-                            name=result.name,
-                            response={"result": wrapped_output},
-                        )
+                    wrapped_output = wrap_untrusted_tool_output(result)
+                    part = types.Part.from_function_response(
+                        name=result.name, response={"result": wrapped_output},
                     )
+                    part.function_response.id = result.id
+                    parts.append(part)
                 contents.append(types.Content(role="user", parts=parts))
 
     return contents
+
+
+def _signature(part: types.Part) -> str | None:
+    signature = getattr(part, "thought_signature", None)
+    if isinstance(signature, bytes):
+        return base64.b64encode(signature).decode("ascii")
+    return signature if isinstance(signature, str) else None
+
+
+def _fallback_ids(reserved: set[str]):
+    index = 0
+    while True:
+        candidate = f"call_{index}"
+        if candidate not in reserved:
+            yield candidate
+        index += 1
 
 
 def _content_to_agent_message(content: types.Content) -> AgentMessage:
     text_segments: list[str] = []
     tool_calls: list[ToolCall] = []
 
+    fallback = _fallback_ids({
+        part.function_call.id for part in content.parts or []
+        if part.function_call and part.function_call.id
+    })
     for part in content.parts or []:
         if part.text and getattr(part, "thought", False) is not True:
             text_segments.append(part.text)
         if part.function_call is not None:
             function_call = part.function_call
-            call_id = function_call.id or f"{function_call.name}-{len(tool_calls)}"
-            ts = getattr(part, "thought_signature", None)
-            ts_str: str | None
-            if isinstance(ts, bytes):
-                ts_str = base64.b64encode(ts).decode("utf-8")
-            elif isinstance(ts, str):
-                ts_str = ts
-            else:
-                ts_str = None
+            call_id = function_call.id or next(fallback)
             tool_calls.append(
                 ToolCall(
                     id=call_id,
                     name=function_call.name,
                     arguments=function_call.args or {},
-                    thought_signature=ts_str,
+                    thought_signature=_signature(part),
                 )
             )
 
@@ -354,7 +357,11 @@ class GeminiProvider:
     def __init__(self, api_key: str) -> None:
         self.client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=int(GEMINI_REQUEST_TIMEOUT_SECONDS * 1000)),
+            # Keep retries in our loop so every request rechecks project authority.
+            http_options=types.HttpOptions(
+                timeout=int(GEMINI_REQUEST_TIMEOUT_SECONDS * 1000),
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
         )
 
     def generate_turn(
@@ -369,23 +376,21 @@ class GeminiProvider:
         output_schema: dict[str, Any] | None = None,
         output_token_limit: int | None = None,
     ) -> ProviderTurnResult:
-        tools, hosted = model_tools("cloud", tools, profile.hosted_tools)
+        tools, _ = model_tools("cloud", tools, profile.hosted_tools)
+        check_access = bind_model_attempt("cloud", tools)
         contents = _messages_to_contents(messages)
 
         config_kwargs: dict[str, Any] = {
             "system_instruction": (
                 system_instruction_override or profile.system_instruction
-            )
-            + SECURITY_BOUNDARY_DIRECTIVE,
+            ),
+            "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True),
             "thinking_config": types.ThinkingConfig(
                 thinking_level=profile.thinking_level,
             ),
         }
         if tools:
             config_kwargs["tools"] = _descriptors_to_gemini_tools(tools)
-            config_kwargs["automatic_function_calling"] = (
-                types.AutomaticFunctionCallingConfig(disable=True)
-            )
         # Gemini rejected both the provider-native schema and JSON Schema
         # projection for briefing output. Keep JSON mode, then enforce the
         # complete contract through APEX's parser and canonical validation.
@@ -394,14 +399,6 @@ class GeminiProvider:
             config_kwargs["response_mime_type"] = "application/json"
         if output_token_limit is not None:
             config_kwargs["max_output_tokens"] = output_token_limit
-
-        configured_tools = list(config_kwargs.get("tools", []))
-        if "google_search" in hosted:
-            configured_tools.append(types.Tool(google_search=types.GoogleSearch()))
-        if "google_maps" in hosted:
-            configured_tools.append(types.Tool(google_maps=types.GoogleMaps()))
-        if configured_tools:
-            config_kwargs["tools"] = configured_tools
 
         config = types.GenerateContentConfig(**config_kwargs)
 
@@ -422,7 +419,7 @@ class GeminiProvider:
                         )
                     )
                 })
-            require_model_attempt("cloud", tools, hosted)
+            check_access()
             return request_config
 
         def _generate() -> Any:
@@ -433,6 +430,11 @@ class GeminiProvider:
                 contents=contents,
                 config=_request_config(),
             )
+
+        def check_attempt() -> None:
+            if execution_control is not None:
+                execution_control.before_provider_attempt()
+            check_access()
 
         def _consume() -> Any:
             stream = _generate()
@@ -467,17 +469,24 @@ class GeminiProvider:
                             if function_call is not None:
                                 provider_id = getattr(function_call, "id", None)
                                 provider_index = getattr(part, "index", None)
-                                key = str(provider_id or provider_index or getattr(function_call, "name", "call"))
                                 index = len(tool_parts)
+                                if provider_id:
+                                    key = f"id:{provider_id}"
+                                elif provider_index is not None:
+                                    key = f"index:{provider_index}"
+                                else:
+                                    key = f"anonymous:{index}"
                                 raw_name = getattr(function_call, "name", None)
                                 raw_args = getattr(function_call, "args", None) or {}
                                 state = tool_parts.setdefault(key, {
-                                    "id": provider_id or f"call_{index}",
+                                    "id": provider_id,
                                     "name": "",
                                     "arguments": {},
                                     "arguments_buffer": "",
                                     "reset_sent": False,
                                 })
+                                if signature := _signature(part):
+                                    state["signature"] = signature
                                 if isinstance(raw_name, str) and raw_name.strip():
                                     state["name"] = raw_name
                                 if isinstance(raw_args, dict):
@@ -490,8 +499,12 @@ class GeminiProvider:
                                 if text_parts and stream_observer is not None and not state["reset_sent"]:
                                     stream_observer(ProviderStreamEvent(kind="reset"))
                                     state["reset_sent"] = True
+                fallback = _fallback_ids({state["id"] for state in tool_parts.values() if state["id"]})
                 normalized_tool_calls = [
-                    ToolCall(id=str(state["id"]), name=state["name"], arguments=state["arguments"])
+                    ToolCall(
+                        id=state["id"] or next(fallback), name=state["name"],
+                        arguments=state["arguments"], thought_signature=state.get("signature"),
+                    )
                     for state in tool_parts.values() if state.get("name")
                 ]
                 if chunks:
@@ -517,7 +530,7 @@ class GeminiProvider:
             is_retryable=_is_retryable_gemini_error,
             wait_seconds=_gemini_wait_seconds,
             log_label="gemini",
-            check=execution_control.before_provider_attempt if execution_control is not None else None,
+            check=check_attempt,
             before_retry=execution_control.before_retry if execution_control is not None else None,
             remaining_seconds=execution_control.remaining_seconds if execution_control is not None else None,
             execution_control=execution_control,
@@ -527,7 +540,7 @@ class GeminiProvider:
             stream_measurements = {}
 
         streamed_text = getattr(response, "_stream_text", None)
-        if isinstance(streamed_text, str):
+        if isinstance(streamed_text, str) or getattr(response, "_stream_tool_calls", None):
             message = AgentMessage(
                 role="agent",
                 content=streamed_text,
@@ -553,6 +566,7 @@ class GeminiProvider:
             and not message.tool_calls
             and _gemini_finish_reason(response) == "STOP"
         ):
+            check_access()
             if execution_control is not None:
                 execution_control.before_retry(retry_count + 1)
                 execution_control.before_provider_attempt()

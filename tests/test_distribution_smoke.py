@@ -780,6 +780,26 @@ class DistributionAssetManifestTests(unittest.TestCase):
             with self.assertRaises(assets.ProvisionError):
                 assets._write_fastembed_default_ref(cache, "qdrant/bge-small-en-v1.5-onnx-q", "2" * 40)
 
+    def test_notification_run_requires_demo_and_checks_the_submitted_run(self) -> None:
+        from scripts import smoke_desktop_shell as desktop
+
+        with (
+            patch.object(desktop, "_http_json", return_value={"demo_mode_active": False}),
+            patch.object(desktop, "_http_post_json") as post,
+        ):
+            with self.assertRaises(distribution.DistributionError):
+                distribution._completion_demo_run(10)
+            post.assert_not_called()
+        with (
+            patch.object(desktop, "_http_json", return_value={"demo_mode_active": True}),
+            patch.object(desktop, "_http_post_json", side_effect=[{"id": "chat"}, {"id": "run"}]) as post,
+            patch.object(desktop, "_wait_cortex_run", return_value={"id": "other", "status": "completed"}) as wait,
+        ):
+            with self.assertRaises(distribution.DistributionError):
+                distribution._completion_demo_run(10)
+            self.assertEqual(post.call_args.args[0], "/api/v1/cortex/conversations/chat/runs")
+            wait.assert_called_once_with("run", 10)
+
     def test_notification_history_delta_and_copy_require_exact_generic_text(self) -> None:
         old = {"records": ["<toast><text>old</text></toast>"]}
         new = {"records": ["<toast><text>old</text></toast>", "<toast><text>APEX</text><text>An APEX run has completed.</text></toast>"]}

@@ -137,7 +137,6 @@ export async function* streamRunEvents(
             const eventSequence = (isEnvelope && typeof rawData?.sequence === 'number' ? rawData.sequence : undefined)
               ?? parsed.id
               ?? (lastEventId + 1)
-            lastEventId = eventSequence
 
             const event: RunEvent = {
               sequence: eventSequence,
@@ -150,6 +149,11 @@ export async function* streamRunEvents(
               payload: (isEnvelope ? (rawData!.payload as Record<string, unknown>) : rawData) ?? {},
             }
 
+            if (event.run_id !== runId || !Number.isSafeInteger(eventSequence)) continue
+            // After cache eviction the server sends a durable, textless snapshot at zero.
+            if (event.type === 'run.snapshot' && eventSequence === 0) return
+            if (eventSequence <= lastEventId) continue
+            lastEventId = eventSequence
             options.onEvent?.(event)
             yield event
 

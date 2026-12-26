@@ -17,7 +17,7 @@ Home and the project workspaces share four color roles in [the HUD stylesheet](.
 | Role | Colors | Use |
 | --- | --- | --- |
 | Cobalt | `#3B82F6`, `#60A5FA` | Primary actions, active navigation and Start here |
-| Amber | `#F59E0B`, `#FBBF24` | Attention, Waiting, briefing readiness and the emblem core |
+| Amber | `#F59E0B`, `#FBBF24` | Attention, Waiting and the emblem core |
 | Violet | `#8B5CF6`, `#A78BFA` | Lynx |
 | Obsidian and slate | `#101725`, `#CBD5E1` | Controls, metadata and neutral states |
 
@@ -142,7 +142,9 @@ Put coverage next to the work it describes. **Manage projects** is available in 
 
 ## Lynx controls
 
-Keep the model selector and supported reasoning options beside the composer. Show the active scope above the conversation. Group source links with each briefing observation and keep coverage limits available in a disclosure.
+Keep the model selector and supported reasoning options beside the composer. Show the active scope above the conversation. Offer its shortcuts only on the empty screen and disable them while the user has a draft. Show an attached item with a remove control before sending. For read-only history, explain why and point to **New conversation**.
+
+Give the answer the same Markdown layout during streaming and after reload. Keep copy and retry secondary. When a turn has sources, group them under one collapsed **Sources consulted** disclosure. Show unavailable items without a link. Keep historical briefing evidence in its own reader.
 
 ## Motion and Accessibility
 

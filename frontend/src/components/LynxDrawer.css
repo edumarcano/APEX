@@ -55,7 +55,7 @@
   font-size: .8rem;
   color: #ded4f8;
 }
-.lynx-scope span, .lynx-history h3, .lynx-message strong {
+.lynx-scope span, .lynx-history h3, .lynx-message > strong {
   font: 600 .7rem/1.5 var(--font-mono, monospace);
   text-transform: uppercase;
   letter-spacing: .08em;
@@ -66,15 +66,15 @@
 .lynx-history { width: min(28%, 18rem); padding: 1rem; overflow: auto; border-right: var(--lynx-edge); }
 .lynx-history h3 { margin-bottom: .8rem; }
 .lynx-history button { text-align: left; display: block; width: 100%; padding: .6rem; border-radius: .5rem; overflow-wrap: anywhere; }
-.lynx-head button:hover, .lynx-history button:hover, .lynx-history button[aria-current=true],
-.lynx-prompts button:enabled:hover { background: #a77cff29; color: white; }
+.lynx-head button:hover, .lynx-history button:hover, .lynx-history button[aria-current=true] { background: #a77cff29; color: white; }
 .lynx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .lynx-log { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1.25rem max(1.25rem, (100% - 46rem) / 2); overflow-wrap: anywhere; }
 .lynx-welcome { padding-block: clamp(.5rem, 12dvh, 8rem); }
 .lynx-welcome h3 { margin: .9rem 0 .3rem; font-size: 1.35rem; font-weight: 600; }
 .lynx-welcome p, .lynx-log [role=status], .lynx-history p { color: #c5bdd8; font-size: .84rem; }
-.lynx-prompts { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: 1.2rem; }
-.lynx-prompts button, .lynx-item {
+.lynx-shortcuts { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.lynx-shortcuts button:enabled:hover { background: #a77cff29; color: white; }
+.lynx-shortcuts button, .lynx-item {
   border: 1px solid #b995ff4d;
   border-radius: 1rem;
   padding: .45rem .75rem;
@@ -82,9 +82,28 @@
   color: #e0d0ff;
   font-size: .8rem;
 }
-.lynx-message, .lynx-stream { margin: 0 0 1.4rem; white-space: pre-wrap; }
+.lynx-message { margin: 0 0 1.4rem; }
+.lynx-message > p { white-space: pre-wrap; }
+.lynx-answer { line-height: 1.65; user-select: text; }
+.lynx-answer > * + *, .lynx-answer li > p + p { margin-top: .7em; }
+.lynx-answer :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.35; margin-top: 1em; }
+.lynx-answer > :first-child { margin-top: .35em; }
+.lynx-answer h1 { font-size: 1.3em; }
+.lynx-answer h2 { font-size: 1.16em; }
+.lynx-answer :is(ul, ol) { padding-inline-start: 1.5em; list-style: disc; }
+.lynx-answer ol { list-style: decimal; }
+.lynx-answer .task-list-item { list-style: none; }
+.lynx-answer input { margin-inline-start: -1.35em; accent-color: #c6a8ff; }
+.lynx-answer blockquote { border-left: 2px solid #b995ff80; padding-left: .9em; color: #ded4f8; }
+.lynx-answer a { color: #d5bdff; text-decoration: underline; text-underline-offset: .18em; }
+.lynx-answer code { font: .92em/1.5 var(--font-mono, monospace); }
+.lynx-answer :not(pre) > code { padding: .12em .28em; background: #aa80ff21; border-radius: .25em; }
+.lynx-answer pre, .lynx-table { overflow-x: auto; max-width: 100%; }
+.lynx-answer pre { background: #08061270; padding: .8em; border-radius: .5rem; }
+.lynx-answer :is(th, td) { border: var(--lynx-edge); padding: .35em .6em; overflow-wrap: normal; }
+.lynx-answer th { background: #aa80ff21; text-align: start; }
 .lynx-message[data-role=user] { margin-left: 8%; padding: .85rem 1rem; border-radius: 1rem 1rem .2rem 1rem; background: #aa80ff21; }
-.lynx-message strong { color: #c6a8ff; }
+.lynx-message > strong { color: #c6a8ff; }
 .lynx-footer { width: min(100%, 46rem); margin: 0 auto; padding: .5rem 1rem 1rem; font-size: .8rem; }
 .lynx-footer > p, .lynx-item { margin-bottom: .5rem; color: #eddaff; }
 .lynx-footer [role=alert] { color: #ffbfc6; }
@@ -106,3 +125,9 @@
   .lynx-drawer[data-expanded=false][open] .lynx-panel { animation: lynx-slide .18s ease-out; }
 }
 @keyframes lynx-slide { from { transform: translateX(100%); } }
+
+.lynx-answer-actions { margin-top: .5rem; color: #c6badf; font-size: .875rem; }
+.lynx-answer-actions summary { cursor: pointer; padding-block: .35rem; }
+.lynx-answer-actions ul { list-style: none; padding: 0 0 0 1rem; margin: 0; }
+.lynx-answer-actions button { text-align: left; padding: .35rem .5rem .35rem 0; overflow-wrap: anywhere; }
+.lynx-answer-actions button:hover, .lynx-answer-actions summary:hover { color: white; text-decoration: underline; }

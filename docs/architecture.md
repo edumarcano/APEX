@@ -20,19 +20,19 @@ Before application startup, the host reserves the loopback socket and acquires a
 
 Managed control uses version 1 UTF-8 newline-delimited JSON with request correlation, a 64 KiB frame limit, and bounded queues. Ordinary Python and native-library output goes to stderr; stdout is reserved for protocol frames. The parent supplies a launch UUID and compares the child’s private readiness identity with [runtime identity](api.md#get-apiv1runtime) over HTTP before opening the interface. No HTTP shutdown endpoint is exposed.
 
-Parent-channel loss and explicit shutdown use the same bounded lifecycle path. The host advertises the configured application drain interval plus thirty seconds for HTTP task shutdown, dependency cleanup, and forced exit. If work cannot drain, it leaves dependencies and the profile lease intact until process termination. Forced cleanup targets explicitly registered managed llama.cpp children, preserving external services and browsers.
+Parent-channel loss and explicit shutdown use the same bounded lifecycle path. The host advertises the configured application drain interval plus thirty seconds for HTTP task shutdown, dependency cleanup, and forced exit. If work cannot drain, it leaves dependencies and the profile lease intact until process termination.
 
-Successful Cortex and Briefing runs can emit a private completion event after durable finalization. The event contains only instance identity, run identity, and completion status. Delivery failure does not change the committed run, and the completion event contains no location data.
+Successful Cortex runs can emit a private completion event after durable finalization. The event contains only instance identity, run identity, and completion status. Delivery failure does not change the committed run, and the completion event contains no location data.
 
 ## Desktop shell ownership
 
 The packaged Windows desktop application uses Tauri for native presentation and process supervision. The installed `apex-desktop.exe` loads the bundled React interface directly in WebView2 and owns one managed `apex-backend.exe` child on `127.0.0.1:8000`. The Tauri identifier remains `com.edumarcano.apex` so Windows retains the existing installed-app identity. The shell does not start the source launcher's static frontend server or a separate browser window. The source launcher keeps its existing browser workflow for development and standalone use.
 
-Before admitting API-dependent workspaces, the shell waits for its child and compares the private managed-start identity with `GET /api/v1/runtime`. A port conflict leaves the existing listener untouched and presents a retryable startup state. A child crash returns the shell to a recoverable state; retry must match a new managed backend identity. API requests, Cortex and Briefing streams, and cancellation continue through the existing HTTP contracts. The desktop layer does not own conversations, Briefing artifacts, Agent execution, or persistence.
+Before admitting API-dependent workspaces, the shell waits for its child and compares the private managed-start identity with `GET /api/v1/runtime`. A port conflict leaves the existing listener untouched and presents a retryable startup state. A child crash returns the shell to a recoverable state; retry must match a new managed backend identity. API requests, Cortex streams, and cancellation continue through the existing HTTP contracts. The desktop layer does not own conversations, Briefing artifacts, Agent execution, or persistence.
 
 The WebView uses the native application origin and scoped Tauri capabilities. Frontend platform-specific integrations stay behind the platform boundary; the browser presentation does not load native APIs. Closing the desktop window hides it to the tray and leaves the same backend and CLI available. Tray **Show** restores that window; tray **Quit** shuts down its owned backend through the bounded host lifecycle. A second native launch activates the existing window instead of starting another backend. The shell retains and restores window geometry.
 
-Startup and completion notifications are opt-in Runtime Settings stored in the private `desktop_preferences` control message. The native shell applies OS-level settings and reports OS failures separately from saved preferences. Completion notifications are derived only from successful committed Cortex or Briefing completions, deduplicated for the app session, and use the generic title `APEX` and body `An APEX run has completed.` A hidden or minimized session can show them; run text, identifiers, and provider details are not included.
+Startup and completion notifications are opt-in Runtime Settings stored in the private `desktop_preferences` control message. The native shell applies OS-level settings and reports OS failures separately from saved preferences. Completion notifications are derived only from successful committed Cortex completions, deduplicated for the app session, and use the generic title `APEX` and body `An APEX run has completed.` A hidden or minimized session can show them; run text, identifiers, and provider details are not included.
 
 ### Desktop first-run import
 
@@ -42,17 +42,17 @@ The native shell gates its first run on the selected data profile. It offers Fre
 
 After boot configuration loads, APEX opens Home from local project data. The Windows shell first verifies the backend identity and completes profile setup. A shared controller checks saved coverage and queues one opening pass for due production repositories after Home renders. Activity, pin history, project management and Settings load on demand. Lynx opens over the mounted workspace. If startup fails, retry loading Home. See [Presentation loading](../frontend/README.md#presentation-loading).
 
-FastAPI owns project data, connectors, settings, conversations, runs, tools, actions, knowledge, retrieval and briefing sessions. Its lifespan initializes services, recovers interrupted work, starts background workers and drains work before closing dependencies. Retrieval loads its optional embedding engine on demand and releases idle sessions after five minutes. Managed llama.cpp starts on demand and uses its own idle controls.
+FastAPI owns project data, connectors, settings, conversations, runs, tools, actions, knowledge, retrieval and briefing sessions. Its lifespan initializes services, recovers interrupted work, starts background workers and drains work before closing dependencies. Retrieval loads its optional embedding engine on demand and releases idle sessions after five minutes.
 
-The **APEX Agent** is the single built-in assistant, identified internally as `apex`. The **Cortex Engine** runs its model turns and tool loops. A model choice determines the provider or local runtime, context limits, reasoning controls, pricing, availability, and supported hosted tools. It does not change the Agent's identity. Naming and workspace definitions belong in [Identity and naming](identity-and-naming.md).
+The **APEX Agent** is the single built-in assistant, identified internally as `apex`. The **Cortex Engine** runs its model turns and tool loops. A model choice determines the provider, context limits, reasoning controls, pricing and availability. It does not change the Agent's identity. Naming and workspace definitions belong in [Identity and naming](identity-and-naming.md).
 
 <a id="telemetry-collection"></a>
 
 ## Project and Calendar evidence
 
-Lynx reads cached records for the selected project or **All projects**. The backend checks scope against the active partition and keeps conversation and briefing history separate for each selection. Cloud model access and external search each require [separate permission](privacy.md#lynx-and-project-data). A request without a project selection cannot read project records.
+Lynx reads cached records for the selected project or **All projects**. The backend checks scope against the active partition and keeps conversation and briefing history separate for each selection. Live answers require [project cloud access](privacy.md#lynx-and-project-data). A request without a project selection cannot read project records.
 
-Headless requests can use [Google Calendar](configuration.md#google-calendar-selection) when explicitly enabled. Project briefings use the project cache. The main API has no Classic telemetry routes.
+The standalone event reader can use [Google Calendar](configuration.md#google-calendar-selection) when explicitly enabled. The main API has no Classic telemetry routes.
 
 ## Conversations and model execution
 
@@ -63,23 +63,33 @@ Conversation turn
     -> resolved model, controls, and partition
     -> permitted context and tools
     -> Cortex Engine bounded model/tool loop
-    -> provider or local runtime
-    -> saved answer, execution metadata, and action evidence
+    -> cloud provider
+    -> saved answer, execution metadata and consulted sources
 ```
 
 Conversation storage owns prompts and answers. Request metadata records the model, provider, runtime, controls, and accepted production or sandbox partition. Idempotent replay uses those choices as well as the Agent identity. Once an asynchronous run is accepted, later settings changes affect subsequent requests rather than changing that run's execution choices.
 
-Provider profiles, tool defaults, hosted capabilities, and schema projections follow the effective request model, including an explicit override. Google AI Studio (Gemini), OpenRouter, and llama.cpp consume native streams even without a live browser observer. Providers own stream cleanup and bounded retries. Google AI Studio can recover an empty non-structured STOP result with one bounded unary call.
+Provider settings and schema projections follow the effective request model, including an explicit override. Google AI Studio (Gemini) and OpenRouter consume native streams even without a live browser observer. Providers own stream cleanup and bounded retries. Google AI Studio can recover an empty non-structured STOP result with one bounded unary call.
 
 ### Tools and actions
 
-Tool exposure depends on user selection, Agent policy, runtime availability, sandbox restrictions, risk controls, and MCP allowlists. An empty selection exposes no APEX-managed tools. Provider-hosted grounding is controlled separately from APEX and MCP tool schemas.
+The server admits a project scope and rechecks permission and tracking before reads and model attempts, including retries. New scoped turns can use five native reads. Unscoped turns have none. Saved restrictions can narrow access, including disabling all reads. MCP tools, provider grounding and connector calls stay outside Lynx.
+
+| Read | Cached evidence |
+| --- | --- |
+| `list_projects()` | Priorities, blockers, open counts and freshness within scope |
+| `read_desk(project_id)` | Desk order, roles, waiting reason and open pins |
+| `search_library(project_id, query, kind?)` | Matching pins, references, issues, pull requests and releases |
+| `read_item(project_id, kind, item_id)` | One pin, reference or cached GitHub item |
+| `read_activity(project_id, since?, until?)` | Recorded events within the last 56 days, using inclusive UTC dates |
 
 Lynx project tools are read-only. Historical action records retain their original provenance and checksums. Execution and verification belong to the action service, which records outcomes for later inspection.
 
-### Local inference
+### Conversation eligibility
 
-One coordinator permits a single local inference execution for llama.cpp. Before loading a model, it checks reachability, resident models, installed aliases, and resource gates. Context and reasoning changes apply to the next relevant request. Loading, switching, and unloading share the coordination boundary with inference.
+The store checks model provenance across all branches, including failed and interrupted turns. A briefing link takes precedence over model history. Only an empty unlinked conversation or a verified cloud conversation can continue. The coordinator checks eligibility before admission and the store checks again when saving the turn.
+
+The request includes completed exchanges from the selected parent chain, dropping older exchanges first to fit the budget. The server uses each shortcut's saved expansion and resolves the current attachment from its identity. See [Lynx and project data](privacy.md#lynx-and-project-data) for exclusions. Local embedding and retrieval remain independent of cloud generation.
 
 ### Runs and activity
 
@@ -89,42 +99,11 @@ SQLite stores run limits, token accounting, turn and tool counts, timings, stop 
 
 Server-Sent Events carry live status, answer deltas, tool activity, and measurements. Bounded process-local buffers support reconnect replay; disconnecting the browser does not cancel the run. These buffers do not survive a server restart.
 
-Completed conversation messages also retain a bounded, sanitized activity timeline. Saved history can show model and tool progress without reconstructing the live event stream. Activity excludes model reasoning and tool argument or result bodies; answer content and tool outputs have their own presentation paths.
+Unscoped answers can retain a bounded activity timeline without reasoning or tool payloads. Project answers retain source identities and short labels for the whole turn. The drawer checks current availability before navigating to a source.
 
 ## Briefing routes
 
-Briefings create durable sessions through a shared collection, comparison, synthesis, and artifact pipeline:
-
-```text
-Profile and explicit model choice
-    -> scoped project records or permitted unscoped evidence
-    -> comparison with presented source checkpoints
-    -> bounded investigation for Deep
-    -> synthesis and validation, or a no-change Catch Up result
-    -> canonical artifact, saved evidence, and linked conversation
-```
-
-Daily selects current evidence for an orientation. Catch Up compares current source state with compatible checkpoints from completed, presented sessions; different sources can use different prior sessions. Showing an artifact marks it as presented, which is separate from completing generation. When comparison finds no material changes and no synthesis candidates, Catch Up can save a no-change result without a model call.
-
-For unscoped briefings, accepted context, pending reviews, relevant external reports, and verified action outcomes enter evidence selection only when the selected runtime permits personal context and development mode is off. Pending proposals and reports keep their distinct trust labels. They do not become accepted knowledge by appearing in a briefing.
-
-The session stores the canonical artifact, observed evidence, coverage, comparison, model configuration, and limitations. Its opening conversation message is a rendered copy linked to that artifact. Follow-ups use normal conversation history and context policy, with a small, relevance-ranked slice of cited saved evidence inside the untrusted reference boundary and context budget. Personal-context-derived snapshots remain subject to the selected runtime's retrieval setting. The evidence inspector reads full saved snapshots on demand. Older sessions retain evidence captured from retired connectors.
-
-Briefings do not silently switch models when the requested model is unavailable or cannot fit a useful prompt. Cancellation, global execution limits, invalid synthesis after repair, and persistence errors do not produce a completed artifact. Demo mode supplies deterministic Daily and Catch Up fixtures; Deep is unavailable.
-
-### Deep investigation
-
-Deep inserts an investigation before synthesis using the shared Agent loop. It selects up to eight relevant read capabilities from current evidence, separately from the saved Agent tool profile. Policy, partition, connector availability, and MCP permissions are checked at selection and invocation. Write, destructive, and provider-hosted tools are excluded.
-
-The investigation prompt includes bounded current evidence and paired historical records with source roles, trust labels, and capture times. It permits at most four calls, 1,024 generated tokens per turn or the lower session output limit, and 180 seconds or half the remaining run time. Model and run limits reserve at least two turns for synthesis, including one repair. Local investigation releases its inference slot before synthesis acquires one.
-
-Selected read results become labeled evidence. The artifact records investigation status and limitations, while the raw investigation transcript is not persisted.
-
-### API and history
-
-The briefing API consists of `GET /api/v1/briefing-profiles` and the `/api/v1/briefing-sessions` routes. The CLI uses the same asynchronous API with origin `cli`; it does not call services or SQLite directly.
-
-The Agent's `get_briefing_history` tool reads at most five newest completed sessions with canonical artifacts from the active partition. It returns bounded content, profile and model identity, timestamps, presentation status, and limitations. Failed or incomplete sessions are excluded before applying the limit. The retired transcript-based briefing pipeline and routes are not supported.
+The [briefing session API](api.md#briefing-sessions) reads stored summaries, session details and captured evidence within the selected partition and scope. It does not run a model or refresh source data. Briefing conversations are read-only. A new chat starts without the saved artifact or its evidence.
 
 ## Personal context and review
 
@@ -134,9 +113,9 @@ Knowledge history records status changes, evidence links, corrections, conflict 
 
 Review proposals freeze source evidence, the proposed mutation, reason codes, and affected record, entity, and alias snapshots. Pending proposals stay outside retrieval. Acceptance uses the action executor and verifier, committing the knowledge mutation, history, retrieval synchronization, and decision in one SQLite write transaction. A stale decision must be refreshed before the operator decides again.
 
-Context assembly reloads retrieved records from the knowledge store before adding them to a prompt. Only active or explicitly conflicting records are eligible, so stale retrieval entries cannot restore superseded or retracted claims. Claims carry provenance, effective-time labels, and inspection references. A pending review marks the current claim as uncertain without inserting its proposed replacement into retrieved context. Briefing selection can include pending proposals separately, as described above.
+Only unscoped production requests with cloud personal context enabled can retrieve claims. Context assembly reloads retrieved records from the knowledge store before adding them to a prompt. Only active or explicitly conflicting records are eligible, so stale retrieval entries cannot restore superseded or retracted claims. Claims carry provenance, effective-time labels, and inspection references. A pending review marks the current claim as uncertain without inserting its proposed replacement into retrieved context.
 
-Retrieved context remains untrusted reference material and counts against the cloud or local context budget. The context API exposes current wording, original evidence, history, and review decisions separately.
+Retrieved context remains untrusted reference material and counts against the model context budget. The context API exposes current wording, original evidence, history, and review decisions separately.
 
 ## Context vault publication
 
@@ -150,7 +129,7 @@ SQLite retains ownership hashes, interrupted work, revisions, counts, timestamps
 
 External reports are immutable input, separate from accepted knowledge. Their store records receipt identity, partition, caller-claimed source label, and idempotency key. The separate `new`, `reviewed`, or `dismissed` disposition can change without modifying the report. Valid source-label syntax does not authenticate the caller.
 
-Reports are not indexed for general personal-context retrieval or promoted automatically. When personal-context policy permits, unscoped briefing selection can include at most three relevant, non-dismissed reports from the newest 50 candidates as untrusted evidence.
+Reports are not indexed for general personal-context retrieval or promoted automatically.
 
 Project Activity reads repository events independently of this store. Lynx has no report search or detail tools. The main API exposes no external report routes and the backend does not scan folders.
 

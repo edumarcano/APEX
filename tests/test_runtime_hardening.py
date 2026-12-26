@@ -40,15 +40,6 @@ class RunIdPropagationTests(unittest.TestCase):
             self.assertEqual(getattr(record, "run_id"), "log-run")
 
 class StableAgentErrorTests(unittest.TestCase):
-    def test_briefing_query_errors_hide_private_details(self) -> None:
-        with mock.patch(
-            "core.briefings.service.get_briefing_session_queries",
-            side_effect=RuntimeError("private-provider-detail"),
-        ):
-            result = agent_tools.get_briefing_history()
-        self.assertIn("error", result)
-        self.assertNotIn("private-provider-detail", str(result))
-
     def test_calendar_tool_does_not_return_provider_exception_text(self) -> None:
         from core.settings import CalendarSettings
 
@@ -68,6 +59,9 @@ class StableAgentErrorTests(unittest.TestCase):
         self.assertNotIn("private-provider-detail", str(result))
 
     def test_dispatcher_exception_is_stable_for_model_and_public_output(self) -> None:
+        from core.project_scope import ProjectAccess, ProjectScope, bind_project
+        self.enterContext(bind_project(ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock(), True)))
+        self.enterContext(mock.patch("core.project_scope._agent_settings")).return_value.sandbox_mode = False
         class Provider:
             def __init__(self) -> None:
                 self.calls = 0
@@ -98,8 +92,8 @@ class StableAgentErrorTests(unittest.TestCase):
                             tool_calls=[
                                 ToolCall(
                                     id="call-1",
-                                    name="get_briefing_history",
-                                    arguments={"limit": 1},
+                                    name="list_projects",
+                                    arguments={"days": 1},
                                 )
                             ],
                         )
@@ -125,7 +119,7 @@ class StableAgentErrorTests(unittest.TestCase):
             provider,
             cloud_profile,
             tools_dispatcher=failing_dispatcher,
-            selected_tools=[get_capability_descriptor("get_briefing_history")],  # type: ignore[list-item]
+            selected_tools=[get_capability_descriptor("list_projects")],  # type: ignore[list-item]
         )
 
         expected_error = {

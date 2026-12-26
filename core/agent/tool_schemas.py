@@ -26,40 +26,6 @@ def descriptor_to_openai_schema(
     }
 
 
-_LOCAL_READ_ONLY_TOOL_GUIDANCE = (
-    "Read-only; use directly when needed without asking for confirmation."
-)
-
-
-def project_descriptor_for_model(
-    model_id: str,
-    descriptor: CapabilityDescriptor,
-) -> CapabilityDescriptor:
-    """Return a model-specific schema without mutating registry state.
-
-    Local models benefit from explicit read-only guidance. The projection belongs
-    to the shared schema boundary so every Agent, catalog view, preflight estimate,
-    and provider turn uses the same descriptor.
-    """
-    projected = descriptor
-    from core.agent.model_catalog import get_model_profile
-
-    profile = get_model_profile(model_id)
-    if profile is None:
-        raise ValueError(f"Unknown model {model_id!r}")
-
-    if profile.runtime == "local" and projected.risk == "read":
-        projected = projected.model_copy(
-            update={
-                "description": (
-                    f"{_LOCAL_READ_ONLY_TOOL_GUIDANCE} "
-                    f"{projected.description}"
-                )
-            }
-        )
-    return projected
-
-
 def estimate_json_tokens(
     payload: Any,
     *,

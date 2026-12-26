@@ -18,7 +18,6 @@ from unittest import mock
 from uuid import uuid4
 
 from core.activity.store import ActivityStore
-from core.agent.model_catalog import DEFAULT_APEX_MODEL
 from core.briefings.store import BriefingSessionStore
 from core.config_documents import load_config_documents
 from core.conversations.store import ConversationStore
@@ -332,7 +331,7 @@ class DataImportTests(unittest.TestCase):
         self.assertIn("database_transport", {stage for stage, _completed, _total in progress})
         self.assertIn("database_backup", {stage for stage, _completed, _total in progress})
 
-    def test_known_config_paths_are_previewed_without_traversal_or_rewrite(self) -> None:
+    def test_only_active_config_paths_are_previewed(self) -> None:
         config = {
             "llama_cpp": {
                 "executable_path": str(self.base / "private" / "llama-server.exe"),
@@ -347,9 +346,12 @@ class DataImportTests(unittest.TestCase):
 
         self.assertIn("external_path_needs_review", preview["warnings"])
         labels = {item["path"] for item in preview["items"] if item["disposition"] == "retain_external"}
-        self.assertTrue({"Local model executable", "Local model preset", "Activity report folder"}.issubset(labels))
+        self.assertIn("Activity report folder", labels)
+        self.assertFalse({"Local model executable", "Local model preset"} & labels)
         self.engine.import_data(str(self.source), str(preview["preview_id"]))
-        self.assertEqual((self.destination / "config.local.json").read_text(encoding="utf-8"), raw_config)
+        imported = json.loads((self.destination / "config.local.json").read_text(encoding="utf-8"))
+        self.assertEqual(imported, {"activity_report_folder": config["activity_report_folder"]})
+        self.assertEqual((self.source / "config.local.json").read_text(encoding="utf-8"), raw_config)
 
     def test_interpolated_relative_credential_is_preserved_as_correction_warning(self) -> None:
         expression = "${HOME}/private/credentials.json"
@@ -392,7 +394,7 @@ class DataImportTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_checkout_snapshot_config_imports_as_empty_operator_layer(self) -> None:
+    def test_checkout_snapshot_retired_default_remains_unselected(self) -> None:
         self._mark_source_checkout()
         self._write_checkout_config(V2_0_0_CONFIG)
         preview = self.engine.preview(str(self.source))
@@ -402,10 +404,10 @@ class DataImportTests(unittest.TestCase):
         self.engine.import_data(str(self.source), str(preview["preview_id"]))
 
         imported = (self.destination / "config.json").read_text(encoding="utf-8")
-        self.assertEqual(imported, "{}\n")
+        self.assertEqual(json.loads(imported), {"ask_apex": {"selected_model": None}})
         defaults = Path(__file__).resolve().parents[1] / "config.json"
         merged = load_config_documents(defaults, self.destination / "config.json")
-        self.assertEqual(merged["ask_apex"]["selected_model"], DEFAULT_APEX_MODEL)
+        self.assertIsNone(merged["ask_apex"]["selected_model"])
 
     def test_checkout_config_keeps_only_real_edits(self) -> None:
         self._mark_source_checkout()
@@ -424,12 +426,12 @@ class DataImportTests(unittest.TestCase):
             imported,
             {
                 "agent_system_prompt": "Edited persona",
-                "ask_apex": {"cloud": {"effort": "high"}},
+                "ask_apex": {"selected_model": None, "cloud": {"effort": "high"}},
                 "operator_note": "kept",
             },
         )
 
-    def test_non_checkout_config_is_copied_verbatim(self) -> None:
+    def test_non_checkout_config_preserves_unrelated_fields(self) -> None:
         raw = json.dumps(V2_0_0_CONFIG, indent=2, ensure_ascii=False) + "\n"
         (self.source / "config.json").write_text(raw, encoding="utf-8")
         preview = self.engine.preview(str(self.source))
@@ -437,7 +439,41 @@ class DataImportTests(unittest.TestCase):
 
         self.engine.import_data(str(self.source), str(preview["preview_id"]))
 
-        self.assertEqual((self.destination / "config.json").read_text(encoding="utf-8"), raw)
+        imported = json.loads((self.destination / "config.json").read_text(encoding="utf-8"))
+        self.assertIsNone(imported["ask_apex"]["selected_model"])
+        self.assertEqual(imported["ask_apex"]["cloud"], V2_0_0_CONFIG["ask_apex"]["cloud"])
+        self.assertNotIn("agent_system_prompt", imported)
+
+    def test_import_policy_covers_the_live_cloud_catalog(self) -> None:
+        from core.agent.model_catalog import CLOUD_MODEL_PROFILES
+        from core.data_import.engine import _IMPORT_CLOUD_MODELS
+
+        self.assertEqual(_IMPORT_CLOUD_MODELS, set(CLOUD_MODEL_PROFILES))
+
+    def test_import_local_override_blocks_cloud_after_restart(self) -> None:
+        from core.settings import RuntimeSettingsStore, SettingsPatch
+
+        self._mark_source_checkout()
+        self._write_checkout_config({"ask_apex": {"selected_model": "gemini-3.7-flash"}})
+        (self.source / "config.local.json").write_text(json.dumps({
+            "ask_apex": {
+                "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
+                "local": {"personal_context_enabled": True},
+            },
+            "llama_cpp": {"managed": True, "executable_path": "missing"},
+        }), encoding="utf-8")
+        preview = self.engine.preview(str(self.source))
+        self.engine.import_data(str(self.source), str(preview["preview_id"]))
+        operator = self.destination / "config.json"
+        local = self.destination / "config.local.json"
+        self.assertEqual(json.loads(operator.read_text())["ask_apex"]["selected_model"], "gemini-helium")
+        self.assertEqual(json.loads(local.read_text()), {"ask_apex": {"selected_model": None}})
+        paths = dict(config_path=operator, local_config_path=local)
+        store = RuntimeSettingsStore(**paths)
+        store.apply_patch(SettingsPatch.model_validate({"ask_apex": {"enabled": False}}))
+        agent = RuntimeSettingsStore(**paths).get_snapshot().ask_apex
+        self.assertIsNone(agent.selected_model)
+        self.assertFalse(agent.cloud.personal_context_enabled)
 
     def test_checkout_config_changed_after_preview_is_source_changed(self) -> None:
         self._mark_source_checkout()

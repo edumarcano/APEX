@@ -9,13 +9,10 @@ from google.genai.errors import APIError
 
 from core.agent.capabilities import CapabilityDescriptor
 from core.agent.catalog import (
-    model_id_for_local_model_ref,
     build_provider_profile,
-    known_local_model_refs,
     resolve_effort,
 )
-from core.agent.local_runtime.contract import LocalModelProfile, LocalModelRef
-from core.agent.loop import is_local_profile, run_agent_loop
+from core.agent.loop import run_agent_loop
 from core.agent.pricing import (
     PRICING_VERSION,
     _MODEL_RATES,
@@ -26,13 +23,12 @@ from core.agent.providers.contract import (
     ProviderStreamEvent,
     ProviderToolEvent,
     ProviderTurnResult,
-    is_local_inference_provider,
     merge_token_usage,
     resolve_inference_provider,
 )
 from core.agent.providers.gemini import GeminiProvider
 from core.agent.providers.retries import call_with_bounded_retries
-from core.agent.types import AgentMessage, AgentQueryRequest, TokenUsage, ToolCall, ToolResult
+from core.agent.types import AgentMessage, AgentQueryRequest, TokenUsage, ToolCall
 
 
 from core.agent.model_catalog import get_model_profile
@@ -43,11 +39,6 @@ def _concrete_profile(model_id: str = "openai/gpt-6-luna"):
     native = resolve_effort(model_profile, None)
     return build_provider_profile(
         native_effort=native,
-        local_reasoning_mode=(
-            "none"
-            if model_profile.runtime == "local"
-            else None
-        ),
         model_id=model_id,
     )
 
@@ -63,148 +54,6 @@ class ProviderContractTests(unittest.TestCase):
         self.assertEqual(
             resolve_inference_provider(_concrete_profile("z-ai/glm-5.3-flash")), "openrouter"
         )
-        self.assertEqual(
-            resolve_inference_provider(_concrete_profile("gemma-4-E2B-Q4_K_M.gguf")), "llama_cpp"
-        )
-
-    def test_local_profile_markers_and_runtime_ids(self) -> None:
-        profile = _concrete_profile("gemma-4-E2B-Q4_K_M.gguf")
-        self.assertIsInstance(profile, LocalModelProfile)
-        self.assertTrue(is_local_inference_provider(profile.provider))
-        self.assertTrue(profile.runtime_model_id)
-        self.assertTrue(profile.api_model)
-
-        self.assertIn(
-            profile.default_context_window,
-            profile.allowed_context_windows,
-        )
-        self.assertGreaterEqual(
-            profile.maximum_context_window,
-            max(profile.allowed_context_windows),
-        )
-        self.assertTrue(
-            set(profile.high_resource_context_options).issubset(
-                profile.allowed_context_windows
-            )
-        )
-        self.assertIn(profile.reasoning_mode, profile.supported_reasoning_modes)
-        for context_window in profile.allowed_context_windows:
-            selected = build_provider_profile(
-                native_effort=None,
-                local_context_window=context_window,
-                local_reasoning_mode=profile.reasoning_mode,
-                model_id=profile.api_model,
-            )
-            self.assertEqual(selected.context_window, context_window)
-            self.assertEqual(
-                selected.high_resource,
-                context_window in profile.high_resource_context_options,
-            )
-
-        self.assertTrue(is_local_inference_provider("llama_cpp"))
-        self.assertFalse(is_local_inference_provider("gemini"))
-        self.assertFalse(is_local_inference_provider("openrouter"))
-
-    def test_local_model_refs_derive_from_concrete_profiles(self) -> None:
-        from core.agent.catalog import local_model_refs_for_model
-
-        for model_id in (
-            "gemma-4-E2B-Q4_K_M.gguf",
-        ):
-            profile = _concrete_profile(model_id)
-            self.assertTrue(is_local_profile(profile))
-            refs = local_model_refs_for_model(model_id)
-            self.assertTrue(refs)
-            selected = next(iter(refs))
-            self.assertEqual(selected.provider, profile.provider)
-            self.assertEqual(model_id_for_local_model_ref(selected), profile.api_model)
-
-        known = known_local_model_refs()
-        self.assertTrue(known)
-        self.assertIsNone(
-            model_id_for_local_model_ref(
-                LocalModelRef(provider="llama_cpp", model="unknown-model")
-            )
-        )
-
-    def test_local_reasoning_mode_reaches_llama_cpp_profile(self) -> None:
-        focused = build_provider_profile(
-            native_effort=None,
-            local_reasoning_mode="focused",
-            model_id="gemma-4-E2B-Q4_K_M.gguf",
-        )
-        self.assertEqual(focused.reasoning_mode, "focused")
-
-    def test_focused_llama_profiles_reserve_completion_headroom(self) -> None:
-        profile = build_provider_profile(
-            native_effort=None,
-            local_reasoning_mode="focused",
-            model_id="gemma-4-E2B-Q4_K_M.gguf",
-        )
-        self.assertEqual(
-            (profile.tool_select_max_tokens, profile.final_answer_max_tokens),
-            (1536, 1536),
-        )
-
-    def test_agent_loop_follows_local_policy_for_local_profile(self) -> None:
-        class FakeLocalProfile:
-            provider = "llama_cpp"
-            runtime = "local"
-            display_name = "Fake Local"
-            agent_version = "1.0"
-            api_model = "fake-local"
-            runtime_model_id = "fake-local"
-            max_tool_turns = 1
-            max_tool_calls = 1
-            context_window = 1024
-            generation_timeout = 10
-            ram_limit = 90.0
-            cpu_limit = 90.0
-            high_resource = False
-            system_instruction = "test"
-
-            def model_dump(self, *args: object, **kwargs: object) -> dict[str, object]:
-                return {"api_model": self.api_model}
-
-        profile = FakeLocalProfile()
-        self.assertTrue(is_local_profile(profile))
-
-        class Provider:
-            def generate_turn(
-                self,
-                messages,
-                tools,
-                _profile,
-                system_instruction_override=None,
-                *,
-                execution_control=None,
-                stream_observer=None,
-                output_schema=None,
-            ):
-                del (
-                    messages,
-                    system_instruction_override,
-                    execution_control,
-                    stream_observer,
-                    output_schema,
-                )
-                self.tools = tools
-                return ProviderTurnResult(
-                    message=AgentMessage(role="agent", content="ok"),
-                    usage=TokenUsage(input_tokens=1, output_tokens=1),
-                    provider_ms=1.0,
-                )
-
-        provider = Provider()
-        response = run_agent_loop(
-            AgentQueryRequest(prompt="hello", agent="apex"),
-            provider,
-            profile,  # type: ignore[arg-type]
-        )
-        self.assertEqual(provider.tools, [])
-        self.assertEqual(response.answer, "ok")
-        self.assertIsNone(response.error)
-        self.assertIsNotNone(response.local_context_usage)
 
     def test_loop_passes_the_operational_turn_contract_to_providers(self) -> None:
         class Control:
@@ -318,8 +167,8 @@ class ProviderContractTests(unittest.TestCase):
                             tool_calls=[
                                 ToolCall(
                                     id="call-1",
-                                    name="get_weather_forecast",
-                                    arguments={"days": 1},
+                                    name="list_projects",
+                                    arguments={},
                                 )
                             ],
                         ),
@@ -328,20 +177,27 @@ class ProviderContractTests(unittest.TestCase):
                         provider_ms=12.5,
                     )
                 return ProviderTurnResult(
-                    message=AgentMessage(role="agent", content="Clear skies."),
+                    message=AgentMessage(role="agent", content="No projects."),
                     resolved_model="gemini-helium-rev",
                     usage=TokenUsage(input_tokens=140, output_tokens=30, total_tokens=170),
                     provider_ms=8.0,
                 )
 
+        from core.agent.tools import project_descriptor
+        from core.project_scope import ProjectScope, admit_project, bind_project
+
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), MagicMock())))
         response = run_agent_loop(
-            AgentQueryRequest(prompt="Weather?", agent="apex"),
+            AgentQueryRequest(prompt="Projects?", agent="apex"),
             Provider(),
             profile,
-            tools_dispatcher=lambda _name, _args: {"summary": "clear"},
+            tools_dispatcher=lambda _name, _args: {"projects": []},
+            selected_tools=[project_descriptor("list_projects")],
         )
 
-        self.assertEqual(response.answer, "Clear skies.")
+        self.assertEqual(response.answer, "No projects.")
         self.assertEqual(response.resolved_model, "gemini-helium-rev")
         assert response.usage is not None
         self.assertEqual(response.usage.input_tokens, 240)
@@ -465,17 +321,6 @@ class PricingRegistryTests(unittest.TestCase):
         self.assertAlmostEqual(estimate.hosted_tool_cost or 0.0, 0.042, places=4)
         self.assertEqual(estimate.completeness, "partial")
         self.assertEqual(estimate.pricing_version, PRICING_VERSION)
-
-    def test_local_llama_cpp_models_are_zero_cost(self) -> None:
-        estimate = estimate_inference_cost(
-            model="gemma-4-E2B-Q4_K_M.gguf",
-            usage=TokenUsage(input_tokens=1000, output_tokens=200, total_tokens=1200),
-            provider="llama_cpp",
-        )
-        self.assertEqual(estimate.token_cost, 0.0)
-        self.assertEqual(estimate.hosted_tool_cost, 0.0)
-        self.assertEqual(estimate.total_cost, 0.0)
-        self.assertEqual(estimate.completeness, "complete")
 
     def test_cached_and_reasoning_tokens_are_not_charged_twice(self) -> None:
         estimate = estimate_inference_cost(

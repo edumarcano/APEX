@@ -21,10 +21,6 @@ import type {
   SettingsResponse,
   SettingsTimingFieldGroup,
   SettingsTimingRuntime,
-  ToolProfilesSettings,
-  ToolProfileSettings,
-  LlamaCppServerStatusResponse,
-  LocalReasoningMode,
   VoiceGender,
   VoiceMode,
 } from '../types/settings'
@@ -61,7 +57,6 @@ export function resolveAppliedAgentSelection(
     : false
 
   return {
-    runtime: settings.selected_model === settings.local.last_model ? 'local' : 'cloud',
     agent,
     modelId: settings.selected_model,
     effort: settings.cloud.effort,
@@ -82,11 +77,11 @@ export function resolveHistoryPartition(
   return usesSandboxHistory(devModeActive, sandboxMode) ? 'sandbox' : 'production'
 }
 
-const DEV_MODE_AGENT_SETTINGS_KEYS = new Set(['selected_model', 'cloud', 'local', 'sandbox_mode'])
+const DEV_MODE_AGENT_SETTINGS_KEYS = new Set(['selected_model', 'cloud', 'sandbox_mode'])
 
 /**
  * Keep session-only agent selection out of persisted DEV_MODE settings,
- * while allowing nested cloud and local preferences to remain configurable.
+ * while allowing nested cloud preferences to remain configurable.
  */
 export function filterAgentSettingsForDevMode(
   agentSettings: Record<string, unknown>,
@@ -108,7 +103,6 @@ const VALID_CLOUD_EFFORTS: readonly CloudEffort[] = [
 const VALID_TTS_ENGINES: readonly TtsEngine[] = ['google', 'kokoro', 'pyttsx3']
 const VALID_VOICE_GENDERS: readonly VoiceGender[] = ['male', 'female']
 const VALID_VOICE_MODES: readonly VoiceMode[] = ['off', 'manual', 'automatic']
-const VALID_LOCAL_REASONING_MODES: readonly LocalReasoningMode[] = ['none', 'focused']
 const VALID_MCP_STATUSES = [
   'configured',
   'connected',
@@ -131,13 +125,6 @@ function isCloudEffort(value: unknown): value is CloudEffort {
   )
 }
 
-function isLocalReasoningMode(value: unknown): value is LocalReasoningMode {
-  return (
-    typeof value === 'string' &&
-    (VALID_LOCAL_REASONING_MODES as readonly string[]).includes(value)
-  )
-}
-
 function isTtsEngine(value: unknown): value is TtsEngine {
   return typeof value === 'string' && (VALID_TTS_ENGINES as readonly string[]).includes(value)
 }
@@ -154,22 +141,6 @@ function isVoiceMode(value: unknown): value is VoiceMode {
   )
 }
 
-function parseHostedTools(value: unknown): RuntimeSettings['ask_apex']['cloud']['hosted_tools'] | null {
-  if (!isRecord(value)) {
-    return null
-  }
-  if (
-    typeof value.google_search !== 'boolean' ||
-    typeof value.google_maps !== 'boolean'
-  ) {
-    return null
-  }
-  return {
-    google_search: value.google_search,
-    google_maps: value.google_maps,
-  }
-}
-
 function parseCloudSettings(value: unknown): RuntimeSettings['ask_apex']['cloud'] | null {
   if (!isRecord(value)) {
     return null
@@ -180,36 +151,9 @@ function parseCloudSettings(value: unknown): RuntimeSettings['ask_apex']['cloud'
   if (!isCloudEffort(value.effort)) {
     return null
   }
-  const hostedTools = parseHostedTools(value.hosted_tools)
-  if (!hostedTools) {
-    return null
-  }
   return {
     last_model: value.last_model.trim(),
     effort: value.effort,
-    personal_context_enabled: value.personal_context_enabled === true,
-    hosted_tools: hostedTools,
-  }
-}
-
-function parseLocalSettings(value: unknown): RuntimeSettings['ask_apex']['local'] | null {
-  if (!isRecord(value)) {
-    return null
-  }
-  if (
-    typeof value.last_model !== 'string' ||
-    !value.last_model.trim() ||
-    typeof value.context_window !== 'number' ||
-    !Number.isInteger(value.context_window) ||
-    value.context_window <= 0 ||
-    !isLocalReasoningMode(value.reasoning_mode)
-  ) {
-    return null
-  }
-  return {
-    last_model: value.last_model.trim(),
-    context_window: value.context_window,
-    reasoning_mode: value.reasoning_mode,
     personal_context_enabled: value.personal_context_enabled === true,
   }
 }
@@ -247,35 +191,6 @@ function parseModules(value: unknown): ModulesSettings | null {
   }
 }
 
-function parseLlamaCppSettings(value: unknown): RuntimeSettings['llama_cpp'] | null {
-  if (!isRecord(value)) {
-    return null
-  }
-  if (typeof value.enabled !== 'boolean' || typeof value.host !== 'string') {
-    return null
-  }
-  if (!value.host.trim()) {
-    return null
-  }
-  const managed = value.managed === undefined ? false : value.managed
-  if (typeof managed !== 'boolean') {
-    return null
-  }
-  const executable_path =
-    value.executable_path === undefined ? '' : value.executable_path
-  const preset_path = value.preset_path === undefined ? '' : value.preset_path
-  if (typeof executable_path !== 'string' || typeof preset_path !== 'string') {
-    return null
-  }
-  return {
-    enabled: value.enabled,
-    managed,
-    host: value.host.trim().replace(/\/$/, ''),
-    executable_path,
-    preset_path,
-  }
-}
-
 function parseMicrosoftTodoSettings(value: unknown): RuntimeSettings['microsoft_todo'] | null {
   if (value === undefined) {
     return { reminder_list_id: '' }
@@ -307,44 +222,6 @@ function parseMcpSettings(value: unknown): McpSettings | null {
     enabled: value.enabled,
     servers: parsedServers as McpSettings['servers'],
   }
-}
-
-function parseToolProfiles(value: unknown): ToolProfilesSettings {
-  if (!isRecord(value)) {
-    return { custom_profiles: [], default_profile_by_runtime: {} }
-  }
-  const custom_profiles = Array.isArray(value.custom_profiles)
-    ? value.custom_profiles.flatMap((profile): ToolProfileSettings[] => {
-      if (!isRecord(profile)) return []
-      if (
-        typeof profile.id !== 'string' ||
-        typeof profile.name !== 'string' ||
-        typeof profile.description !== 'string' ||
-        !Array.isArray(profile.tool_names) ||
-        !profile.tool_names.every((name) => typeof name === 'string') ||
-        typeof profile.built_in !== 'boolean' ||
-        typeof profile.dynamic !== 'boolean'
-      ) {
-        return []
-      }
-      return [{
-        id: profile.id,
-        name: profile.name,
-        description: profile.description,
-        tool_names: profile.tool_names,
-        built_in: profile.built_in,
-        dynamic: profile.dynamic,
-      }]
-    })
-    : []
-  const defaults = isRecord(value.default_profile_by_runtime)
-    ? Object.fromEntries(
-      Object.entries(value.default_profile_by_runtime).filter(
-        ([runtime, profileId]) => typeof runtime === 'string' && typeof profileId === 'string',
-      ),
-    ) as Record<string, string>
-    : {}
-  return { custom_profiles, default_profile_by_runtime: defaults }
 }
 
 function parseFootballSettings(value: unknown): FootballSettings {
@@ -481,9 +358,6 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
   const calendar = parseCalendarSettings(value.calendar)
   const context_vault = parseContextVaultSettings(value.context_vault)
   const mcp = parseMcpSettings(value.mcp)
-  const hasToolProfiles = isRecord(value.tool_profiles)
-  const tool_profiles = parseToolProfiles(value.tool_profiles)
-  const llama_cpp = parseLlamaCppSettings(value.llama_cpp)
   const microsoft_todo = parseMicrosoftTodoSettings(value.microsoft_todo)
   const desktop = value.desktop === undefined
     ? { launch_on_startup: false, completion_notifications: false }
@@ -505,7 +379,6 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     !features ||
     !modules ||
     !mcp ||
-    !llama_cpp ||
     !microsoft_todo ||
     !desktop ||
     !device_context ||
@@ -526,12 +399,12 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
   if (typeof value.ask_apex.sandbox_mode !== 'boolean') {
     return null
   }
-  if (typeof value.ask_apex.selected_model !== 'string' || !value.ask_apex.selected_model.trim()) {
+  const selectedModel = value.ask_apex.selected_model
+  if (selectedModel !== null && (typeof selectedModel !== 'string' || !selectedModel.trim())) {
     return null
   }
   const cloud = parseCloudSettings(value.ask_apex.cloud)
-  const local = parseLocalSettings(value.ask_apex.local)
-  if (!cloud || !local) {
+  if (!cloud) {
     return null
   }
   if (
@@ -556,21 +429,17 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     context_vault,
     ask_apex: {
       allow_project_cloud: value.ask_apex.allow_project_cloud === true,
-      allow_project_search: value.ask_apex.allow_project_search === true,
       enabled: value.ask_apex.enabled,
-      selected_model: value.ask_apex.selected_model.trim(),
+      selected_model: selectedModel?.trim() ?? null,
       sandbox_mode: value.ask_apex.sandbox_mode,
       cloud,
-      local,
     },
-    ...(hasToolProfiles ? { tool_profiles } : {}),
     voice: {
       engine: value.voice.engine,
       gender: value.voice.gender,
       mode: value.voice.mode,
     },
     mcp,
-    llama_cpp,
     microsoft_todo,
     desktop,
     device_context,
@@ -612,33 +481,16 @@ export function cloneRuntimeSettings(settings: RuntimeSettings): RuntimeSettings
       ...settings.ask_apex,
       cloud: {
         ...settings.ask_apex.cloud,
-        hosted_tools: { ...settings.ask_apex.cloud.hosted_tools },
       },
-      local: { ...settings.ask_apex.local },
     },
-    ...(settings.tool_profiles
-      ? {
-          tool_profiles: {
-            custom_profiles: settings.tool_profiles.custom_profiles.map((profile) => ({
-              ...profile,
-              tool_names: [...profile.tool_names],
-            })),
-            default_profile_by_runtime: {
-              ...settings.tool_profiles.default_profile_by_runtime,
-            },
-          },
-        }
-      : {}),
     voice: { ...settings.voice },
     mcp: {
       enabled: settings.mcp.enabled,
       servers: {
         github: { ...settings.mcp.servers.github },
         brave: { ...settings.mcp.servers.brave },
-        alphavantage: { ...settings.mcp.servers.alphavantage },
       },
     },
-    llama_cpp: { ...settings.llama_cpp },
     microsoft_todo: { ...settings.microsoft_todo },
     desktop: { ...settings.desktop },
     device_context: { ...settings.device_context },
@@ -765,30 +617,13 @@ export function diffSettingsPatch(
 
   const agentSettings = diffSection(baseline.ask_apex, draft.ask_apex)
   if (agentSettings) {
-    patch.ask_apex = agentSettings
+    const { selected_model, ...changes } = agentSettings
+    patch.ask_apex = changes
+    if (selected_model) patch.ask_apex.selected_model = selected_model
     if (agentSettings.cloud) {
       const before = baseline.ask_apex.cloud
       const after = draft.ask_apex.cloud
-      const cloud = diffSection(before, after)
-      if (cloud?.hosted_tools) {
-        patch.ask_apex.cloud = { ...cloud, hosted_tools: diffSection(before.hosted_tools, after.hosted_tools) }
-      } else {
-        patch.ask_apex.cloud = cloud
-      }
-    }
-  }
-
-  if (JSON.stringify(baseline.tool_profiles) !== JSON.stringify(draft.tool_profiles)) {
-    const draftProfiles = draft.tool_profiles ?? {
-      custom_profiles: [],
-      default_profile_by_runtime: {},
-    }
-    patch.tool_profiles = {
-      custom_profiles: draftProfiles.custom_profiles.map((profile) => ({
-        ...profile,
-        tool_names: [...profile.tool_names],
-      })),
-      default_profile_by_runtime: { ...draftProfiles.default_profile_by_runtime },
+      patch.ask_apex.cloud = diffSection(before, after)
     }
   }
 
@@ -814,11 +649,6 @@ export function diffSettingsPatch(
     if (Object.keys(mcpServers).length > 0) {
       patch.mcp.servers = mcpServers
     }
-  }
-
-  const llamaCpp = diffSection(baseline.llama_cpp, draft.llama_cpp)
-  if (llamaCpp) {
-    patch.llama_cpp = llamaCpp
   }
 
   const microsoftTodo = diffSection(baseline.microsoft_todo, draft.microsoft_todo)
@@ -849,7 +679,6 @@ export function isSettingsPatchEmpty(patch: SettingsPatch): boolean {
     patch.ask_apex === undefined &&
     patch.voice === undefined &&
     patch.mcp === undefined &&
-    patch.llama_cpp === undefined &&
     patch.microsoft_todo === undefined &&
     patch.desktop === undefined &&
     patch.device_context === undefined
@@ -860,57 +689,12 @@ export function settingsAreEqual(a: RuntimeSettings, b: RuntimeSettings): boolea
   return isSettingsPatchEmpty(diffSettingsPatch(a, b))
 }
 
-export function buildSettingsTimingRuntime(input: {
-  briefingRunning: boolean
-  briefingStep: number | null
-  isSpeaking: boolean
-  isCortexQuerying: boolean
-}): SettingsTimingRuntime {
-  const step = input.briefingStep
-  const briefingActive = input.briefingRunning
-
-  return {
-    briefingActive,
-    briefingStep: step,
-    isSpeaking: input.isSpeaking,
-    isCortexQuerying: input.isCortexQuerying,
-  }
-}
-
 export function resolveEffectiveTiming(
   group: SettingsTimingFieldGroup,
   runtime: SettingsTimingRuntime,
 ): SettingsEffectiveTiming {
-  if (group === 'features' || group === 'modules' || group === 'football') {
-    return runtime.briefingActive ? 'Applies next briefing' : 'Active'
-  }
-
-  if (group === 'market') {
-    return 'Active'
-  }
-
-  if (group === 'calendar') {
-    return runtime.briefingActive ? 'Applies next briefing' : 'Active'
-  }
-
-  if (group === 'agent_queries') {
-    return runtime.isCortexQuerying ? 'Applies next response' : 'Active'
-  }
-
-  if (group === 'mcp' || group === 'llama_cpp') {
-    return 'Active'
-  }
-
-  // voice
-  if (runtime.isSpeaking) {
-    return 'Applies next delivery'
-  }
-
-  const step = runtime.briefingStep
-  if (step !== null && step >= 1 && step <= 3) {
-    return 'Applies this delivery'
-  }
-
+  if (group === 'agent_queries' && runtime.isCortexQuerying) return 'Applies next response'
+  if (group === 'voice' && runtime.isSpeaking) return 'Applies next delivery'
   return 'Active'
 }
 
@@ -956,41 +740,6 @@ export function parseMcpStatusResponse(body: unknown): McpStatusResponse | null 
     status: body.status as McpStatusResponse['status'],
     reason: body.reason,
     servers: servers as McpStatusResponse['servers'],
-  }
-}
-
-const VALID_LLAMA_CPP_SERVER_STATES = [
-  'disabled',
-  'external_connected',
-  'managed_running',
-  'starting',
-  'managed_stopped',
-  'startup_failed',
-] as const
-
-const VALID_LLAMA_CPP_OWNERSHIP = ['none', 'external', 'apex'] as const
-
-export function parseLlamaCppServerStatusResponse(
-  body: unknown,
-): LlamaCppServerStatusResponse | null {
-  if (
-    !isRecord(body) ||
-    typeof body.enabled !== 'boolean' ||
-    typeof body.managed !== 'boolean' ||
-    typeof body.ownership !== 'string' ||
-    !(VALID_LLAMA_CPP_OWNERSHIP as readonly string[]).includes(body.ownership) ||
-    typeof body.state !== 'string' ||
-    !(VALID_LLAMA_CPP_SERVER_STATES as readonly string[]).includes(body.state) ||
-    !(body.last_error === null || typeof body.last_error === 'string')
-  ) {
-    return null
-  }
-  return {
-    enabled: body.enabled,
-    managed: body.managed,
-    ownership: body.ownership as LlamaCppServerStatusResponse['ownership'],
-    state: body.state as LlamaCppServerStatusResponse['state'],
-    last_error: body.last_error,
   }
 }
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  buildSettingsTimingRuntime,
   cloneRuntimeSettings,
   defaultSandboxMode,
   diffSettingsPatch,
@@ -36,7 +35,6 @@ describe('assistant boot hydration', () => {
     response.settings.ask_apex.sandbox_mode = true
 
     expect(resolveAppliedAgentSelection(response, 'apex', true)).toEqual({
-      runtime: 'cloud',
       agent: 'apex',
       modelId: 'z-ai/glm-5.3-flash',
       effort: 'low',
@@ -49,7 +47,6 @@ describe('assistant boot hydration', () => {
     response.settings.ask_apex.sandbox_mode = false
 
     expect(resolveAppliedAgentSelection(response, 'apex', false)).toEqual({
-      runtime: 'cloud',
       agent: 'apex',
       modelId: 'z-ai/glm-5.3-flash',
       effort: 'low',
@@ -58,17 +55,15 @@ describe('assistant boot hydration', () => {
     expect(defaultSandboxMode(undefined)).toBe(true)
   })
 
-  it('keeps nested cloud and local preferences while filtering DEV_MODE selection fields', () => {
+  it('keeps nested cloud preferences while filtering DEV_MODE selection fields', () => {
     expect(filterAgentSettingsForDevMode({
-      selected_model: 'gemma-4-E2B-Q4_K_M.gguf',
+      selected_model: 'gemini-helium',
       sandbox_mode: true,
-      cloud: { effort: 'high', hosted_tools: { google_search: false } },
-      local: { context_window: 32768, reasoning_mode: 'focused' },
+      cloud: { effort: 'high' },
     })).toEqual({
-      selected_model: 'gemma-4-E2B-Q4_K_M.gguf',
+      selected_model: 'gemini-helium',
       sandbox_mode: true,
-      cloud: { effort: 'high', hosted_tools: { google_search: false } },
-      local: { context_window: 32768, reasoning_mode: 'focused' },
+      cloud: { effort: 'high' },
     })
   })
 
@@ -80,6 +75,19 @@ describe('assistant boot hydration', () => {
 })
 
 describe('settings response parsing', () => {
+  it('keeps an unselected model through hydration and unrelated changes despite prior cloud consent', () => {
+    const settings = cloneRuntimeSettings(BASE_SETTINGS)
+    settings.ask_apex.selected_model = null
+    settings.ask_apex.allow_project_cloud = true
+    const legacy = { ...settings, llama_cpp: 'invalid', ask_apex: { ...settings.ask_apex, local: true } }
+    const parsed = parseSettingsResponse(buildSettingsResponse(legacy))
+    expect(parsed?.settings).toEqual(settings)
+    expect(resolveAppliedAgentSelection(parsed!, 'apex', false).modelId).toBeNull()
+    const draft = cloneRuntimeSettings(parsed!.settings)
+    draft.ask_apex.enabled = false
+    expect(diffSettingsPatch(settings, draft)).toEqual({ ask_apex: { enabled: false } })
+  })
+
   it('accepts a complete valid response', () => {
     expect(parseSettingsResponse(buildSettingsResponse())).toEqual(
       buildSettingsResponse(),
@@ -101,13 +109,16 @@ describe('settings response parsing', () => {
 
   it('ignores legacy email and defaults missing project permissions to off even with tools enabled', () => {
     const legacy = structuredClone(buildSettingsResponse())
-    Reflect.deleteProperty(legacy.settings.ask_apex, 'allow_project_search')
+    Object.assign(legacy.settings.ask_apex, { allow_project_search: true })
+    Object.assign(legacy.settings.ask_apex.cloud, { hosted_tools: { google_maps: true } })
     Reflect.deleteProperty(legacy.settings.ask_apex, 'allow_project_cloud')
     Object.assign(legacy.settings.features, { email: true })
     legacy.settings.mcp.enabled = true
     legacy.settings.mcp.servers.brave.enabled = true
     const parsed = parseSettingsResponse(legacy)
-    expect(parsed?.settings.ask_apex).toMatchObject({ allow_project_cloud: false, allow_project_search: false })
+    expect(parsed?.settings.ask_apex).toMatchObject({ allow_project_cloud: false })
+    expect(parsed?.settings.ask_apex).not.toHaveProperty('allow_project_search')
+    expect(parsed?.settings.ask_apex.cloud).not.toHaveProperty('hosted_tools')
     expect(parsed?.settings.features).not.toHaveProperty('email')
   })
 
@@ -134,9 +145,6 @@ describe('settings response parsing', () => {
     ['sandbox mode', ['settings', 'ask_apex', 'sandbox_mode'], 'yes'],
     ['cloud model', ['settings', 'ask_apex', 'cloud', 'last_model'], ''],
     ['cloud effort', ['settings', 'ask_apex', 'cloud', 'effort'], 'invalid'],
-    ['local model', ['settings', 'ask_apex', 'local', 'last_model'], ''],
-    ['local context window', ['settings', 'ask_apex', 'local', 'context_window'], 0],
-    ['local reasoning mode', ['settings', 'ask_apex', 'local', 'reasoning_mode'], 'invalid'],
     ['voice engine', ['settings', 'voice', 'engine'], 'invalid'],
     ['voice gender', ['settings', 'voice', 'gender'], 'invalid'],
     ['voice mode', ['settings', 'voice', 'mode'], 'invalid'],
@@ -192,7 +200,6 @@ describe('settings cloning and mutations', () => {
     expect(clone.modules).not.toBe(BASE_SETTINGS.modules)
     expect(clone.ask_apex).not.toBe(BASE_SETTINGS.ask_apex)
     expect(clone.ask_apex.cloud).not.toBe(BASE_SETTINGS.ask_apex.cloud)
-    expect(clone.ask_apex.local).not.toBe(BASE_SETTINGS.ask_apex.local)
     expect(clone.voice).not.toBe(BASE_SETTINGS.voice)
     expect(clone.mcp).not.toBe(BASE_SETTINGS.mcp)
     expect(clone.mcp.servers.github).not.toBe(BASE_SETTINGS.mcp.servers.github)
@@ -280,8 +287,7 @@ describe('settings cloning and mutations', () => {
     draft.user_designation = 'Chief'
     draft.features.weather = false
     draft.features.market = false
-    draft.ask_apex.selected_model = 'gemma-4-E2B-Q4_K_M.gguf'
-    draft.ask_apex.local.context_window = 32768
+    draft.ask_apex.selected_model = 'gemini-helium'
     draft.voice.gender = 'male'
     draft.voice.mode = 'manual'
     draft.mcp.enabled = true
@@ -291,11 +297,7 @@ describe('settings cloning and mutations', () => {
       user_designation: 'Chief',
       features: { weather: false, market: false },
       ask_apex: {
-        selected_model: 'gemma-4-E2B-Q4_K_M.gguf',
-        local: {
-          ...BASE_SETTINGS.ask_apex.local,
-          context_window: 32768,
-        },
+        selected_model: 'gemini-helium',
       },
       voice: { gender: 'male', mode: 'manual' },
       mcp: {
@@ -305,31 +307,12 @@ describe('settings cloning and mutations', () => {
     })
   })
 
-  it('does not resubmit model, reasoning or provider choices when changing one Gemini tool', () => {
+  it('does not resubmit model, reasoning or provider choices when changing personal context', () => {
     const draft = cloneRuntimeSettings(BASE_SETTINGS)
-    draft.ask_apex.cloud.hosted_tools.google_maps = false
+    draft.ask_apex.cloud.personal_context_enabled = !BASE_SETTINGS.ask_apex.cloud.personal_context_enabled
     expect(diffSettingsPatch(BASE_SETTINGS, draft)).toEqual({
-      ask_apex: { cloud: { hosted_tools: { google_maps: false } } },
+      ask_apex: { cloud: { personal_context_enabled: draft.ask_apex.cloud.personal_context_enabled } },
     })
-  })
-
-  it('includes llama_cpp changes in settings patches', () => {
-    const draft = cloneRuntimeSettings(BASE_SETTINGS)
-    draft.llama_cpp.enabled = true
-    draft.llama_cpp.managed = true
-    draft.llama_cpp.host = 'http://localhost:8181'
-    draft.llama_cpp.executable_path = 'C:\\Tools\\llama-server.exe'
-    draft.llama_cpp.preset_path = 'C:\\Tools\\preset.ini'
-    expect(diffSettingsPatch(BASE_SETTINGS, draft)).toEqual({
-      llama_cpp: {
-        enabled: true,
-        managed: true,
-        host: 'http://localhost:8181',
-        executable_path: 'C:\\Tools\\llama-server.exe',
-        preset_path: 'C:\\Tools\\preset.ini',
-      },
-    })
-    expect(isSettingsPatchEmpty(diffSettingsPatch(BASE_SETTINGS, draft))).toBe(false)
   })
 
   it('clones, parses, and patches desktop preferences', () => {
@@ -360,13 +343,12 @@ describe('settings cloning and mutations', () => {
   })
 
   it('resolves effective timing for settings groups', () => {
-    const runtime = buildSettingsTimingRuntime({
-      briefingRunning: true,
-      briefingStep: 2,
+    const runtime = {
       isSpeaking: false,
       isCortexQuerying: false,
-    })
-    expect(resolveEffectiveTiming('features', runtime)).toBe('Applies next briefing')
+    }
+    expect(resolveEffectiveTiming('features', runtime)).toBe('Active')
+    expect(resolveEffectiveTiming('voice', { ...runtime, isSpeaking: true })).toBe('Applies next delivery')
     expect(resolveEffectiveTiming('agent_queries', {
       ...runtime,
       isCortexQuerying: true,

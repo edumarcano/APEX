@@ -54,7 +54,7 @@ APEX opens on **Home**. If startup fails, retry loading Home. See [frontend expe
 
 In production, choose **All projects → Manage projects** to open the **Projects** tab in Settings. Enter a display name and a GitHub repository slug such as `sample/atlas`. Portfolio saves the project locally and checks GitHub for historical activity, open pull requests, and open issues.
 
-The gear opens the same Settings dialog. Use **Lynx & Models** for model preferences and project permissions, **Sources & MCP** for connections, **App & Display** for desktop and motion preferences, and **System & Diagnostics** to check backend and SQLite health.
+The gear opens the same Settings dialog. Use **Lynx & Models** for model preferences and project cloud access, **Sources & MCP** for connections, **App & Display** for desktop and motion preferences, and **System & Diagnostics** to check backend and SQLite health.
 
 Home shows your first four active priorities as stars. Select a star or its name to open the project. Hover over a star or focus it with Tab to read the full cue and confirmed open pull request and issue counts. With incomplete coverage, more work may be open. Press Escape to dismiss the card or select **Open Desk** to enter the project.
 
@@ -68,9 +68,7 @@ Select a star to open its **Desk**. When you first upgrade from a version withou
 
 Select **Lynx** or press **Ctrl+K** to open a conversation over your workspace. Home starts in **All projects**. Desk, Library and Activity start in the current project. Select **Ask Lynx** in the inspector to include the selected item. Changing scope switches conversations. Expand the drawer to browse conversation history.
 
-Choose **Catch me up** for a saved comparison in the current scope. **Portfolio brief** is available in **All projects**. **What's blocked** and **Open PRs** stay in the conversation. Select an evidence chip to open an item in Library or a project summary on Desk. If an item is gone, Library reports it as unavailable. Expand **Source coverage and limits** to check which cached records the briefing used.
-
-The composer remembers your model and reasoning preferences. Review [project data permissions](privacy.md#lynx-and-project-data) before using a cloud model or external search.
+Try **Catch me up** in an empty conversation. Demo returns a scripted answer. For your own data, see [Ask Lynx about your work](#ask-lynx-about-your-work).
 
 Use the project header to switch between **Desk**, **Library** and **Activity**. Select the project name to switch projects or choose **Home** to return to your shortlist.
 
@@ -127,8 +125,6 @@ Read [Privacy](privacy.md) before connecting personal services or using cloud mo
 ```powershell
 uv run python launcher.py
 ```
-
-Once APEX is running, open Runtime Settings to choose a model and enable the features you intend to use. [Configuration](configuration.md) explains the required credentials and local model setup. APEX can open without a model provider credential, but live Agent responses and generated briefings need an available model.
 
 The launcher:
 
@@ -207,13 +203,24 @@ The desktop app asks whether to start fresh or copy an existing APEX data folder
 
 Choose **Fresh Start** to start the selected profile without importing another folder. Existing files in that profile are preserved and may still be used; Fresh Start does not delete or reset a checkout, another profile, or files outside the selected desktop data folder. You can keep using the source checkout separately.
 
-The preview lists the managed files that will be copied. External Context vault and model paths stay where configured. Correct any reported credential reference after setup. See [Configuration](configuration.md#desktop-first-run-and-import) for profile and path rules.
+The preview lists the managed files that will be copied. An external Context vault stays where configured. Correct any reported credential reference after setup. See [Configuration](configuration.md#desktop-first-run-and-import) for profile and path rules.
 
 ## Explore the workspaces
 
-Open a project from Home. Use Desk to pick your next action, Library to find a saved item and Activity to review recent releases and merges. Press **Ctrl+K** and choose **Catch me up** to compare the current project with earlier saved evidence.
+Open a project from Home. Use Desk to pick your next action, Library to find a saved item and Activity to review recent releases and merges.
 
 Normal sessions are stored in the local `apex_memory.db`; demo sessions are temporary. If you are opening an existing database, see [Persistence compatibility](architecture.md#persistence-compatibility) for the supported versions and startup checks.
+
+## Ask Lynx about your work
+
+Offline, you can browse and search cached projects, edit pins and read saved conversations and briefing evidence. A live answer requires internet access and can incur provider charges.
+
+1. Configure the [credential for your model](configuration.md#models-and-credentials) in the active profile's `.env` and restart APEX. A fresh profile selects Muse Ember 1.1 through OpenRouter.
+2. Review [what the model receives](privacy.md#lynx-and-project-data). In **Settings → Lynx & Models**, turn on **Allow cloud models to read project metadata and pins** and save. This permission starts off.
+3. Open a project, press **Ctrl+K** and check the scope. Choose a model in the composer if the selection is empty. An upgrade from a local model requires this choice even if project access was already on.
+4. In a new conversation, select **Catch me up** to send a question immediately. Ask a follow-up such as “Which pin suggests that?” Expand **Sources consulted** when available to check the records behind the answer.
+
+For a specific item, choose **Ask Lynx** in its inspector. You can remove the attachment before sending. Expand the drawer to reopen history in the same scope. If the conversation is read-only, choose **New conversation** to start without copying its contents.
 
 ## Troubleshooting
 
@@ -239,9 +246,9 @@ Stop the existing APEX process or other service using the port. APEX intentional
 
 `GET /api/v1/health/ready` checks the runtime settings snapshot and a lightweight SQLite query. Inspect the API terminal and database access. Runtime Settings reports invalid local overrides and falls back to tracked defaults. Optional external providers do not affect readiness.
 
-### A local model is unavailable
+### Lynx needs a model
 
-Confirm the llama.cpp backend is running and the router lists the selected model-based runtime alias. Cold loads can also be blocked by the model's CPU or RAM gate.
+If your previous model is unavailable after an upgrade or import, choose a cloud model in the composer. Check its provider credential and enable cloud access for project questions. Start a new chat if the old conversation is read-only.
 
 ### Live connectors return no data
 

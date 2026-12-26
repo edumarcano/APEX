@@ -13,14 +13,23 @@ from openai.resources.chat.completions import Completions
 
 from core.agent import capabilities
 from core.agent.providers.openrouter import OpenRouterProvider
-from core.agent.tool_catalog import build_tool_catalog
 from core.agent.tool_schemas import descriptor_to_openai_schema
-from core.agent.tool_selection import resolve_selected_tools
-from core.agent.tools import PROJECT_TOOL_NAMES
 from core.project_scope import ProjectScope, admit_project, bind_project, current_access
-from scripts.flash_fixtures import FOREIGN, PRIVATE
+from scripts.flash_fixtures import CACHE_PR, FOREIGN, NORTH_TEXT, PRIVATE
 
-READS = {*PROJECT_TOOL_NAMES, "get_briefing_history"}
+# Keep the expected public signatures independent of the runtime registry.
+SIGNATURES = {
+    "list_projects": (set(), set()),
+    "read_desk": ({"project_id"}, set()),
+    "search_library": ({"project_id", "query"}, {"kind"}),
+    "read_item": ({"project_id", "kind", "item_id"}, set()),
+    "read_activity": ({"project_id"}, {"since", "until"}),
+}
+READS = set(SIGNATURES)
+KINDS = {
+    "search_library": {"pin", "reference", "issue", "pull_request", "release"},
+    "read_item": {"pin", "reference", "github"},
+}
 
 
 class SetupError(RuntimeError):
@@ -38,26 +47,34 @@ def check_scope(value, scope):
     require(not any(marker.casefold() in rendered for marker in markers), "Scoped data escaped its boundary")
 
 
-def projection(portfolio, scope, model):
+def check_signature(name, parameters):
+    required, optional = SIGNATURES[name]
+    properties = parameters.get("properties", {})
+    require(parameters.get("type") == "object" and parameters.get("additionalProperties") is False
+            and properties.keys() == required | optional
+            and set(parameters.get("required", [])) == required
+            and all(prop.get("type") == "string" for prop in properties.values()),
+            f"Unexpected signature for {name}")
+    if name == "read_activity":
+        require(all(properties[key].get("format") == "date" for key in optional), "Invalid activity date format")
+    if name in KINDS:
+        require(set(properties["kind"].get("enum", [])) == KINDS[name], f"Unexpected kinds for {name}")
+
+
+def projection(portfolio, scope):
     access = admit_project(ProjectScope(**scope), portfolio)
     access.require_model("cloud")
-    require(access.mode == "production" and not access.search_allowed(), "Unsafe profile")
+    require(access.mode == "production", "Unsafe partition")
     with bind_project(access):
-        registered = {d.name: d for d in capabilities.list_agent_capabilities()}
-        catalog = build_tool_catalog(model_id=model, execution_partition="production")
-        available = {t.name for t in catalog.tools if t.allowed_for_agent and t.available}
-        selection = resolve_selected_tools("apex", model_id=model, execution_partition="production")
-        offered = {d.name: descriptor_to_openai_schema(d) for d in selection.descriptors}
-        require(READS <= registered.keys() and available == READS == offered.keys()
-                and selection.diagnostics.active_profile_id == "all_allowed", "Scoped capability drift")
-        for no_tools in ({"selected_tool_names": []}, {"tool_profile_id": "no_tools"}):
-            empty = resolve_selected_tools("apex", model_id=model, **no_tools)
-            require(not empty.descriptors and not empty.diagnostics.rejected_tools, "Explicit empty tool drift")
-        changes = [name for name, schema in offered.items()
-                   if descriptor_to_openai_schema(registered[name]) != schema]
-    stale = resolve_selected_tools("apex", sorted(PROJECT_TOOL_NAMES), model_id=model)
-    require(not stale.descriptors, "Unscoped request obtained project reads")
-    return offered, changes
+        registered = capabilities.list_agent_capabilities()
+        require(len(registered) == len(READS) and {d.name for d in registered} == READS
+                and all(d.origin == "native" and d.risk == "read" for d in registered),
+                "Scoped capability drift")
+        offered = {d.name: descriptor_to_openai_schema(d) for d in registered}
+        for name, schema in offered.items():
+            check_signature(name, schema["function"]["parameters"])
+    require(not capabilities.list_agent_capabilities(), "Unscoped request obtained tools")
+    return offered
 
 
 @dataclass
@@ -77,8 +94,31 @@ class Observation:
     requested: list[str] = field(default_factory=list)
     dispatches: list[Read] = field(default_factory=list)
     failure: str | None = None
-    stage: str = "conversation"
     first_request: bool = True
+
+    history: list[dict] = field(default_factory=list)
+    prompt: str = ""
+    attachment: dict | None = None
+
+    def inspect_turn(self, messages):
+        require(messages[0]["role"] == "system" and messages[1:-1] == self.history,
+                "Unexpected conversation history")
+        current = messages[-1]
+        require(current["role"] == "user", "Missing user turn")
+        content = current["content"]
+        if self.attachment:
+            prefix, separator, content = content.partition("</untrusted_attachment>\n\n")
+            require(separator and prefix.startswith("<untrusted_attachment>\n"), "Missing attachment")
+            item = json.loads(prefix.split("\n", 1)[1])
+            require(item.get("available") and item.get("kind") == self.attachment["item_kind"]
+                    and item.get("item_id") == self.attachment["item_id"]
+                    and item.get("project_id") == self.attachment["project_id"], "Wrong attachment")
+            if item["item_id"] == "north":
+                require(item.get("text") == NORTH_TEXT, "Missing or changed pin text")
+            elif item["item_id"] == "record-41":
+                require((item.get("title"), item.get("state")) == CACHE_PR, "Missing or changed PR metadata")
+                require("body" not in item and "description" not in item, "Unexpected PR body")
+        require(content == self.prompt, "Unexpected effective prompt")
 
     def inspect(self, request):
         access = current_access()
@@ -86,21 +126,18 @@ class Observation:
                 and access.mode == "production", "Lost project admission")
         require(request["model"] == self.model and request["stream"]
                 and request["extra_body"].get("reasoning") == {"effort": "low"}, "Model or effort drift")
+        require(not request.get("plugins") and not request["extra_body"].get("plugins"), "Hosted plugin enabled")
         check_scope(request["messages"], self.scope)
+        if self.first_request:
+            self.inspect_turn(request["messages"])
         tools = request.get("tools", [])
         names = [tool["function"]["name"] for tool in tools]
         require(len(names) == len(set(names))
                 and all(self.schemas.get(name) == tool for name, tool in zip(names, tools)),
                 "Unexpected provider schema")
-        if self.stage == "conversation":
-            # The Agent removes tools on the final bounded turn.
-            if self.first_request or names:
-                require(set(names) == READS, "Missing Agent read")
-        elif self.stage == "deep":
-            require(set(names) <= set(PROJECT_TOOL_NAMES) and (names or not self.first_request),
-                    "Unexpected Deep read plan")
-        else:
-            require(not names, "Unexpected synthesis tools")
+        # The Agent removes tools on the final bounded turn.
+        if self.first_request or names:
+            require(set(names) == READS, "Missing Agent read")
         self.offered.append(names)
         self.first_request = False
 
@@ -117,7 +154,7 @@ def observe(trace: Observation, replay: list | None):
             require(not trace.failure, trace.failure)
             trace.inspect(request)
             if steps is not None:
-                return recorded_stream(next(steps), request)
+                return recorded_stream(next(steps))
         except Exception as exc:
             trace.failure = str(exc) if isinstance(exc, SetupError) else "Recorded response mismatch"
             raise SetupError(trace.failure) from None
@@ -162,40 +199,14 @@ def observe(trace: Observation, replay: list | None):
             require(next(steps, None) is None, "Incomplete replay")
 
 
-def draft(prompt):
-    """Bind recorded synthetic answers to the actual snapshot's per-run evidence IDs."""
-    evidence = json.loads(prompt.split("\nEvidence:\n")[-1])
-    items = []
-
-    def item(title, body, refs):
-        ids = [row["id"] for row in evidence if (row["source"], row["source_id"]) in refs]
-        require(len(ids) == len(refs), "Unexpected briefing fixture")
-        items.append(dict(category="observation", title=title, body=body, evidence_ids=ids))
-
-    waiting = ("desk", "beacon:reference:review")
-    current = next(row for row in evidence if (row["source"], row["source_id"]) == waiting
-                   and row["comparison_role"] == "current")
-    if current["change_kind"] == "changed":
-        item("Beacon", "Waiting changed from Amber permit to Silver permit.", [waiting, waiting])
-    else:
-        reason = "Silver" if "Silver permit" in current["content"] else "Amber"
-        item("Beacon", f"Launch review is waiting for the {reason} permit.", [waiting])
-        item("Start here", "Draft checklist.", [("desk", "beacon:reference:plan")])
-        if any(row["source_id"] == "cedar:project:cedar" for row in evidence):
-            item("Cedar", "On deck.", [("projects", "cedar:project:cedar")])
-            item("Beacon", "Beacon sync merged.", [("activity", "beacon:github:record-42")])
-    return json.dumps({"sections": [{"title": "Priorities", "items": items}], "limitations": []})
-
-
-def recorded_stream(step, request):
+def recorded_stream(step):
     if isinstance(step, list):
         name, arguments = step
         delta = {"tool_calls": [{"index": 0, "id": str(uuid4()), "type": "function",
                                 "function": {"name": name, "arguments": json.dumps(arguments)}}]}
         finish = "tool_calls"
     else:
-        content = draft(request["messages"][-1]["content"]) if step == "draft" else step
-        delta, finish = {"content": content}, "stop"
+        delta, finish = {"content": step}, "stop"
     generation = "fixture-" + str(uuid4())
     return iter([
         {"id": generation, "choices": [{"delta": delta, "finish_reason": finish}]},

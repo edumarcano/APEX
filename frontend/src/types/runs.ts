@@ -57,7 +57,16 @@ export interface RunError {
   message: string
 }
 
+export type LynxItem = {
+  project_id: string
+  item_kind: 'project' | 'github' | 'pin' | 'reference'
+  item_id: string
+}
+
+export type LynxSource = LynxItem & { label: string }
+
 export interface RunRecord {
+  sources?: LynxSource[]
   id: string
   conversation_id: string
   partition: RunPartition
@@ -99,7 +108,6 @@ export type RunEventType =
   | 'action.proposed'
   | 'usage.updated'
   | 'runtime.updated'
-  | 'briefing.preview'
   | 'run.completed'
 
 export interface RunEvent {
@@ -108,11 +116,6 @@ export interface RunEvent {
   type: RunEventType
   timestamp: string
   payload: Record<string, unknown>
-}
-
-export interface BriefingPreviewSection {
-  title: string
-  items: Array<{ category: string; title: string; body: string }>
 }
 
 export type RunActivityStepType =

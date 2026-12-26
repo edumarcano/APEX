@@ -1,11 +1,8 @@
 import GeminiColor from '@lobehub/icons/es/Gemini/components/Color'
-import DeepSeekColor from '@lobehub/icons/es/DeepSeek/components/Color'
-import GemmaColor from '@lobehub/icons/es/Gemma/components/Color'
 import MetaColor from '@lobehub/icons/es/Meta/components/Color'
 import OpenAIMono from '@lobehub/icons/es/OpenAI/components/Mono'
-import QwenColor from '@lobehub/icons/es/Qwen/components/Color'
 import ZAIMono from '@lobehub/icons/es/ZAI/components/Mono'
-import { Cpu } from 'lucide-react'
+import { Cloud } from 'lucide-react'
 import type { ReactElement } from 'react'
 
 interface ModelMarkProps {
@@ -33,15 +30,6 @@ export function ModelMark({
     )
   }
 
-  // DeepSeek family
-  if (normalizedModel.startsWith('deepseek')) {
-    return (
-      <span className={`inline-flex shrink-0 items-center justify-center ${className}`} aria-hidden>
-        <DeepSeekColor size={size} />
-      </span>
-    )
-  }
-
   // OpenAI / GPT family (checked before OpenRouter fallback)
   if (
     normalizedModel.startsWith('gpt') ||
@@ -51,24 +39,6 @@ export function ModelMark({
     return (
       <span className={`inline-flex shrink-0 items-center justify-center text-zinc-100 ${className}`} aria-hidden>
         <OpenAIMono size={size} />
-      </span>
-    )
-  }
-
-  // Gemma family
-  if (normalizedModel.startsWith('gemma')) {
-    return (
-      <span className={`inline-flex shrink-0 items-center justify-center ${className}`} aria-hidden>
-        <GemmaColor size={size} />
-      </span>
-    )
-  }
-
-  // Qwen family
-  if (normalizedModel.startsWith('qwen')) {
-    return (
-      <span className={`inline-flex shrink-0 items-center justify-center ${className}`} aria-hidden>
-        <QwenColor size={size} />
       </span>
     )
   }
@@ -94,10 +64,9 @@ export function ModelMark({
     )
   }
 
-  // Fallback for local runtime / other
   return (
     <span className={`inline-flex shrink-0 items-center justify-center text-zinc-400 ${className}`} aria-hidden>
-      <Cpu style={{ width: size, height: size }} />
+      <Cloud style={{ width: size, height: size }} />
     </span>
   )
 }

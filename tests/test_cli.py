@@ -42,6 +42,39 @@ class _Session:
 
 
 class CliTests(unittest.TestCase):
+    @staticmethod
+    def _catalog(selected: str | None = "z-ai/glm-5.3-flash") -> _Response:
+        return _Response(200, {
+            "selected_model": selected,
+            "model_catalog": [{"model_id": "z-ai/glm-5.3-flash", "runtime": "cloud", "credentials_configured": True}],
+        })
+
+    def test_ask_rejects_missing_or_unsupported_model_before_saving_a_title(self) -> None:
+        for options in ([], ["--model", "retired.gguf"]):
+            with self.subTest(options=options):
+                code, _, errors, session = self._run(["ask", "Private", *options], [self._catalog(None)])
+                self.assertNotEqual(code, 0)
+                self.assertIn("--model", errors)
+                self.assertEqual([call["method"] for call in session.calls], ["GET"])
+
+    def test_missing_credentials_prevent_title_creation_except_in_demo(self) -> None:
+        for demo in (False, True):
+            with self.subTest(demo=demo):
+                catalog = self._catalog(None if demo else "z-ai/glm-5.3-flash").json()
+                catalog["demo_mode_active"] = demo
+                catalog["model_catalog"][0]["credentials_configured"] = False
+                code, _, errors, session = self._run(["ask", "Private"], [
+                    _Response(200, catalog), _Response(201, {"id": "thread"}),
+                    _Response(200, {"answer": "Ready.", "tool_outputs": []}),
+                ])
+                if demo:
+                    self.assertEqual(code, 0, errors)
+                    self.assertNotIn("model_id", session.calls[-1]["json"])
+                else:
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("API key", errors)
+                    self.assertEqual([call["method"] for call in session.calls], ["GET"])
+
     def _run(
         self,
         argv: list[str],
@@ -67,9 +100,9 @@ class CliTests(unittest.TestCase):
                     200,
                     {
                         "cortex_initial_selection": {
-                            "runtime": "local",
+                            "runtime": None,
                             "agent": "apex",
-                            "model_id": "gemma-4-E2B-Q4_K_M.gguf",
+                            "model_id": None,
                             "effort": None,
                         },
                     },
@@ -80,7 +113,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("ready", status_output.lower())
         self.assertIn("apex", status_output.lower())
         self.assertIn("lynx", status_output.lower())
-        self.assertIn("gemma-4-e2b", status_output.lower())
+        self.assertIn("--model", status_output)
         self.assertEqual(status_session.calls[0]["method"], "GET")
         self.assertEqual(status_session.calls[0]["url"], f"{cli.API_ROOT}/api/v1/health/ready")
         self.assertEqual(status_session.calls[1]["url"], f"{cli.API_ROOT}/api/v1/config")
@@ -132,104 +165,35 @@ class CliTests(unittest.TestCase):
         self.assertEqual(default_agent_code, 0)
         self.assertIn("Lynx", default_agent_output)
 
+    def test_ask_omits_legacy_tool_messages_and_actions(self):
+        code, output, _, _ = self._run(["ask", "Review"], [
+            self._catalog(), _Response(201, {"id": "conversation-1"}),
+            _Response(200, {"answer": "Ready.", "tool_outputs": [
+                {"output": {"message": "private preview", "action_id": "forged"}}
+            ]}),
+        ])
+        self.assertEqual(code, 0)
+        self.assertEqual(output.strip(), "Ready.")
+
     def test_ask_preserves_backend_defaults_and_sends_explicit_options(self) -> None:
         conversation = _Response(201, {"id": "conversation-1"})
         response = _Response(200, {"answer": "Ready.", "tool_outputs": []})
-        code, _, _, session = self._run(["ask", "  Hello  "], [conversation, response])
+        code, _, _, session = self._run(["ask", "  Hello  "], [self._catalog(), conversation, response])
         self.assertEqual(code, 0)
-        self.assertEqual(session.calls[0]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations")
-        self.assertEqual(session.calls[0]["json"], {"origin": "cli", "title": "CLI: Hello"})
-        self.assertEqual(session.calls[1]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations/conversation-1/turns")
-        self.assertEqual(session.calls[1]["json"]["prompt"], "Hello")
+        self.assertEqual(session.calls[1]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations")
+        self.assertEqual(session.calls[1]["json"], {"origin": "cli", "title": "CLI: Hello"})
+        self.assertEqual(session.calls[2]["url"], f"{cli.API_ROOT}/api/v1/cortex/conversations/conversation-1/turns")
+        self.assertEqual(session.calls[2]["json"]["prompt"], "Hello")
 
         code, _, _, session = self._run(
-            ["ask", "Plan", "--model", "z-ai/glm-5.3-flash", "--effort", "high", "--profile", "daily_planning"],
-            [_Response(201, {"id": "conversation-2"}), response],
+            ["ask", "Plan", "--model", "z-ai/glm-5.3-flash", "--effort", "high"],
+            [self._catalog(None), _Response(201, {"id": "conversation-2"}), response],
         )
         self.assertEqual(code, 0)
-        self.assertEqual({key: value for key, value in session.calls[1]["json"].items() if key not in {"user_message_id", "agent_message_id"}}, {
+        self.assertEqual({key: value for key, value in session.calls[2]["json"].items() if key not in {"user_message_id", "agent_message_id"}}, {
             "prompt": "Plan", "model_id": "z-ai/glm-5.3-flash", "effort": "high",
-            "tool_profile_id": "daily_planning",
         })
-        self.assertEqual(session.calls[1]["timeout"], (3.0, 600.0))
-
-    def test_briefing_creates_and_polls_a_daily_session_without_presenting_it(self) -> None:
-        session_id = "6723fc04-ecaf-4350-894d-1538b9705c16"
-        created = {"id": session_id, "run_status": "queued"}
-        running = {"id": session_id, "run_status": "running", "artifact": None}
-        completed = {
-            "id": session_id,
-            "run_status": "completed",
-            "presented_at": None,
-            "configuration": {
-                "profile": {"id": "daily", "label": "Daily"},
-                "model": {"model_id": "saved/model"},
-            },
-            "artifact": {
-                "sections": [{"title": "Today", "items": [{
-                    "title": "Planning", "body": "The review begins at 10.",
-                }]}],
-                "limitations": ["Calendar coverage is partial."],
-            },
-        }
-        with mock.patch("apex.cli.time.sleep"):
-            code, output, _, session = self._run(
-                ["briefing"],
-                [
-                    _Response(200, {"settings": {"ask_apex": {"selected_model": "saved/model"}}}),
-                    _Response(202, created),
-                    _Response(200, running),
-                    _Response(200, completed),
-                ],
-            )
-        self.assertEqual(code, 0)
-        self.assertIn("Briefing: Daily", output)
-        self.assertIn("The review begins at 10.", output)
-        self.assertIn("Calendar coverage is partial.", output)
-        self.assertIn("Presented: no", output)
-        self.assertEqual(session.calls[0]["url"], f"{cli.API_ROOT}/api/v1/settings")
-        self.assertEqual(session.calls[1]["url"], f"{cli.API_ROOT}/api/v1/briefing-sessions")
-        self.assertEqual(session.calls[1]["json"]["origin"], "cli")
-        self.assertEqual(session.calls[1]["json"]["profile_id"], "daily")
-        self.assertEqual(session.calls[1]["json"]["model_id"], "saved/model")
-        self.assertEqual(
-            [call["url"] for call in session.calls[2:]],
-            [
-                f"{cli.API_ROOT}/api/v1/briefing-sessions/{session_id}",
-                f"{cli.API_ROOT}/api/v1/briefing-sessions/{session_id}",
-            ],
-        )
-        self.assertTrue(all(call["method"] == "GET" for call in session.calls[2:]))
-
-    def test_briefing_profile_and_model_overrides_and_json_detail(self) -> None:
-        session_id = "6723fc04-ecaf-4350-894d-1538b9705c17"
-        detail = {
-            "id": session_id,
-            "run_status": "completed",
-            "artifact": {"sections": [], "limitations": []},
-            "configuration": {"profile": {"id": "catch_up"}, "model": {"model_id": "override/model"}},
-        }
-        code, output, _, session = self._run(
-            ["briefing", "--profile", "catch-up", "--model", "override/model", "--json"],
-            [_Response(202, {"id": session_id}), _Response(200, detail)],
-        )
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads(output), detail)
-        self.assertEqual(len(session.calls), 2)
-        self.assertEqual(session.calls[0]["json"]["profile_id"], "catch_up")
-        self.assertEqual(session.calls[0]["json"]["model_id"], "override/model")
-
-    def test_briefing_rejects_unsupported_mode_flags_with_argparse(self) -> None:
-        for argument in ("--mode", "--mode=structured"):
-            with self.subTest(argument=argument):
-                errors = io.StringIO()
-                arguments = ["briefing", argument]
-                if argument == "--mode":
-                    arguments.append("structured")
-                with redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
-                    cli.main(arguments)
-                self.assertEqual(raised.exception.code, 2)
-                self.assertIn("unrecognized arguments", errors.getvalue())
+        self.assertEqual(session.calls[2]["timeout"], (3.0, 600.0))
 
     def test_action_reads_map_to_their_existing_routes(self) -> None:
 
@@ -692,7 +656,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("invalid readiness", errors)
 
         code, output, errors, _ = self._run(
-            ["ask", "Hello"], [_Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})]
+            ["ask", "Hello"], [self._catalog(), _Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})]
         )
         self.assertEqual(code, 1)
         self.assertIn("Partial.", output)
@@ -700,7 +664,7 @@ class CliTests(unittest.TestCase):
 
         code, output, errors, _ = self._run(
             ["--json", "ask", "Hello"],
-            [_Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})],
+            [self._catalog(), _Response(201, {"id": "conversation-1"}), _Response(200, {"answer": "Partial.", "error": "Agent stopped."})],
         )
         self.assertEqual(code, 1)
         self.assertEqual(errors, "")
@@ -709,7 +673,9 @@ class CliTests(unittest.TestCase):
     def test_retired_activity_and_project_scope_are_rejected_before_backend_access(self) -> None:
         for arguments in (
             ["activity", "list"],
+            ["ask", "Hello", "--profile", "all_allowed"],
             ["ask", "Hello", "--project", "atlas"],
+            ["briefing"],
             ["briefing", "--project", "atlas"],
             ["briefing", "--speak"],
         ):

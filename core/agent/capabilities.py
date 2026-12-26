@@ -385,11 +385,16 @@ class CapabilityRegistry:
             return entry.descriptor if entry is not None else None
 
     def list_agent_capabilities(self) -> list[CapabilityDescriptor]:
+        from core.agent.tools import PROJECT_TOOL_NAMES, is_project_read
+        from core.project_scope import current_access
+
+        if current_access() is None:
+            return []
         with self._lock:
             return [
-                entry.descriptor
-                for entry in self._entries.values()
-                if entry.descriptor.expose_to_agent
+                entry.descriptor.model_copy(deep=True)
+                for name in PROJECT_TOOL_NAMES
+                if (entry := self._entries.get(name)) is not None and is_project_read(entry.descriptor, entry.handler)
             ]
 
     def is_client_display_enabled(self, name: str) -> bool:
@@ -438,29 +443,18 @@ class CapabilityRegistry:
         timeout_seconds: float | None = None,
     ) -> Any:
         """Invoke one captured, currently exposed read descriptor and handler."""
+        from core.agent.tools import is_project_read
+        from core.project_scope import current_access
+
         with self._lock:
             entry = self._entries.get(name)
-            if entry is None:
-                raise CapabilityError(
-                    CapabilityErrorCategory.UNAVAILABLE,
-                    f"Capability '{name}' is not registered.",
-                )
-            descriptor = entry.descriptor.model_copy(deep=True)
-            if (
-                descriptor.risk != "read"
-                or not descriptor.expose_to_agent
-                or not descriptor.expose_to_client_display
-            ):
-                raise CapabilityError(
-                    CapabilityErrorCategory.UNAVAILABLE,
-                    "This capability is no longer permitted as a read-only tool.",
-                )
+            if current_access() is None or entry is None or not is_project_read(entry.descriptor, entry.handler):
+                raise CapabilityError(CapabilityErrorCategory.UNAVAILABLE, "Project read unavailable.")
+            descriptor = entry.descriptor
 
-        validated = _validate_and_coerce_arguments(
-            name,
-            descriptor.input_schema,
-            arguments or {},
-        )
+        if arguments is not None and not isinstance(arguments, Mapping):
+            raise CapabilityError(CapabilityErrorCategory.INVALID_INPUT, "Expected an argument object.")
+        validated = {} if arguments is None else dict(arguments)
         try:
             entry.validator.validate(validated)
         except ValidationError as exc:
@@ -569,21 +563,7 @@ def get_capability_descriptor(name: str) -> CapabilityDescriptor | None:
 
 def list_agent_capabilities() -> list[CapabilityDescriptor]:
     _ensure_native_capabilities_loaded()
-    from core.settings import get_settings_store
-
-    from core.agent.tools import PROJECT_TOOL_NAMES
-    from core.project_scope import current_access
-
-    access = current_access()
-    allow_mcp = access is None or access.search_allowed()
-    calendar = get_settings_store().get_snapshot().features.calendar
-    return [
-        item for item in _REGISTRY.list_agent_capabilities()
-        if item.risk == "read"
-        and (calendar or item.name != "get_upcoming_calendar_events")
-        and (access is not None or item.name not in PROJECT_TOOL_NAMES)
-        and (allow_mcp or item.origin != "mcp")
-    ]
+    return _REGISTRY.list_agent_capabilities()
 
 
 def is_client_display_enabled(name: str) -> bool:
@@ -598,6 +578,10 @@ def invoke_capability(
     timeout_seconds: float | None = None,
 ) -> Any:
     _ensure_native_capabilities_loaded()
+    from core.agent.tools import PROJECT_TOOL_NAMES
+
+    if name in PROJECT_TOOL_NAMES:
+        return _REGISTRY.invoke_read_only(name, arguments, timeout_seconds=timeout_seconds)
     return _REGISTRY.invoke(name, arguments, timeout_seconds=timeout_seconds)
 
 

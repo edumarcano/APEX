@@ -11,24 +11,17 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
-    StrictInt,
     StrictStr,
     field_validator,
-    model_validator,
 )
 
 from core.agent.model_catalog import (
+    CLOUD_MODEL_PROFILES,
     DEFAULT_APEX_MODEL,
-    DEFAULT_LOCAL_MODEL,
-    get_model_profile,
 )
-from core.agent.providers.llama_cpp_models import LLAMA_CPP_RUNTIME_CONFIGS
-from core.agent.types import LocalReasoningMode
 
 AgentKey = Literal["apex"]
 CloudProvider = Literal["gemini", "openrouter"]
-LocalRuntime = Literal["llama_cpp"]
-AgentRuntime = Literal["cloud", "local"]
 CloudEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 VoiceEngine = Literal["google", "pyttsx3", "kokoro"]
 VoiceGender = Literal["male", "female"]
@@ -37,8 +30,6 @@ UiExperience = Literal["classic", "portfolio"]
 
 VALID_AGENT_KEYS: frozenset[str] = frozenset({"apex"})
 VALID_CLOUD_PROVIDERS: frozenset[str] = frozenset({"openrouter", "gemini"})
-VALID_LOCAL_RUNTIMES: frozenset[str] = frozenset({"llama_cpp"})
-VALID_LOCAL_REASONING_MODES: frozenset[str] = frozenset({"none", "focused"})
 VALID_CLOUD_EFFORTS: frozenset[str] = frozenset(
     {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 )
@@ -46,47 +37,7 @@ VALID_VOICE_ENGINES: frozenset[str] = frozenset({"google", "pyttsx3", "kokoro"})
 VALID_VOICE_GENDERS: frozenset[str] = frozenset({"male", "female"})
 VALID_VOICE_MODES: frozenset[str] = frozenset({"off", "manual", "automatic"})
 
-MCP_PROVIDER_IDS: tuple[str, ...] = ("github", "brave", "alphavantage")
-
-LlamaCppServerState = Literal[
-    "disabled",
-    "external_connected",
-    "managed_running",
-    "starting",
-    "managed_stopped",
-    "startup_failed",
-]
-LlamaCppServerOwnership = Literal["none", "external", "apex"]
-
-
-def _default_local_context_window() -> int:
-    return LLAMA_CPP_RUNTIME_CONFIGS[DEFAULT_LOCAL_MODEL].default_context_window
-
-
-def _validate_local_context_window(value: int, model: str) -> int:
-    profile = get_model_profile(model)
-    llama_runtime = LLAMA_CPP_RUNTIME_CONFIGS.get(model)
-    if profile is None or profile.provider != "llama_cpp":
-        return value
-    if llama_runtime is None or value not in llama_runtime.allowed_context_windows:
-        raise ValueError(
-            f"Unsupported local context preset for model {model!r}: {value!r}"
-        )
-    return value
-
-
-def _validate_local_reasoning_mode(
-    value: LocalReasoningMode, model: str
-) -> LocalReasoningMode:
-    from core.agent.catalog import local_reasoning_modes_for_model
-
-    supported = local_reasoning_modes_for_model(model)
-    if value not in supported:
-        raise ValueError(
-            f"Unsupported local reasoning mode for model {model!r}: {value!r}"
-        )
-    return value
-
+MCP_PROVIDER_IDS: tuple[str, ...] = ("github", "brave")
 
 class CloudHostedToolsSettings(BaseModel):
     """Provider-hosted grounding toggles for the selected cloud model."""
@@ -112,57 +63,9 @@ class CloudSettings(BaseModel):
     @field_validator("last_model")
     @classmethod
     def _validate_model(cls, value: str) -> str:
-        profile = get_model_profile(value)
-        if profile is None or profile.runtime != "cloud":
+        if value not in CLOUD_MODEL_PROFILES:
             raise ValueError(f"Unsupported cloud model: {value!r}")
         return value
-
-    @model_validator(mode="after")
-    def _validate_cloud_model(self) -> CloudSettings:
-        profile = get_model_profile(self.last_model)
-        if profile is None or profile.runtime != "cloud":
-            raise ValueError(f"Unsupported cloud model: {self.last_model!r}")
-        return self
-
-
-class LocalSettings(BaseModel):
-    """Local model, context, and reasoning preferences."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    last_model: str = DEFAULT_LOCAL_MODEL
-    context_window: StrictInt = Field(default_factory=_default_local_context_window)
-    reasoning_mode: LocalReasoningMode = "none"
-    personal_context_enabled: bool = False
-
-    @field_validator("last_model")
-    @classmethod
-    def _validate_model(cls, value: str) -> str:
-        profile = get_model_profile(value)
-        if profile is None or profile.runtime != "local":
-            raise ValueError(f"Unsupported local model: {value!r}")
-        return value
-
-    @field_validator("context_window")
-    @classmethod
-    def _validate_context(cls, value: int, info) -> int:
-        data = info.data
-        model = data.get("last_model", DEFAULT_LOCAL_MODEL)
-        return _validate_local_context_window(value, model)
-
-    @field_validator("reasoning_mode")
-    @classmethod
-    def _validate_reasoning(cls, value: LocalReasoningMode, info) -> LocalReasoningMode:
-        data = info.data
-        model = data.get("last_model", DEFAULT_LOCAL_MODEL)
-        return _validate_local_reasoning_mode(value, model)
-
-    @model_validator(mode="after")
-    def _validate_local_model(self) -> LocalSettings:
-        profile = get_model_profile(self.last_model)
-        if profile is None or profile.runtime != "local":
-            raise ValueError(f"Unsupported local model: {self.last_model!r}")
-        return self
 
 
 class AgentSettings(BaseModel):
@@ -171,17 +74,16 @@ class AgentSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     enabled: bool = True
-    selected_model: str = DEFAULT_APEX_MODEL
+    selected_model: str | None = DEFAULT_APEX_MODEL
     sandbox_mode: bool = False
     allow_project_cloud: StrictBool = False
     allow_project_search: StrictBool = False
     cloud: CloudSettings = Field(default_factory=CloudSettings)
-    local: LocalSettings = Field(default_factory=LocalSettings)
 
     @field_validator("selected_model")
     @classmethod
-    def _validate_agent(cls, value: str) -> str:
-        if get_model_profile(value) is None:
+    def _validate_agent(cls, value: str | None) -> str | None:
+        if value is not None and value not in CLOUD_MODEL_PROFILES:
             raise ValueError(f"Unsupported model: {value!r}")
         return value
 
@@ -310,7 +212,7 @@ class ToolProfile(BaseModel):
 
 
 class ToolProfilesSettings(BaseModel):
-    """Backend-persisted custom profiles and per-runtime defaults."""
+    """Read-only legacy restrictions used when resolving saved tool selections."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -347,9 +249,6 @@ class McpServersSettings(BaseModel):
     brave: McpServerEnablementSettings = Field(
         default_factory=McpServerEnablementSettings
     )
-    alphavantage: McpServerEnablementSettings = Field(
-        default_factory=McpServerEnablementSettings
-    )
 
 
 class McpSettings(BaseModel):
@@ -359,18 +258,6 @@ class McpSettings(BaseModel):
 
     enabled: bool = False
     servers: McpServersSettings = Field(default_factory=McpServersSettings)
-
-
-class LlamaCppSettings(BaseModel):
-    """Editable llama.cpp router enablement, host, and optional managed server."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    enabled: bool = False
-    managed: bool = False
-    host: str = "http://127.0.0.1:8080"
-    executable_path: str = ""
-    preset_path: str = ""
 
 
 class MicrosoftTodoSettings(BaseModel):
@@ -505,10 +392,9 @@ class RuntimeSettingsSnapshot(BaseModel):
     calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     context_vault: ContextVaultSettings = Field(default_factory=ContextVaultSettings)
     ask_apex: AgentSettings = Field(default_factory=AgentSettings)
-    tool_profiles: ToolProfilesSettings = Field(default_factory=ToolProfilesSettings)
+    tool_profiles: ToolProfilesSettings = Field(default_factory=ToolProfilesSettings, exclude=True)
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
-    llama_cpp: LlamaCppSettings = Field(default_factory=LlamaCppSettings)
     microsoft_todo: MicrosoftTodoSettings = Field(default_factory=MicrosoftTodoSettings)
     activity_report_folder: ActivityReportFolderSettings = Field(default_factory=ActivityReportFolderSettings)
     desktop: DesktopSettings = Field(default_factory=DesktopSettings)
@@ -590,48 +476,20 @@ class ContextVaultPatch(BaseModel):
     scopes: tuple[ContextVaultScopeSettings, ...] | None = Field(default=None, max_length=100)
 
 
-class CloudHostedToolsPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    google_search: bool | None = None
-    google_maps: bool | None = None
-
-
 class CloudSettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     last_model: str | None = None
     effort: CloudEffort | None = None
     personal_context_enabled: bool | None = None
-    hosted_tools: CloudHostedToolsPatch | None = None
 
     @field_validator("last_model")
     @classmethod
     def _validate_model(cls, value: str | None) -> str | None:
         if value is None:
             return value
-        profile = get_model_profile(value)
-        if profile is None or profile.runtime != "cloud":
+        if value not in CLOUD_MODEL_PROFILES:
             raise ValueError(f"Unsupported cloud model: {value!r}")
-        return value
-
-
-class LocalSettingsPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    last_model: str | None = None
-    context_window: StrictInt | None = None
-    reasoning_mode: LocalReasoningMode | None = None
-    personal_context_enabled: bool | None = None
-
-    @field_validator("last_model")
-    @classmethod
-    def _validate_model(cls, value: str | None) -> str | None:
-        if value is None:
-            return value
-        profile = get_model_profile(value)
-        if profile is None or profile.runtime != "local":
-            raise ValueError(f"Unsupported local model: {value!r}")
         return value
 
 
@@ -644,25 +502,14 @@ class AgentSettingsPatch(BaseModel):
     selected_model: str | None = None
     sandbox_mode: bool | None = None
     allow_project_cloud: StrictBool | None = None
-    allow_project_search: StrictBool | None = None
     cloud: CloudSettingsPatch | None = None
-    local: LocalSettingsPatch | None = None
 
     @field_validator("selected_model")
     @classmethod
     def _validate_model(cls, value: str | None) -> str | None:
-        if value is not None and get_model_profile(value) is None:
+        if value is not None and value not in CLOUD_MODEL_PROFILES:
             raise ValueError(f"Unsupported model: {value!r}")
         return value
-
-
-class ToolProfilesPatch(BaseModel):
-    """Replaceable persisted tool-profile collections."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    custom_profiles: list[ToolProfile] | None = None
-    default_profile_by_runtime: dict[str, str] | None = None
 
 
 class VoicePatch(BaseModel):
@@ -690,7 +537,6 @@ class McpServersPatch(BaseModel):
 
     github: McpServerEnablementPatch | None = None
     brave: McpServerEnablementPatch | None = None
-    alphavantage: McpServerEnablementPatch | None = None
 
 
 class McpPatch(BaseModel):
@@ -700,18 +546,6 @@ class McpPatch(BaseModel):
 
     enabled: bool | None = None
     servers: McpServersPatch | None = None
-
-
-class LlamaCppPatch(BaseModel):
-    """Partial llama.cpp runtime patch; unknown fields are rejected."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool | None = None
-    managed: bool | None = None
-    host: str | None = None
-    executable_path: str | None = None
-    preset_path: str | None = None
 
 
 class MicrosoftTodoPatch(BaseModel):
@@ -742,18 +576,6 @@ class ActivityReportFolderPatch(BaseModel):
     def validate_folder_path(cls, value: str | None) -> str | None:
         return _normalize_report_folder_path(value) if value is not None else None
 
-class LlamaCppServerStatusResponse(BaseModel):
-    """Sanitized llama.cpp server ownership status for the Settings UI."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool
-    managed: bool
-    ownership: LlamaCppServerOwnership
-    state: LlamaCppServerState
-    last_error: str | None = None
-
-
 class SettingsPatch(BaseModel):
     """Strict dirty-field patch for transactional settings updates."""
 
@@ -769,10 +591,8 @@ class SettingsPatch(BaseModel):
     calendar: CalendarPatch | None = None
     context_vault: ContextVaultPatch | None = None
     ask_apex: AgentSettingsPatch | None = None
-    tool_profiles: ToolProfilesPatch | None = None
     voice: VoicePatch | None = None
     mcp: McpPatch | None = None
-    llama_cpp: LlamaCppPatch | None = None
     microsoft_todo: MicrosoftTodoPatch | None = None
     activity_report_folder: ActivityReportFolderPatch | None = None
     desktop: DesktopPatch | None = None

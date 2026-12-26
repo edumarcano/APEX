@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { LynxBriefing } from '../components/LynxBriefing'
 import { lynxClient } from '../lib/lynx'
 import { LibraryWorkspace } from './LibraryWorkspace'
+import { sourceAvailable } from './lynxSource'
 import { LynxContext } from './lynxContext'
 import type { ProjectReference } from './projectChoices'
 
@@ -74,4 +75,29 @@ it('opens each cited source directly by keyboard and keeps inaccessible evidence
   expect(onCitation).toHaveBeenCalledWith(identity)
   await act(async () => finish(Response.json({ ...identity, item_id: 'late', source: 'desk' })))
   expect(onCitation).toHaveBeenCalledTimes(1)
+})
+
+it('rechecks tracking and mode before resolving an exact item from local data', async () => {
+  const project = { id: 'atlas', name: 'Atlas', focus: 'active', shortlist_position: null,
+    waiting: null, start_here: null, next_up: null, waiting_reference: null }
+  const home = { mode: 'demo', projects: [project], revision: 1 }
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ...home, projects: [] }))
+    .mockResolvedValueOnce(Response.json({ ...home, mode: 'production' }))
+    .mockResolvedValueOnce(Response.json(home))
+    .mockResolvedValueOnce(Response.json(home))
+    .mockResolvedValueOnce(Response.json({ revision: 1, desk_revision: 1, total: 0, rows: [],
+      next_cursor: null, coverage: {}, repository_links: {} }))
+  vi.stubGlobal('fetch', fetch)
+  const check = (item_kind: 'pin' | 'project') => sourceAvailable({
+    item_kind, project_id: 'atlas', item_id: item_kind === 'pin' ? 'deleted' : 'atlas',
+  }, 'demo', new AbortController().signal, { repositoryLinksByMode: {}, recordRepositoryLinks: (_, links) => links })
+  expect(await check('pin')).toBe(false)
+  expect(await check('project')).toBe(false)
+  expect(await check('project')).toBe(true)
+  expect(await check('pin')).toBe(false)
+  const [url, init] = fetch.mock.calls.at(-1)!
+  expect(String(url)).toMatch(/projects\/atlas\/library\/query$/)
+  expect(new Headers(init?.headers).get('X-APEX-Portfolio-Mode')).toBe('demo')
+  expect(JSON.parse(String(init?.body))).toMatchObject({ key: { kind: 'pin', id: 'deleted' } })
 })

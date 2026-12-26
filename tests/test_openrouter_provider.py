@@ -61,7 +61,7 @@ class OpenRouterProviderTests(unittest.TestCase):
             {**OPENROUTER_PRIVACY_POLICY, "reasoning": {"effort": "none"}},
         )
         self.assertNotIn("reasoning", request)
-        self.assertIn("SECURITY BOUNDARY", request["messages"][0]["content"])
+        self.assertEqual(request["messages"][0]["content"], self._profile("none").system_instruction)
         self.assertEqual(result.message.content, "done")
         self.assertEqual(result.usage.input_tokens, 20)
         self.assertEqual(result.usage.cached_input_tokens, 4)

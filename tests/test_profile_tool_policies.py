@@ -9,7 +9,6 @@ from unittest import mock
 from core.agent.loop import run_agent_loop
 from core.agent.capabilities import CapabilityDescriptor, get_capability_descriptor
 from core.agent.model_catalog import get_model_profile
-from core.agent.prompting import build_tool_access_instruction
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.providers.gemini import _parse_grounding
 from core.agent.types import (
@@ -25,21 +24,10 @@ from tests.support.agent_fixtures import (
 
 
 class HostedGroundingTests(unittest.TestCase):
-    def test_hosted_grounding_stays_outside_apex_tool_schema_profiles(self) -> None:
-        expected = {
-            GEMINI_HELIUM_MODEL: {"google_search", "google_maps"},
-        }
-        for model_id, hosted_names in expected.items():
-            profile = build_cloud_profile(model=model_id)
-            instruction = build_tool_access_instruction(
-                [],
-                hosted_tool_names=tuple(profile.hosted_tools),
-            )
-
-            self.assertEqual(set(profile.hosted_tools), hosted_names)
-            self.assertIn("No APEX-managed or MCP tool schemas", instruction)
-            self.assertIn("Provider-hosted grounding is enabled separately", instruction)
-            self.assertNotIn("No live tools are attached", instruction)
+    def test_lynx_never_activates_hosted_grounding(self):
+        profile = build_cloud_profile(model=GEMINI_HELIUM_MODEL)
+        self.assertFalse(profile.hosted_tools)
+        self.assertNotIn("google_search", profile.system_instruction)
 
     def test_gemini_grounding_normalizes_search_and_maps(self) -> None:
         metadata = SimpleNamespace(
@@ -146,45 +134,6 @@ class HostedGroundingTests(unittest.TestCase):
         )
 
 
-class ToolAccessInstructionTests(unittest.TestCase):
-    def test_attached_apex_tools_distinguish_reads_from_approval_gated_writes(self) -> None:
-        instruction = build_tool_access_instruction(
-            ["get_weather_forecast"],
-            hosted_tool_names=["google_search"],
-        )
-
-        self.assertIn(
-            "Attached read tools may be used directly when needed.",
-            instruction,
-        )
-        self.assertIn(
-            "native write tool creates a durable proposal only",
-            instruction,
-        )
-        self.assertIn(
-            "requires separate local operator approval",
-            instruction,
-        )
-        self.assertIn(
-            "Provider-hosted grounding is enabled separately",
-            instruction,
-        )
-        self.assertNotIn("No APEX-managed or MCP tool schemas", instruction)
-
-    def test_no_attached_apex_tools_do_not_claim_read_only_authority(self) -> None:
-        instruction = build_tool_access_instruction([])
-
-        self.assertIn("No APEX-managed or MCP tool schemas", instruction)
-        self.assertNotIn(
-            "Attached read tools may be used directly when needed.",
-            instruction,
-        )
-        self.assertNotIn(
-            "requires separate local operator approval",
-            instruction,
-        )
-
-
 class SandboxContextTests(unittest.TestCase):
 
     def test_disallowed_hallucinated_tool_call_is_not_executed(self) -> None:
@@ -257,7 +206,7 @@ class SandboxContextTests(unittest.TestCase):
             response.tool_outputs[0]["output"]["error_category"], "unavailable"
         )
 
-    def test_multi_step_tool_loop_compacts_earlier_tool_outputs(self) -> None:
+    def test_multi_step_tool_loop_retains_bounded_project_evidence(self) -> None:
         turn_history_snapshots: list[list[AgentMessage]] = []
 
         class MultiTurnProvider:
@@ -291,7 +240,7 @@ class SandboxContextTests(unittest.TestCase):
                         message=AgentMessage(
                             role="agent",
                             tool_calls=[
-                                ToolCall(id="call-1", name="get_briefing_history", arguments={})
+                                ToolCall(id="call-1", name="list_projects", arguments={})
                             ],
                         )
                     )
@@ -300,7 +249,7 @@ class SandboxContextTests(unittest.TestCase):
                         message=AgentMessage(
                             role="agent",
                             tool_calls=[
-                                ToolCall(id="call-2", name="search_apex_docs", arguments={"query": "setup"})
+                                ToolCall(id="call-2", name="read_desk", arguments={"query": "setup"})
                             ],
                         )
                     )
@@ -308,13 +257,22 @@ class SandboxContextTests(unittest.TestCase):
                     message=AgentMessage(role="agent", content="Final answer.")
                 )
 
-        tool_a_desc = get_capability_descriptor("get_briefing_history")
-        tool_b_desc = get_capability_descriptor("search_apex_docs")
+        from core.project_scope import ProjectAccess, ProjectScope, bind_project
+        self.enterContext(bind_project(ProjectAccess(ProjectScope(kind="all"), "production", mock.Mock(), True)))
+        self.enterContext(mock.patch("core.project_scope._agent_settings")).return_value.sandbox_mode = False
+        tool_a_desc = get_capability_descriptor("list_projects")
+        tool_b_desc = get_capability_descriptor("read_desk")
 
-        large_payload = {"data": "x" * 1000}
+        large_payload = {
+            "projects": [
+                {"project_id": "first", "name": "x" * 500},
+                {"project_id": "second", "waiting_reason": "Awaiting review"},
+            ],
+            "truncated": True,
+        }
 
         def dispatcher(name: str, _args: dict[str, object]) -> object:
-            if name == "get_briefing_history":
+            if name == "list_projects":
                 return large_payload
             return {"result": "step_2_done"}
 
@@ -333,27 +291,12 @@ class SandboxContextTests(unittest.TestCase):
         self.assertEqual(turn_history_snapshots[1][0].tool_results[0].output, large_payload)
         self.assertEqual(len(turn_history_snapshots[2]), 2)
         step_1_res = turn_history_snapshots[2][0].tool_results[0].output
-        self.assertIn("compacted", str(step_1_res))
+        self.assertEqual(step_1_res, large_payload)
         self.assertEqual(turn_history_snapshots[2][1].tool_results[0].output, {"result": "step_2_done"})
-        self.assertEqual(response.tool_outputs[0]["output"], large_payload)
-
-    def test_multi_step_turn_tool_compaction_is_idempotent(self) -> None:
-        from core.agent.loop import _compact_tool_result_output
-
-        large_payload = {"data": "x" * 1000}
-        compacted = _compact_tool_result_output(large_payload)
-        self.assertTrue(isinstance(compacted, dict) and compacted.get("compacted") is True)
-
-        # Re-compacting already compacted output must be idempotent (no nested wrapping)
-        recompacted = _compact_tool_result_output(compacted)
-        self.assertEqual(recompacted, compacted)
-
-        # String compaction idempotency
-        large_str = "x" * 1000
-        compacted_str = _compact_tool_result_output(large_str)
-        self.assertTrue(compacted_str.endswith("... [prior step output compacted]"))
-        recompacted_str = _compact_tool_result_output(compacted_str)
-        self.assertEqual(recompacted_str, compacted_str)
+        self.assertEqual(response.tool_outputs, [])
+        self.assertEqual([(s.item_kind, s.item_id) for s in response.sources],
+                         [("project", "first"), ("project", "second")])
+        self.assertNotIn("Awaiting review", response.model_dump_json())
 
 
 if __name__ == "__main__":

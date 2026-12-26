@@ -55,6 +55,20 @@ def _parse_json(value: str | None) -> Any:
         return None
 
 
+# Keep one durable copy on the paired answer. Project only its sources, including
+# when listing runs, so legacy transcripts never enter the run ledger or replay.
+_SELECT_RUN = """
+    SELECT cortex_runs.*,
+           CASE WHEN status = 'completed' AND project_scope_key IS NOT NULL THEN (
+               SELECT json_extract(m.response_metadata_json, '$.sources')
+               FROM conversation_messages m
+               WHERE m.id = cortex_runs.agent_message_id
+                 AND m.conversation_id = cortex_runs.conversation_id
+                 AND m.role = 'agent' AND m.status = 'completed'
+           ) END AS sources_json
+    FROM cortex_runs
+"""
+
 _VALID_STATUSES = frozenset(
     {"queued", "running", "cancelling", "completed", "failed", "cancelled", "interrupted"}
 )
@@ -265,6 +279,7 @@ class RunStore:
             usage_quality=row["usage_quality"],
             runtime_measurements=RunRuntimeMeasurements(**measurements_dict),
             evidence=evidence,
+            sources=_parse_json(row["sources_json"]) or [],
             trace_id=str(row["trace_id"]) if row["trace_id"] else None,
             error=error,
         )
@@ -369,7 +384,7 @@ class RunStore:
         if agent_msg["status"] != "pending":
             raise RunConflictError("Agent message must be pending when a run starts.")
         existing = connection.execute(
-            "SELECT * FROM cortex_runs WHERE agent_message_id = ?",
+            _SELECT_RUN + " WHERE agent_message_id = ?",
             (str(agent_message_id),),
         ).fetchone()
         if existing is not None:
@@ -406,7 +421,7 @@ class RunStore:
             ),
         )
         created = connection.execute(
-            "SELECT * FROM cortex_runs WHERE id = ?", (str(run_id),)
+            _SELECT_RUN + " WHERE id = ?", (str(run_id),)
         ).fetchone()
         assert created is not None
         return self._record(created), False
@@ -415,7 +430,7 @@ class RunStore:
         """Fetch run record by ID within a specific partition."""
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT * FROM cortex_runs WHERE id = ? AND partition = ? AND project_scope_key IS ?",
+                _SELECT_RUN + " WHERE id = ? AND partition = ? AND project_scope_key IS ?",
                 (str(run_id), partition, project_scope_key),
             ).fetchone()
             if row is None:
@@ -428,7 +443,7 @@ class RunStore:
         """Fetch run record by agent_message_id within a partition."""
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT * FROM cortex_runs WHERE agent_message_id = ? AND partition = ? AND project_scope_key IS ?",
+                _SELECT_RUN + " WHERE agent_message_id = ? AND partition = ? AND project_scope_key IS ?",
                 (str(agent_message_id), partition, project_scope_key),
             ).fetchone()
             return self._record(row) if row is not None else None
@@ -467,7 +482,7 @@ class RunStore:
         params.extend([bounded_limit, bounded_offset])
 
         query = (
-            f"SELECT * FROM cortex_runs "
+            _SELECT_RUN + " "
             f"WHERE {where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?"
         )
         with self._connection() as conn:
@@ -511,7 +526,7 @@ class RunStore:
                     f"Run {run_id} cannot transition to running from status '{row['status']}'."
                 )
             row = conn.execute(
-                "SELECT * FROM cortex_runs WHERE id = ?",
+                _SELECT_RUN + " WHERE id = ?",
                 (str(run_id),),
             ).fetchone()
             assert row is not None
@@ -588,7 +603,7 @@ class RunStore:
                     f"Run {run_id} is in status '{row['status']}' and cannot accept progress updates."
                 )
             row = conn.execute(
-                "SELECT * FROM cortex_runs WHERE id = ?",
+                _SELECT_RUN + " WHERE id = ?",
                 (str(run_id),),
             ).fetchone()
             assert row is not None
@@ -615,7 +630,7 @@ class RunStore:
                     raise RunNotFoundError(f"Run {run_id} was not found.")
                 # Idempotently return existing state
             row = conn.execute(
-                "SELECT * FROM cortex_runs WHERE id = ?",
+                _SELECT_RUN + " WHERE id = ?",
                 (str(run_id),),
             ).fetchone()
             assert row is not None
@@ -705,7 +720,7 @@ class RunStore:
                 f"Run {run_id} cannot transition from status '{row['status']}'."
             )
         row = connection.execute(
-            "SELECT * FROM cortex_runs WHERE id = ?", (str(run_id),)
+            _SELECT_RUN + " WHERE id = ?", (str(run_id),)
         ).fetchone()
         assert row is not None
         return self._record(row)

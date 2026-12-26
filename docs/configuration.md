@@ -50,7 +50,7 @@ Release and pull request history can still refresh when GitHub denies issue acce
 |---|---|
 | Resource `config.json` | Bundled or tracked defaults, Agent prompts, and file-only execution settings |
 | Selected data directory `config.json` | Optional operator configuration, read when separate from resource defaults; defaults to the checkout in source runs or `%LOCALAPPDATA%\APEX` when frozen |
-| Selected data directory `config.local.json` | Runtime Settings overrides, including local model paths |
+| Selected data directory `config.local.json` | Runtime Settings overrides |
 | Selected data directory `.env` or process environment | Credentials, development/demo switches, and paths such as the Context vault destination |
 
 The selected data directory is the checkout in source runs. Set `APEX_DATA_DIR` in the process environment before starting APEX to keep data elsewhere; the value must be absolute, and a relative nonempty value stops startup. A frozen Windows app defaults to `%LOCALAPPDATA%\APEX` and rejects a data directory inside the resources or executable installation directory. The selector is read before `.env` is loaded, so `.env` cannot change the active profile. Changing this setting does not copy data; use the desktop first-run Import flow for an explicit copy.
@@ -63,7 +63,7 @@ On a new Windows desktop profile, choose **Fresh Start** or **Import**. Import f
 
 Fresh Start records that the selected desktop profile is ready without importing another folder. Existing files in that profile are preserved and may still be used; Fresh Start does not clear the profile or a source folder. A failed or interrupted import leaves the source untouched and reports when recovery is required; resolve recovery before starting a backend with that profile. Existing desktop profiles with a database skip the first-run choice but still must recover an interrupted import before startup.
 
-The preview identifies managed files and labels references that stay external or are reused, without showing credential contents or machine-specific paths. External Context vault, model executable and preset paths stay at their configured destinations. Relative credential references are resolved against the selected source when possible; review any reported reference that needs correction.
+The preview identifies managed files and labels references that stay external or are reused, without showing credential contents or machine-specific paths. An external Context vault stays at its configured destination. Relative credential references are resolved against the selected source when possible; review any reported reference that needs correction.
 
 Configuration layers apply in this order: resource `config.json`, data `config.json` when it is a different file, then data `config.local.json`. Later values override earlier values recursively. Missing optional files are skipped; unreadable or malformed optional files are ignored with a warning. Runtime Settings validates its editable values and writes only to `config.local.json`; an invalid local editable layer is discarded in favor of lower layers. File-only settings such as run limits remain read from the JSON layers.
 
@@ -96,32 +96,25 @@ Runtime Settings changes apply in the running process. Keep credentials out of b
 
 ## Runtime Settings
 
-**Lynx & Models** stores two independent project permissions. Both default to off for new profiles and upgrades. Configuring a model, a search provider, or an MCP server grants neither permission.
-
-| Setting | What it permits |
-| --- | --- |
-| `ask_apex.allow_project_cloud` | Cloud models may read project metadata and pins. |
-| `ask_apex.allow_project_search` | External searches may use project data, including through Brave Search, Gemini Search, and Gemini Maps. |
+In **Lynx & Models**, enable `ask_apex.allow_project_cloud` to let a cloud model read cached records and pins in the selected scope. This permission defaults to off. Configuring a model or an MCP server grants no project access. Lynx ignores saved external search and provider grounding switches.
 
 **App & Display** stores `ui.reduced_motion` (off by default) and `ui.show_backdrop` (on by default).
 
-Briefing and Cortex use the same APEX Agent model selection. The following `ask_apex` section shows the tracked model defaults:
+The default mapping is `apex` -> `meta/muse-ember-1.1` for fresh profiles. The tracked `ask_apex` defaults include these settings.
 
 ```json
 {
   "enabled": true,
   "selected_model": "meta/muse-ember-1.1",
+  "allow_project_cloud": false,
   "sandbox_mode": false,
-  "cloud": { "last_model": "meta/muse-ember-1.1", "effort": "low" },
-  "local": { "last_model": "gemma-4-E2B-Q4_K_M.gguf", "context_window": 16384, "reasoning_mode": "none" }
+  "cloud": { "last_model": "meta/muse-ember-1.1", "effort": "low" }
 }
 ```
 
-The default model mapping is `apex` -> `meta/muse-ember-1.1`; `selected_model` chooses the model for new requests. Selecting a cloud or local model remembers that choice and its controls in the matching runtime section. Cloud and local personal-context preferences are independent. `tool_profiles.default_profile_by_runtime` selects the default tool profile for cloud and local requests. Fresh defaults are All APEX Tools for cloud and No APEX Tools for local; a per-turn model override uses its own runtime's default without changing saved settings.
+`selected_model` chooses the model for new requests. A per-turn model or effort override leaves saved preferences unchanged.
 
 Optional `user_designation` and `agent_display_name` are machine-local personalization fields stored only in `config.local.json`. An empty `agent_display_name` keeps the default visible name Lynx.
-
-Briefing follow-ups use the selected model and its saved reasoning and context controls. Per-turn overrides do not change saved preferences.
 
 The packaged Windows desktop shell also has two opt-in preferences, both off by default:
 
@@ -134,93 +127,45 @@ The packaged Windows desktop shell also has two opt-in preferences, both off by 
 }
 ```
 
-Enable **Launch on startup** to register the installed APEX app for the current Windows user; startup launches hidden to the tray. Disabling APEX in Task Manager stays disabled across restarts. Settings shows that mismatch. **Retry desktop services**, or turning **Launch on startup** off and on, writes the Windows approval again. If startup registration or hidden launch fails, the shell shows a visible recovery window and reports the OS error. Enable **Completion notifications** to show a generic Windows notification after a successful committed Cortex or Briefing run completes while APEX is hidden or minimized. Notifications are session-deduplicated and contain no run content. These controls are available only in the packaged desktop app; backend preferences are stored in the gitignored `config.local.json`, and actual Windows capability or registration errors are reported separately from the saved preference.
+Enable **Launch on startup** to register the installed APEX app for the current Windows user; startup launches hidden to the tray. Disabling APEX in Task Manager stays disabled across restarts. Settings shows that mismatch. **Retry desktop services**, or turning **Launch on startup** off and on, writes the Windows approval again. If startup registration or hidden launch fails, the shell shows a visible recovery window and reports the OS error. Enable **Completion notifications** to show a generic Windows notification after a successful committed Cortex run completes while APEX is hidden or minimized. Notifications are session-deduplicated and contain no run content. These controls are available only in the packaged desktop app; backend preferences are stored in the gitignored `config.local.json`, and actual Windows capability or registration errors are reported separately from the saved preference.
 
 ## Models and credentials
 
-New installations use Muse Ember 1.1 through OpenRouter with Low reasoning. Existing installations keep explicitly saved model choices, including GLM 5.3 Flash. Profiles that inherit the default use Ember. Configure the credential for your selected provider.
+Muse Ember 1.1 uses OpenRouter with Low reasoning by default. A saved Gemini 3.7 Flash selection migrates to Gemini Helium. Upgrades and imports keep supported cloud selections and their preferences. If the saved selection was a local model, an unknown model or explicitly empty, `ask_apex.selected_model` is `null`. Choose a model in the Lynx composer before sending a new request. Saving unrelated settings or restarting keeps the selection empty.
+
+APEX ignores retired local generation settings and executable paths. It leaves your model files, environment file and independent services alone. Upgrading does not probe credentials, call a model or transfer local personal-context permission to the cloud. Configure the credential for the provider you choose.
 
 | Provider | Environment variable |
 |---|---|
 | OpenRouter | `OPENROUTER_API_KEY` |
 | Google AI Studio | `GEMINI_API_KEY` |
 
-The APEX Agent and Briefings route Ember requests only to Google Vertex Global. You can change models in the Lynx composer. Check [Safety Retention](privacy.md#models-and-connected-services) before sending data.
+The APEX Agent routes Ember requests only to Google Vertex Global. You can change models in the Lynx composer. Check [Safety Retention](privacy.md#models-and-connected-services) before sending data.
 
 OpenRouter can charge your balance for this route. To use eligible Google Cloud credits, configure your Vertex credential in [OpenRouter BYOK](https://openrouter.ai/docs/guides/overview/auth/byok/multiple-keys). Make it exclusive for Ember in the workspace that owns your APEX key to prevent fallback to shared paid capacity. Keep Google credentials out of APEX. Endpoint selection alone does not enforce BYOK.
 
 Check OpenRouter's generation details for BYOK and Google Cloud Billing for applied credits. APEX estimates list cost before credits and fees. A zero OpenRouter fee does not mean inference was free. [BYOK fees and allowances](https://openrouter.ai/docs/guides/overview/auth/byok) depend on your plan.
 
-Local models use llama.cpp. Cortex reports availability for each model. APEX does not install these runtimes or download model weights.
-
-For llama.cpp, see [External and managed router modes](#external-and-managed-router-modes).
-
-Only one local generation may run at a time. APEX checks runtime reachability, installed models, resource gates, and residency before a cold load. The provider-neutral unload control releases the current local model.
-
-## External and managed router modes
-
-Copy the [llama.cpp preset example](examples/llama-cpp-apex-local-models.preset.ini) to a machine-local path and replace its GGUF placeholders. Keep the edited preset and weights untracked. Each alias exposes a model at a particular context size; use the aliases expected by APEX.
-
-In **external mode**, start the router yourself. For example, from PowerShell, with paths adjusted for your installation:
-
-```powershell
-& "C:\path\to\llama-server.exe" --host 127.0.0.1 --port 8080 --models-preset "C:\path\to\apex-local-models.ini" --models-max 1 --no-models-autoload
-```
-
-Enable llama.cpp in Runtime Settings and set its host to `http://127.0.0.1:8080`, or the loopback address and port you chose. Leave **Manage server automatically** off.
-
-In **managed mode**, enable llama.cpp and **Manage server automatically**, then set absolute executable and preset paths in Runtime Settings. APEX starts its router on demand when a selected llama.cpp request needs it and the configured loopback URL is unreachable. Merely opening APEX does not start the router. These machine-local values are saved under `llama_cpp` in `config.local.json`:
-
-```json
-{
-  "llama_cpp": {
-    "enabled": true,
-    "managed": true,
-    "host": "http://127.0.0.1:8080",
-    "executable_path": "C:\\path\\to\\llama-server.exe",
-    "preset_path": "C:\\path\\to\\apex-local-models.ini"
-  }
-}
-```
-
-If the router requires a bearer token, set `LLAMA_CPP_API_KEY` in `.env` and configure the router to accept it. APEX requests `autoload=false`; keep automatic loading disabled. Local reasoning defaults to `none`; Cortex can select `focused` for supported llama.cpp models without unloading them. Hidden reasoning is discarded before display.
-
-To check a running router manually:
-
-```powershell
-uv run python scripts/smoke_llama_cpp.py --host http://127.0.0.1:8080 --model gemma-4-e2b-16k --load --unload
-```
-
 ## Briefing profiles
 
-Headless briefings use the selected APEX Agent model by default. The CLI defaults to Daily. Project requests in Lynx use the selected project scope.
-
-- **Daily** provides orientation from current sources.
-- **Catch Up** compares current sources with compatible evidence from completed briefings that were presented. Each source can use a different checkpoint. When comparable sources show no material changes, it saves a no-change result without calling a model.
-- **Deep** adds a limited investigation with read-only tools allowed by the current connector, Agent, and MCP policies. It uses a curated tool selection rather than the saved Agent tool profile.
-
-Sessions retain their model selection and saved artifact and can be continued in a linked Cortex conversation. APEX does not silently substitute another model. Insufficient context or execution capacity is rejected before generation; Deep also requires an eligible read capability. Demo mode supplies Daily and Catch Up fixtures and does not offer Deep.
-
-See [Architecture](architecture.md#briefing-routes) for evidence selection and investigation limits, and [Privacy](privacy.md#briefings) for what reaches the model.
-
-The retired Flash, Focused, and Structured briefing engine and routes are not supported. Existing `briefing` entries in `config.local.json` are ignored; APEX does not map their settings or model choices into profile or APEX Agent preferences. See [Persistence compatibility](architecture.md#persistence-compatibility) for database validation and legacy-table behavior.
+Daily, Catch Up and Deep identify the profile used for a saved briefing. APEX ignores legacy briefing preferences. Open the original conversation to read the saved answer and evidence, or use the [briefing session API](api.md#briefing-sessions). Start a new conversation for a new question.
 
 ## Connector credentials
 
 | Capability | Setup |
 |---|---|
 | Google Calendar | Place Desktop OAuth `credentials.json` in the selected data directory. First authorization creates `token.json` there. |
-| MCP services | Enable MCP and the chosen server preset, then configure its environment credential or OAuth authorization |
+| MCP services | Enable MCP and the chosen server preset, then configure its environment credential |
 
-The tracked MCP presets cover GitHub, Brave Search, and Alpha Vantage. GitHub uses `GITHUB_PERSONAL_ACCESS_TOKEN`, Brave uses `BRAVE_API_KEY`, and Alpha Vantage MCP uses browser OAuth.
+The GitHub preset uses `GITHUB_PERSONAL_ACCESS_TOKEN` and Brave Search uses `BRAVE_API_KEY`. Lynx does not discover or call MCP tools. APEX ignores saved Alpha Vantage server entries and leaves stored credentials untouched.
 
 ## Google Calendar selection
 
-Google Calendar is an opt-in read-only source for headless use. It defaults to off. To enable it, place the OAuth credentials in the selected data directory and set `features.calendar` to `true` in `config.local.json`. Restart the backend after editing the file. Project briefings use cached project records.
+Google Calendar is an opt-in read-only source for headless use. It defaults to off. To enable it, place the OAuth credentials in the selected data directory and set `features.calendar` to `true` in `config.local.json`. Restart the backend after editing the file.
 
 If you previously authorized Gmail and Calendar together, grant read-only Calendar access when prompted. APEX replaces the shared token only after successful Calendar-only authorization. Cancelling leaves the previous token on disk. APEX will not use it for Calendar requests. Your calendar selection stays in place. Keep credentials and tokens out of source control.
 
-APEX reads only selected calendars. A fresh configuration selects `primary`. An empty list selects none. Set `calendar.show_calendar_names` to `false` to hide calendar labels in briefing and tool results.
+APEX reads only selected calendars. A fresh configuration selects `primary`. An empty list selects none. Set `calendar.show_calendar_names` to `false` to hide calendar labels in Calendar results.
 
 Calendar IDs and this display preference are local runtime settings:
 
@@ -246,9 +191,9 @@ Disabling export keeps existing copies. Changing the destination leaves copies a
 
 ## Privacy and development modes
 
-Cloud and local personal-context switches are independent and off by default. They allow selected saved claims and, for unscoped briefings, pending reviews, external reports, and verified action evidence to enter model prompts. See [Privacy](privacy.md#personal-context).
+Cloud personal context is off by default. Enabling it allows selected saved claims in unscoped production requests. Project conversations exclude this index. See [Privacy](privacy.md#personal-context).
 
-Sandbox mode is available only in `DEV_MODE`, uses a restricted non-personal tool allowlist, and stores conversation history in the sandbox partition. `DEMO_MODE` takes precedence for demo paths and does not contact configured providers.
+Sandbox mode is available only in `DEV_MODE`, isolates project reads from production, and stores conversation history in the sandbox partition. `DEMO_MODE` takes precedence for demo paths and does not contact configured providers.
 
 ## External activity gateway
 
@@ -302,7 +247,7 @@ Keep this listener on loopback. Do not place it behind a tunnel, reverse proxy, 
 
 The minimum is 14 days. The period starts when the conversation is archived, not when it was last edited. Repeating Archive does not restart it; restoring and later archiving does. APEX checks at startup and about every 24 hours, so deletion may happen after the exact cutoff. It skips conversations with a pending turn or active run and retries them at a later check. The sweep covers production and development sandbox history; demo mode has no durable history to purge. The existing archived-only Delete action still removes a conversation immediately.
 
-Archived Briefing conversations disappear from Saved sessions and Repeat last but remain available to Catch Up and Agent history until deletion. Permanent deletion also removes their linked Briefing session and any historical speech data. Separately accepted personal-context sources keep their own lifecycle.
+Permanent deletion of a conversation also removes its linked briefing session and any historical speech data. Separately accepted personal-context sources keep their own lifecycle.
 
 ## OpenTelemetry GenAI tracing
 

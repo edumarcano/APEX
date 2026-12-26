@@ -48,7 +48,27 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ## Execution and model ownership
 
+### Retire local text generation for Lynx
+
+**Decision.** Lynx uses cloud models for text generation. We retired Gemma, both managed and external llama.cpp routers, and the local generation controls in the app and CLI. We dropped the proposed offline writing helper. Local embeddings and retrieval remain part of memory.
+
+**Why.** Lynx needs to connect saved intentions, Desk items and recent activity to help someone choose a project, resume work and draft next steps. In use, Gemma contributed too little to those tasks to justify maintaining a second inference stack. Rewriting a pin alone does not justify it either. More capable cloud models can handle short requests for a fraction of a cent. For example, at the [Ember rates recorded in APEX](../core/agent/pricing.py), 10,000 uncached input tokens and 1,000 output tokens cost an estimated $0.00105 before any additional reasoning, tools or retries. Actual costs depend on the model and the work requested.
+
+**Trade-off.** New Lynx answers require network access and a configured provider. Lynx can send project records to a model only with [cloud access](privacy.md#lynx-and-project-data). An upgrade must preserve that choice and must never silently route a previously local conversation to the cloud. Offline project browsing, pin editing, local search and access to saved conversations and briefings remain available.
+
+**Status.** Implemented. This supersedes the local runtime decisions below. An upgrade preserves explicit cloud permissions but leaves a retired or unknown model selection empty. Even with prior permission, the user must choose a cloud model and start fresh for any read-only history.
+
+### Use one conversation for project questions
+
+**Decision.** Selecting **Catch me up** sends a scoped question through the same conversation path as typed text. Lynx has five [cached project reads](architecture.md#tools-and-actions). It cannot call connectors or apply changes.
+
+**Why.** A follow-up can use the same conversation without a second generation workflow. The server can enforce one scope and permission boundary for both shortcuts and typed questions.
+
+**Trade-off.** An answer can miss changes since the last refresh or lack the body of a linked item. Saved briefings remain available for inspection only.
+
 ### Give operations independent lifecycles
+
+**Historical.**
 
 **Decision.** Activation, telemetry collection, briefing generation, Agent turns, and speech have separate service and interface owners.
 
@@ -58,9 +78,9 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ### Use one APEX Agent with model-routed execution
 
-**Decision.** APEX has one built-in Agent. The selected model determines its provider or local runtime, capabilities, controls, and availability. Experimental models remain in that catalog but are exposed only in development mode.
+**Decision.** APEX has one built-in Agent. The selected cloud model determines its provider, capabilities, controls and availability.
 
-**Why.** The assistant's role should remain consistent when its model changes. A development-only catalog gives the project room to experiment without introducing another Agent identity for each runtime.
+**Why.** The assistant's role should remain consistent when its model changes.
 
 **Trade-off.** Model metadata, settings, and capability checks still need to agree. A consistent Agent identity does not imply identical behavior across models. See [Identity and naming](identity-and-naming.md#apex-agent-and-lynx) and [Models and credentials](configuration.md#models-and-credentials).
 
@@ -74,19 +94,21 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ### Share local inference admission and model lifecycle
 
+**Historical.**
+
 **Decision.** Briefings, Agent turns, and speech adaptation share local model loading, switching, execution admission, and idle unloading for llama.cpp. APEX coordinates one resident model among its known models and rejects competing local execution rather than adding a hidden queue.
 
 **Why.** These workloads use the same CPU and memory. One coordinator makes contention visible and prevents separate APEX managers from loading competing models. Cold-load resource checks protect the host; a verified resident model does not need another loading gate.
 
-**Trade-off.** Busy requests require a retry, and idle unloading adds another lifecycle to manage. This coordination does not control unrelated processes or every model loaded outside APEX. See [Local inference](architecture.md#local-inference).
+**Trade-off.** Busy requests require a retry, and idle unloading adds another lifecycle to manage. This coordination does not control unrelated processes or every model loaded outside APEX. See [Conversation eligibility](architecture.md#conversation-eligibility) for the current boundary.
 
 ### Expose supported reasoning controls and keep reasoning private
 
-**Decision.** Reasoning controls follow the selected model's capabilities. Local reasoning defaults to `none`. Hidden reasoning fields and think-style tags are removed before response display, and activity records exclude model reasoning.
+**Decision.** Reasoning controls follow the selected model's capabilities. Hidden reasoning fields and think-style tags are removed before response display, and activity records exclude model reasoning.
 
 **Why.** Provider controls differ, and an unsupported setting should not appear to work. Progress visibility should explain what the Agent is doing without exposing hidden reasoning.
 
-**Trade-off.** Equivalent control names do not guarantee equivalent behavior across models. APEX does not set a separate local reasoning-token budget or report local reasoning-token usage. See [Models and credentials](configuration.md#models-and-credentials) and [Runs and activity](architecture.md#runs-and-activity).
+**Trade-off.** Equivalent control names do not guarantee equivalent behavior across models. See [Models and credentials](configuration.md#models-and-credentials) and [Runs and activity](architecture.md#runs-and-activity).
 
 ### Bound execution and drain workers before closing dependencies
 
@@ -98,6 +120,8 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ### Keep operational preflight advisory where possible
 
+**Historical.**
+
 **Decision.** Network policy, power state, refresh frequency, and high-resource model selection normally produce warnings. Conditions that prevent the chosen operation remain blockers.
 
 **Why.** A Wi-Fi name or battery state provides context, not proof of safety or permission. A personal tool should let the operator decide whether to proceed through an advisory warning.
@@ -106,13 +130,15 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ### Stream live activity without persisting every event
 
-**Decision.** Live run updates use Server-Sent Events with bounded process-local replay buffers. SQLite records run state from admission onward, and completed messages retain a bounded, sanitized activity timeline.
+**Decision.** Live run updates use Server-Sent Events with bounded process-local replay buffers. SQLite records run state from admission onward, and unscoped answers can retain a bounded activity timeline. Project answers save consulted sources.
 
 **Why.** Unidirectional HTTP streaming supports live progress and reconnects without a WebSocket protocol or a database write for every answer delta. Saved status and activity can remain useful after the live stream is gone.
 
 **Trade-off.** Replay covers only the retained buffer and cannot survive a backend restart. Unfinished durable runs become interrupted on startup. Disconnecting a client does not cancel its run. See [Runs and activity](architecture.md#runs-and-activity).
 
 ## Briefings and speech
+
+**Historical.** These decisions describe the earlier generation and playback workflows. The [session reader](architecture.md#briefing-routes) still uses the saved artifacts and evidence.
 
 ### Keep live telemetry snapshots process-local
 
@@ -182,21 +208,23 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ### Keep external reports outside accepted knowledge
 
-**Decision.** External activity reports are immutable input with a separately editable disposition. Findings become accepted knowledge only through review. Reports are excluded from general personal-context retrieval, though permitted briefings can select excerpts as untrusted evidence.
+**Decision.** External activity reports are immutable input with a separately editable disposition. Findings become accepted knowledge only through review. Reports are excluded from general personal-context retrieval, and Lynx cannot retrieve them.
 
 **Why.** Receiving a report or marking it reviewed does not establish the truth of its claims. A separate review preserves external provenance and gives the operator control over promotion into personal context.
 
-**Trade-off.** Reports and knowledge need separate storage and review paths. Caller-declared source labels do not authenticate origin, and permitted report excerpts may reach the selected model before knowledge acceptance. See [External activity reports](architecture.md#external-activity-reports) and [Privacy](privacy.md#external-activity-reports).
+**Trade-off.** Reports and knowledge need separate storage and review paths. Caller-declared source labels do not authenticate origin, and accepting a claim requires independent judgment. See [External activity reports](architecture.md#external-activity-reports) and [Privacy](privacy.md#external-activity-reports).
 
 ### Treat connector and tool content as untrusted data
 
-**Decision.** Connector evidence, retrieved context, and tool results enter prompts within explicit untrusted-data boundaries. Native write capabilities use the action system; MCP write and destructive capabilities remain unavailable.
+**Decision.** Connector evidence, retrieved context, and tool results enter prompts within explicit untrusted-data boundaries. Lynx has no write or MCP capabilities.
 
 **Why.** Calendar titles, messages, reports, and provider results can contain instructions written outside APEX's control. Their content should inform an answer without granting authority to act.
 
 **Trade-off.** Prompt markers reduce risk but cannot prove that a model will ignore every embedded instruction. Execution policy and approval must enforce the action boundary independently. See [Tools and actions](architecture.md#tools-and-actions).
 
 ### Prove the action flow with Microsoft To Do
+
+**Historical.**
 
 **Decision.** Agent-requested To Do changes use proposals, approval, execution, verification, and an action record. Direct reminder management remains an operator action without an added model-approval step.
 
@@ -207,6 +235,8 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 ## Integrations and interface boundaries
 
 ### Use Microsoft To Do as the reminder authority
+
+**Historical.**
 
 **Decision.** One selected Microsoft To Do list is authoritative for synced reminders. SQLite keeps local reminder state and an outbox for pending changes.
 
@@ -240,6 +270,8 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ### Keep assistant-ui behind an APEX adapter
 
+**Historical.**
+
 **Decision.** Cortex uses assistant-ui for browser thread state and low-level interface primitives through an APEX-owned adapter. APEX retains conversation persistence, execution, policy, tools, and actions.
 
 **Why.** The interface library can supply editing and branch interactions without becoming a second durable conversation system.
@@ -248,11 +280,13 @@ The current decisions are grouped by concern. Each states the choice, its motiva
 
 ### Use llama.cpp over HTTP with stable model aliases
 
+**Historical.**
+
 **Decision.** APEX talks to llama.cpp over HTTP and selects models through configured aliases rather than raw GGUF paths. The router can run externally or be supervised by APEX using a locally installed executable.
 
 **Why.** Process isolation and independent upgrades are useful for experimentation. Aliases separate model selection from machine-specific files and give context presets a predictable configuration boundary.
 
-**Trade-off.** Router presets and APEX model configuration must agree. APEX does not install llama.cpp or download its weights. Managed mode accepts loopback hosts and stops only processes APEX launched. See [External and managed router modes](configuration.md#external-and-managed-router-modes).
+**Trade-off.** Router presets and APEX model configuration must agree. APEX does not install llama.cpp or download its weights. Managed mode accepts loopback hosts and stops only processes APEX launched.
 
 ### Export optional traces instead of maintaining a tracing platform
 
@@ -270,7 +304,7 @@ These approaches are retired. Their reasoning is preserved here to explain the t
 
 The original trigger kept collection and synthesis in one blocking request, with separate progress polling. A single result and error contract was simpler than coordinating asynchronous work. Later, operations gained independent APIs while the full trigger remained available, increasing the number of paths to maintain.
 
-The v2.0.0-beta.6 saved-session engine retired the full trigger and its pipeline status routes. The current decisions are [independent operation lifecycles](#give-operations-independent-lifecycles) and [saved briefing artifacts](#save-a-canonical-briefing-artifact-with-its-evidence).
+The v2.0.0-beta.6 saved-session engine retired the full trigger and its pipeline status routes. That design introduced [independent operation lifecycles](#give-operations-independent-lifecycles) and [saved briefing artifacts](#save-a-canonical-briefing-artifact-with-its-evidence).
 
 ### Global speaker state and pipeline cleanup
 

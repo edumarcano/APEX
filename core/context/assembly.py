@@ -7,16 +7,11 @@ from uuid import UUID
 
 from core.knowledge.service import KnowledgeService
 from core.knowledge.store import KnowledgeNotFoundError, KnowledgeStoreError
-from core.retrieval.models import RetrievalHit
 from core.retrieval.service import RetrievalService
 
 MAX_RETRIEVED_CONTEXT_TOKENS = 1_500
 MAX_CONVERSATION_EXCERPTS = 2
 MAX_PERSONAL_RECORDS = 4
-
-LOCAL_MAX_RETRIEVED_CONTEXT_TOKENS = 400
-LOCAL_MAX_CONVERSATION_EXCERPTS = 1
-LOCAL_MAX_PERSONAL_RECORDS = 2
 
 
 def _tokens(value: str) -> int:
@@ -77,21 +72,12 @@ class ContextPolicy:
     ) -> "ContextPolicy":
         from core.agent.model_catalog import get_model_profile
 
-        selected_model = model_id or settings.ask_apex.selected_model
+        selected_model = settings.ask_apex.selected_model if model_id is None else model_id
         profile = get_model_profile(selected_model)
-        is_local = profile and profile.runtime == "local"
-        runtime_settings = settings.ask_apex.local if is_local else settings.ask_apex.cloud
-        enabled = bool(runtime_settings.personal_context_enabled)
-        max_tokens = LOCAL_MAX_RETRIEVED_CONTEXT_TOKENS if is_local else MAX_RETRIEVED_CONTEXT_TOKENS
-        max_excerpts = LOCAL_MAX_CONVERSATION_EXCERPTS if is_local else MAX_CONVERSATION_EXCERPTS
-        max_records = LOCAL_MAX_PERSONAL_RECORDS if is_local else MAX_PERSONAL_RECORDS
         return cls(
             agent=agent,
             partition=partition,
-            personal_context_enabled=enabled,
-            max_retrieved_tokens=max_tokens,
-            max_conversation_excerpts=max_excerpts,
-            max_personal_records=max_records,
+            personal_context_enabled=profile is not None and settings.ask_apex.cloud.personal_context_enabled,
         )
 
 
@@ -110,10 +96,20 @@ class ContextAssembler:
         conversation_candidates: list[tuple[str, ContextReference]] = []
 
         conversation_hits = self._retrieval.search(prompt, namespace="conversation", partition="production", source_type="message", limit=24)
+        store = self._retrieval.conversation_store
+        excerpts = store.eligible_excerpts(
+            [hit.source_id for hit in conversation_hits], policy.partition, conversation_id,
+        ) if store is not None else {}
         for hit in conversation_hits:
-            if hit.conversation_id == str(conversation_id):
+            source = excerpts.get(hit.source_id)
+            if (source is None or hit.partition != policy.partition
+                    or hit.message_id != hit.source_id or hit.conversation_id != source[0]):
                 continue
-            conversation_candidates.append((self._render_hit("Earlier conversation", hit), ContextReference("conversation", hit.source_type, hit.source_id, hit.locator)))
+            locator = f"conversation/{source[0]}/message/{hit.source_id}"
+            conversation_candidates.append((
+                f"Earlier conversation ({locator}): {source[1]}",
+                ContextReference("conversation", "message", hit.source_id, locator),
+            ))
             if len(conversation_candidates) >= policy.max_conversation_excerpts:
                 break
 
@@ -200,10 +196,6 @@ class ContextAssembler:
         return rendered, ContextReference(
             "personal_context", "record", str(record.id), locator, record.status,
         )
-
-    @staticmethod
-    def _render_hit(label: str, hit: RetrievalHit) -> str:
-        return f"{label} ({hit.locator}): {hit.text}"
 
     @staticmethod
     def _bounded(candidates: list[tuple[str, ContextReference]], max_tokens: int = MAX_RETRIEVED_CONTEXT_TOKENS) -> ContextBundle:

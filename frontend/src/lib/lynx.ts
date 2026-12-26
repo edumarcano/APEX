@@ -1,15 +1,33 @@
 import { API_ENDPOINTS as api } from './api'
 import type { BriefingEvidence, BriefingSessionDetail, BriefingSessionSummary } from '../types/briefings'
-import type { RunRecord } from '../types/runs'
+import type { LynxItem, LynxSource, RunRecord } from '../types/runs'
 import type { AgentSettingsPatch, SettingsResponse } from '../types/settings'
 import type { CortexAgent } from '../types/telemetry'
 
 export type LynxMode = 'production' | 'sandbox' | 'demo'
-export type LynxItem = {
-  project_id: string
-  item_kind: NonNullable<BriefingEvidence['item_kind']>
-  item_id: string
+export type { LynxItem }
+
+function sourceId(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && !!value.trim() && !value.includes('\0') && [...value].length <= limit
 }
+
+export function answerSources(value: unknown, projectId?: string): LynxSource[] {
+  if (!Array.isArray(value)) return []
+  const sources = new Map<string, LynxSource>()
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue
+    const { project_id, item_kind, item_id, label } = entry
+    if (!sourceId(project_id, 128) || (projectId && project_id !== projectId) ||
+        !sourceId(item_id, 512) || typeof label !== 'string' ||
+        !['project', 'github', 'pin', 'reference'].includes(item_kind) ||
+        (item_kind === 'project' && project_id !== item_id)) continue
+    const text = label.replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').trim()
+    const key = JSON.stringify([project_id, item_kind, item_id])
+    if (text && !sources.has(key)) sources.set(key, { project_id, item_kind, item_id, label: text })
+  }
+  return [...sources.values()]
+}
+
 export type Conversation = { id: string; title: string }
 type Message = {
   id: string
@@ -17,9 +35,25 @@ type Message = {
   role: 'user' | 'agent'
   content: string
   status: 'pending' | 'completed' | 'failed' | 'interrupted'
+  response_metadata?: { sources?: LynxSource[] } | null
   request_metadata?: { briefing_session_id?: string } | null
 }
-export type Thread = Conversation & { active_leaf_message_id: string | null; messages: Message[] }
+export type Thread = Conversation & {
+  continuation?: 'eligible' | 'read_only_local' | 'read_only_mixed' | 'read_only_unknown' | 'read_only_briefing'
+  active_leaf_message_id: string | null
+  messages: Message[]
+}
+
+export function readOnlyReason(thread?: Thread) {
+  if (!thread) return
+  switch (thread.continuation) {
+    case 'eligible': return
+    case 'read_only_local': return 'This conversation used a local model.'
+    case 'read_only_mixed': return 'This conversation used both local and cloud models.'
+    case 'read_only_briefing': return 'This conversation contains a saved briefing.'
+    default: return 'The model history could not be verified.'
+  }
+}
 
 export function activeMessages(thread: Thread) {
   const messages = new Map(thread.messages.map(message => [message.id, message]))
@@ -62,6 +96,8 @@ export function lynxClient(mode: LynxMode, projectId: string | undefined, onConf
     return value
   }
 
+  const session = (id: string, signal: AbortSignal) => json<BriefingSessionDetail>(scoped(api.briefingSession(id)), signal)
+
   return {
     agent: (signal: AbortSignal) => json<CortexAgent>(api.cortexAgent, signal),
     settings: (signal: AbortSignal, patch?: AgentSettingsPatch) =>
@@ -74,14 +110,28 @@ export function lynxClient(mode: LynxMode, projectId: string | undefined, onConf
     create: (signal: AbortSignal) => json<Conversation>(api.cortexConversations, signal, { project_scope: scope }),
     submit: (id: string, body: object, signal: AbortSignal) =>
       json<RunRecord>(api.cortexConversationRuns(id), signal, { ...body, project_scope: scope }),
+    run: (id: string, signal: AbortSignal) => json<RunRecord>(scoped(api.cortexRuns() + '/' + encodeURIComponent(id)), signal),
     runs: (signal: AbortSignal) => json<RunRecord[]>(scoped(api.cortexRuns({ limit: 100 })), signal),
     events: (url: string, init: RequestInit) => request(scoped(url), init),
     cancel: (id: string, signal: AbortSignal) => json<RunRecord>(scoped(api.cortexRunCancel(id)), signal, undefined, 'POST'),
-    brief: (body: object, signal: AbortSignal) =>
-      json<BriefingSessionSummary>(api.briefingSessions(), signal, { ...body, project_scope: scope }),
-    session: (id: string, signal: AbortSignal) => json<BriefingSessionDetail>(scoped(api.briefingSession(id)), signal),
-    presented: (id: string, signal: AbortSignal) =>
-      json<BriefingSessionDetail>(scoped(api.briefingSessionPresented(id)), signal, undefined, 'POST'),
+    session,
+    async threadSession(thread: Thread, signal: AbortSignal) {
+      const opening = thread.messages.find(message => message.request_metadata?.briefing_session_id)
+      let id = opening?.request_metadata?.briefing_session_id
+      // A durable session can outlive its opening message's metadata.
+      if (!id && thread.continuation === 'read_only_briefing') {
+        const limit = 100
+        for (let offset = 0; !id; offset += limit) {
+          const rows = await json<BriefingSessionSummary[]>(scoped(api.briefingSessions({ limit, offset })), signal)
+          id = rows.find(row => row.conversation_id === thread.id)?.id
+          if (rows.length < limit) break
+        }
+      }
+      if (!id) return
+      const saved = await session(id, signal)
+      if (saved.conversation_id !== thread.id) throw new Error('Unrelated session')
+      return saved
+    },
     evidence: (id: string, source: string, signal: AbortSignal) =>
       json<BriefingEvidence>(scoped(api.briefingSessionEvidence(id, source)), signal),
   }

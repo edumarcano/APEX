@@ -34,20 +34,12 @@ export const BASE_SETTINGS: RuntimeSettings = {
   },
   ask_apex: {
     allow_project_cloud: false,
-    allow_project_search: false,
     enabled: true,
     selected_model: 'z-ai/glm-5.3-flash',
     sandbox_mode: false,
     cloud: {
       last_model: 'z-ai/glm-5.3-flash',
       effort: 'low',
-      personal_context_enabled: false,
-      hosted_tools: { google_search: true, google_maps: true },
-    },
-    local: {
-      last_model: 'gemma-4-E2B-Q4_K_M.gguf',
-      context_window: 16384,
-      reasoning_mode: 'none',
       personal_context_enabled: false,
     },
   },
@@ -61,15 +53,7 @@ export const BASE_SETTINGS: RuntimeSettings = {
     servers: {
       github: { enabled: false },
       brave: { enabled: false },
-      alphavantage: { enabled: false },
     },
-  },
-  llama_cpp: {
-    enabled: false,
-    managed: false,
-    host: 'http://127.0.0.1:8080',
-    executable_path: '',
-    preset_path: '',
   },
   microsoft_todo: {
     reminder_list_id: '',

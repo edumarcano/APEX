@@ -92,12 +92,13 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(payload["settings"]["voice"]["mode"], "automatic")
         self.assertTrue(payload["settings"]["modules"]["f1"])
         ask_apex = payload["settings"]["ask_apex"]
-        self.assertEqual(ask_apex["selected_model"], "meta/muse-ember-1.1")
+        self.assertIsNone(ask_apex["selected_model"])
         self.assertEqual(
             ask_apex["cloud"]["last_model"],
             "meta/muse-ember-1.1",
         )
-        self.assertEqual(ask_apex["local"]["last_model"], "gemma-4-E2B-Q4_K_M.gguf")
+        self.assertNotIn("local", ask_apex)
+        self.assertNotIn("llama_cpp", payload["settings"])
         self.assertTrue(ask_apex["cloud"]["hosted_tools"]["google_maps"])
         self.assertEqual(payload["settings"]["voice"]["engine"], "google")
         self.assertEqual(
@@ -173,17 +174,25 @@ class SettingsApiTests(unittest.TestCase):
         agent = self.client.get("/api/v1/settings").json()["settings"]["ask_apex"]
         self.assertFalse(agent["allow_project_cloud"])
         self.assertFalse(agent["allow_project_search"])
-        for patch, cloud, search in (
-            ({"allow_project_cloud": True}, True, False),
-            ({"allow_project_search": True}, True, True),
-            ({"allow_project_cloud": False}, False, True),
-        ):
-            response = self.client.patch("/api/v1/settings", json={"ask_apex": patch})
+        for cloud in (True, False):
+            response = self.client.patch("/api/v1/settings", json={"ask_apex": {"allow_project_cloud": cloud}})
             self.assertEqual(response.status_code, 200)
             settings = self.store.reload().ask_apex
             self.assertIs(settings.allow_project_cloud, cloud)
-            self.assertIs(settings.allow_project_search, search)
+            self.assertFalse(settings.allow_project_search)
             self.assertEqual(settings.selected_model, model)
+
+    def test_stale_mcp_server_does_not_discard_other_local_settings(self) -> None:
+        _write_json(self.local_path, {
+            "mcp": {"servers": {"alphavantage": {"enabled": "invalid"}, "github": {"enabled": True}}},
+            "tool_profiles": {"default_profile_by_runtime": {"cloud": "no_tools"}},
+        })
+        self.store.reload()
+        settings = self.client.get("/api/v1/settings").json()["settings"]
+        self.assertNotIn("tool_profiles", settings)
+        self.assertNotIn("alphavantage", settings["mcp"]["servers"])
+        self.assertTrue(settings["mcp"]["servers"]["github"]["enabled"])
+        self.assertEqual(self.store.get_snapshot().tool_profiles.default_profile_by_runtime["cloud"], "no_tools")
 
     def test_rejects_legacy_email_and_coerced_opt_ins(self) -> None:
         for patch in (
@@ -191,6 +200,10 @@ class SettingsApiTests(unittest.TestCase):
             {"features": {"calendar": "true"}},
             {"ask_apex": {"allow_project_cloud": 1}},
             {"ask_apex": {"allow_project_search": "true"}},
+            {"ask_apex": {"allow_project_search": True}},
+            {"ask_apex": {"cloud": {"hosted_tools": {"google_search": True}}}},
+            {"tool_profiles": {"custom_profiles": []}},
+            {"mcp": {"servers": {"alphavantage": {"enabled": True}}}},
         ):
             with self.subTest(patch=patch):
                 response = self.client.patch("/api/v1/settings", json=patch)
@@ -201,10 +214,10 @@ class SettingsApiTests(unittest.TestCase):
         with mock.patch("core.config.DEMO_MODE", False), mock.patch("core.config.is_dev_mode", return_value=False):
             response = self.client.patch(
                 "/api/v1/settings", headers={"X-APEX-Portfolio-Mode": "sandbox"},
-                json={"ask_apex": {"allow_project_search": True}},
+                json={"ask_apex": {"allow_project_cloud": True}},
             )
         self.assertEqual(response.status_code, 412)
-        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_search)
+        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_cloud)
         self.assertFalse(self.local_path.exists())
 
     def test_sandbox_patch_rechecks_mode_when_production_wins_before_merge(self) -> None:
@@ -223,20 +236,20 @@ class SettingsApiTests(unittest.TestCase):
         ):
             response = self.client.patch(
                 "/api/v1/settings", headers={"X-APEX-Portfolio-Mode": "sandbox"},
-                json={"ask_apex": {"allow_project_search": True}},
+                json={"ask_apex": {"allow_project_cloud": True}},
             )
         self.assertEqual(response.status_code, 412)
-        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_search)
+        self.assertFalse(self.store.get_snapshot().ask_apex.allow_project_cloud)
         saved = self.store.reload().ask_apex
         self.assertFalse(saved.sandbox_mode)
-        self.assertFalse(saved.allow_project_search)
+        self.assertFalse(saved.allow_project_cloud)
 
     def test_duplicate_mode_headers_reject_settings_write(self) -> None:
         from core.project_scope import current_mode
 
         response = self.client.patch(
             "/api/v1/settings", headers=[("X-APEX-Portfolio-Mode", current_mode())] * 2,
-            json={"ask_apex": {"allow_project_search": True}},
+            json={"ask_apex": {"allow_project_cloud": True}},
         )
         self.assertEqual(response.status_code, 412)
         self.assertFalse(self.local_path.exists())
@@ -459,6 +472,7 @@ class SettingsApiTests(unittest.TestCase):
             {"briefing": {"default_mode": "unknown-mode"}},
             {"ask_apex": {"cloud": {"provider": "gemini"}}},
             {"ask_apex": {"local": {"runtime": "ollama"}}},
+            {"llama_cpp": {"enabled": True}},
         ):
             with self.subTest(payload=payload):
                 response = self.client.patch("/api/v1/settings", json=payload)
@@ -621,18 +635,11 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertIn("config.local.json", response.json()["detail"])
 
-    def test_config_boot_reads_store_including_selected_local_model(self) -> None:
-        self.store.apply_patch(
-            SettingsPatch.model_validate(
-                {
-                    "ask_apex": {
-                        "enabled": False,
-                        "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
-                        "local": {"last_model": "gemma-4-E2B-Q4_K_M.gguf"},
-                    }
-                }
-            )
-        )
+    def test_config_boot_reads_retired_selection_as_unselected(self) -> None:
+        _write_json(self.local_path, {
+            "ask_apex": {"enabled": False, "selected_model": "gemma-4-E2B-Q4_K_M.gguf"},
+        })
+        self.store.reload()
         with mock.patch("core.agent.catalog.is_dev_mode", return_value=False):
             response = self.client.get("/api/v1/config")
         self.assertEqual(response.status_code, 200)
@@ -640,8 +647,17 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(payload["cortex_initial_selection"]["agent"], "apex")
         self.assertEqual(payload["cortex_initial_selection"]["display_name"], "Lynx")
         self.assertEqual(payload["cortex_initial_selection"]["canonical_name"], "APEX Agent")
-        self.assertEqual(payload["cortex_initial_selection"]["model_id"], "gemma-4-E2B-Q4_K_M.gguf")
-        self.assertEqual(payload["cortex_initial_selection"]["runtime"], "local")
+        self.assertIsNone(payload["cortex_initial_selection"]["model_id"])
+        with mock.patch("core.api.routers.cortex.get_settings_store", return_value=self.store):
+            catalog = self.client.get("/api/v1/cortex/agent")
+        self.assertEqual(catalog.status_code, 200)
+        self.assertIsNone(catalog.json()["selected_model"])
+        patched = self.client.patch("/api/v1/settings", json={"features": {"weather": False}})
+        self.assertEqual(patched.status_code, 200)
+        self.assertIsNone(patched.json()["settings"]["ask_apex"]["selected_model"])
+        self.store.reload()
+        settings = self.client.get("/api/v1/settings").json()["settings"]
+        self.assertIsNone(settings["ask_apex"]["selected_model"])
         self.assertFalse(payload["ask_apex_enabled"])
         self.assertIn("max_recent_conversation_messages", payload)
         self.assertIn("dev_mode_active", payload)
@@ -654,26 +670,18 @@ class SettingsApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-    def test_local_model_remains_a_valid_selected_model(self) -> None:
+    def test_local_model_is_rejected(self) -> None:
         response = self.client.patch(
             "/api/v1/settings",
             json={
                 "ask_apex": {
                     "selected_model": "gemma-4-E2B-Q4_K_M.gguf",
-                    "local": {"last_model": "gemma-4-E2B-Q4_K_M.gguf"},
                 }
             },
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json()["settings"]["ask_apex"]["selected_model"],
-            "gemma-4-E2B-Q4_K_M.gguf",
-        )
-        with mock.patch("core.agent.catalog.is_dev_mode", return_value=False):
-            config_payload = self.client.get("/api/v1/config").json()
-        self.assertEqual(config_payload["cortex_initial_selection"]["agent"], "apex")
-        self.assertEqual(config_payload["cortex_initial_selection"]["display_name"], "Lynx")
-        self.assertEqual(config_payload["cortex_initial_selection"]["canonical_name"], "APEX Agent")
+
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse(self.local_path.exists())
 
     def test_agent_display_name_round_trips_and_feeds_config(self) -> None:
         response = self.client.patch(

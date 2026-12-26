@@ -10,21 +10,21 @@ from typing import Any, Literal
 from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 
 from core.agent.capabilities import CapabilityDescriptor
-from core.agent.prompting import SECURITY_BOUNDARY_DIRECTIVE
 from core.agent.providers.cloud_verification import record_cloud_request_failure
 from core.agent.providers.contract import (
+    wrap_untrusted_tool_output,
     ProviderTurnResult,
     ProviderStreamEvent,
     ProviderStreamObserver,
 )
-from core.agent.providers.project_access import model_tools, require_model_attempt
+from core.agent.providers.project_access import bind_model_attempt, model_tools
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
     fixed_backoff_seconds,
 )
 from core.agent.tool_schemas import descriptor_to_openai_schema
-from core.agent.types import AgentMessage, TokenUsage, ToolCall, ToolResult
+from core.agent.types import AgentMessage, TokenUsage, ToolCall
 
 OPENROUTER_API_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_REQUEST_TIMEOUT_SECONDS = 120.0
@@ -105,6 +105,7 @@ class OpenRouterProvider:
         output_token_limit: int | None = None,
     ) -> ProviderTurnResult:
         tools, _ = model_tools("cloud", tools)
+        check_access = bind_model_attempt("cloud", tools)
         request: dict[str, Any] = {
             "model": profile.api_model,
             "messages": _messages_to_chat(messages, system_instruction_override or profile.system_instruction),
@@ -141,10 +142,15 @@ class OpenRouterProvider:
                     OPENROUTER_REQUEST_TIMEOUT_SECONDS,
                     max(0.1, execution_control.remaining_seconds()),
                 )
-            require_model_attempt("cloud", tools)
+            check_access()
             return self.client.chat.completions.create(
                 **call_request, stream=True, stream_options={"include_usage": True}
             )
+
+        def check_attempt() -> None:
+            if execution_control is not None:
+                execution_control.before_provider_attempt()
+            check_access()
 
         def _consume() -> Any:
             stream = _create()
@@ -225,7 +231,7 @@ class OpenRouterProvider:
                 is_retryable=_is_retryable_error,
                 wait_seconds=_wait_seconds,
                 log_label="openrouter-chat",
-                check=execution_control.before_provider_attempt if execution_control is not None else None,
+                check=check_attempt,
                 before_retry=execution_control.before_retry if execution_control is not None else None,
                 remaining_seconds=execution_control.remaining_seconds if execution_control is not None else None,
                 execution_control=execution_control,
@@ -271,7 +277,7 @@ class OpenRouterProvider:
 
 
 def _messages_to_chat(messages: list[AgentMessage], system_instruction: str) -> list[dict[str, Any]]:
-    chat: list[dict[str, Any]] = [{"role": "system", "content": system_instruction + SECURITY_BOUNDARY_DIRECTIVE}]
+    chat: list[dict[str, Any]] = [{"role": "system", "content": system_instruction}]
     for message in messages:
         if message.role == "user":
             chat.append({"role": "user", "content": message.content or ""})
@@ -290,17 +296,9 @@ def _messages_to_chat(messages: list[AgentMessage], system_instruction: str) -> 
                 chat.append({
                     "role": "tool",
                     "tool_call_id": result.id,
-                    "content": _wrap_untrusted_tool_output(result),
+                    "content": wrap_untrusted_tool_output(result),
                 })
     return chat
-
-
-def _wrap_untrusted_tool_output(result: ToolResult) -> str:
-    try:
-        rendered = json.dumps(result.output, default=str)
-    except (TypeError, ValueError):
-        rendered = str(result.output)
-    return f"<untrusted_tool_output name='{result.name}'>\n{rendered}\n</untrusted_tool_output>"
 
 
 def _as_dict(value: Any) -> dict[str, Any]:

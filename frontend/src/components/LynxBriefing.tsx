@@ -46,8 +46,7 @@ export function LynxBriefing({ client, session, projectId, onCitation }: {
     }
   }
 
-  return <BriefingArtifactMessage session={session} isLoadingSession={false}
-    onMarkPresented={async id => { await client.presented(id, owner.current.signal) }}
+  return <BriefingArtifactMessage session={session}
     evidence={{
       evidenceById: sources, loadingIds: loading, errors, onLoadEvidence: load,
       openSource, onOpenCitation: source => void load(session.id, source, true),

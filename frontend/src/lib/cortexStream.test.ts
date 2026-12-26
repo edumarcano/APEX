@@ -241,3 +241,24 @@ describe('cortexStream', () => {
     })
   })
 })
+
+it('keeps split UTF-8 intact and resumes after the last accepted event only', async () => {
+  const bytes = new TextEncoder().encode('id: 5\nevent: response.delta\ndata: {"text":"🍂"}\n\n')
+  const cut = bytes.indexOf(0xf0) + 1
+  expect(cut).toBeGreaterThan(0)
+  const fetchEvents = vi.fn()
+    .mockResolvedValueOnce(new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(bytes.slice(0, cut))
+      controller.enqueue(bytes.slice(cut))
+      controller.enqueue(new TextEncoder().encode(
+        'id: 4\nevent: response.reset\ndata: {}\n\nid: 90\ndata: {"run_id":"other","type":"run.completed","payload":{}}\n\n',
+      ))
+      controller.close()
+    } })))
+    .mockResolvedValueOnce(new Response('id: 5\nevent: response.delta\ndata: {"text":"duplicate"}\n\nid: 6\nevent: run.completed\ndata: {}\n\n'))
+  const events = []
+  for await (const event of streamRunEvents('run', { fetchEvents })) events.push(event)
+  expect(events.map(event => event.sequence)).toEqual([5, 6])
+  expect(events[0].payload.text).toBe('🍂')
+  expect(fetchEvents.mock.calls[1][1].headers['Last-Event-ID']).toBe('5')
+})

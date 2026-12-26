@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import asyncio
+import sqlite3
 import threading
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
-from core.agent.capabilities import CapabilityDescriptor
+from core.agent.capabilities import list_agent_capabilities
+from core.portfolio.store import PortfolioStore
+from core.project_scope import ProjectScope, admit_project, bind_project
 from core.agent.loop import run_agent_loop
 from core.agent.providers.contract import ProviderStreamEvent, ProviderTurnResult
 from core.agent.types import AgentMessage, AgentQueryRequest, ToolCall
@@ -22,7 +26,7 @@ from core.runs.coordinator import set_run_coordinator
 from core.runs.events import RunEventBuffer, RunEventRegistry
 from core.runs.models import RunLimitSnapshot, RunRecord
 from core.runs.service import set_run_service
-from tests.support.agent_fixtures import build_local_profile
+from tests.support.agent_fixtures import build_cloud_profile
 
 
 def _record(*, status: str = "running") -> RunRecord:
@@ -47,34 +51,6 @@ def _record(*, status: str = "running") -> RunRecord:
 
 
 class LiveRunStreamTests(unittest.TestCase):
-    def test_briefing_preview_events_are_bounded_and_replayed_in_snapshots(self) -> None:
-        buffer = RunEventBuffer(_record(), limit=8)
-        section = {"title": "Today", "items": [{
-            "category": "observation", "title": "Weather", "body": "Clear.",
-            "evidence_ids": ["private-id"], "html": "<script>bad</script>",
-        }]}
-        event = buffer.publish("briefing.preview", {"sections": [section], "raw_json": "private"})
-
-        self.assertEqual(event.payload, {"reset": False, "sections": [{
-            "title": "Today", "items": [{
-                "category": "observation", "title": "Weather", "body": "Clear.",
-            }],
-        }]})
-        snapshot = buffer.snapshot().payload
-        self.assertEqual(snapshot["briefing_preview"], event.payload["sections"])
-        self.assertNotIn("private-id", str(snapshot))
-
-        malformed = buffer.publish("briefing.preview", {"sections": [{
-            "title": "Today", "items": [{"category": [], "title": "Bad", "body": "Malformed."}],
-        }]})
-        self.assertEqual(malformed.payload, {"reset": False, "sections": []})
-
-        reset = buffer.publish("briefing.preview", {"reset": True})
-        self.assertEqual(reset.payload, {"reset": True, "sections": []})
-        buffer.publish("briefing.preview", {"sections": [section]})
-        buffer.publish("run.completed", {"status": "failed", "stop_reason": "provider_error"})
-        self.assertEqual(buffer.snapshot().payload["briefing_preview"], [])
-
     def test_replay_is_ordered_and_snapshot_keeps_visible_answer(self) -> None:
         record = _record()
         buffer = RunEventBuffer(record, limit=8)
@@ -176,6 +152,13 @@ class LiveRunStreamTests(unittest.TestCase):
         self.assertNotIn("arguments", encoded)
         self.assertNotIn("result", encoded)
 
+    def test_snapshot_uses_coordinator_record_instead_of_untrusted_payload(self):
+        record = _record()
+        event = RunEventBuffer(record, limit=2).publish("run.snapshot", {
+            "run": {"sources": [{"item_id": "forged"}], "tool_outputs": ["private"]},
+        })
+        self.assertEqual(event.payload["run"], record.model_dump(mode="json"))
+
     def test_activity_snapshot_and_completion_keep_only_bounded_safe_steps(self) -> None:
         buffer = RunEventBuffer(_record(), limit=2)
         buffer.publish("model.started", {"turn": 1, "prompt": "private prompt"})
@@ -253,7 +236,7 @@ class LiveRunStreamTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Test", agent="apex"),
             Provider(),
-            build_local_profile(),
+            build_cloud_profile(),
             selected_tools=[],
             stream_observer=provider_events.append,
             activity_observer=lambda event_type, payload: activity.append((event_type, payload)),
@@ -288,7 +271,7 @@ class LiveRunStreamTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Test", agent="apex"),
             Provider(),
-            build_local_profile(),
+            build_cloud_profile(),
             selected_tools=[],
             activity_observer=lambda event_type, payload: activity.append((event_type, payload)),
         )
@@ -296,6 +279,16 @@ class LiveRunStreamTests(unittest.TestCase):
         self.assertTrue(response.answer.strip())
         self.assertTrue(response.error)
         self.assertNotIn("response.completed", [item[0] for item in activity])
+
+    def _project_tools(self):
+        store = self.enterContext(patch("core.settings.get_settings_store"))
+        settings = store.return_value.get_snapshot.return_value.ask_apex
+        settings.sandbox_mode = False
+        settings.allow_project_cloud = True
+        portfolio = PortfolioStore(sqlite3.connect(":memory:"))
+        self.addCleanup(portfolio.close)
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), portfolio)))
+        return list_agent_capabilities()
 
     def test_loop_accepts_tool_only_provider_turn(self) -> None:
         class Provider:
@@ -327,7 +320,7 @@ class LiveRunStreamTests(unittest.TestCase):
                             tool_calls=[
                                 ToolCall(
                                     id="call-1",
-                                    name="read_status",
+                                    name="read_desk",
                                     arguments={},
                                 )
                             ],
@@ -338,23 +331,12 @@ class LiveRunStreamTests(unittest.TestCase):
                 )
 
         provider = Provider()
-        descriptor = CapabilityDescriptor(
-            name="read_status",
-            title="Read status",
-            description="Read current status.",
-            input_schema={"type": "object", "properties": {}},
-            origin="native",
-            risk="read",
-            expose_to_agent=True,
-            expose_to_mcp_server=False,
-            expose_to_client_display=True,
-        )
         response = run_agent_loop(
             AgentQueryRequest(prompt="Check status", agent="apex"),
             provider,
-            build_local_profile(),
+            build_cloud_profile(),
             tools_dispatcher=lambda _name, _arguments: "ready",
-            selected_tools=[descriptor],
+            selected_tools=self._project_tools(),
         )
 
         self.assertEqual(provider.calls, 2)
@@ -394,8 +376,8 @@ class LiveRunStreamTests(unittest.TestCase):
         response = run_agent_loop(
             AgentQueryRequest(prompt="Test", agent="apex"),
             Provider(),
-            build_local_profile(),
-            selected_tools=[],
+            build_cloud_profile(),
+            selected_tools=self._project_tools(),
             activity_observer=lambda event_type, payload: activity.append((event_type, payload)),
         )
 

@@ -28,6 +28,7 @@ def _concrete_profile(model_id: str):
 class GeminiProviderTemperatureTests(unittest.TestCase):
     def test_cloud_agents_apply_quota_aware_loop_caps(self) -> None:
         for model_id in (
+            "meta/muse-ember-1.1",
             "openai/gpt-6-luna",
             "gemini-helium",
             "z-ai/glm-5.3-flash",
@@ -40,35 +41,59 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
                 self.assertLessEqual(profile.max_tool_turns, CORTEX_RUNS_MAX_MODEL_TURNS)
                 self.assertLessEqual(profile.max_tool_calls, CORTEX_RUNS_MAX_TOOL_CALLS)
 
-    def test_local_models_respect_loop_caps_and_leave_a_final_answer_turn(self) -> None:
-        local_model_ids = (
-            "gemma-4-E2B-Q4_K_M.gguf",
-        )
-        for model_id in local_model_ids:
-            with self.subTest(model=model_id):
-                profile = get_model_profile(model_id)
-                assert profile is not None
-                self.assertGreaterEqual(profile.max_tool_turns, 2)
-                self.assertGreaterEqual(profile.max_tool_calls, profile.max_tool_turns)
-                self.assertLessEqual(profile.max_tool_turns, CORTEX_RUNS_MAX_MODEL_TURNS)
-                self.assertLessEqual(profile.max_tool_calls, CORTEX_RUNS_MAX_TOOL_CALLS)
+    def test_parallel_batch_reserves_an_answer_and_rejects_final_calls(self) -> None:
+        from core.agent.prompting import LOOKUP_BUDGET_INSTRUCTION
+        from core.agent.tools import project_descriptor
+        from core.project_scope import ProjectScope, admit_project, bind_project
 
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), MagicMock())))
+        profile = _concrete_profile("gemini-helium").model_copy(
+            update={"max_tool_turns": 5, "max_tool_calls": 2}
+        )
+        calls = [
+            ToolCall(id="allowed", name="list_projects", arguments={}),
+            ToolCall(id="unoffered", name="read_desk", arguments={}),
+            ToolCall(id="over", name="list_projects", arguments={}),
+        ]
+        provider = MagicMock()
+        provider.generate_turn.return_value = ProviderTurnResult(
+            message=AgentMessage(role="agent", tool_calls=calls)
+        )
+        dispatcher = MagicMock(return_value={"projects": []})
+        control = MagicMock()
+        response = run_agent_loop(
+            AgentQueryRequest(prompt="What is waiting?", agent="apex"),
+            provider, profile, tools_dispatcher=dispatcher,
+            system_instruction_override="scope", execution_control=control,
+            selected_tools=[project_descriptor("list_projects")],
+        )
+        dispatcher.assert_called_once_with("list_projects", {})
+        self.assertEqual(control.before_tool.call_count, 2)
+        self.assertIsNotNone(response.error)
+        first, final = provider.generate_turn.call_args_list
+        self.assertEqual(first.kwargs["system_instruction_override"], "scope")
+        self.assertEqual(final.args[1], [])
+        self.assertEqual(final.kwargs["system_instruction_override"],
+                         "scope\n\n" + LOOKUP_BUDGET_INSTRUCTION)
+        results = final.args[0][-2].tool_results
+        self.assertEqual([result.id for result in results], [call.id for call in calls])
+        self.assertEqual(results[1].output["error_category"], "unavailable")
+        self.assertIn("error", results[2].output)
+
+    def test_loop_leaves_a_final_answer_turn(self) -> None:
         profile = build_provider_profile(
             native_effort=None,
-            local_reasoning_mode="none",
-            model_id="gemma-4-E2B-Q4_K_M.gguf",
+            model_id="gemini-helium",
         ).model_copy(update={"max_tool_turns": 2, "max_tool_calls": 1})
-        descriptor = CapabilityDescriptor(
-            name="get_weather_forecast",
-            title="Weather",
-            description="Read a forecast",
-            input_schema={"type": "object", "properties": {}},
-            origin="native",
-            risk="read",
-            expose_to_agent=True,
-            expose_to_mcp_server=False,
-            expose_to_client_display=True,
-        )
+        from core.agent.tools import project_descriptor
+        from core.project_scope import ProjectScope, admit_project, bind_project
+
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value.allow_project_cloud = True
+        self.enterContext(bind_project(admit_project(ProjectScope(kind="all"), MagicMock())))
+        descriptor = project_descriptor("list_projects")
 
         class Provider:
             def __init__(self) -> None:
@@ -93,30 +118,30 @@ class GeminiProviderTemperatureTests(unittest.TestCase):
                             role="agent",
                             tool_calls=[
                                 ToolCall(
-                                    id="weather-1",
-                                    name="get_weather_forecast",
+                                    id="projects-1",
+                                    name="list_projects",
                                     arguments={},
                                 )
                             ],
                         )
                     )
                 return ProviderTurnResult(
-                    message=AgentMessage(role="agent", content="It will be sunny.")
+                    message=AgentMessage(role="agent", content="Beacon is tracked.")
                 )
 
         provider = Provider()
         dispatched: list[str] = []
         response = run_agent_loop(
-            AgentQueryRequest(prompt="What is the weather?", agent="apex"),
+            AgentQueryRequest(prompt="Which projects are tracked?", agent="apex"),
             provider,
             profile,
-            tools_dispatcher=lambda name, _arguments: dispatched.append(name) or "Sunny",
+            tools_dispatcher=lambda name, _arguments: dispatched.append(name) or "Beacon",
             selected_tools=[descriptor],
         )
 
-        self.assertEqual(response.answer, "It will be sunny.")
+        self.assertEqual(response.answer, "Beacon is tracked.")
         self.assertIsNone(response.error)
-        self.assertEqual(dispatched, ["get_weather_forecast"])
+        self.assertEqual(dispatched, ["list_projects"])
         self.assertEqual(provider.offered_tools, [[descriptor], []])
 
     @patch("core.agent.providers.gemini.genai.Client")

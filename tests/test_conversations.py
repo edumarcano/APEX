@@ -46,9 +46,22 @@ class ConversationStoreTests(unittest.TestCase):
             partition="production",
             origin="hud",
             agent="apex",
-            selected_tool_names=None,
-            tool_profile_id=None,
         )
+
+    def test_omitted_turn_selectors_preserve_stored_restrictions(self) -> None:
+        cid = uuid4()
+        self.store.create(
+            conversation_id=cid, partition="production", title="Restricted", origin="hud",
+            agent="apex", selected_tool_names=[], tool_profile_id="restricted",
+        )
+        self.store.begin_turn(
+            conversation_id=cid, partition="production", user_id=uuid4(), agent_id=uuid4(),
+            parent_id=None, prompt="Hello", agent="apex", history_limit=6,
+            request_metadata={"runtime": "cloud", "provider": "gemini"},
+        )
+        saved = self.store.detail(cid, "production")
+        self.assertEqual(saved.selected_tool_names, [])
+        self.assertEqual(saved.tool_profile_id, "restricted")
 
     def tearDown(self) -> None:
         self.store.close()
@@ -63,11 +76,59 @@ class ConversationStoreTests(unittest.TestCase):
             parent_id=parent_id,
             prompt=prompt,
             agent="apex",
-            request_metadata={"selected_tool_names": None},
+            request_metadata={"selected_tool_names": None, "runtime": "cloud", "provider": "gemini"},
             selected_tool_names=None,
             tool_profile_id=None,
             history_limit=6,
         )
+
+    def test_interrupted_local_sibling_blocks_even_a_new_root(self) -> None:
+        user, first, _, _ = self._begin()
+        self.store.finalize(conversation_id=self.conversation_id, agent_id=first.id,
+                            answer="saved", status="completed", response_metadata={})
+        _, sibling, _, _ = self._begin(user_id=user.id)
+        self.store.recover_interrupted()
+        with closing(sqlite3.connect(self.store._db_path)) as conn, conn:
+            conn.execute("UPDATE conversation_messages SET request_metadata_json=? WHERE id=?",
+                         (json.dumps({"runtime": "local", "provider": "llama_cpp",
+                                      "resolved_model": "retired.gguf"}), str(sibling.id)))
+        summary = self.store.patch(self.conversation_id, "production", {
+            "active_leaf_message_id": first.id, "tool_profile_id": "other", "agent": "apex",
+        })
+        with self.assertRaises(ConversationConflictError):
+            self._begin()
+        self.assertIsNone(summary.tool_profile_id)
+        self.assertEqual(summary.continuation, "read_only_mixed")
+        self.assertEqual(self.store.active_history(self.conversation_id, "production", 20), [])
+        self.assertEqual(len(self.store.detail(self.conversation_id, "production").messages), 3)
+
+    def test_historical_routes_and_orphans_are_classified_without_current_catalog(self) -> None:
+        user, agent, _, _ = self._begin()
+        self.store.recover_interrupted()
+        cloud = {"runtime": "cloud", "provider": "gemini", "resolved_model": "gemini-3.7-flash"}
+        with closing(sqlite3.connect(self.store._db_path)) as conn:
+            for metadata, expected in (
+                (cloud, "eligible"),
+                ({"runtime": "cloud", "provider": "openrouter", "resolved_model": "deepseek/retired"}, "eligible"),
+                ({"runtime": "local", "provider": "llama_cpp", "resolved_model": "retired.gguf"}, "read_only_local"),
+                ({**cloud, "provider": "llama_cpp"}, "read_only_unknown"),
+                ({**cloud, "partition": "sandbox"}, "read_only_unknown"),
+                ({**cloud, "provider": "openrouter"}, "read_only_unknown"),
+                ({"runtime": "cloud"}, "read_only_unknown"),
+                ([], "read_only_unknown"),
+                (None, "read_only_unknown"),
+            ):
+                with self.subTest(metadata=metadata):
+                    conn.execute("UPDATE conversation_messages SET request_metadata_json=? WHERE id=?",
+                                 (json.dumps(metadata), str(agent.id)))
+                    conn.commit()
+                    detail = self.store.detail(self.conversation_id, "production")
+                    self.assertEqual(detail.continuation, expected)
+                    self.assertEqual(detail.messages[0].id, user.id)
+            with conn:
+                conn.execute("DELETE FROM conversation_messages WHERE id=?", (str(agent.id),))
+        self.assertEqual(self.store.get_summary(self.conversation_id, "production").continuation,
+                         "read_only_unknown")
 
     def test_persists_tree_and_reconstructs_completed_parent_path(self) -> None:
         user, agent, history, replayed = self._begin()
@@ -87,6 +148,16 @@ class ConversationStoreTests(unittest.TestCase):
         stored_agent = next(message for message in detail.messages if message.id == agent.id)
         self.assertEqual(stored_agent.response_metadata, {"tool_outputs": [{"name": "example"}]})
         self.assertEqual(second_user.parent_message_id, agent.id)
+
+    def test_history_limit_keeps_complete_exchanges_and_skips_failed_turns(self):
+        parent = None
+        for prompt, status in (("first", "completed"), ("second", "completed"), ("third", "failed")):
+            _, agent, _, _ = self._begin(parent_id=parent, prompt=prompt)
+            self.store.finalize(conversation_id=self.conversation_id, agent_id=agent.id,
+                                answer=prompt.upper(), status=status, response_metadata={})
+            parent = agent.id
+        history = self.store.active_history(self.conversation_id, "production", 3)
+        self.assertEqual([m.content for m in history], ["second", "SECOND"])
 
     def test_stale_weather_request_is_rejected_before_location_access_and_persisted_as_error(self) -> None:
         register_native_capabilities()
@@ -160,7 +231,7 @@ class ConversationStoreTests(unittest.TestCase):
                 parent_id=uuid4(),
                 prompt=user.content,
                 agent="apex",
-                request_metadata={"selected_tool_names": None},
+                request_metadata={"selected_tool_names": None, "runtime": "cloud", "provider": "gemini"},
                 selected_tool_names=None,
                 tool_profile_id=None,
                 history_limit=6,

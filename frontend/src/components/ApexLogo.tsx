@@ -39,7 +39,7 @@ export function ApexLogo({
 
   const isError = status === 'error'
   const isDormant = status === 'idle' && !isCortexQuerying && !isTelemetryCollecting
-  const isBriefingComplete = status === 'success'
+  const isComplete = status === 'success'
 
   // =========================================================
   // DYNAMIC STATE STYLING MATRICES
@@ -52,10 +52,6 @@ export function ApexLogo({
   const STAGE_DELAYS_MS = [0, 150, 300, 450] as const
 
   const getBlueSegmentClass = (): string => {
-    if (outerShellActivity === 'local_loading') {
-      return 'apex-blue-metal apex-blue-metal--rust-surge'
-    }
-
     if (pulseActive) {
       return `transition-all duration-300 ease-out ${reminderSurge}`
     }
@@ -64,15 +60,11 @@ export function ApexLogo({
       return 'apex-blue-metal apex-blue-metal--collection-surge'
     }
 
-    if (
-      activity === 'investigating' ||
-      activity === 'speech_playing' ||
-      (activity === 'briefing_ready' && !isTelemetryCollecting)
-    ) {
+    if (activity === 'speech_playing') {
       return `transition-all duration-700 ease-in-out ${activeBlue}`
     }
 
-    const blueMetal = isBriefingComplete || !hasCollectedTelemetry ? activeBlue : baseBlue
+    const blueMetal = isComplete || !hasCollectedTelemetry ? activeBlue : baseBlue
 
     return `transition-all duration-700 ease-in-out ${blueMetal}`
   }
@@ -80,10 +72,7 @@ export function ApexLogo({
   const getBlueStageDelay = (
     segmentStep: number,
   ): { animationDelay: string } | undefined => {
-    if (
-      outerShellActivity !== 'local_loading' &&
-      outerShellActivity !== 'wave'
-    ) {
+    if (outerShellActivity !== 'wave') {
       return undefined
     }
     return { animationDelay: `${STAGE_DELAYS_MS[segmentStep - 1]}ms` }
@@ -102,12 +91,8 @@ export function ApexLogo({
   })
 
   const getGoldSegmentClass = (): string => {
-    if (activity === 'preparing' || activity === 'collecting') return greenSurgeCore
-    if (activity === 'selecting') return 'apex-core-metal apex-core-metal--green-active'
-    if (activity === 'investigating' || activity === 'synthesizing' || activity === 'speech_preparing') return purpleSurgeCore
+    if (activity === 'speech_preparing') return purpleSurgeCore
     if (activity === 'speech_playing') return goldActiveCore
-    if (activity === 'persisting') return goldActiveCore
-    if (activity === 'briefing_ready' && !isCortexQuerying && !isTelemetryCollecting) return goldActiveCore
 
     if (pulseActive) {
       return `transition-all duration-300 ease-out ${reminderSurgeCore}`
@@ -133,7 +118,7 @@ export function ApexLogo({
       return `transition-all duration-700 ease-in-out ${redCore}`
     }
 
-    if (isBriefingComplete) {
+    if (isComplete) {
       return `transition-all duration-700 ease-in-out ${goldActiveCore}`
     }
 
@@ -267,22 +252,6 @@ export function ApexLogo({
             <stop offset="0%" stopColor="#4F8FFF" />
             <stop offset="50%" stopColor="#1E6BFF" />
             <stop offset="100%" stopColor="#0F4DB8" />
-          </linearGradient>
-
-          <linearGradient
-            id="apexRustMetal"
-            x1="620"
-            y1="560"
-            x2="4520"
-            y2="4920"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="0%" stopColor="#FDBA74" />
-            <stop offset="18%" stopColor="#FB923C" />
-            <stop offset="40%" stopColor="#F97316" />
-            <stop offset="62%" stopColor="#C2410C" />
-            <stop offset="82%" stopColor="#9A3412" />
-            <stop offset="100%" stopColor="#EA580C" />
           </linearGradient>
         </defs>
 

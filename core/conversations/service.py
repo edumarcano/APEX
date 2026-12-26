@@ -53,7 +53,6 @@ class ConversationService:
             project_scope_key=project_access.key if project_access else None,
             conversation_id=uuid4(), title=request.title or "New conversation", partition=self._partition(project_access),
             origin=request.origin, agent=request.agent or self.default_agent(),
-            selected_tool_names=request.selected_tool_names, tool_profile_id=request.tool_profile_id,
         )
 
     def list(self, archived: bool, *, project_access: ProjectAccess | None = None):
@@ -84,8 +83,9 @@ class ConversationService:
         prompt: str,
         agent: str,
         request_metadata: dict[str, Any],
-        selected_tool_names: list[str] | None,
-        tool_profile_id: str | None,
+        user_metadata: dict[str, Any] | None = None,
+        selected_tool_names: list[str] | None = None,
+        tool_profile_id: str | None = None,
         partition: str | None = None,
         project_access: ProjectAccess | None = None,
     ):
@@ -99,6 +99,7 @@ class ConversationService:
             prompt=prompt,
             agent=agent,
             request_metadata=request_metadata,
+            user_metadata=user_metadata,
             selected_tool_names=selected_tool_names,
             tool_profile_id=tool_profile_id,
             history_limit=self.history_limit,

@@ -7,7 +7,6 @@ import logging
 import os
 import sqlite3
 import threading
-import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -34,19 +33,12 @@ from core.config import (
     APEX_CONTEXT_VAULT_PATH,
 )
 from core.device_context import DeviceContextService, set_device_context_service
-from core.agent.local_runtime.coordinator import check_idle_local_models_loop
-from core.agent.local_runtime.registry import any_local_runtime_enabled
-from core.agent.providers.llama_cpp_supervisor import get_llama_cpp_server_supervisor
 from core import database
 from core.conversations import ConversationService, ConversationStore, set_conversation_service
 from core.conversations.retention import purge_expired_archived_conversations
 from core.runs import CortexRunCoordinator, RunService, RunStore, set_run_coordinator, set_run_service
-from core.briefings.daily import generate_briefing_generation
-from core.briefings.runtime import resolve_briefing_configuration
 from core.briefings.service import (
-    BriefingService,
     BriefingSessionQueries,
-    set_briefing_service,
     set_briefing_session_queries,
 )
 from core.briefings.store import BriefingSessionStore
@@ -225,8 +217,6 @@ def _ensure_host_context(_app: FastAPI):
 async def _app_lifespan(_app: FastAPI):
     """Start application-owned resources and release them in dependency order."""
     host_context, owns_host_context = _ensure_host_context(_app)
-    idle_model_task: asyncio.Task[None] | None = None
-    idle_model_stop: asyncio.Event | None = None
     idle_resource_task: asyncio.Task[None] | None = None
     idle_resource_stop: asyncio.Event | None = None
     startup_tasks: list[asyncio.Task[None]] = []
@@ -245,7 +235,6 @@ async def _app_lifespan(_app: FastAPI):
     portfolio_refresh: PortfolioRefreshService | None = None
     context_vault_runtime: ContextVaultRuntime | None = None
     conversation_retention_stop: asyncio.Event | None = None
-    llama_supervisor = None
     lifecycle_error: BaseException | None = None
     retrieval_schema_supported = True
     device_context_service: DeviceContextService | None = None
@@ -262,7 +251,6 @@ async def _app_lifespan(_app: FastAPI):
         )
         set_device_context_service(device_context_service)
         _app.state.device_context_service = device_context_service
-        llama_supervisor = get_llama_cpp_server_supervisor()
         if DEMO_MODE:
             demo_db = sqlite3.connect(":memory:", check_same_thread=False)
             demo_db.execute("PRAGMA foreign_keys=ON;")
@@ -328,7 +316,6 @@ async def _app_lifespan(_app: FastAPI):
             BriefingSessionQueries(
                 briefing_session_store,
                 partition_getter=conversation_service.partition,
-                coordinator=run_coordinator,
             )
         )
         retrieval_store = RetrievalStore(
@@ -383,20 +370,6 @@ async def _app_lifespan(_app: FastAPI):
             )
             action_service.recover_interrupted()
             set_action_service(action_service)
-        assert briefing_session_store is not None
-        assert conversation_store is not None
-        assert run_coordinator is not None
-        set_briefing_service(
-            BriefingService(
-                store=briefing_session_store,
-                conversations=conversation_store,
-                runs=run_service,
-                coordinator=run_coordinator,
-                partition_getter=conversation_service.partition,
-                resolve_configuration=resolve_briefing_configuration,
-                execute_generation=generate_briefing_generation,
-            )
-        )
         if not DEMO_MODE:
             assert conversation_store is not None
             conversation_retention_stop = asyncio.Event()
@@ -451,12 +424,6 @@ async def _app_lifespan(_app: FastAPI):
             _run_optional_resource_idle_maintenance(retrieval_service, idle_resource_stop),
             name="optional-resource-idle-maintenance",
         )
-        if any_local_runtime_enabled():
-            idle_model_stop = asyncio.Event()
-            idle_model_task = asyncio.create_task(
-                check_idle_local_models_loop(idle_model_stop)
-            )
-            _LOGGER.info("Started local runtime idle model monitor")
 
         mcp_config = load_mcp_config()
         mcp_manager = MCPClientManager(mcp_config)
@@ -513,17 +480,13 @@ async def _app_lifespan(_app: FastAPI):
                 raise RuntimeError(
                     "Cortex run shutdown drain timed out; application dependencies remain open."
                 )
-        if idle_model_stop is not None:
-            idle_model_stop.set()
         if idle_resource_stop is not None:
             idle_resource_stop.set()
         if conversation_retention_stop is not None:
             conversation_retention_stop.set()
         if context_vault_runtime is not None:
             context_vault_runtime.request_stop()
-        application_tasks = startup_tasks + (
-            [idle_model_task] if idle_model_task is not None else []
-        )
+        application_tasks = list(startup_tasks)
         if idle_resource_task is not None:
             application_tasks.append(idle_resource_task)
         if not await _drain_application_tasks(
@@ -561,16 +524,10 @@ async def _app_lifespan(_app: FastAPI):
             await _cleanup("stopping MCP client runtime", mcp_manager.shutdown)
             set_mcp_manager(None)
             _LOGGER.info("Stopped MCP client runtime")
-        if llama_supervisor is not None:
-            await _cleanup(
-                "stopping owned llama.cpp process",
-                lambda: asyncio.to_thread(llama_supervisor.shutdown_owned),
-            )
         set_action_service(None)
         set_conversation_service(None)
         set_run_service(None)
         set_run_coordinator(None)
-        set_briefing_service(None)
         set_briefing_session_queries(None)
         set_retrieval_service(None)
         set_knowledge_service(None)

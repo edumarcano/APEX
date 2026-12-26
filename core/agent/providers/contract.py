@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,12 +12,20 @@ from core.agent.types import (
     Citation,
     GroundingPresentation,
     TokenUsage,
+    ToolResult,
 )
 
-InferenceProvider = Literal["gemini", "llama_cpp", "openrouter"]
-LocalInferenceProvider = Literal["llama_cpp"]
-LOCAL_INFERENCE_PROVIDERS: frozenset[str] = frozenset({"llama_cpp"})
+InferenceProvider = Literal["gemini", "openrouter"]
 ToolTraceOrigin = Literal["apex", "provider"]
+
+
+def wrap_untrusted_tool_output(result: ToolResult) -> str:
+    try:
+        rendered = json.dumps(result.output, default=str)
+    except (TypeError, ValueError):
+        rendered = str(result.output)
+    rendered = rendered.replace("<", "\\u003c").replace(">", "\\u003e")
+    return f"<untrusted_tool_output name='{result.name}'>\n{rendered}\n</untrusted_tool_output>"
 
 
 class ProviderStreamEvent(BaseModel):
@@ -46,12 +55,6 @@ class ProviderRuntimeMeasurements(BaseModel):
     prompt_eval_count: int | None = Field(default=None, ge=0)
     eval_count: int | None = Field(default=None, ge=0)
     tokens_per_second: float | None = Field(default=None, ge=0)
-
-
-def is_local_inference_provider(value: object) -> bool:
-    """Return whether ``value`` identifies a local inference provider."""
-    return value in LOCAL_INFERENCE_PROVIDERS
-
 
 
 class ProviderToolEvent(BaseModel):
@@ -100,20 +103,7 @@ class ProviderTurnResult(BaseModel):
     retry_count: int = Field(
         default=0,
         ge=0,
-        description=(
-            "Bounded re-attempts consumed inside this turn, covering transport "
-            "retries and local recovery re-posts."
-        ),
-    )
-    estimated_prompt_tokens: int | None = Field(
-        default=None,
-        ge=0,
-        description="Local preflight prompt estimate (Ollama).",
-    )
-    history_messages_dropped: int = Field(
-        default=0,
-        ge=0,
-        description="Prior history messages omitted to fit a local context window.",
+        description="Bounded transport retries consumed inside this turn.",
     )
     output_schema_applied: bool = Field(
         default=False,
@@ -180,13 +170,11 @@ def merge_token_usage(
 def resolve_inference_provider(profile: object) -> InferenceProvider:
     """Map a concrete profile instance to its inference provider kind."""
     provider_attr = getattr(profile, "provider", None)
-    if provider_attr in {"gemini", "llama_cpp", "openrouter"}:
+    if provider_attr in {"gemini", "openrouter"}:
         return provider_attr  # type: ignore[return-value]
 
     module = type(profile).__module__
     name = type(profile).__name__
-    if "llama_cpp" in module or name.startswith("LlamaCpp"):
-        return "llama_cpp"
     if "gemini" in module or name.startswith("Gemini"):
         return "gemini"
     if "openrouter" in module or name.startswith("OpenRouter"):

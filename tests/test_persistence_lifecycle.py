@@ -129,7 +129,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
-        supervisor = mock.Mock()
         context_vault = mock.Mock()
         context_vault.start.side_effect = lambda: asyncio.create_task(asyncio.sleep(0))
 
@@ -161,8 +160,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.database.DB_NAME", str(self.path)))
             stack.enter_context(mock.patch("core.api.app.configure_logging"))
             stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=mock.Mock()))
-            stack.enter_context(mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor))
-            stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
             stack.enter_context(
                 mock.patch(
                     "core.api.app.load_mcp_config",
@@ -224,7 +221,7 @@ class PersistenceLifecycleTests(unittest.TestCase):
                         ).fetchone()
                     )
 
-    def test_cold_start_and_ready_status_do_not_load_cached_embedding_or_managed_llama(self) -> None:
+    def test_cold_start_and_ready_status_do_not_load_cached_embedding(self) -> None:
         from core import database
         from core.api.app import app
         from core.mcp.models import McpRuntimeConfig
@@ -255,15 +252,9 @@ class PersistenceLifecycleTests(unittest.TestCase):
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
-        supervisor = mock.Mock()
-        supervisor.ensure_ready.side_effect = AssertionError(
-            "managed llama.cpp must not start during application startup"
-        )
         settings = mock.Mock()
         snapshot = mock.Mock()
         snapshot.device_context.location_enabled = False
-        snapshot.llama_cpp.enabled = True
-        snapshot.llama_cpp.managed = True
         settings.get_snapshot.return_value = snapshot
         vault_stop = asyncio.Event()
         context_vault = mock.Mock()
@@ -276,10 +267,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.DEMO_MODE", False))
             stack.enter_context(mock.patch("core.api.app.configure_logging"))
             stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=mock.Mock()))
-            stack.enter_context(
-                mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor)
-            )
-            stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
             stack.enter_context(
                 mock.patch("core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={}))
             )
@@ -301,7 +288,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
                 self.assertEqual(response.json()["mode"], "semantic")
                 self.assertEqual(response.json()["model_fingerprint"], fingerprint)
 
-        supervisor.ensure_ready.assert_not_called()
 
     def test_failed_native_close_preserves_persistence_dependencies(self) -> None:
         from core import database
@@ -311,7 +297,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
         manager = mock.Mock()
         manager.start = mock.AsyncMock()
         manager.shutdown = mock.AsyncMock()
-        supervisor = mock.Mock()
         settings = mock.Mock()
         settings.get_snapshot.return_value.device_context.location_enabled = False
         vault_stop = asyncio.Event()
@@ -326,10 +311,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
             stack.enter_context(mock.patch("core.api.app.configure_logging"))
             tracing = mock.Mock()
             stack.enter_context(mock.patch("core.api.app.get_tracing_service", return_value=tracing))
-            stack.enter_context(
-                mock.patch("core.api.app.get_llama_cpp_server_supervisor", return_value=supervisor)
-            )
-            stack.enter_context(mock.patch("core.api.app.any_local_runtime_enabled", return_value=False))
             stack.enter_context(
                 mock.patch("core.api.app.load_mcp_config", return_value=McpRuntimeConfig(enabled=False, servers={}))
             )
@@ -382,7 +363,6 @@ class PersistenceLifecycleTests(unittest.TestCase):
             "set_conversation_service",
             "set_run_service",
             "set_run_coordinator",
-            "set_briefing_service",
             "set_briefing_session_queries",
             "set_retrieval_service",
             "set_knowledge_service",

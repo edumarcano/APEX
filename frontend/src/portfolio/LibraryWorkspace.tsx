@@ -63,7 +63,7 @@ function SavedAlias({ scope, id, inspect }: {
   const result = useLibraryResults(scope, key ? itemQuery(key) : null, 1)
   if (read.pending || result.pending) return <p role="status">Loading item…</p>
   const row = result.page?.rows[0]
-  if (row) return inspect({ ...row, reference_id: id, in_focus: false, start_here: false, waiting: false })
+  if (row?.available) return inspect({ ...row, reference_id: id, in_focus: false, start_here: false, waiting: false })
   return <p role="status">Item unavailable
     {read.problem || result.failed ? <button onClick={() => read.reload()}>Retry item</button> : null}
   </p>
@@ -243,7 +243,7 @@ export function LibraryWorkspace(props: Props) {
               visit.session.more?.()
             }
           } : undefined} />
-        {current ? inspector(current) : external.failed ? <button onClick={external.retry}>Retry item</button> :
+        {current && (!cited || current.available) ? inspector(current) : external.failed ? <button onClick={external.retry}>Retry item</button> :
           cited && selected?.kind === 'reference' && !reference && external.page ?
             <SavedAlias key={scope.version + ':' + cited.requestId} scope={scope} id={selected.id} inspect={inspector} /> :
           <p role="status">{external.pending || (!selected && !rows) ? 'Loading item…' : 'Item unavailable'}</p>}
