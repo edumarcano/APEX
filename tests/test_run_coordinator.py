@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -352,6 +353,87 @@ class RunCoordinatorTests(unittest.TestCase):
             self.assertEqual(request.prompt, label)
             self.assertEqual([m.content for m in request.history], [expansion, "OK"])
 
+    def test_concurrent_retry_joins_reserved_run_before_message_creation(self):
+        with self._project_inputs() as (client, query, _, cid, turn, coordinator):
+            url = f"/api/v1/cortex/conversations/{cid}/runs"
+            reserved = threading.Event()
+            retry_lookup = threading.Barrier(2, timeout=5)
+            admit = coordinator.admit
+            lookup = self.service.get_run_by_agent_message_id
+
+            def pause_owner(**kwargs):
+                result = admit(**kwargs)
+                if result is None:
+                    reserved.set()
+                    retry_lookup.wait()
+                return result
+
+            def observe_retry(*args, **kwargs):
+                record = lookup(*args, **kwargs)
+                if record is None:
+                    retry_lookup.wait()
+                return record
+
+            with patch.object(coordinator, "admit", pause_owner), ThreadPoolExecutor(1) as pool:
+                first = pool.submit(client.post, url, json=turn)
+                self.assertTrue(reserved.wait(5))
+                with patch.object(self.service, "get_run_by_agent_message_id", observe_retry):
+                    retry = client.post(url, json=turn)
+                original = first.result(timeout=5)
+            self.assertEqual(original.status_code, 202, original.text)
+            self.assertEqual(retry.status_code, 202, retry.text)
+            self.assertEqual(original.json()["id"], retry.json()["id"])
+            future = coordinator.future_for(UUID(original.json()["id"]))
+            if future is not None:
+                future.result(timeout=5)
+            query.assert_called_once()
+            self.assertEqual(client.post(url, json={**turn, "prompt": "Changed"}).status_code, 409)
+
+    def test_sync_retry_joins_durable_run_before_worker_submission(self):
+        with self._project_inputs() as (client, query, _, cid, turn, coordinator):
+            url = f"/api/v1/cortex/conversations/{cid}"
+            created = threading.Event()
+            retry_lookup = threading.Event()
+            joined = threading.Event()
+            submit = coordinator.submit
+            lookup = self.service.get_run_by_agent_message_id
+            future_for = coordinator.future_for
+
+            def pause_submission(**kwargs):
+                created.set()
+                self.assertTrue(retry_lookup.wait(5))
+                return submit(**kwargs)
+
+            def observe_retry(*args, **kwargs):
+                record = lookup(*args, **kwargs)
+                retry_lookup.set()
+                return record
+
+            def observe_join(run_id):
+                future = future_for(run_id)
+                if future is not None:
+                    joined.set()
+                return future
+
+            def generate(*args, **kwargs):
+                self.assertTrue(joined.wait(5))
+                return AgentQueryResponse(answer="Joined", agent_used={})
+
+            query.side_effect = generate
+            with (
+                patch.object(coordinator, "submit", pause_submission),
+                patch.object(coordinator, "future_for", observe_join),
+                ThreadPoolExecutor(1) as pool,
+            ):
+                first = pool.submit(client.post, url + "/runs", json=turn)
+                self.assertTrue(created.wait(5))
+                with patch.object(self.service, "get_run_by_agent_message_id", observe_retry):
+                    retry = client.post(url + "/turns", json=turn)
+                self.assertEqual(first.result(timeout=5).status_code, 202)
+            self.assertEqual(retry.status_code, 200, retry.text)
+            self.assertEqual(retry.json()["answer"], "Joined")
+            query.assert_called_once()
+
     def test_attachment_validation_replay_and_history(self):
         with self._project_inputs() as (client, query, access, cid, turn, _):
             url = f"/api/v1/cortex/conversations/{cid}"
@@ -641,6 +723,26 @@ class RunCoordinatorTests(unittest.TestCase):
     @staticmethod
     def _finalize(_response, message_status: str, _error_code: str | None):
         return SimpleNamespace(status=message_status)
+
+    def test_waiting_retry_can_claim_abandoned_admission(self) -> None:
+        coordinator = CortexRunCoordinator(self.service, max_workers=1)
+        ids = dict(conversation_id=uuid4(), agent_message_id=uuid4())
+        coordinator.admit(**ids)
+        retry_lookup = threading.Event()
+        lookup = self.service.get_run_by_agent_message_id
+
+        def observe_retry(*args, **kwargs):
+            record = lookup(*args, **kwargs)
+            retry_lookup.set()
+            return record
+
+        with ThreadPoolExecutor(1) as pool, closing(coordinator):
+            with patch.object(self.service, "get_run_by_agent_message_id", observe_retry):
+                retry = pool.submit(coordinator.admit, **ids)
+                self.assertTrue(retry_lookup.wait(5))
+                coordinator.abandon_admission(ids["agent_message_id"])
+                self.assertIsNone(retry.result(timeout=5))
+            coordinator.abandon_admission(ids["agent_message_id"])
 
     def test_admission_rejects_capacity_and_same_conversation_before_submission(self) -> None:
         coordinator = CortexRunCoordinator(self.service, max_workers=1)
