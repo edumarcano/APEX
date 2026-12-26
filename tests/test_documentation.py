@@ -9,6 +9,7 @@ from scripts.check_docs import (
     check_briefing_history,
     check_frontend_owner_names,
     check_links,
+    check_lynx_shortcuts,
     check_release_version,
     duplicate_route_headings,
 )
@@ -181,6 +182,19 @@ class DocumentationCheckerTests(unittest.TestCase):
         )
 
         self.assertEqual(duplicates, [("POST", "/api/v1/example", 3)])
+
+    def test_shortcut_rows_must_match_their_scope(self) -> None:
+        from tempfile import TemporaryDirectory
+
+        readme = ROOT / "README.md"
+        self.assertFalse(check_lynx_shortcuts(readme))
+        with TemporaryDirectory() as directory:
+            stale = Path(directory) / "README.md"
+            rows = readme.read_text(encoding="utf-8").splitlines()
+            all_projects = next(row for row in rows if row.startswith("| All projects |"))
+            stale.write_text(all_projects.replace("All projects", "One project"), encoding="utf-8")
+            issues = check_lynx_shortcuts(stale)
+            self.assertCountEqual([issue.target for issue in issues], ["All projects", "One project"])
 
     def test_readme_briefing_check_requires_history_and_rejects_retired_writes(self) -> None:
         history = "Read-only briefings and evidence. GET /api/v1/briefing-sessions"

@@ -64,7 +64,7 @@ Conversation turn
     -> permitted context and tools
     -> Cortex Engine bounded model/tool loop
     -> cloud provider
-    -> saved answer, execution metadata, and action evidence
+    -> saved answer, execution metadata and consulted sources
 ```
 
 Conversation storage owns prompts and answers. Request metadata records the model, provider, runtime, controls, and accepted production or sandbox partition. Idempotent replay uses those choices as well as the Agent identity. Once an asynchronous run is accepted, later settings changes affect subsequent requests rather than changing that run's execution choices.
@@ -85,9 +85,11 @@ The server admits a project scope and rechecks permission and tracking before re
 
 Lynx project tools are read-only. Historical action records retain their original provenance and checksums. Execution and verification belong to the action service, which records outcomes for later inspection.
 
-### Local inference
+### Conversation eligibility
 
-APEX retains local inference metadata for historical reads. Conversations with local, mixed or unverifiable model history are read-only across all branches. A new cloud turn requires a separate conversation and a supported model. Local embedding and retrieval remain independent of generation.
+The store checks model provenance across all branches, including failed and interrupted turns. A briefing link takes precedence over model history. Only an empty unlinked conversation or a verified cloud conversation can continue. The coordinator checks eligibility before admission and the store checks again when saving the turn.
+
+The request includes completed exchanges from the selected parent chain, dropping older exchanges first to fit the budget. The server uses each shortcut's saved expansion and resolves the current attachment from its identity. See [Lynx and project data](privacy.md#lynx-and-project-data) for exclusions. Local embedding and retrieval remain independent of cloud generation.
 
 ### Runs and activity
 
@@ -97,7 +99,7 @@ SQLite stores run limits, token accounting, turn and tool counts, timings, stop 
 
 Server-Sent Events carry live status, answer deltas, tool activity, and measurements. Bounded process-local buffers support reconnect replay; disconnecting the browser does not cancel the run. These buffers do not survive a server restart.
 
-Completed conversation messages also retain a bounded, sanitized activity timeline. Saved history can show model and tool progress without reconstructing the live event stream. Activity excludes model reasoning and tool argument or result bodies; answer content and tool outputs have their own presentation paths.
+Unscoped answers can retain a bounded activity timeline without reasoning or tool payloads. Project answers retain source identities and short labels for the whole turn. The drawer checks current availability before navigating to a source.
 
 ## Briefing routes
 
@@ -111,7 +113,7 @@ Knowledge history records status changes, evidence links, corrections, conflict 
 
 Review proposals freeze source evidence, the proposed mutation, reason codes, and affected record, entity, and alias snapshots. Pending proposals stay outside retrieval. Acceptance uses the action executor and verifier, committing the knowledge mutation, history, retrieval synchronization, and decision in one SQLite write transaction. A stale decision must be refreshed before the operator decides again.
 
-Context assembly reloads retrieved records from the knowledge store before adding them to a prompt. Only active or explicitly conflicting records are eligible, so stale retrieval entries cannot restore superseded or retracted claims. Claims carry provenance, effective-time labels, and inspection references. A pending review marks the current claim as uncertain without inserting its proposed replacement into retrieved context.
+Only unscoped production requests with cloud personal context enabled can retrieve claims. Context assembly reloads retrieved records from the knowledge store before adding them to a prompt. Only active or explicitly conflicting records are eligible, so stale retrieval entries cannot restore superseded or retracted claims. Claims carry provenance, effective-time labels, and inspection references. A pending review marks the current claim as uncertain without inserting its proposed replacement into retrieved context.
 
 Retrieved context remains untrusted reference material and counts against the model context budget. The context API exposes current wording, original evidence, history, and review decisions separately.
 

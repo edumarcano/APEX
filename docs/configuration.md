@@ -106,6 +106,7 @@ The default mapping is `apex` -> `meta/muse-ember-1.1` for fresh profiles. The t
 {
   "enabled": true,
   "selected_model": "meta/muse-ember-1.1",
+  "allow_project_cloud": false,
   "sandbox_mode": false,
   "cloud": { "last_model": "meta/muse-ember-1.1", "effort": "low" }
 }
@@ -190,9 +191,9 @@ Disabling export keeps existing copies. Changing the destination leaves copies a
 
 ## Privacy and development modes
 
-Cloud personal context is off by default. Enabling it allows selected saved claims to enter model prompts. See [Privacy](privacy.md#personal-context).
+Cloud personal context is off by default. Enabling it allows selected saved claims in unscoped production requests. Project conversations exclude this index. See [Privacy](privacy.md#personal-context).
 
-Sandbox mode is available only in `DEV_MODE`, uses a restricted non-personal tool allowlist, and stores conversation history in the sandbox partition. `DEMO_MODE` takes precedence for demo paths and does not contact configured providers.
+Sandbox mode is available only in `DEV_MODE`, isolates project reads from production, and stores conversation history in the sandbox partition. `DEMO_MODE` takes precedence for demo paths and does not contact configured providers.
 
 ## External activity gateway
 

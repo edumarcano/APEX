@@ -68,9 +68,7 @@ Select a star to open its **Desk**. When you first upgrade from a version withou
 
 Select **Lynx** or press **Ctrl+K** to open a conversation over your workspace. Home starts in **All projects**. Desk, Library and Activity start in the current project. Select **Ask Lynx** in the inspector to include the selected item. Changing scope switches conversations. Expand the drawer to browse conversation history.
 
-Ask a question about the selected scope. Earlier briefings and chats that used local models are read-only. Start a new chat to ask another question.
-
-The composer remembers your model and reasoning preferences. Review [project data permissions](privacy.md#lynx-and-project-data) before using a cloud model. Lynx reads saved project data and cannot search external services.
+Try **Catch me up** in an empty conversation. Demo returns a scripted answer. For your own data, see [Ask Lynx about your work](#ask-lynx-about-your-work).
 
 Use the project header to switch between **Desk**, **Library** and **Activity**. Select the project name to switch projects or choose **Home** to return to your shortlist.
 
@@ -127,8 +125,6 @@ Read [Privacy](privacy.md) before connecting personal services or using cloud mo
 ```powershell
 uv run python launcher.py
 ```
-
-Open **Settings → Lynx & Models** to review project access. For live answers, choose a cloud model and configure its [provider credential](configuration.md#models-and-credentials). You can browse cached projects without a model credential.
 
 The launcher:
 
@@ -214,6 +210,17 @@ The preview lists the managed files that will be copied. An external Context vau
 Open a project from Home. Use Desk to pick your next action, Library to find a saved item and Activity to review recent releases and merges.
 
 Normal sessions are stored in the local `apex_memory.db`; demo sessions are temporary. If you are opening an existing database, see [Persistence compatibility](architecture.md#persistence-compatibility) for the supported versions and startup checks.
+
+## Ask Lynx about your work
+
+Offline, you can browse and search cached projects, edit pins and read saved conversations and briefing evidence. A live answer requires internet access and can incur provider charges.
+
+1. Configure the [credential for your model](configuration.md#models-and-credentials) in the active profile's `.env` and restart APEX. A fresh profile selects Muse Ember 1.1 through OpenRouter.
+2. Review [what the model receives](privacy.md#lynx-and-project-data). In **Settings → Lynx & Models**, turn on **Allow cloud models to read project metadata and pins** and save. This permission starts off.
+3. Open a project, press **Ctrl+K** and check the scope. Choose a model in the composer if the selection is empty. An upgrade from a local model requires this choice even if project access was already on.
+4. In a new conversation, select **Catch me up** to send a question immediately. Ask a follow-up such as “Which pin suggests that?” Expand **Sources consulted** when available to check the records behind the answer.
+
+For a specific item, choose **Ask Lynx** in its inspector. You can remove the attachment before sending. Expand the drawer to reopen history in the same scope. If the conversation is read-only, choose **New conversation** to start without copying its contents.
 
 ## Troubleshooting
 

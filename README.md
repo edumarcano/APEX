@@ -6,7 +6,7 @@
 
 APEX is a local-first workspace for tracking projects. Organize saved references and pins, review cached GitHub activity and ask Lynx about the work behind each update.
 
-Run APEX as a Windows desktop app with tray controls or open it in a browser from source. History stays on your machine. You choose which services to connect and whether to send requests to a cloud model.
+Run APEX as a Windows desktop app with tray controls or open it in a browser from source. APEX saves history locally. Cloud requests can include earlier messages from the selected conversation. You choose which services to connect and whether to send requests to a cloud model.
 
 APEX began as a small experiment in spoken daily briefings, inspired by the Jarvis feeling from *Iron Man*. It remains a personal project and a place for me to learn and experiment with software development using AI tools.
 
@@ -63,9 +63,16 @@ Demo uses synthetic projects and deterministic responses. It skips live connecto
 
 Earlier briefings are read-only. Open a saved conversation to review the original answer and its evidence. Start a new chat to ask Lynx a question. The [local API](docs/api.md) also supports `GET /api/v1/briefing-sessions` to list saved sessions.
 
-### Ask about an item
+### Ask Lynx
 
-Open the inspector in Library or Activity and select **Ask Lynx**. Check the scope and attached item before sending. **Open PRs** and **What's blocked** start ordinary conversation turns. Expand the drawer to revisit conversations in the selected scope.
+[Set up your first answer](docs/getting-started.md#ask-lynx-about-your-work), then choose a shortcut in an empty conversation. Selecting one sends a question immediately. **Catch me up** asks where to resume across your projects or in the current project. Continue with a follow-up in the same chat.
+
+| Scope | Resume | Review priorities | Plan |
+| --- | --- | --- | --- |
+| All projects | Catch me up | What should I work on? | What's waiting on me? |
+| One project | Catch me up | Where did I leave off? | What should I do next? |
+
+Open the inspector in Library or Activity and select **Ask Lynx**. Check the scope and remove the attachment if you no longer want to include it. After the answer arrives, expand **Sources consulted** to see which records Lynx used. Expand the drawer to revisit conversations in the selected scope.
 
 ## What stays local
 
@@ -102,7 +109,7 @@ flowchart LR
     UI --> API
     CLI --> API
     API --> DB["Local SQLite storage"]
-    API --> C["Connected services and allowed MCP tools"]
+    API --> C["Connected services"]
     API --> P["Cloud models"]
     API --> B["Read-only briefings and evidence"]
 ```

@@ -12,7 +12,7 @@ Library searches stay in the loopback request body. APEX reads the selected proj
 
 Windows desktop file attachments store the filename and an opaque binding ID with the project. The desktop app keeps selected paths in machine-local binding records scoped to the active profile. The original file stays in its existing location. APEX reads it on demand through the native bridge, and the preview displays Markdown links and images as text. Paths and file contents stay out of loopback APIs, profile imports and connector requests. Relinking writes a new binding and leaves earlier machine-local records on disk. A failed reference save can also leave its binding record on disk. Only the binding on the current reference can be previewed.
 
-In production, Portfolio checks due repositories after the local Projects home renders, after enrollment, or when you select **Refresh**. The backend sends repository identifiers and, if configured, the dedicated Portfolio token to the GitHub API. Project names, choices, saved reference locators, pins, and shipping acknowledgements stay local. Reference candidate searches send their text in the loopback request body. APEX saves a pasted link without visiting it.
+In production, Portfolio checks due repositories after the local Projects home renders, after enrollment, or when you select **Refresh**. The backend sends repository identifiers and, if configured, the dedicated Portfolio token to the GitHub API. These refresh requests omit project names, choices, saved reference locators, pins and shipping acknowledgements. [Lynx requests](#lynx-and-project-data) have separate permissions. Reference candidate searches send their text in the loopback request body. APEX saves a pasted link without visiting it.
 
 Opening a GitHub issue in Portfolio sends its issue number to GitHub for that repository. APEX displays the description, labels, and milestone without saving them to the profile, fetching comments, or loading remote images. Demo and the development sandbox use local data for refreshes and synthetic content for issue and file previews.
 
@@ -38,11 +38,17 @@ The Windows desktop Import flow copies a selected source profile into its privat
 
 Lynx can read a tracked project only when the request selects that project or **All projects**. APEX checks the selection against the current production, sandbox or demo data. Each selection has its own conversation and briefing history. A request without a selection, including a legacy thread or CLI request, has no project access. A saved tool profile cannot grant it.
 
-Project cloud access defaults to off in **Settings → Lynx & Models**. Live project questions require this permission. The model can receive earlier messages in an eligible conversation and scoped records, including private pins. You can still browse cached projects with cloud access off.
+Project cloud access defaults to off in **Settings → Lynx & Models**. Live project questions require this permission. Opening the drawer, changing the model or browsing history sends no request to a model provider. Selecting a shortcut sends its full question immediately.
 
-APEX keeps local, mixed and unverifiable conversation histories read-only even when you enable cloud access. Start a new chat and include only the details you want to send.
+APEX checks the entire conversation before allowing a follow-up. A local turn on any branch, mixed or unverifiable model history, or a link to a briefing makes the conversation read-only. A new chat copies nothing.
 
-Project tools read cached data. They exclude local file contents, private file locations and pending Notion previews. Saved references can contribute display metadata. Lynx does not open their targets or receive saved locators. Text you type or paste into a message is part of that message.
+| Part of a project request | What the cloud provider can receive |
+| --- | --- |
+| Question | Your text, including anything you paste, or the expanded shortcut question. Configured assistant instructions and personalization also go to the model. |
+| History | Recent completed exchanges on the selected branch of a verified cloud chat, even if you switch providers. APEX excludes sibling branches, raw tool history, earlier attachment data, briefing evidence and previous reasoning. An earlier answer can still quote private details. |
+| Attachment and lookups | APEX resolves the selected item from the local cache. The model can also request other permitted records in scope, including private pin text, waiting reasons, titles, GitHub item URLs and canonical Notion page links. Removing an attachment leaves scoped lookups available. |
+
+Lynx cannot open linked pages, fetch issue bodies or refresh repositories. Project reads exclude arbitrary saved locators, local paths, file contents and pending Notion previews. Project questions also exclude the personal context index, even in **All projects**.
 
 APEX saves source identifiers and short labels with the answer. The answer itself can quote private material. New project answers omit separate copies of raw tool results. Older conversations can still contain tool results and briefing evidence.
 
@@ -54,11 +60,11 @@ For OpenRouter, APEX requests `zdr: true`, `data_collection: "deny"` and `requir
 
 OpenRouter may supply reasoning details during a tool call. APEX returns them to the provider for continuation within the turn and excludes them from saved messages and traces. Optional provider spans record the billing source as `apex.is_byok` only when OpenRouter reports a boolean.
 
-Lynx cannot use MCP, Google Search, Maps, Calendar or other external connectors, even if configured. It cannot propose workspace changes or save personal memories. [Google Calendar](configuration.md#google-calendar-selection) remains a separate opt-in, read-only integration. Legacy email settings do not grant Gmail access.
+Lynx cannot use MCP, Google Search, Maps, Calendar or other external connectors, even if configured. It can draft changes in an answer but cannot apply them, create action proposals or save personal memories. [Google Calendar](configuration.md#google-calendar-selection) remains a separate opt-in, read-only integration. Legacy email settings do not grant Gmail access.
 
 ## Personal context
 
-Cloud personal context is off by default. APEX never transfers permission from a retired local model setting. Local embedding and search can run without granting cloud access. With cloud personal context enabled, selected current claims can enter model prompts with concise provenance and effective-time labels. Normal claim retrieval excludes full source evidence, knowledge history, and pending replacement text as current knowledge.
+Cloud personal context is off by default. APEX never transfers permission from a retired local model setting. Local embedding and search can run without granting cloud access. For unscoped production requests with cloud personal context enabled, selected current claims can enter model prompts with concise provenance and effective-time labels. Normal claim retrieval excludes full source evidence, knowledge history, and pending replacement text as current knowledge.
 
 Original evidence, normalized claims, provenance, and knowledge history are stored locally. Corrections and retractions preserve earlier evidence and history. Records have a sensitivity classification, which carries forward through corrections and conflict resolution when a predecessor is sensitive. Changing that classification adds a history event. The Context vault uses sensitivity to control export; its opt-in is separate from the runtime switches that permit model retrieval.
 
@@ -114,4 +120,4 @@ The current tracing contexts can also record exceptions that escape them, includ
 
 `DEV_MODE` does not make every operation offline. The development sandbox uses its own project records and separate history. An accepted Cortex run keeps its original production or sandbox partition even if the setting changes while it is running.
 
-`DEMO_MODE` uses temporary storage and deterministic Daily and Catch Up fixtures. Demo paths skip live connectors and model providers, and cannot write to the production Context vault.
+`DEMO_MODE` uses temporary storage and synthetic projects with deterministic Lynx answers. Demo paths skip live connectors and model providers, and cannot write to the production Context vault.

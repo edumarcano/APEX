@@ -417,6 +417,29 @@ def check_frontend_owner_names(
     return issues
 
 
+def check_lynx_shortcuts(readme: Path) -> list[DocumentationIssue]:
+    """Compare the README shortcut rows with the catalog served to the drawer."""
+    from core.agent.prompting import shortcut_catalog
+
+    catalog = shortcut_catalog()
+    issues = []
+    lines = readme.read_text(encoding="utf-8").splitlines()
+    for scope, title in (("all", "All projects"), ("project", "One project")):
+        expected = sorted(entry["label"] for entry in catalog[scope])
+        for number, line in enumerate(lines, 1):
+            if not line.startswith("|"):
+                continue
+            heading, *labels = (cell.strip() for cell in line.strip("| ").split("|"))
+            if heading == title:
+                if sorted(labels) != expected:
+                    issues.append(DocumentationIssue(
+                        readme, number, title, f"expected Lynx shortcuts {expected}",
+                    ))
+                break
+        else:
+            issues.append(DocumentationIssue(readme, 1, title, "missing Lynx shortcut row"))
+    return issues
+
 
 def check_briefing_history(
     root: Path,
@@ -481,6 +504,7 @@ def run(root: Path = ROOT) -> list[DocumentationIssue]:
     issues.extend(check_cors_example(root))
     issues.extend(check_release_version(root))
     issues.extend(check_frontend_owner_names(root))
+    issues.extend(check_lynx_shortcuts(root / "README.md"))
     issues.extend(check_briefing_history(root))
     return issues
 

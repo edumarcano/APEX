@@ -26,6 +26,8 @@ uv run apex ask "Review my plan" --model z-ai/glm-5.3-flash --effort high
 
 Each valid `ask` request creates a saved conversation outside any project and submits one turn. `--model` is optional; omitting it uses the persisted selected model. If no model is selected, choose one in Lynx or pass `--model` for this request. The CLI checks the model before creating a conversation. The CLI sends an unscoped request. Lynx has no tools for that turn.
 
+The CLI no longer supports `apex briefing`, local generation controls or tool profile selection. For a project question, use [Lynx in the workspace](getting-started.md#ask-lynx-about-your-work). The [briefing session API](api.md#briefing-sessions) still reads saved evidence.
+
 ## Personal context
 
 ```powershell

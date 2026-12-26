@@ -6,7 +6,7 @@ This document explains the origins of APEX's names and logo, what each name refe
 
 **APEX** is a local-first personal intelligence workspace. Its name stands for **Automated Personal Environment Xylem** and draws its meaning primarily from nature.
 
-In a plant, xylem carries water and minerals upward from the roots. In APEX, project records and saved evidence supply the material that flows into a briefing.
+In a plant, xylem carries water and minerals upward from the roots. The name originally evoked the flow of evidence into a briefing.
 
 The word *apex* adds the food-chain imagery: the top of a pyramid and the position of an apex predator. The logo brings these ideas together in an A-shaped food-chain pyramid with an upward xylem channel at its center.
 
@@ -22,7 +22,7 @@ The word *apex* adds the food-chain imagery: the top of a pyramid and the positi
 
 **Lynx** is the default name of the **APEX Agent**, the application's single built-in assistant. The animal connects its name to the predator theme of the pyramid, while the northern constellation connects it to APEX's deep-space aesthetic. Introduced by Johannes Hevelius, the constellation was named for the keen eyesight needed to discern its faint stars. Observation is the link between the two references.
 
-The Lynx drawer gives the Agent access to conversations and saved briefings within the selected project scope.
+The Lynx drawer lets you read conversations and saved briefings within the selected project scope. **Catch me up** starts a conversation. **Catch Up** names a historical briefing profile.
 
 A local display name preference (`agent_display_name`) can replace Lynx in the interface and the name the assistant uses for itself. Its role remains APEX Agent, with the internal key `apex`.
 

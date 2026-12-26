@@ -353,7 +353,7 @@ Repeat the same scope on subsequent requests. For list and detail reads, convers
 
 The drawer sends a single `X-APEX-Portfolio-Mode` header with the displayed mode (`production`, `sandbox` or `demo`). On a mode mismatch, discard the open workspace and reload the current mode after HTTP 412. The header cannot select the server mode.
 
-The server limits scoped turns to five cached reads. A single-project scope restricts all results to that project. Unscoped turns, including `apex ask`, have no tools. Lynx never invokes MCP or provider-hosted grounding.
+Scoped turns can use up to five read-only tools against the local cache. A single-project scope restricts all results to that project. Unscoped turns, including `apex ask`, have no tools. Lynx never invokes MCP or provider-hosted grounding.
 
 | Read | Cached data |
 | --- | --- |
@@ -363,9 +363,13 @@ The server limits scoped turns to five cached reads. A single-project scope rest
 | `read_item` | One project item |
 | `read_activity` | Dated project activity |
 
+The Cortex API no longer exposes `tool-catalog`, `tool-preflight` or the `tool-profiles` routes. Get the model and shortcut catalog from `GET /api/v1/cortex/agent`.
+
 Historical `selected_tool_names` and `tool_profile_id` remain readable. Saved restrictions can only narrow the five reads. Empty selections, `no_tools` and unknown restricted profiles grant none. A saved `all_allowed` profile remains subject to scope and any explicit selection.
 
 ## Briefing sessions
+
+The session API is read-only. Clients can no longer create sessions or mark them presented. To ask for an update, start a new conversation and submit a normal turn with `shortcut_id` set to `catch_me_up`, `prompt` set to `Catch me up` and the conversation's project scope.
 
 Saved sessions retain their original configuration, comparisons and evidence. Opening a session leaves its presentation timestamp unchanged.
 
@@ -476,7 +480,7 @@ The server derives `sandbox` only when both `DEV_MODE` and the saved sandbox set
 
 Conversation creation, updates, turns and runs reject tool selectors, `snapshot_id` and hosted-tool overrides with HTTP 422. Turn responses include `resolved_tool_selection`. Saved messages retain their `response_metadata`, including historical tool traces and activity.
 
-- `400` ? the model selection is missing or unsupported.
+- `400` — the model selection is missing or unsupported.
 - `403` — Agent queries are disabled.
 - `429` — Cortex run capacity is exhausted.
 - `503` — selected provider or model unavailable.

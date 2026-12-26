@@ -35,13 +35,15 @@ A missing optional package, credential, or model file does not prevent APEX from
 | Kokoro | local Kokoro ONNX | local pyttsx3 |
 | pyttsx3 | local pyttsx3 | delivery failure |
 
-A Kokoro request never falls back to Google Cloud TTS. Its text stays local during audio synthesis. Preparing a briefing's highlight script is a separate model call and may use a cloud model; see [Privacy](privacy.md#speech) for that sharing boundary.
+A Kokoro request never falls back to Google Cloud TTS. Its text stays local during audio synthesis. Reading [historical speech data](privacy.md#speech) requires no model call.
 
 ## Contextual cues
 
 The retained cue builder can format historical cue names. No workspace triggers these announcements.
 
 ## Saved briefing highlights
+
+**Historical.** This workflow explains cached scripts and audio in older profiles. APEX no longer generates highlights or plays them in demo or live sessions.
 
 Highlights are derived from one completed, persisted briefing artifact. They do not change the original briefing. Preparation and playback run on one speech worker, separate from the Cortex run workers, whose default capacity is two. That worker accepts one session job at a time rather than queuing additional sessions.
 
@@ -84,6 +86,8 @@ Kokoro has its own CPU and memory checks:
 These checks are separate from the general system scanner and allow a short CPU spike after briefing generation to settle.
 
 ## Readiness and cancellation
+
+**Historical.** The following startup and shutdown sequence applied when the speech worker was active.
 
 FastAPI initializes audio and checks Google credentials during startup when Google is selected. Kokoro remains unloaded until a speech request needs it. Importing the module does not load Kokoro or initialize Google Cloud TTS.
 

@@ -142,7 +142,7 @@ Put coverage next to the work it describes. **Manage projects** is available in 
 
 ## Lynx controls
 
-Keep the model selector and supported reasoning options beside the composer. Show the active scope above the conversation.
+Keep the model selector and supported reasoning options beside the composer. Show the active scope above the conversation. Offer its shortcuts only on the empty screen and disable them while the user has a draft. Show an attached item with a remove control before sending. For read-only history, explain why and point to **New conversation**.
 
 Give the answer the same Markdown layout during streaming and after reload. Keep copy and retry secondary. When a turn has sources, group them under one collapsed **Sources consulted** disclosure. Show unavailable items without a link. Keep historical briefing evidence in its own reader.
 

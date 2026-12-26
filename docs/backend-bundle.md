@@ -179,6 +179,8 @@ build\backend-bundle\smoke-probe\apex-bundle-probe.exe --distribution-suite `
 
 This exercises the installed WebView, tray, notifications and startup through the operating system. Notification validation reads Windows toast history for APEX's own app identity; it does not request broad notification-listener permission. A clean-machine WebView2 bootstrap check requires a VM where the runtime is absent and network access is available. A build or CI-mode report is not evidence that this interactive gate passed.
 
+The desktop smoke exercises streaming and cancellation with a synthetic Lynx run. It checks imported briefing history separately by reading the saved session, artifact and evidence through the API. Neither check needs a live provider.
+
 With `--measure-idle` and a staged `--fastembed-cache`, the disposable desktop probe runs standalone documentation search before and after tray idle. It checks for a semantic match, a persisted Cortex answer and a replayable completion event. The probe returns only a match indicator and exposes no documentation tool to Lynx.
 
 ## Troubleshooting
