@@ -573,6 +573,16 @@ class BackendBundleSmokeHarnessTests(unittest.TestCase):
                 if stream is not None and not stream.closed:
                     stream.close()
 
+    @unittest.skipUnless(sys.platform == "win32", "The import fixture uses Windows DPAPI")
+    def test_import_fixture_fingerprint_survives_seed_process_exit(self) -> None:
+        helper = MODULE_PATH.with_name("data_import_rehearsal.py")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = root / "source"
+            seed = smoke._fixture_cli(None, helper, "seed", profile, root)
+            reopened = smoke._fixture_cli(None, helper, "fingerprint", profile, root)
+            self.assertEqual(seed["source_fingerprint"], reopened["fingerprint"])
+
     def test_envelope_queue_deadline_uses_timeout_error_contract(self) -> None:
         with self.assertRaisesRegex(TimeoutError, "timed out waiting"):
             smoke._next_envelope(smoke.queue.Queue(), smoke.time.monotonic() + 0.01)

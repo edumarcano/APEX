@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -69,7 +70,7 @@ def seed(profile: Path) -> dict[str, Any]:
     from msal_extensions import build_encrypted_persistence
 
     db_path = profile / "apex_memory.db"
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         database.initialize_db(connection=connection)
 
     conversations = ConversationStore(db_path)
@@ -176,7 +177,9 @@ def seed(profile: Path) -> dict[str, Any]:
     fixture = Path(__file__).with_name("fixtures") / "historical_briefing.json"
     rows = json.loads(fixture.read_text(encoding="utf-8"))
     rows["briefing_speech_audio_chunks"][0]["audio_blob"] = AUDIO_BYTES
-    with sqlite3.connect(db_path) as connection:
+    # Commit and close before fingerprinting so process exit cannot checkpoint
+    # the briefing rows from the WAL into the already-hashed database.
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         for table, records in rows.items():
             for row in records:
                 columns = ", ".join(row)
