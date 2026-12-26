@@ -501,6 +501,16 @@ class AgentModelCatalogEntry(BaseModel):
     )
 
 
+class ShortcutLabel(BaseModel):
+    id: str
+    label: str
+
+
+class ShortcutCatalog(BaseModel):
+    all: list[ShortcutLabel]
+    project: list[ShortcutLabel]
+
+
 class CortexAgentResponse(BaseModel):
     """The singular native Agent and its model-directed execution catalog."""
 
@@ -510,6 +520,7 @@ class CortexAgentResponse(BaseModel):
     description: str
     selected_model: str | None
     demo_mode_active: bool = False
+    shortcuts: ShortcutCatalog
     model_catalog: list[AgentModelCatalogEntry] = Field(default_factory=list)
 
 

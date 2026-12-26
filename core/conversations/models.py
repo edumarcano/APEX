@@ -65,6 +65,14 @@ class ConversationPatchRequest(BaseModel):
         return normalize_title(value) if value is not None else None
 
 
+class ConversationAttachment(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str = Field(min_length=1, max_length=128)
+    item_kind: Literal["project", "pin", "reference", "github"]
+    item_id: str = Field(min_length=1, max_length=512)
+
+
 class ConversationTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project_scope: ProjectScope | None = None
@@ -72,6 +80,8 @@ class ConversationTurnRequest(BaseModel):
     user_message_id: UUID
     agent_message_id: UUID
     parent_message_id: UUID | None = None
+    shortcut_id: str | None = Field(default=None, min_length=1, max_length=64)
+    attachment: ConversationAttachment | None = None
     prompt: str = Field(min_length=1, max_length=10000)
     agent: AgentKey | None = None
     effort: ApexEffort | None = None

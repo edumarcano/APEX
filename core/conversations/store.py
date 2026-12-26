@@ -712,7 +712,12 @@ class ConversationStore:
             self._delete_archived_conversation(conn, str(conversation_id), partition)
             conn.commit()
 
-    def begin_turn(self, *, conversation_id: UUID, partition: str, user_id: UUID, agent_id: UUID, parent_id: UUID | None, prompt: str, agent: str, request_metadata: dict[str, Any], selected_tool_names: list[str] | None = None, tool_profile_id: str | None = None, history_limit: int, project_scope_key: str | None = None) -> tuple[ConversationMessage, ConversationMessage, list[AgentMessage], bool]:
+    def begin_turn(
+        self, *, conversation_id: UUID, partition: str, user_id: UUID, agent_id: UUID,
+        parent_id: UUID | None, prompt: str, agent: str, request_metadata: dict[str, Any],
+        user_metadata: dict[str, Any] | None = None, selected_tool_names: list[str] | None = None,
+        tool_profile_id: str | None = None, history_limit: int, project_scope_key: str | None = None,
+    ) -> tuple[ConversationMessage, ConversationMessage, list[AgentMessage], bool]:
         now = utc_now_iso()
         canonical = _json(request_metadata)
         with self._connection() as conn, conn:
@@ -735,6 +740,7 @@ class ConversationStore:
                     or self._message(existing_user).role != "user"
                     or self._message(existing_user).parent_message_id != parent_id
                     or self._message(existing_user).content != prompt
+                    or self._message(existing_user).request_metadata != user_metadata
                 ):
                     raise ConversationConflictError("Message IDs cannot be reused with different turn content.")
                 if message.status == "pending":
@@ -749,10 +755,18 @@ class ConversationStore:
                     parent = conn.execute("SELECT id FROM conversation_messages WHERE id = ? AND conversation_id = ? AND status = 'completed'", (str(parent_id), str(conversation_id))).fetchone()
                     if parent is None:
                         raise ConversationConflictError("Turn parent must be a completed message in this conversation.")
-                conn.execute("INSERT INTO conversation_messages VALUES (?, ?, ?, 'user', ?, 'completed', NULL, NULL, NULL, ?, ?)", (str(user_id), str(conversation_id), str(parent_id) if parent_id else None, prompt, now, now))
+                conn.execute(
+                    "INSERT INTO conversation_messages VALUES (?, ?, ?, 'user', ?, 'completed', NULL, ?, NULL, ?, ?)",
+                    (str(user_id), str(conversation_id), str(parent_id) if parent_id else None,
+                     prompt, _json(user_metadata) if user_metadata else None, now, now),
+                )
             else:
                 user = self._message(existing_user)
-                if user.conversation_id != conversation_id or user.role != "user" or user.parent_message_id != parent_id or user.content != prompt:
+                if (
+                    user.conversation_id != conversation_id or user.role != "user"
+                    or user.parent_message_id != parent_id or user.content != prompt
+                    or user.request_metadata != user_metadata
+                ):
                     raise ConversationConflictError("Message IDs cannot be reused with different turn content.")
             history = self._history(conn, conversation_id, parent_id, history_limit)
             conn.execute("INSERT INTO conversation_messages VALUES (?, ?, ?, 'agent', '', 'pending', ?, ?, NULL, ?, ?)", (str(agent_id), str(conversation_id), str(user_id), agent, canonical, now, now))
@@ -772,7 +786,7 @@ class ConversationStore:
     def _history(self, conn: sqlite3.Connection, conversation_id: UUID, leaf_id: UUID | None, limit: int) -> list[AgentMessage]:
         if leaf_id is None:
             return []
-        rows = conn.execute("SELECT id,parent_message_id,role,content,status FROM conversation_messages WHERE conversation_id = ?", (str(conversation_id),)).fetchall()
+        rows = conn.execute("SELECT id,parent_message_id,role,content,status,request_metadata_json FROM conversation_messages WHERE conversation_id = ?", (str(conversation_id),)).fetchall()
         by_id = {str(row[0]): row for row in rows}
         current = str(leaf_id)
         seen: set[str] = set()
@@ -786,8 +800,20 @@ class ConversationStore:
                 raise ConversationConflictError("Turn parent was not found in this conversation.")
             path.append(row)
             current = str(row[1]) if row[1] else ""
-        result = [AgentMessage(role=str(row[2]), content=str(row[3])) for row in reversed(path) if row[4] == "completed"]
-        return result[-limit:]
+        # Walk newest first. A pending or failed answer cannot contribute a lone user turn.
+        pairs = []
+        for answer, user in zip(path, path[1:]):
+            if len(pairs) >= limit // 2:
+                break
+            if (answer[2], answer[4], user[2], user[4]) != ("agent", "completed", "user", "completed"):
+                continue
+            metadata = _metadata(user[5]) or {}
+            expansion = metadata.get("shortcut_expansion") if metadata.get("shortcut_id") else None
+            pairs.append((
+                AgentMessage(role="user", content=expansion if isinstance(expansion, str) else user[3]),
+                AgentMessage(role="agent", content=answer[3]),
+            ))
+        return [message for pair in reversed(pairs) for message in pair]
 
     def finalize(
         self,

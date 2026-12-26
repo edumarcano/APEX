@@ -334,6 +334,22 @@ def read_item(access: ProjectAccess, *, project_id: str, kind: str, item_id: str
         return _bounded(**item)
 
 
+def read_attachment(access: ProjectAccess, *, project_id: str, item_kind: str, item_id: str) -> dict:
+    """Use the same field allowlists and bounds as the corresponding native read."""
+    if access.scope.project_id != project_id:
+        raise PermissionError("Project unavailable.")
+    if item_kind == "project":
+        if item_id == project_id:
+            projects = list_projects(access)["projects"]
+            if projects:
+                return projects[0]
+    else:
+        item = read_item(access, project_id=project_id, kind=item_kind, item_id=item_id)
+        if item.get("available"):
+            return item
+    raise ValueError("Attachment unavailable.")
+
+
 def _day(value: str) -> date:
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         raise ValueError("Invalid activity date.")

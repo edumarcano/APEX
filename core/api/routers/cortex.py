@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from core.agent.catalog import AGENT_SPECS, resolve_effort
 from core.agent.model_catalog import ModelProfile, get_model_profile
-from core.agent.tool_selection import inherited_tool_restrictions
+from core.agent.tool_selection import inherited_tool_restrictions, resolve_selected_tools
 from core.agent.types import (
     AgentKey,
     AgentQueryRequest,
@@ -955,6 +955,54 @@ def _format_sse(event: RunEvent) -> str:
     return f"id: {event.sequence}\nevent: {event.type}\ndata: {data}\n\n"
 
 
+def _turn_input(detail: ConversationDetail, payload: ConversationTurnRequest, identity: dict) -> dict | None:
+    saved = next((m for m in detail.messages if m.id == payload.user_message_id), None)
+    if saved is not None:
+        metadata = saved.request_metadata or {}
+        if (
+            saved.role != "user" or saved.content != payload.prompt
+            or saved.parent_message_id != payload.parent_message_id
+            or any(metadata.get(key) != identity.get(key) for key in ("shortcut_id", "attachment"))
+        ):
+            raise ConversationConflictError("Message IDs cannot be reused with different turn content.")
+        return saved.request_metadata
+    if not payload.shortcut_id:
+        return identity or None
+    from core.agent.prompting import resolve_shortcut
+
+    if payload.project_scope is None:
+        raise HTTPException(status_code=422, detail="A shortcut requires a project scope.")
+    try:
+        version, expansion = resolve_shortcut(payload.project_scope.kind, payload.shortcut_id, payload.prompt)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid shortcut for this scope and prompt.") from exc
+    return {**identity, "shortcut_version": version, "shortcut_expansion": expansion}
+
+
+def _attachment_prompt(
+    payload: ConversationTurnRequest, access: ProjectAccess | None, detail: ConversationDetail,
+) -> str:
+    from core.portfolio.lynx import read_attachment
+
+    attachment = payload.attachment
+    if attachment is None:
+        return ""
+    if access is None or access.scope.project_id != attachment.project_id:
+        raise HTTPException(status_code=403, detail="Attachment outside project scope.")
+    with bind_project(access):
+        names, profile = inherited_tool_restrictions(detail)
+        selection = resolve_selected_tools(selected_tool_names=names, tool_profile_id=profile)
+        required = "list_projects" if attachment.item_kind == "project" else "read_item"
+        if required not in selection.diagnostics.offered_tool_names:
+            raise HTTPException(status_code=403, detail="Attachment read denied.")
+        try:
+            item = read_attachment(access, **attachment.model_dump())
+        except (ValueError, PermissionError) as exc:
+            raise HTTPException(status_code=403, detail="Attachment unavailable.") from exc
+    data = json.dumps(item, separators=(",", ":")).replace("<", r"\u003c").replace(">", r"\u003e")
+    return f"<untrusted_attachment>\n{data}\n</untrusted_attachment>\n\n"
+
+
 def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, project_access: ProjectAccess | None = None) -> tuple[RunRecord, Future[object] | None]:
     """Prepare durable messages and submit one run through the shared coordinator."""
     service = get_conversation_service()
@@ -978,7 +1026,9 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         # Keep the original column values stable for replay identity.
         selected_tools = detail.selected_tool_names
         tool_profile_id = detail.tool_profile_id
+        identity = payload.model_dump(include={"shortcut_id", "attachment"}, exclude_none=True)
         request_metadata = {
+            **identity,
             "partition": partition,
             "effort": payload.effort,
             "selected_tool_names": selected_tools,
@@ -989,6 +1039,9 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             conversation_id=conversation_id, agent_message_id=payload.agent_message_id, project_access=project_access
         )
         if existing is not None:
+            # Another submission can persist both rows between the initial read and admission.
+            if not any(m.id == payload.agent_message_id for m in detail.messages):
+                detail = service.detail(conversation_id, project_access=project_access)
             _validate_replayed_turn(
                 detail,
                 payload=payload,
@@ -998,6 +1051,9 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             )
             return existing, coordinator.future_for(existing.id)
         admitted = True
+        user_metadata = _turn_input(detail, payload, identity)
+        if payload.attachment:
+            _attachment_prompt(payload, project_access, detail)
         user, agent_message, history, replayed = service.begin_turn(
             conversation_id,
             project_access=project_access,
@@ -1007,12 +1063,14 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             prompt=payload.prompt,
             agent=agent_key,
             request_metadata=request_metadata,
+            user_metadata=user_metadata,
             selected_tool_names=selected_tools,
             tool_profile_id=tool_profile_id,
             partition=partition,
         )
         if replayed:
             coordinator.abandon_admission(payload.agent_message_id)
+            admitted = False
             existing = get_run_service().get_run_by_agent_message_id(payload.agent_message_id, project_access=project_access)
             if existing is not None:
                 return existing, coordinator.future_for(existing.id)
@@ -1030,9 +1088,12 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
         ) from exc
     except ActiveConversationRunError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A Cortex run is already active for this conversation.") from exc
+    except Exception:
+        if admitted:
+            coordinator.abandon_admission(payload.agent_message_id)
+        raise
 
     execution_kwargs = {
-        "prompt": payload.prompt,
         "agent": agent_key,
         "effort": payload.effort,
         "model_id": request_metadata["resolved_model"],
@@ -1101,8 +1162,11 @@ def _submit_run(conversation_id: UUID, payload: ConversationTurnRequest, *, proj
             names, profile_id = inherited_tool_restrictions(detail)
             if names is not None:
                 execution_kwargs["selected_tool_names"] = names
+            prompt = (user.request_metadata or {})["shortcut_expansion"] if payload.shortcut_id else user.content
+            if payload.attachment:
+                prompt = _attachment_prompt(payload, project_access, detail) + prompt
             return query_agent(
-                AgentQueryRequest(**execution_kwargs, tool_profile_id=profile_id),
+                AgentQueryRequest(prompt=prompt, **execution_kwargs, tool_profile_id=profile_id),
                 action_provenance={
                     "source_kind": "conversation_message",
                     "conversation_id": str(conversation_id),
@@ -1197,6 +1261,8 @@ def _validate_replayed_turn(
         or user.role != "user"
         or user.parent_message_id != payload.parent_message_id
         or user.content != payload.prompt
+        or any((user.request_metadata or {}).get(key) != request_metadata.get(key)
+               for key in ("shortcut_id", "attachment"))
     ):
         raise ConversationConflictError("Message IDs cannot be reused with different turn content.")
 
@@ -1245,10 +1311,12 @@ def cortex_agent() -> CortexAgentResponse:
     """Return the native Agent and its unified model catalog."""
     from core.api.cortex import build_model_catalog
     from core.agent.catalog import resolve_agent_display_name
+    from core.agent.prompting import shortcut_catalog
 
     settings = get_settings_store().get_snapshot()
     catalog = build_model_catalog()
     return CortexAgentResponse(
+        shortcuts=shortcut_catalog(),
         canonical_name=AGENT_SPECS["apex"].canonical_name,
         display_name=resolve_agent_display_name(settings.agent_display_name),
         description=AGENT_SPECS["apex"].description,

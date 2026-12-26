@@ -385,6 +385,8 @@ Returns one immutable evidence snapshot or unavailable-source entry captured wit
 
 ### GET `/api/v1/cortex/agent`
 
+`shortcuts.all` and `shortcuts.project` list the available `{id, label}` pairs for All projects and a single project.
+
 Returns the single APEX Agent and its ordered model catalog. Its `canonical_name` is "APEX Agent", and `display_name` defaults to "Lynx" unless a custom `agent_display_name` is saved. Each entry supplies model/provider/runtime, supported reasoning controls, pricing, and availability diagnostics. Provider capability fields describe `streaming` (`native` or `completed_turn`), `structured_output` (`native` or `unavailable`), `usage_reporting` (`reported`, `estimated`, or `unavailable`), and the allowlisted `supported_runtime_measurements`. Native streaming is available for OpenRouter and Google AI Studio (Gemini). Structured output is enforced only on final tool-free turns by providers whose `structured_output` capability is `native`.
 
 Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. The catalog remains available when no model is selected.
@@ -435,6 +437,11 @@ have a pending turn or active run. Active conversations cannot be deleted; archi
 APEX owns Cortex conversation history in `apex_memory.db`. Conversations contain a tree of user and Agent messages, an active branch, Agent and historical selection metadata, timestamps, and archive state. Unsaved interface threads remain browser-local until their first accepted turn; archived conversations can be permanently deleted through the archived-only DELETE route. A background sweep also deletes archived conversations after the configured retention period, measured from when they were archived. Repeating Archive does not extend that period; restoring and later archiving starts a new period. A pending turn or active run postpones automatic deletion until a later sweep. An unsupported retrieval schema also postpones deletion: the route returns `409 Conflict`, and the maintenance worker logs the failed sweep and retries on its next scheduled pass.
 
 `POST /api/v1/cortex/conversations/{conversation_id}/turns` runs one Cortex Engine turn. Clients send generated user and Agent message UUIDs, an optional parent ID, and the current turn inputs.
+
+Both `/turns` and `/runs` accept an optional `shortcut_id` with the matching catalog label as `prompt` and the corresponding `project_scope`. Without an ID the prompt is literal. The conversation displays the label and retains the original expansion for follow-ups.
+
+An optional `attachment` accepts only `{project_id, item_kind, item_id}` in the matching single-project scope. Use `project` with the project ID as `item_id` for a summary, or `pin`, `reference` or `github` for a cached item. The server checks the saved read permissions and availability before saving messages and again at dispatch. Follow-ups omit the attachment data. Repeating the same message IDs and inputs rejoins the run even if the item has changed. A different shortcut or attachment requires a new user message ID.
+
 Finalized Agent messages may include `response_metadata.activity_steps`, a bounded
 chronological list of observable model, tool, retry, action, response-start, and
 terminal events. It contains no prompts, response text, tool arguments or results,

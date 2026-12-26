@@ -149,6 +149,16 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertEqual(stored_agent.response_metadata, {"tool_outputs": [{"name": "example"}]})
         self.assertEqual(second_user.parent_message_id, agent.id)
 
+    def test_history_limit_keeps_complete_exchanges_and_skips_failed_turns(self):
+        parent = None
+        for prompt, status in (("first", "completed"), ("second", "completed"), ("third", "failed")):
+            _, agent, _, _ = self._begin(parent_id=parent, prompt=prompt)
+            self.store.finalize(conversation_id=self.conversation_id, agent_id=agent.id,
+                                answer=prompt.upper(), status=status, response_metadata={})
+            parent = agent.id
+        history = self.store.active_history(self.conversation_id, "production", 3)
+        self.assertEqual([m.content for m in history], ["second", "SECOND"])
+
     def test_stale_weather_request_is_rejected_before_location_access_and_persisted_as_error(self) -> None:
         register_native_capabilities()
         self.assertIsNone(get_capability_descriptor("get_weather_forecast"))
