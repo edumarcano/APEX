@@ -2,7 +2,7 @@
 
 ---
 
-## v3.0.0-alpha.1 - Project Intelligence and Lynx
+## v3.0.0-alpha.1 - Unified Workspace and Lynx
 
 **Released:** December 26, 2026
 
