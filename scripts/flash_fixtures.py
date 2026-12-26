@@ -26,7 +26,7 @@ PRIVATE = ("LOCATOR-CANARY", "PENDING-CANARY", "UNTRACKED-CANARY")
 FOREIGN = ("Cedar", "Atlas", "Copper permit")
 
 
-def seed(conn: sqlite3.Connection, now: datetime) -> None:
+def seed(conn: sqlite3.Connection, now: datetime, *, noisy_cedar: bool) -> None:
     recent = (now - timedelta(days=1)).isoformat()
     old = (now - timedelta(days=90)).isoformat()
     with conn:
@@ -67,6 +67,11 @@ def seed(conn: sqlite3.Connection, now: datetime) -> None:
                 ("spare", "Pack batteries"),
             )
         ])
+        if noisy_cedar:
+            conn.execute("""INSERT INTO portfolio_repositories (partition,id,project_id,enrollment_slug,
+                canonical_slug,github_id,status,reason_code) VALUES
+                ('production','busy','cedar','example/cedar','example/cedar',2,'complete','ok')""")
+        project, repo = ("cedar", "busy") if noisy_cedar else ("beacon", "repo")
         for number, kind, title, state in (
             (41, "pull_request", "Beacon cache", "open"),
             (42, "pull_request", "Beacon sync", "merged"),
@@ -81,26 +86,27 @@ def seed(conn: sqlite3.Connection, now: datetime) -> None:
             conn.execute("""
                 INSERT INTO portfolio_items (partition,id,project_id,repository_id,kind,source_id,title,url,
                     created_at,published_at,merged_at,closed_at)
-                VALUES ('production',?,'beacon','repo',?,?,?,?,?,?,?,?)""", (
-                key, kind, str(number), title, f"https://github.com/example/beacon/{path}/{number}",
+                VALUES ('production',?,?,?,?,?,?,?,?,?,?,?)""", (
+                key, project, repo, kind, str(number), title.replace("Beacon", project.title()),
+                f"https://github.com/example/{project}/{path}/{number}",
                 when, when if kind == "release" else None, when if state == "merged" else None,
                 when if state in {"merged", "closed"} else None,
             ))
             if state == "open":
                 conn.execute("""
-                    INSERT INTO portfolio_open_work VALUES ('production','beacon','repo',?,?,?,?,?,1)""",
-                    (kind, key, number, recent, 0 if kind == "pull_request" else None))
+                    INSERT INTO portfolio_open_work VALUES ('production',?,?,?,?,?,?,?,1)""",
+                    (project, repo, kind, key, number, recent, 0 if kind == "pull_request" else None))
 
 
 @contextmanager
-def application(now: datetime):
+def application(now: datetime, *, noisy_cedar=False):
     """Create a fresh database per task. The project cache stays separate from shared conversation history."""
     with ExitStack() as stack:
         stack.enter_context(patch("core.portfolio.lynx.utc_now", return_value=now))
         cache = stack.enter_context(closing(sqlite3.connect(":memory:", check_same_thread=False)))
         portfolio = PortfolioStore(cache)
         stack.callback(portfolio.close)
-        seed(cache, now)
+        seed(cache, now, noisy_cedar=noisy_cedar)
 
         db = stack.enter_context(closing(sqlite3.connect(":memory:", check_same_thread=False)))
         lock = threading.RLock()

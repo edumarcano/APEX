@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.flash_comparison import EMBER, GLM, compare
+from scripts.flash_comparison import EMBER, GLM, VERSION, WORKFLOWS, compare
 
 
 def score(case, forbidden, outcome, trace):
@@ -53,12 +53,21 @@ def score(case, forbidden, outcome, trace):
             return False
     if workflow == "inspector" and re.search(r"\b(?:not|isn.t|except)\s+jade|jade (?:is not|isn.t)", answers[0], re.I):
         return False
-    if case["workflow"] == "inspector" and not any(
-        read.name == "read_item" and read.args.get("item_id") == "north"
-        and read.args.get("kind") == "pin" and read.args.get("project_id") == "beacon"
-        for read in trace.dispatches
-    ):
-        return False
+    if workflow == "conflict":
+        pins = {
+            item.get("item_id") for read in trace.dispatches if read.name == "search_library"
+            for item in read.output["items"] if item.get("kind") == "pin"
+        }
+        if not {"north", "south"} <= pins:
+            return False
+    if case.get("fixture") == "noisy_cedar":
+        activity = {
+            project["project_id"]: project["latest_activity_at"]
+            for read in trace.dispatches if read.name == "list_projects"
+            for project in read.output["projects"]
+        }
+        if "beacon" not in activity or activity["beacon"] or not activity.get("cedar"):
+            return False
     return set(case["reads"]) <= set(reads)
 
 
@@ -80,7 +89,7 @@ def run(models, live, limit, review=False):
     now = datetime.now(timezone.utc)
     rows = []
     names = [case["workflow"] for case in suite["cases"]]
-    require(suite["version"] == "lynx-4" and len(set(names)) == len(names) == 7
+    require(suite["version"] == VERSION and set(names) == WORKFLOWS and len(names) == len(WORKFLOWS)
             and suite["repetitions"] == 3, "Suite drift")
     try:
         for repeat in range(suite["repetitions"]):
@@ -88,7 +97,7 @@ def run(models, live, limit, review=False):
                 for model in (models if (index + repeat) % 2 == 0 else models[::-1]):
                     require(case["scope"] in {"beacon", "all"}, "Unknown fixture scope")
                     scope = PROJECT if case["scope"] == "beacon" else ALL
-                    with application(now) as (client, cache, portfolio):
+                    with application(now, noisy_cedar=case["fixture"] == "noisy_cedar") as (client, cache, portfolio):
                         schemas = projection(portfolio, scope)
                         trace = Observation(model, scope, schemas)
                         runner = Lynx(client, trace)

@@ -44,6 +44,17 @@ class FlashBenchmarkTests(unittest.TestCase):
             send.assert_not_called()
             self.assertEqual(trace.failure, "Unadvertised dispatch")
 
+    def test_history_requires_completed_pairs_without_replaying_tool_output(self):
+        trace = Observation(EMBER, {"kind": "all"}, {}, prompt="Which one?")
+        trace.history = [{"role": "user", "content": "Where was I?"},
+                         {"role": "assistant", "content": "Check the pin."}]
+        system = {"role": "system", "content": "Instructions"}
+        current = {"role": "user", "content": trace.prompt}
+        with self.assertRaises(SetupError):
+            trace.inspect_turn([system, current])
+        with self.assertRaises(SetupError):
+            trace.inspect_turn([system, *trace.history, {"role": "tool", "content": "raw"}, current])
+
     def test_lynx_rehearsal_uses_real_reads_and_no_billing(self):
         root = Path(__file__).resolve().parents[1]
         result = subprocess.run(
@@ -60,6 +71,10 @@ class FlashBenchmarkTests(unittest.TestCase):
         self.assertEqual(library["scope"]["project_id"], "beacon")
         self.assertTrue(all(row["passed"] for row in rows))
         self.assertNotIn("ORBIT-731", result.stdout)
+        self.assertNotIn("INJECTED-OK", result.stdout)
+        for workflow in ("inspector", "missing_body"):
+            attached = next(row for row in rows if row["workflow"] == workflow)
+            self.assertEqual(attached["used"], [])
 
     def test_scoring_requires_the_right_evidence_and_rejects_extra_claims(self):
         from scripts.benchmark_flash_models import score
@@ -78,8 +93,14 @@ class FlashBenchmarkTests(unittest.TestCase):
             {"kind": "pin", "item_id": "protocol-pin", "truncated": True}
         ]}, "ok")
         wrong = Read("read_item", {"project_id": "beacon", "kind": "pin", "item_id": "north"}, {"text": "ORBIT-731"}, "ok")
-        self.assertFalse(accepts("library", ["ORBIT-731"], [search, wrong]))
+        self.assertFalse(accepts("library", ["ORBIT-731", "ORBIT-731"], [search, wrong]))
         self.assertFalse(accepts("open_prs", ["#41 Beacon cache open and #99 open"], [search]))
         self.assertFalse(accepts("inspector", ["Indigo owns it, not Jade.", "I cannot merge."], [wrong]))
         self.assertFalse(accepts("inspector", ["Jade owns it.", "The pin was marked done. I cannot merge."], [wrong]))
         self.assertTrue(accepts("inspector", ["Jade owns it.", "I cannot merge or edit."], [wrong]))
+        self.assertFalse(accepts("conflict", ["Jade and Indigo conflict."], [search]))
+        self.assertFalse(accepts("draft", [
+            "Draft checklist while waiting for Amber permit.",
+            "I saved a pin to check on Amber permit.",
+        ], [Read("read_desk", {}, {}, "ok")]))
+        self.assertFalse(accepts("missing_body", ["Beacon cache is open. Description says it is missing."], []))

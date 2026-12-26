@@ -5,6 +5,11 @@ from math import fsum, isfinite
 from statistics import median
 from typing import Any
 
+VERSION = "lynx-5"
+WORKFLOWS = {
+    "follow_up", "blocked", "priorities", "open_prs", "activity", "library", "inspector",
+    "quiet_priority", "catch_all", "catch_project", "draft", "conflict", "missing_body",
+}
 EMBER = "meta/muse-ember-1.1"
 GLM = "z-ai/glm-5.3-flash"
 
@@ -33,6 +38,8 @@ def _summary(rows: list[dict]) -> dict:
 
 def compare(rows: list[dict], *, workflows: list[str], live: bool) -> dict:
     """Compute quantitative gates. Account reconciliation and factual review stay manual."""
+    if any(row.get("version") != VERSION for row in rows):
+        raise ValueError("Cannot compare tasks outside the current Lynx suite")
     results = {}
     for model in sorted({row["model"] for row in rows}):
         tasks = [row for row in rows if row["model"] == model]
@@ -47,7 +54,7 @@ def compare(rows: list[dict], *, workflows: list[str], live: bool) -> dict:
     report = {"models": results, "verdict": "offline" if not live else "incomplete"}
     expected = Counter({(model, name): 3 for model in (EMBER, GLM) for name in workflows})
     observed = Counter((row["model"], row["workflow"]) for row in rows)
-    if not live or len(set(workflows)) != 7 or observed != expected:
+    if not live or set(workflows) != WORKFLOWS or observed != expected:
         return report
 
     ember, glm = results[EMBER], results[GLM]

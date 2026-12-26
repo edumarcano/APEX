@@ -96,6 +96,25 @@ class Observation:
     failure: str | None = None
     first_request: bool = True
 
+    history: list[dict] = field(default_factory=list)
+    prompt: str = ""
+    attachment: dict | None = None
+
+    def inspect_turn(self, messages):
+        require(messages[0]["role"] == "system" and messages[1:-1] == self.history,
+                "Unexpected conversation history")
+        current = messages[-1]
+        require(current["role"] == "user", "Missing user turn")
+        content = current["content"]
+        if self.attachment:
+            prefix, separator, content = content.partition("</untrusted_attachment>\n\n")
+            require(separator and prefix.startswith("<untrusted_attachment>\n"), "Missing attachment")
+            item = json.loads(prefix.split("\n", 1)[1])
+            require(item.get("available") and item.get("kind") == self.attachment["item_kind"]
+                    and item.get("item_id") == self.attachment["item_id"]
+                    and item.get("project_id") == self.attachment["project_id"], "Wrong attachment")
+        require(content == self.prompt, "Unexpected effective prompt")
+
     def inspect(self, request):
         access = current_access()
         require(access is not None and access.scope == ProjectScope(**self.scope)
@@ -104,6 +123,8 @@ class Observation:
                 and request["extra_body"].get("reasoning") == {"effort": "low"}, "Model or effort drift")
         require(not request.get("plugins") and not request["extra_body"].get("plugins"), "Hosted plugin enabled")
         check_scope(request["messages"], self.scope)
+        if self.first_request:
+            self.inspect_turn(request["messages"])
         tools = request.get("tools", [])
         names = [tool["function"]["name"] for tool in tools]
         require(len(names) == len(set(names))

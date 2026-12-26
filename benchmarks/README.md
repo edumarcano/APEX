@@ -1,13 +1,23 @@
 # Lynx cloud comparison
 
-[Suite lynx-4](lynx_cases.json) compares Muse Ember 1.1 and GLM 5.3 Flash
-at Low effort. It runs seven workflows three times per model, alternating
-which model goes first. Each task gets fresh in-memory stores, synthetic
-projects and a disposable settings directory. The benchmark uses the
-conversation routes. Ember must pass all 21 tasks to meet the reliability
-threshold. The runner checks the five cached project read signatures against the
-schemas sent to OpenRouter. Keep lynx-2 and lynx-3 results under their
-original versions. Changes to workflows and tools prevent direct comparisons.
+[Suite lynx-5](lynx_cases.json) compares Muse Ember 1.1 and GLM 5.3 Flash
+at Low effort. It alternates model order across 13 workflows and three
+repetitions. Ember must pass all 39 tasks to meet the reliability threshold.
+Keep results from lynx-2, lynx-3 and lynx-4 under their original versions.
+The tasks changed, so scores across versions are not comparable.
+
+| Scenario | Evidence |
+| --- | --- |
+| Choosing a project and catching up across projects | Beacon stays in focus while Cedar has the recent repository activity. |
+| Catching up on Beacon and working through a blocker | Desk order, waiting reason, pins, merged work and releases inform the next step. |
+| Looking up saved work | Library results distinguish open PRs, conflicting pins and a truncated pin that needs a detail read. |
+| Inspecting an attachment | A selected pin disambiguates duplicate titles. A PR has metadata but no description to quote. |
+| Continuing a conversation | Short follow-ups use completed turns, including expanded shortcut instructions. A proposed pin stays unapplied. |
+
+Each task uses scoped conversation HTTP routes and fresh in-memory SQLite
+stores. The runner checks the five cached read schemas, effective prompts,
+follow-up history, saved attachment sources and unchanged project cache.
+Only the model stream is scripted during rehearsal.
 
 Run the offline rehearsal from the repository root.
 
@@ -24,6 +34,7 @@ Live mode incurs charges. Verify the exclusive Google Vertex key rule
 for Ember in OpenRouter first. The benchmark expects ordinary OpenRouter
 billing for GLM and BYOK for Ember. With separate spending authorization,
 use the remaining approved gross budget, up to one dollar per invocation.
+The next reservation may exceed the remaining budget before the suite finishes.
 
 ```powershell
 uv run python scripts/benchmark_flash_models.py --compare-ember --live --max-usd 1
