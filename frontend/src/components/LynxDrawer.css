@@ -72,7 +72,9 @@
 .lynx-welcome { padding-block: clamp(.5rem, 12dvh, 8rem); }
 .lynx-welcome h3 { margin: .9rem 0 .3rem; font-size: 1.35rem; font-weight: 600; }
 .lynx-welcome p, .lynx-log [role=status], .lynx-history p { color: #c5bdd8; font-size: .84rem; }
-.lynx-item {
+.lynx-shortcuts { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.lynx-shortcuts button:enabled:hover { background: #a77cff29; color: white; }
+.lynx-shortcuts button, .lynx-item {
   border: 1px solid #b995ff4d;
   border-radius: 1rem;
   padding: .45rem .75rem;

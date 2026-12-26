@@ -19,7 +19,7 @@ export type LynxDrawerProps = {
 }
 
 export default function LynxDrawer(props: LynxDrawerProps) {
-  return <Drawer key={JSON.stringify([props.mode, props.project?.id, props.item?.item_kind, props.item?.item_id])} {...props} />
+  return <Drawer key={JSON.stringify([props.mode, props.project?.id, props.item?.project_id, props.item?.item_kind, props.item?.item_id])} {...props} />
 }
 
 function Drawer(props: LynxDrawerProps) {
@@ -28,6 +28,7 @@ function Drawer(props: LynxDrawerProps) {
   const [rail, setRail] = useState(false)
   // Home stars offer their project as a scope without selecting it on entry.
   const [all, setAll] = useState(!props.project || props.item?.item_kind === 'project')
+  const [item, setItem] = useState(props.item)
   const [conflict, setConflict] = useState(false)
   const projectId = all ? undefined : props.project?.id
   const client = useMemo(() => lynxClient(props.mode, projectId, () => setConflict(true)), [props.mode, projectId])
@@ -47,10 +48,13 @@ function Drawer(props: LynxDrawerProps) {
   return <dialog ref={setDialog} aria-label="Lynx" className="lynx-drawer" data-expanded={expanded}
     onCancel={event => { event.preventDefault(); props.onClose() }}
     onClick={event => { if (event.target === event.currentTarget) props.onClose() }}>
-    <Workspace key={projectId ?? ''} {...props} projectId={projectId} client={client} dialog={dialog}
+    <Workspace key={projectId ?? ''} {...props} item={item} projectId={projectId} client={client} dialog={dialog}
       expanded={expanded} rail={rail} setRail={setRail}
       toggleSize={() => { setExpanded(!expanded); setRail(!expanded) }}
-      chooseAll={setAll} />
+      chooseAll={next => {
+        if (next) setItem(undefined)
+        setAll(next)
+      }} />
   </dialog>
 }
 
@@ -95,10 +99,10 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
     composer.current?.focus()
   }
 
-  function send(prompt: string) {
+  function send(prompt: string, shortcutId?: string) {
     if (disabled || !prompt.trim()) return
     nearEnd.current = true
-    void chat.send(model.inputs(), prompt.trim())
+    void chat.send(model.inputs(), prompt, shortcutId)
   }
 
   return <div className="lynx-panel">
@@ -137,6 +141,11 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
           {!thread && phase === 'ready' && <div className="lynx-welcome">
             <Sparkles aria-hidden /><h3>Ask about {scope}</h3>
             <p>Explore your Desk, Library and recent activity.</p>
+            <div className="lynx-shortcuts">
+              {model.agent?.shortcuts?.[projectId ? 'project' : 'all']?.map(({ id, label }) =>
+                <button type="button" key={id} disabled={disabled || !!draft.trim()}
+                  onClick={() => send(label, id)}>{label}</button>)}
+            </div>
           </div>}
           {thread?.messages.map(message => {
             if (message.status === 'pending' && !answer) return null
@@ -161,12 +170,12 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
           {chat.error && <p role="alert">{chat.error}</p>}
           {!chat.readOnly && model.warning && <p role="status">{model.warning}</p>}
           {model.status === 'failed' && <p role="alert">Could not verify saved settings. <button onClick={model.retry}>Retry</button></p>}
-          {chat.context && <button className="lynx-item" onClick={() => chat.setContext(undefined)}>
+          {chat.context && <button className="lynx-item" disabled={phase !== 'ready'} onClick={() => chat.setContext(undefined)}>
             {chat.context.item_kind === 'github' ? 'GitHub item' : chat.context.item_kind} attached <X aria-label="Remove" />
           </button>}
           <form onSubmit={event => { event.preventDefault(); send(draft) }}>
             <textarea aria-label={'Ask ' + name} placeholder={'Ask ' + name + '…'} ref={composer} rows={2}
-              maxLength={chat.context ? 9400 : 10000} value={draft} readOnly={!!chat.readOnly || phase !== 'ready'}
+              maxLength={10000} value={draft} readOnly={!!chat.readOnly || phase !== 'ready'}
               onChange={event => chat.setDraft(event.target.value)}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {

@@ -136,8 +136,10 @@ it('saves reasoning before sending a scoped question with only the selected item
   expect(JSON.parse(String(calls.find(([, init]) => init.method === 'PATCH')![1].body))).toEqual({ ask_apex: { cloud: { effort: 'high' } } })
   const turn = JSON.parse(String(calls.find(([url]) => url.endsWith('/runs'))![1].body))
   expect(turn).toMatchObject({ model_id: 'cloud', effort: 'high', project_scope: { kind: 'project', project_id: 'p1' } })
-  expect(turn.prompt).toContain('r1')
-  expect(turn.prompt).not.toContain('private')
+  expect(turn.prompt).toBe('Open PRs')
+  expect(turn.attachment).toEqual(identity)
+  expect(JSON.stringify(turn)).not.toContain('private')
+  expect(screen.queryByText(/attached/)).toBeNull()
   for (const [url, init] of calls) {
     expect(new Headers(init.headers).get('X-APEX-Portfolio-Mode')).toBe('production')
     if (url.includes('/cortex/') && !url.endsWith('/agent') && !init.body) {
@@ -523,4 +525,64 @@ it('shows a buffered response once when the provider emits no earlier text', asy
   expect(screen.getByText('Buffered', { selector: 'strong' })).toBeVisible()
   await act(async () => writer.write(new TextEncoder().encode('event: run.completed\ndata: {}\n\n')))
   await screen.findByText('Saved answer')
+})
+
+const shortcuts = {
+  all: [{ id: 'catch_me_up', label: 'Catch me up' }, { id: 'choose_project', label: 'Choose' },
+    { id: 'waiting_on_me', label: 'Waiting' }],
+  project: [{ id: 'catch_me_up', label: 'Catch me up' }, { id: 'where_left_off', label: 'Resume' },
+    { id: 'next_steps', label: 'Next' }],
+}
+
+it.each([
+  ...shortcuts.all.map(shortcut => ({ ...shortcut, project: undefined })),
+  ...shortcuts.project.map(shortcut => ({ ...shortcut, project: props.project })),
+])('submits one catalog action $id in scope $project', async ({ id, label, project }) => {
+  const fetch = serve(path => {
+    if (path === 'agent') return Response.json({ ...agent, shortcuts })
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
+  })
+  render(<LynxDrawer {...props} project={project} item={project && identity} />)
+  const button = await screen.findByRole('button', { name: label })
+  expect(screen.queryByRole('button', { name: project ? 'Choose' : 'Next' })).toBeNull()
+  act(() => { button.click(); button.click() })
+  await screen.findByText('Saved answer')
+  const runs = fetch.mock.calls.filter(([url]) => url.endsWith('/runs'))
+  expect(runs).toHaveLength(1)
+  const body = JSON.parse(String(runs[0][1].body))
+  expect(body).toMatchObject({ prompt: label, shortcut_id: id,
+    project_scope: project ? { kind: 'project', project_id: project.id } : { kind: 'all' } })
+  expect(body.attachment).toEqual(project && identity)
+  expect(screen.queryByRole('button', { name: label })).toBeNull()
+})
+
+it('keeps a typed catalog label literal after removing an attachment', async () => {
+  const fetch = serve(path => path === 'agent' ? Response.json({ ...agent, shortcuts }) : undefined)
+  render(<LynxDrawer {...props} item={identity} />)
+  await userEvent.click(await screen.findByRole('button', { name: /reference attached/ }))
+  await userEvent.type(screen.getByRole('textbox'), 'Catch me up{Enter}')
+  await screen.findByRole('alert')
+  const body = JSON.parse(String(fetch.mock.calls.find(([url]) => url.endsWith('/runs'))![1].body))
+  expect(body.prompt).toBe('Catch me up')
+  expect(body).not.toHaveProperty('shortcut_id')
+  expect(body).not.toHaveProperty('attachment')
+})
+
+it('abandons a pending creation on scope change and never restores the old attachment', async () => {
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { finish = resolve })
+  const fetch = serve((path, init) => {
+    if (path === 'agent') return Response.json({ ...agent, shortcuts })
+    if (path === 'conversations' && init.method === 'POST') return pending
+  })
+  render(<LynxDrawer {...props} item={identity} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Next' }))
+  const creation = fetch.mock.calls.find(([, init]) => init.method === 'POST')!
+  await userEvent.selectOptions(screen.getByRole('combobox'), 'all')
+  expect(creation[1].signal?.aborted).toBe(true)
+  await act(async () => finish(Response.json(history[0])))
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/runs'))).toBe(false)
+  await userEvent.selectOptions(screen.getByRole('combobox'), 'project')
+  await screen.findByRole('button', { name: 'Next' })
+  expect(screen.queryByText(/attached/)).toBeNull()
 })

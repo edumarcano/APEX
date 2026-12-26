@@ -205,8 +205,11 @@ export interface ModelCatalogEntry {
   reason?: string | null
 }
 
+export type LynxShortcut = { id: string; label: string }
+
 /** The singular native Agent response returned by `/api/v1/cortex/agent`. */
 export interface CortexAgent {
+  shortcuts?: Record<'all' | 'project', LynxShortcut[]>
   key: AgentKey
   canonical_name?: string
   display_name: string

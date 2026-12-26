@@ -19,6 +19,7 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
   const [context, setContext] = useState(item)
   const readOnly = phase === 'ready' ? readOnlyReason(thread) : undefined
   const owner = useRef(new AbortController())
+  const submitting = useRef<AbortSignal | null>(null)
   const listing = useRef<AbortController | null>(null)
 
   const refresh = useCallback(() => {
@@ -137,10 +138,11 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
     }
   }
 
-  async function send(model: object, question: string) {
-    if (phase !== 'ready' || readOnly) return
+  async function send(model: object, question: string, shortcutId?: string) {
+    if (phase !== 'ready' || readOnly || submitting.current === owner.current.signal) return
     if (owner.current.signal.aborted) owner.current = new AbortController()
     const { signal } = owner.current
+    submitting.current = signal
     setPhase('sending')
     setError('')
     let accepted = false
@@ -148,19 +150,21 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
       let id = selected
       if (!id) {
         id = (await client.create(signal)).id
+        signal.throwIfAborted()
         setSelected(id)
       }
-      const prompt = context
-        ? question + '\n\nProject item ' + JSON.stringify({ project_id: context.project_id, item_kind: context.item_kind, item_id: context.item_id })
-        : question
+      const attachment = context && {
+        project_id: context.project_id, item_kind: context.item_kind, item_id: context.item_id,
+      }
       const parent = thread && activeMessages(thread).findLast(
         message => message.role === 'agent' && message.status === 'completed',
       )
       const userId = crypto.randomUUID()
       const result = await client.submit(id, {
-        ...model, prompt, parent_message_id: parent?.id,
+        ...model, prompt: question, shortcut_id: shortcutId, attachment, parent_message_id: parent?.id,
         user_message_id: userId, agent_message_id: crypto.randomUUID(),
       }, signal)
+      signal.throwIfAborted()
       const run = result.id
       const messageId = result.agent_message_id
       // The POST supplies both identities. No detail request is needed to
@@ -186,6 +190,8 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
         setPhase('ready')
         refresh()
       }
+    } finally {
+      if (submitting.current === signal) submitting.current = null
     }
   }
 
