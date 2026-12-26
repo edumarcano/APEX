@@ -452,7 +452,7 @@ The saved Agent message holds the list in `response_metadata.sources`. Completed
 run records read it from that message. New answers omit raw project tool results
 and tool traces. Older messages can still contain these fields.
 
-Finalized Agent messages may include `response_metadata.activity_steps`, a bounded
+Unscoped Agent messages may include `response_metadata.activity_steps`, a bounded
 chronological list of observable model, tool, retry, action, response-start, and
 terminal events. It contains no prompts, response text, tool arguments or results,
 or provider reasoning.
@@ -566,9 +566,8 @@ a durable snapshot with no replayed answer text. Comment heartbeats keep an
 active stream open, and the stream closes after its terminal event. Closing a
 client connection never cancels the run.
 
-Live event replay is process-local and is not written to the run ledger. Finalized
-conversation messages retain their sanitized `activity_steps` in existing response
-metadata. The timeline does
+Live event replay is process-local and is not written to the run ledger. Project
+answers omit the activity timeline from saved metadata. The live timeline does
 not include prompts, provider reasoning or payloads, tool arguments/results,
 action targets, citations, or raw errors.
 
