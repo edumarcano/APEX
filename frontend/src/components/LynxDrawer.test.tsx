@@ -1,3 +1,4 @@
+import { ProjectRequestError } from '../portfolio/projectChoices'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -588,6 +589,20 @@ it('abandons a pending creation on scope change and never restores the old attac
   await userEvent.selectOptions(screen.getByRole('combobox'), 'project')
   await screen.findByRole('button', { name: 'Next' })
   expect(screen.queryByText(/attached/)).toBeNull()
+})
+
+it('reports a mode conflict when checking a saved source', async () => {
+  const sources = [{ ...identity, label: 'Saved pin' }]
+  serve(path => path === 'conversations/c1' ? Response.json({ ...detail, messages: [
+    { ...message, response_metadata: { sources } },
+  ] }) : undefined)
+  render(<LynxDrawer {...props} checkSource={async () => { throw new ProjectRequestError(412) }} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Conversations' }))
+  await userEvent.click(await screen.findByText('Old thread'))
+  await userEvent.click(await screen.findByText('Sources consulted'))
+  await userEvent.click(screen.getByRole('button', { name: 'Saved pin' }))
+  await waitFor(() => expect(props.onModeConflict).toHaveBeenCalledOnce())
+  expect(props.onCitation).not.toHaveBeenCalled()
 })
 
 it('shows only active, scoped source metadata on saved answers and checks identity on demand', async () => {

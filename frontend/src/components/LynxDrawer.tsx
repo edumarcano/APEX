@@ -1,3 +1,4 @@
+import { ProjectRequestError } from '../portfolio/projectChoices'
 import { ArrowUp, Maximize2, Minimize2, PanelLeft, Plus, Sparkles, Square, X } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
@@ -50,7 +51,7 @@ function Drawer(props: LynxDrawerProps) {
     onCancel={event => { event.preventDefault(); props.onClose() }}
     onClick={event => { if (event.target === event.currentTarget) props.onClose() }}>
     <Workspace key={projectId ?? ''} {...props} item={item} projectId={projectId} client={client} dialog={dialog}
-      expanded={expanded} rail={rail} setRail={setRail}
+      expanded={expanded} rail={rail} setRail={setRail} onModeConflict={() => setConflict(true)}
       toggleSize={() => { setExpanded(!expanded); setRail(!expanded) }}
       chooseAll={next => {
         if (next) setItem(undefined)
@@ -71,7 +72,7 @@ type WorkspaceProps = LynxDrawerProps & {
 }
 
 function Workspace({ project, projectId, item, dialog, client, expanded, rail, setRail, toggleSize,
-  chooseAll, onClose, onCitation, checkSource, mode }: WorkspaceProps) {
+  chooseAll, onClose, onCitation, checkSource, onModeConflict, mode }: WorkspaceProps) {
   const demo = mode === 'demo'
   const model = useLynxModel(client, demo)
   const chat = useLynxThread(client, projectId && item?.project_id === projectId ? item : undefined,
@@ -90,8 +91,14 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
     const controller = new AbortController()
     sourceRequest.current = controller
     setSourceStatus({ messageId, text: 'Checking source...' })
-    const available = await checkSource(target, controller.signal).catch(() => false)
-    if (controller.signal.aborted) return
+    const available = await checkSource(target, controller.signal).catch((error: unknown) => {
+      if (error instanceof ProjectRequestError && error.status === 412) {
+        if (!controller.signal.aborted) onModeConflict()
+        return
+      }
+      return false
+    })
+    if (controller.signal.aborted || available === undefined) return
     if (available) navigate.current(target)
     else setSourceStatus({ messageId, text: 'Item unavailable' })
   }
