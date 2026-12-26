@@ -57,7 +57,16 @@ export interface RunError {
   message: string
 }
 
+export type LynxItem = {
+  project_id: string
+  item_kind: 'project' | 'github' | 'pin' | 'reference'
+  item_id: string
+}
+
+export type LynxSource = LynxItem & { label: string }
+
 export interface RunRecord {
+  sources?: LynxSource[]
   id: string
   conversation_id: string
   partition: RunPartition

@@ -1,15 +1,33 @@
 import { API_ENDPOINTS as api } from './api'
 import type { BriefingEvidence, BriefingSessionDetail, BriefingSessionSummary } from '../types/briefings'
-import type { RunRecord } from '../types/runs'
+import type { LynxItem, LynxSource, RunRecord } from '../types/runs'
 import type { AgentSettingsPatch, SettingsResponse } from '../types/settings'
 import type { CortexAgent } from '../types/telemetry'
 
 export type LynxMode = 'production' | 'sandbox' | 'demo'
-export type LynxItem = {
-  project_id: string
-  item_kind: NonNullable<BriefingEvidence['item_kind']>
-  item_id: string
+export type { LynxItem }
+
+function sourceId(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && !!value.trim() && !value.includes('\0') && [...value].length <= limit
 }
+
+export function answerSources(value: unknown, projectId?: string): LynxSource[] {
+  if (!Array.isArray(value)) return []
+  const sources = new Map<string, LynxSource>()
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue
+    const { project_id, item_kind, item_id, label } = entry
+    if (!sourceId(project_id, 128) || (projectId && project_id !== projectId) ||
+        !sourceId(item_id, 512) || typeof label !== 'string' ||
+        !['project', 'github', 'pin', 'reference'].includes(item_kind) ||
+        (item_kind === 'project' && project_id !== item_id)) continue
+    const text = label.replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').trim()
+    const key = JSON.stringify([project_id, item_kind, item_id])
+    if (text && !sources.has(key)) sources.set(key, { project_id, item_kind, item_id, label: text })
+  }
+  return [...sources.values()]
+}
+
 export type Conversation = { id: string; title: string }
 type Message = {
   id: string
@@ -17,6 +35,7 @@ type Message = {
   role: 'user' | 'agent'
   content: string
   status: 'pending' | 'completed' | 'failed' | 'interrupted'
+  response_metadata?: { sources?: LynxSource[] } | null
   request_metadata?: { briefing_session_id?: string } | null
 }
 export type Thread = Conversation & {

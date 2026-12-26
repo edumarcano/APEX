@@ -3,9 +3,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useLynxModel } from '../hooks/useLynxModel'
 import { useLynxThread } from '../hooks/useLynxThread'
-import { lynxClient, type LynxItem, type LynxMode } from '../lib/lynx'
+import { answerSources, lynxClient, type LynxItem, type LynxMode } from '../lib/lynx'
 import { CompactModelSelector } from './CompactModelSelector'
-import { LynxAnswer } from './LynxAnswer'
+import { LynxAnswer, AnswerActions } from './LynxAnswer'
 import { LynxBriefing } from './LynxBriefing'
 import './LynxDrawer.css'
 
@@ -14,6 +14,7 @@ export type LynxDrawerProps = {
   project?: { id: string; name: string }
   item?: LynxItem
   onClose: () => void
+  checkSource: (item: LynxItem, signal: AbortSignal) => Promise<boolean>
   onCitation: (item: LynxItem) => void
   onModeConflict: () => void
 }
@@ -70,13 +71,31 @@ type WorkspaceProps = LynxDrawerProps & {
 }
 
 function Workspace({ project, projectId, item, dialog, client, expanded, rail, setRail, toggleSize,
-  chooseAll, onClose, onCitation, mode }: WorkspaceProps) {
+  chooseAll, onClose, onCitation, checkSource, mode }: WorkspaceProps) {
   const demo = mode === 'demo'
   const model = useLynxModel(client, demo)
   const chat = useLynxThread(client, projectId && item?.project_id === projectId ? item : undefined,
     demo ? undefined : model.retry)
   const { phase, thread, session, draft, answer } = chat
   const disabled = !!chat.readOnly || phase !== 'ready' || model.status !== 'ready' || !!model.warning
+  // Tracking and the active destination can change while an exact read is pending.
+  const navigate = useRef(onCitation)
+  useLayoutEffect(() => { navigate.current = onCitation }, [onCitation])
+  const sourceRequest = useRef<AbortController | null>(null)
+  useLayoutEffect(() => () => sourceRequest.current?.abort(), [thread?.id])
+
+  const [sourceStatus, setSourceStatus] = useState<{ messageId: string; text: string }>()
+  async function inspectSource(messageId: string, target: LynxItem) {
+    sourceRequest.current?.abort()
+    const controller = new AbortController()
+    sourceRequest.current = controller
+    setSourceStatus({ messageId, text: 'Checking source...' })
+    const available = await checkSource(target, controller.signal).catch(() => false)
+    if (controller.signal.aborted) return
+    if (available) navigate.current(target)
+    else setSourceStatus({ messageId, text: 'Item unavailable' })
+  }
+
   const name = model.agent?.display_name || 'Lynx'
   const scope = projectId ? project?.name : 'All projects'
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -93,6 +112,8 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
   }, [thread, session, answer])
 
   function open(id?: string) {
+    sourceRequest.current?.abort()
+    setSourceStatus(undefined)
     nearEnd.current = true
     void chat.open(id)
     if (!expanded || window.innerWidth <= 720) setRail(false)
@@ -159,6 +180,10 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
                   ? <LynxAnswer text={message.status === 'pending' ? answer : message.content} />
                   : <p>{message.status === 'failed'
                     ? 'Request failed. Check the model and project permissions.' : 'Response interrupted.'}</p>}
+              {message.role === 'agent' && message.status === 'completed' &&
+                <AnswerActions text={message.content} sources={answerSources(message.response_metadata?.sources, projectId)}
+                  status={sourceStatus?.messageId === message.id ? sourceStatus.text : undefined}
+                  inspect={target => void inspectSource(message.id, target)} />}
             </article>
           })}
           {!answer && phase !== 'ready' && phase !== 'unavailable' && <p role="status">{{

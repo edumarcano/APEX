@@ -1,7 +1,9 @@
-import { createRef, PureComponent } from 'react'
+import { createRef, PureComponent, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
+import { writeClipboardText } from '../platform/services'
+import type { LynxItem, LynxSource } from '../types/runs'
 import { safeExternalUrl } from '../lib/externalLinks'
 import { ExternalAnchor } from './ExternalAnchor'
 
@@ -77,4 +79,31 @@ export class LynxAnswer extends PureComponent<{ text: string }, unknown, Selecti
         urlTransform={answerUrl} components={components}>{this.props.text}</Markdown>
     </div>
   }
+}
+
+export function AnswerActions({ text, sources, inspect, status }: {
+  text: string
+  sources: LynxSource[]
+  inspect: (item: LynxItem) => void
+  status?: string
+}) {
+  const [copy, setCopy] = useState('')
+  async function copyAnswer() {
+    try {
+      await writeClipboardText(text)
+      setCopy('Copied')
+    } catch {
+      setCopy('Copy failed')
+    }
+  }
+  return <div className="lynx-answer-actions">
+    {sources.length > 0 && <details>
+      <summary>Sources consulted</summary>
+      <ul>{sources.map(({ label, ...item }) =>
+        <li key={JSON.stringify(item)}><button onClick={() => inspect(item)}><bdi>{label}</bdi></button></li>)}</ul>
+      {status && <span role="status">{status}</span>}
+    </details>}
+    <button aria-label="Copy answer" onClick={() => void copyAnswer()}>Copy</button>
+    {copy && <span role="status">{copy}</span>}
+  </div>
 }

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -8,7 +8,7 @@ import LynxDrawer from './LynxDrawer'
 const props = {
   mode: 'production' as const,
   project: { id: 'p1', name: 'Alpha' },
-  onClose: vi.fn(), onCitation: vi.fn(), onModeConflict: vi.fn(),
+  checkSource: vi.fn(async () => true), onClose: vi.fn(), onCitation: vi.fn(), onModeConflict: vi.fn(),
 }
 const identity = { project_id: 'p1', item_id: 'r1', item_kind: 'reference' as const }
 const saved = { selected_model: 'cloud', enabled: true, allow_project_cloud: true,
@@ -476,7 +476,8 @@ it('keeps the draft during a terminal cache miss and recovers the submitted run 
       first = false
       return new Response('id: 8\nevent: response.delta\ndata: {"text":"In progress"}\n\n')
     }
-    if (path === 'runs/run') return Response.json({ id: 'run', conversation_id: 'c1', agent_message_id: 'm1', status: 'completed' })
+    if (path === 'runs/run') return Response.json({ id: 'run', conversation_id: 'c1', agent_message_id: 'm1', status: 'completed',
+      sources: [{ ...identity, label: 'Recovered reference' }] })
     if (path === 'conversations/c1') return held
   })
   render(<LynxDrawer {...props} />)
@@ -486,6 +487,8 @@ it('keeps the draft during a terminal cache miss and recovers the submitted run 
   expect(screen.getByText('In progress')).toBeVisible()
   await act(async () => release(Response.json(detail)))
   expect(await screen.findByText('Saved answer')).toBeVisible()
+  await userEvent.click(screen.getByText('Sources consulted'))
+  expect(screen.getByRole('button', { name: 'Recovered reference' })).toBeVisible()
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/runs'))).toHaveLength(1)
 })
 
@@ -585,4 +588,65 @@ it('abandons a pending creation on scope change and never restores the old attac
   await userEvent.selectOptions(screen.getByRole('combobox'), 'project')
   await screen.findByRole('button', { name: 'Next' })
   expect(screen.queryByText(/attached/)).toBeNull()
+})
+
+it('shows only active, scoped source metadata on saved answers and checks identity on demand', async () => {
+  const user = userEvent.setup()
+  const label = '<img src=x> [Desk](https://example.org)'
+  const sources = [{ ...identity, label, url: 'https://example.org' }, { ...identity, label: 'Duplicate' },
+    { ...identity, project_id: 'other', label: 'Foreign' }, { ...identity, item_kind: 'project', label: 'Mismatched' },
+    { ...identity, item_kind: 'link', label: 'Unknown' }, { ...identity, item_id: 'bad\0id', label: 'Invalid' }, null]
+  serve(path => path === 'conversations/c1' ? Response.json({ ...detail, messages: [
+    { ...message, response_metadata: { sources } },
+    { ...message, id: 'sibling', response_metadata: { sources: [{ ...identity, label: 'Hidden branch' }] } },
+  ] }) : undefined)
+  const checkSource = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  render(<LynxDrawer {...props} checkSource={checkSource} />)
+  await user.click(screen.getByRole('button', { name: 'Conversations' }))
+  await user.click(await screen.findByText('Old thread'))
+  const summary = await screen.findByText('Sources consulted')
+  expect(summary.closest('details')).not.toHaveAttribute('open')
+  await user.click(summary)
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  const disclosure = within(summary.closest('details')!)
+  expect(disclosure.queryByRole('img')).toBeNull()
+  expect(disclosure.queryByRole('link')).toBeNull()
+  expect(checkSource).not.toHaveBeenCalled()
+  const source = screen.getByRole('button', { name: label })
+  await user.click(source)
+  expect(await screen.findByText('Item unavailable')).toBeVisible()
+  expect(props.onCitation).not.toHaveBeenCalled()
+  expect(checkSource).toHaveBeenCalledWith(identity, expect.any(AbortSignal))
+  source.focus()
+  await user.keyboard('{Enter}')
+  expect(props.onCitation).toHaveBeenCalledWith(identity)
+  expect(props.onCitation).toHaveBeenCalledTimes(1)
+})
+
+it('ignores model links and legacy tool previews, and cancels a source check on thread change', async () => {
+  const user = userEvent.setup()
+  let finish!: (available: boolean) => void
+  const pending = new Promise<boolean>(resolve => { finish = resolve })
+  const project = { project_id: 'p1', item_id: 'p1', item_kind: 'project', label: 'Alpha summary' }
+  serve(path => {
+    if (path === 'conversations/c1/runs') return Response.json({ id: 'run', agent_message_id: 'm1' })
+    if (path === 'conversations/c1') return Response.json({ ...detail, messages: [
+      { ...message, id: 'old', content: '[Fabricated](apex://pin/42)',
+        response_metadata: { tool_outputs: [{ output: { sources: [{ ...identity, label: 'Private preview' }] } }] } },
+      { ...message, parent_message_id: 'old', response_metadata: { sources: [project] } },
+    ] })
+  })
+  render(<LynxDrawer {...props} checkSource={() => pending} />)
+  await screen.findByRole('button', { name: /Model: Cloud A/ })
+  await user.type(screen.getByRole('textbox'), 'Review{Enter}')
+  await user.click(await screen.findByText('Sources consulted'))
+  expect(screen.queryByText('Private preview')).toBeNull()
+  expect(screen.getByText('Fabricated').closest('a')).toBeNull()
+  const answer = within(screen.getByText('Saved answer').closest('article')!)
+  await user.click(answer.getByRole('button', { name: 'Copy answer' }))
+  expect(await navigator.clipboard.readText()).toBe('Saved answer')
+  await user.click(screen.getByRole('button', { name: 'Alpha summary' }))
+  await user.click(screen.getByRole('button', { name: 'New conversation' }))
+  await act(async () => finish(true))
+  expect(props.onCitation).not.toHaveBeenCalled()
 })

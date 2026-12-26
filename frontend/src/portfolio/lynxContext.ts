@@ -1,10 +1,7 @@
 import { createContext, useContext } from 'react'
+import type { LynxItem } from '../types/runs'
 
-export type LynxItem = {
-  project_id: string
-  item_kind: 'project' | 'github' | 'pin' | 'reference'
-  item_id: string
-}
+export type { LynxItem }
 
 export type LynxCitation = LynxItem & { requestId: number }
 

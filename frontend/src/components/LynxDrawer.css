@@ -125,3 +125,9 @@
   .lynx-drawer[data-expanded=false][open] .lynx-panel { animation: lynx-slide .18s ease-out; }
 }
 @keyframes lynx-slide { from { transform: translateX(100%); } }
+
+.lynx-answer-actions { margin-top: .5rem; color: #c6badf; font-size: .875rem; }
+.lynx-answer-actions summary { cursor: pointer; padding-block: .35rem; }
+.lynx-answer-actions ul { list-style: none; padding: 0 0 0 1rem; margin: 0; }
+.lynx-answer-actions button { text-align: left; padding: .35rem .5rem .35rem 0; overflow-wrap: anywhere; }
+.lynx-answer-actions button:hover, .lynx-answer-actions summary:hover { color: white; text-decoration: underline; }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { streamRunEvents } from '../lib/cortexStream'
 import { activeMessages, readOnlyReason, type Conversation, type LynxClient, type LynxItem, type Thread } from '../lib/lynx'
+import type { LynxSource } from '../types/runs'
 import type { BriefingSessionDetail } from '../types/briefings'
 
 type Phase = 'ready' | 'loading' | 'sending' | 'running' | 'cancelling' | 'unavailable'
@@ -57,6 +58,7 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
     setRunId(run)
     setPhase('running')
     let completed = false
+    let recoveredSources: LynxSource[] | undefined
     for await (const event of streamRunEvents(run, { signal, fetchEvents: client.events })) {
       if (signal.aborted) return
       if (event.type === 'run.completed') completed = true
@@ -75,6 +77,7 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
         if (record.id !== run || record.conversation_id !== id ||
           (messageId && record.agent_message_id !== messageId)) throw new Error('Run changed')
         messageId = record.agent_message_id
+        if (record.status === 'completed') recoveredSources = record.sources
         completed = !['queued', 'running', 'cancelling'].includes(record.status)
       }
       if (completed) {
@@ -82,6 +85,9 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
         const last = detail.messages.at(-1)
         if (!last || (messageId && last.id !== messageId)) throw new Error('Conversation changed')
         if (last.status !== 'pending') {
+          if (last.status === 'completed' && last.response_metadata?.sources === undefined && recoveredSources) {
+            last.response_metadata = { ...last.response_metadata, sources: recoveredSources }
+          }
           await display(detail, signal)
           signal.throwIfAborted()
           if (last.status === 'failed') onRunFailed?.()

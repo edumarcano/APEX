@@ -145,7 +145,7 @@ function PortfolioSession({ initialPosition, onModeChange }: {
   function followCitation(item: LynxItem) {
     const project = projects.find(p => p.id === item.project_id)
     const position = destination?.position ?? homePosition.current?.('projects-heading')
-    if (!project || !position || !drawer || position.mode !== drawer.mode) {
+    if (!project || !position || !drawer || position.mode !== drawer.mode || homeMode !== drawer.mode) {
       closeLynx()
       setNotice('The cited project is no longer available.')
       return
@@ -199,6 +199,12 @@ function PortfolioSession({ initialPosition, onModeChange }: {
       </div>
     </LynxContext>
     {drawer && <DeferredPresentation load={loadLynx} componentProps={{
+      checkSource: async (item: LynxItem, signal: AbortSignal) => {
+        if (drawer.mode !== homeMode || !projects.some(project => project.id === item.project_id)) return false
+        const { sourceAvailable } = await import('./lynxSource')
+        signal.throwIfAborted()
+        return sourceAvailable(item, drawer.mode, signal, portfolio)
+      },
       ...drawer, onClose: closeLynx, onCitation: followCitation, onModeConflict: () => onModeChange(destination?.position),
     }} fallback={<button className="projects-settings-error" onClick={closeLynx}>Cancel opening Lynx</button>}
       renderError={retry => <div className="projects-settings-error" role="alert">Lynx unavailable.
