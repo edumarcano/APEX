@@ -20,6 +20,7 @@ from io import BytesIO, StringIO
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
 
+from core.config_documents import discard_legacy_agent_prompt
 from core.data_import.v2_0_0_config import V2_0_0_CONFIG
 from core.host.profile_lock import ProfileAlreadyRunningError, ProfileLock
 from core.persistence_validation import PersistenceValidationError, validate_persistence
@@ -507,6 +508,7 @@ _IMPORT_CLOUD_MODELS = frozenset({
 
 
 def _migrate_generation_settings(config: dict) -> None:
+    discard_legacy_agent_prompt(config)
     for key in ("llama_cpp", "ollama", "local_agent_system_prompt"):
         config.pop(key, None)
     agent = config.get("ask_apex")

@@ -15,6 +15,7 @@ from core.agent.providers.gemini_models import GeminiModelProfile
 from core.agent.providers.openrouter import OpenRouterProvider
 from core.agent.types import AgentMessage, AgentQueryRequest
 from core.api.cortex import query_agent
+from core.context import ContextBundle
 from core.portfolio.models import PortfolioEnrollment, PortfolioProjectPatch
 from core.portfolio.store import PortfolioStore
 from core.project_scope import ProjectScope, admit_project, bind_project
@@ -42,7 +43,9 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
     def scope(self, cloud, search):
         self.settings.allow_project_cloud = cloud
         self.settings.allow_project_search = search
-        return bind_project(admit_project(ProjectScope(kind="all"), Mock()))
+        portfolio = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(portfolio.close)
+        return bind_project(admit_project(ProjectScope(kind="all"), portfolio))
 
     def test_query_rejects_cloud_before_preparing_history(self):
         with (
@@ -215,12 +218,14 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
                 SimpleNamespace(content=SimpleNamespace(parts=[part]))
             ])]
             result = query_agent(AgentQueryRequest(
-                model_id=GEMINI_HELIUM_MODEL, prompt="continue", history=self.messages,
+                model_id=GEMINI_HELIUM_MODEL, prompt="continue",
+                history=[*self.messages, AgentMessage(role="agent", content="previous answer")],
                 selected_tool_names=[],
-            ))
+            ), context_bundle=ContextBundle(rendered="unrelated personal context"))
             self.assertIsNone(result.error)
             request = stream.call_args.kwargs
             self.assertIn("private pin", str(request["contents"]))
+            self.assertNotIn("unrelated personal context", str(request["contents"]))
             self.assertFalse(request["config"].tools)
             self.assertNotIn("google_search", request["config"].system_instruction)
             self.assertNotIn("google_maps", request["config"].system_instruction)

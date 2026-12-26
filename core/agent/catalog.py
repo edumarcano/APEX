@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
@@ -46,10 +47,7 @@ class AgentSpec:
 
 def agent_identity_instruction(display_name: str) -> str:
     """Format the APEX Agent identity sentence for a resolved display name."""
-    return (
-        f"You are {display_name}, the APEX Agent and APEX's built-in personal "
-        "operations assistant."
-    )
+    return f"You are {display_name}, the personal project assistant built into APEX."
 
 
 AGENT_SPECS: dict[str, AgentSpec] = {
@@ -103,30 +101,18 @@ def compose_agent_system_instruction(
     agent_key: str,
     base_instruction: str,
     *,
-    model_profile: ModelProfile | None = None,
-    user_designation: str = "",
     agent_display_name: str = "",
 ) -> str:
-    """Compose identity, behavior, and optional user-addressing instructions."""
+    """Render the configured template or introduce a custom persona once."""
     if agent_key != "apex":
         raise ValueError(f"Unknown Agent key: {agent_key!r}")
-    resolved_name = resolve_agent_display_name(agent_display_name)
-    identity = agent_identity_instruction(resolved_name)
-    if model_profile is not None:
-        identity = (
-            f"{identity} You are currently powered by {model_profile.display_name}."
-        )
-    normalized_base = base_instruction.strip()
-    normalized_designation = " ".join(user_designation.split())[:80]
-    designation_instruction = (
-        f'Address the user as "{normalized_designation}" when natural.'
-        if normalized_designation
-        else ""
-    )
-    body = "\n\n".join(
-        part for part in (normalized_base, designation_instruction) if part
-    )
-    return f"{identity}\n\n{body}" if body else identity
+    name = resolve_agent_display_name(agent_display_name)
+    if name != AGENT_SPECS[agent_key].display_name:
+        name = json.dumps(name, ensure_ascii=False)
+    body = base_instruction.strip()
+    if "{agent_name}" in body:
+        return body.replace("{agent_name}", name)
+    return f"{agent_identity_instruction(name)}\n\n{body}".strip()
 
 
 def credential_missing_message(
@@ -191,7 +177,6 @@ def build_provider_profile(
     system_instruction = compose_agent_system_instruction(
         "apex",
         AGENT_SYSTEM_PROMPT,
-        model_profile=model_profile,
         agent_display_name=agent_display_name,
     )
 

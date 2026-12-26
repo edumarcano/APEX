@@ -41,6 +41,24 @@ def deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+_TELEMETRY_PROMPT = (
+    "Use your registered tools dynamically to resolve telemetry, calendar, and historical "
+    "data queries. Speak with confidence, precision, and operational clarity. Avoid "
+    "speculation, conversational formatting bloat, and redundant polite filler."
+)
+
+
+def discard_legacy_agent_prompt(layer: dict[str, Any]) -> None:
+    """Let bundled instructions win only over exact copies of retired defaults."""
+    value = layer.get("agent_system_prompt")
+    if isinstance(value, str) and value.strip() in (
+        _TELEMETRY_PROMPT,
+        "You are APEX (Automated Personal Environment Xylem), an authoritative "
+        "cloud-powered agent assisting Chief with operations. " + _TELEMETRY_PROMPT,
+    ):
+        del layer["agent_system_prompt"]
+
+
 def load_config_documents(
     defaults_path: Path,
     operator_path: Path | None = None,
@@ -48,10 +66,11 @@ def load_config_documents(
 ) -> dict[str, Any]:
     """Load defaults, separate operator config, then local runtime overrides."""
     merged = _read_layer(defaults_path)
-    if operator_path is not None and operator_path != defaults_path:
-        merged = deep_merge(merged, _read_layer(operator_path))
-    if local_path is not None:
-        merged = deep_merge(merged, _read_layer(local_path))
+    for path in (operator_path, local_path):
+        if path is not None and path != defaults_path:
+            layer = _read_layer(path)
+            discard_legacy_agent_prompt(layer)
+            merged = deep_merge(merged, layer)
     return merged
 
 
@@ -63,4 +82,4 @@ def _read_layer(path: Path) -> dict[str, Any]:
         return {}
 
 
-__all__ = ["deep_merge", "load_config_documents", "read_json_object"]
+__all__ = ["deep_merge", "discard_legacy_agent_prompt", "load_config_documents", "read_json_object"]

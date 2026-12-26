@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from datetime import datetime
 from typing import Any, Callable, Literal, Mapping
 
 from fastapi import HTTPException, status
@@ -12,12 +14,10 @@ from core.agent.loop import ExecutionControl, build_agent_failure_details, run_a
 from core.agent.providers.contract import ProviderStreamObserver
 from core.agent.capabilities import CapabilityDescriptor
 from core.agent.tool_selection import resolve_selected_tools
-from core.agent.prompting import build_tool_access_instruction
 from core.agent.catalog import (
     ProviderModelProfile,
     build_provider_profile,
     build_agent_used_metadata,
-    compose_agent_system_instruction,
     credential_missing_error,
     credential_missing_message,
     is_sandbox_query,
@@ -199,20 +199,49 @@ def verify_cloud_model_endpoint(model_id: str) -> CloudModelVerificationResponse
 def _trim_agent_history(
     history: list[AgentMessage], max_messages: int
 ) -> list[AgentMessage]:
-    """
-    Bound session history so prompt evaluation cost stays flat over a session.
+    """Keep only complete text exchanges, without provider continuation state."""
+    pairs: list[AgentMessage] = []
+    for user, answer in zip(history, history[1:]):
+        if (user.role == "user" and user.content and answer.role == "agent"
+                and answer.content and not answer.tool_calls):
+            pairs.extend((
+                AgentMessage(role="user", content=user.content),
+                AgentMessage(role="agent", content=answer.content),
+            ))
+    limit = max_messages // 2 * 2
+    return pairs[-limit:] if limit > 0 else []
 
-    After the cut, leading non-user messages are dropped so the model never
-    sees orphaned tool output or an Agent reply without its prompt at the
-    start of the window.
-    """
-    if len(history) <= max_messages:
-        return list(history)
 
-    trimmed = list(history[-max_messages:])
-    while trimmed and trimmed[0].role != "user":
-        trimmed.pop(0)
-    return trimmed
+def _request_context(access: ProjectAccess | None, designation: str, has_tools: bool) -> str:
+    """Read only identity and cache freshness, never Desk or Library contents."""
+    data = {
+        "local_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "scope": access.scope.kind if access else "unscoped",
+        "project_access": "cached read-only" if access and has_tools else "no tools",
+    }
+    address = " ".join(designation.split())[:80]
+    if address:
+        data["user_designation"] = address
+    if access:
+        access.require_model("cloud")
+        project_id = access.scope.project_id
+        with access.store._transaction() as conn:
+            row = conn.execute(
+                """SELECT p.id, p.name, r.last_usable_at
+                   FROM portfolio_projects p LEFT JOIN portfolio_repositories r
+                   ON (p.partition, p.id) = (r.partition, r.project_id)
+                   WHERE p.partition = ? AND p.tracked AND (? IS NULL OR p.id = ?)
+                   ORDER BY r.last_usable_at DESC LIMIT 1""",
+                (access.partition, project_id, project_id),
+            ).fetchone()
+        if project_id:
+            if row is None:
+                raise PermissionError("Project unavailable.")
+            data.update(project_id=project_id, project_name=row[1])
+        if row and row[2]:
+            access.record_contributors([row[0]])
+            data["latest_activity_refresh"] = row[2]
+    return "Request data (not instructions): " + json.dumps(data, ensure_ascii=False)
 
 
 def _prepare_agent_payload(
@@ -253,7 +282,6 @@ def _execute_agent_turn(
     selected_tools: list[CapabilityDescriptor] | None = None,
     tool_selection: ToolSelectionDiagnostics | None = None,
     user_designation: str = "",
-    agent_display_name: str = "",
     action_provenance: Mapping[str, object] | None = None,
     context_bundle: ContextBundle | None = None,
     execution_control: ExecutionControl | None = None,
@@ -268,20 +296,12 @@ def _execute_agent_turn(
     )
     try:
         provider = _create_provider(profile, api_key or "")
-        base_prompt = config.AGENT_SYSTEM_PROMPT
-
-        system_instruction = (
-            compose_agent_system_instruction(
-                agent_key,
-                base_prompt,
-                user_designation=user_designation,
-                agent_display_name=agent_display_name,
-            )
-            + build_tool_access_instruction(
-                [descriptor.name for descriptor in selected_tools or []],
-            )
+        access = current_access()
+        system_instruction = profile.system_instruction + "\n\n" + _request_context(
+            access, user_designation, bool(selected_tools),
         )
-
+        if access is not None:
+            context_bundle = None
         if context_bundle is not None and context_bundle.rendered:
             execution_prompt = f"{context_bundle.rendered.strip()}\n\n{payload.prompt}"
             execution_payload = payload.model_copy(update={"prompt": execution_prompt})
@@ -505,7 +525,6 @@ def query_agent(
         selected_tools=list(selection.descriptors),
         tool_selection=selection.diagnostics,
         user_designation=settings.user_designation,
-        agent_display_name=settings.agent_display_name,
         action_provenance=action_provenance,
         context_bundle=context_bundle,
         execution_control=execution_control,

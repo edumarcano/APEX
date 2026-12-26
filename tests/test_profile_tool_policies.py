@@ -9,7 +9,6 @@ from unittest import mock
 from core.agent.loop import run_agent_loop
 from core.agent.capabilities import CapabilityDescriptor, get_capability_descriptor
 from core.agent.model_catalog import get_model_profile
-from core.agent.prompting import build_tool_access_instruction
 from core.agent.providers.contract import ProviderTurnResult
 from core.agent.providers.gemini import _parse_grounding
 from core.agent.types import (
@@ -28,7 +27,7 @@ class HostedGroundingTests(unittest.TestCase):
     def test_lynx_never_activates_hosted_grounding(self):
         profile = build_cloud_profile(model=GEMINI_HELIUM_MODEL)
         self.assertFalse(profile.hosted_tools)
-        self.assertNotIn("google_search", build_tool_access_instruction([]))
+        self.assertNotIn("google_search", profile.system_instruction)
 
     def test_gemini_grounding_normalizes_search_and_maps(self) -> None:
         metadata = SimpleNamespace(

@@ -442,7 +442,7 @@ class DataImportTests(unittest.TestCase):
         imported = json.loads((self.destination / "config.json").read_text(encoding="utf-8"))
         self.assertIsNone(imported["ask_apex"]["selected_model"])
         self.assertEqual(imported["ask_apex"]["cloud"], V2_0_0_CONFIG["ask_apex"]["cloud"])
-        self.assertEqual(imported["agent_system_prompt"], V2_0_0_CONFIG["agent_system_prompt"])
+        self.assertNotIn("agent_system_prompt", imported)
 
     def test_import_policy_covers_the_live_cloud_catalog(self) -> None:
         from core.agent.model_catalog import CLOUD_MODEL_PROFILES

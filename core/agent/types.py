@@ -181,7 +181,7 @@ class AgentMessage(BaseModel):
 class AgentQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str = Field(description="The user's direct operations query.")
+    prompt: str = Field(description="Effective question or shortcut expansion with any server-resolved attachment.")
     agent: AgentKey = Field(
         default="apex",
         description="The native APEX Agent identity.",
