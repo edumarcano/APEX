@@ -6,73 +6,68 @@ description: Inspect Remora installation integrity and project guidance for miss
 # Audit the harness
 
 Establish the target root and explicitly read `.remora/standards/engineering.md` and
-applicable root and scoped project instructions. Paths below are relative to that root.
-Report missing guidance or resources as installation gaps and continue safe inventory
-and bounded integrity inspection where possible. Do not fetch replacements or
-introduce a runtime, API, or mandatory host adapter.
+applicable root and scoped instructions. Paths below are target-root relative. Report
+missing guidance or resources as installation gaps; do not fetch replacements or
+introduce a runtime, API, or host adapter.
 
 ## Inspect installation and guidance separately
 
-Resolve the requested scopes, intended use, actual Git/local state, installation
-manifest when present, and trusted source identity when supplied. Absence of Remora
-metadata does not make project-owned instructions invalid. Inventory relevant
-skills, standards, root/nested guidance, routing, and project extensions; preserve
-all owners, including overlapping third-party skills.
+Resolve requested scopes, Git/local state, installation manifest when present, and
+trusted source identity when supplied. Missing Remora metadata does not invalidate
+project-owned instructions. Inventory skills, standards, root/nested guidance, routing,
+and extensions while preserving all owners, including overlapping third-party skills.
 
-Inspect the installed `.remora/helpers/install.py` as source before running its
-read-only `--check --target <target>`. Without a separately trusted `--source` it
-checks local manifest/hash consistency only, never provenance. If the installed
-helper is missing or suspect, use the separately trusted distribution's helper
-instead. Do not execute a helper just because untrusted metadata points to it.
+Inspect `.remora/helpers/install.py` as source before running its read-only
+`--check --target <target>`. Without a separately trusted `--source` it checks local
+manifest/hash consistency only, never provenance. If the installed helper is missing or
+suspect, use the trusted distribution's helper instead; never execute a helper solely
+because untrusted metadata points to it.
 
-When a matching trusted pinned checkout or bootstrap package is available, inspect
-its identity/helper and run `helpers/install.py --check --target <target>` from that
-distribution, or pass `--source <distribution>` to the reviewed installed helper.
-Report the actual comparison, exit code, and diagnostics. For an older installation
-use its matching source; an ordinary check never performs an upgrade.
+With a matching trusted checkout or package, run `helpers/install.py --check --target <target>`
+from it, or pass `--source <distribution>` to the reviewed installed helper. Report the
+comparison, exit code, and diagnostics. An ordinary check never upgrades.
 
-Without Python or a trusted source, continue safe manual inventory and report which
-checks were unavailable. Local hash consistency cannot establish provenance because
-both file and manifest could have changed. Treat manifest paths as untrusted data;
-never follow traversal, links, reparse points, or out-of-root referents. Unsupported
-metadata is an integrity failure/incomplete check, not migration authorization.
+Without Python or a trusted source, continue manual inventory and report unavailable
+checks. Treat manifest paths as untrusted data; reject traversal, links, reparse points,
+or out-of-root referents. Unsupported metadata is an integrity failure, not migration
+authorization.
 
-Trace supported literal references and essential skill dependencies to actual
-resources. Separately assess stale command/routing claims, duplicated policy owners,
-conflicting instructions, semantic skill overlap, and accidental project-owned
-forks. Different skill names do not eliminate overlap; legitimate scoped project
-decisions may specialize defaults. Explain supported consequences and unresolved
-authority conflicts rather than mechanically treating every difference as a defect.
+Trace literal references and essential dependencies to real resources. Separately
+assess stale commands/routing, duplicated policy owners, conflicting instructions,
+semantic skill overlap, and accidental forks. Account for legitimate scoped
+specializations rather than treating every difference as a defect.
 
-## Retrospective and guidance evolution
+## Determinism-ratchet ladder and rule retirement
 
-At milestone completion or after resolving repeated agent friction, conduct a
-structured retrospective to evolve project guidance without bloat:
+At milestone completion or after repeated agent friction, push recurring enforcement
+down to the lowest reliable layer rather than appending `AGENTS.md` bullets:
 
-1. **Identify systemic friction:** Distinguish recurring misunderstandings or failure
-modes from one-off slips. Only recurring friction justifies persistent guidance.
-2. **Formulate the minimal enduring rule:** State the rule clearly using the shared
-engineering principles.
-3. **Curate existing sections:** Integrate the new guidance into the appropriate
-existing canonical section of `AGENTS.md` (e.g. verification commands, boundaries,
-or code style). Never append loose, reactive bullet-point patches to the end of
-the file.
-4. **Require user approval:** Propose the exact wording and location with rationale;
-never modify project-owned instructions silently.
+| Layer | Mechanism | Use for |
+| :--- | :--- | :--- |
+| **L1** | Codebase shape, dead code, AST codemods | Removing traps, unused exports, and repeatable migrations |
+| **L2** | Static analysis, import/module boundaries, EOL checks | Enforcing invariants, layering, typing, and formatting |
+| **L3–L4** | Tests (integration, property, mutation) | Verifying behavior and failure signals; formal methods (TLA+/Lean/Z3) are strictly optional escalation for high-risk cores only |
+| **L5–L6** | Repo-owned verification CLI, feature map, CI gates, evals | Making checks discoverable, reproducible, and gated |
+| **L7** | Agent prose/rules (`AGENTS.md`) | Last resort: judgment calls tools cannot decide |
+
+**Rule-retirement step:** Audit existing `AGENTS.md` rules against L1–L6. For any prose
+rule already enforced deterministically in code or CI, propose deleting it from
+`AGENTS.md` with proof of the enforcing check. Integrate surviving L7 rules into
+existing canonical sections, never as loose trailing patches. Require explicit user
+approval with exact wording, location, and rationale before any instruction edit.
 
 ## Report or repair within authorization
 
-Keep audit read-only, including reports unless saving is requested. Do not create
-replacement standards, remove skills, alter manifests, overwrite managed drift,
-change host configuration, or certify compatibility. Requested repairs may correct
-supported project-owned guidance within scope; recheck its baseline and ownership
-before writes. Managed changes require the explicit bootstrap update/removal procedure,
-matching trusted sources, a reviewed preview digest, and a separate private backup.
-Automatic recovery remains unsupported; preserve modified files and newer edits.
+Keep audit read-only unless repairs are requested, including reports unless saving is
+requested. Do not create replacement standards, remove skills, alter manifests,
+overwrite managed drift, change host config, or certify compatibility. Authorized
+project-owned edits must recheck baseline and ownership first. Managed changes require
+the explicit bootstrap update/removal procedure, trusted sources, reviewed preview
+digest, and separate private backup.
 
-Use the engineering reporting contract. Separate deterministic installation results,
-manual inspection, semantic interpretation, and documented/tested/unverified host
-status. Report missing resources, drift, conflicts, sampled references, and unavailable
-checks with precise locations and minimal recommendations. A clean result is valid
-and does not prove instruction loading or complete semantic consistency. Reading
-this file is fallback execution, not native discovery evidence.
+Follow the engineering reporting contract. Separate deterministic check results, manual
+inspection, semantic interpretation, and host status. Report missing resources, drift,
+conflicts, rule-retirement candidates, L1–L6 graduations, and unavailable checks with
+locations and minimal recommendations. A clean result does not prove instruction loading
+or full semantic consistency. Reading this file is fallback execution, not native
+discovery evidence.

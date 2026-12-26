@@ -41,8 +41,8 @@ or "Below is a comprehensive overview".
 2. **Punctuation and syntax hygiene:** Eliminate decorative em-dashes used as
 conversational crutches or filler. Use clean colons, parentheses, or separate
 sentences.
-3. **Banned AI filler tropes:** Avoid marketing buzzwords and conversational padding
-("delve", "tapestry", "seamless", "crucial", "testament to", "rich ecosystem").
+3. **No filler or promotional prose:** Remove buzzwords, intensifiers, and
+conversational padding that add no factual meaning.
 4. **Scannable information hierarchy:** When documenting three or more structured
 items (parameters, flags, configuration options, states), use a Markdown table
 rather than prose paragraphs. Keep explanatory paragraphs short (3 to 4 sentences

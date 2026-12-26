@@ -6,100 +6,91 @@ description: Orchestrate repository onboarding and cleanup across grounding, doc
 # Remediate a repository
 
 Establish the target root and explicitly read `.remora/standards/engineering.md`,
-`.remora/standards/documentation.md`, and `.remora/standards/testing.md` from that root,
-plus applicable root and scoped project instructions. Paths are target-root relative.
-Missing resources mean an incomplete installation; report the gap without inventing
-replacements. Use native host tools without a separate service, daemon, or runtime.
+`.remora/standards/documentation.md`, and `.remora/standards/testing.md`, plus
+applicable root and scoped instructions. Paths are target-root relative. Report missing
+resources as incomplete installation without inventing replacements. Use native host
+tools with no separate runtime or daemon.
 
-Remediation brings an existing codebase up to Remora's engineering standards through a
-disciplined, four-phase sequence. This workflow **orchestrates Remora's specialist skills**;
-it does not duplicate their procedures. Each phase coordinates the appropriate specialist
-workflow, establishes explicit authorization before mutating files, and stops at a
-mandatory **Review Gate** to verify outcomes before advancing.
+This workflow **orchestrates Remora's specialist skills** through four gated phases;
+it does not duplicate their procedures. Obtain explicit authorization before mutating
+files and stop at each **Review Gate**.
 
 ## Read-only initial assessment and punch list
 
-Perform a safe, read-only reconnaissance across the four remediation axes without
-requiring approval ceremonies:
+Perform safe, read-only reconnaissance across four axes:
 
 | Axis | Focus | Specialist Procedure |
 | :--- | :--- | :--- |
 | **1. Grounding** | Instructions, routing, verified commands | `.agents/skills/remora-audit-harness/SKILL.md` |
 | **2. Documentation** | Ownership, refactoring threshold, anti-slop | `.agents/skills/remora-audit-documentation/SKILL.md` |
 | **3. Test Protection** | Protection chains, failure signals, boundaries | `.agents/skills/remora-audit-tests/SKILL.md` |
-| **4. Technical Debt** | Defect backlog, architectural debt, regressions | `.agents/skills/remora-review-change/SKILL.md` |
+| **4. Technical Debt** | Defect backlog, dead code/unused exports, missing module/import boundaries, regressions | `.agents/skills/remora-review-change/SKILL.md` |
 
-Deliver the assessment as a prioritized Remediation Punch List directly in chat. Do not
-modify target files during assessment. Request authorization to begin Phase 1.
+Return a prioritized Remediation Punch List in chat without modifying files. Request
+authorization to begin Phase 1.
 
 ## Phase 1: Grounding and orientation
 
-Coordinate root instruction alignment by following `.agents/skills/remora-audit-harness/SKILL.md`:
+Follow `.agents/skills/remora-audit-harness/SKILL.md`:
 
-1. **Authorization:** Confirm user approval for proposed project instruction updates.
+1. **Authorization:** Confirm approval for proposed instruction updates.
 2. **Procedure:**
-   - Execute and verify build, test, and lint commands locally; distinguish verified commands
-     from configured manifest entries.
-   - Remove discoverable trivia, tool tutorials, and obvious syntax explanations.
-   - Establish concise project non-goals, reproduction rules, and operational boundaries.
-   - Ensure root guidance references `.remora/standards/engineering.md` and installed skills.
-3. **Review Gate 1:** Present the proposed `AGENTS.md` diff and local verification results.
-   Verify that existing project-owned instructions outside the agreed scope remain intact.
-   Obtain user approval before transitioning to Phase 2.
+   - Verify build, test, and lint commands locally; separate verified runs from config.
+   - Remove discoverable trivia, tutorials, and rules already enforced deterministically.
+   - Record concise non-goals, reproduction rules, and boundaries referencing
+     `.remora/standards/engineering.md` and installed skills.
+3. **Review Gate 1:** Show the proposed `AGENTS.md` diff and local verification results.
+   Confirm unrelated instructions remain intact; obtain approval before Phase 2.
 
 ## Phase 2: Documentation sanitization
 
-Coordinate documentation reconciliation by following `.agents/skills/remora-audit-documentation/SKILL.md`:
+Follow `.agents/skills/remora-audit-documentation/SKILL.md`:
 
-1. **Authorization:** Agree on the target documents or range authorized for reconciliation.
+1. **Authorization:** Agree on target documents or range.
 2. **Procedure:**
-   - Assess document roles and enforce single canonical ownership.
-   - Apply the documentation refactoring threshold from `.remora/standards/documentation.md`:
-     use surgical patches for small factual updates; perform clean-room present-tense section
-     rewrites when caveats accumulate; relocate dated observations to `docs/decisions.md`.
-   - Enforce anti-slop editorial hygiene: strip preambles, decorative em-dashes, and buzzwords;
-     convert structured lists of 3 or more items into Markdown tables.
-3. **Review Gate 2:** Run local Markdown link and formatting checks. Present the documentation
-   diff. Confirm coherence and obtain user approval before transitioning to Phase 3.
+   - Enforce single canonical ownership per topic.
+   - Apply the refactoring threshold in `.remora/standards/documentation.md`: surgical
+     patches for small updates, clean-room rewrites when caveats pile up, dated notes
+     relocated to `docs/decisions.md`.
+   - Strip preambles and fluff; use Markdown tables for structured lists of 3+ items.
+3. **Review Gate 2:** Run local Markdown link/format checks and present the diff. Obtain
+   approval before Phase 3.
 
 ## Phase 3: Test protection audit
 
-Coordinate test suite evaluation by following `.agents/skills/remora-audit-tests/SKILL.md`:
+Follow `.agents/skills/remora-audit-tests/SKILL.md`:
 
-1. **Authorization:** Auditing test protection remains read-only by default. Deliberate fault
-   injection requires separate explicit authorization and an isolated disposable environment.
+1. **Authorization:** Audit stays read-only by default. Deliberate fault injection
+   requires separate authorization in an isolated disposable copy.
 2. **Procedure:**
-   - Sample production behavior to distinguish empirical artifact proof from test proxies.
-   - Identify brittle mocks, tautological assertions, and untested failure paths.
-   - Isolate external and paid API boundaries, confirming deterministic tests exist alongside
-     documented manual reproduction steps.
-   - Verify that regression tests produce distinct failure signals when underlying logic fails.
-3. **Review Gate 3:** Present the prioritized Test Protection Gap Report. Confirm identified
-   gaps and obtain user authorization before implementing repairs in Phase 4.
+   - Sample production paths to separate artifact proof from proxies.
+   - Flag brittle mocks, tautological assertions, and untested failure paths.
+   - Verify external/paid API boundaries stay isolated with manual steps documented.
+   - Confirm regression tests emit distinct failure signals.
+3. **Review Gate 3:** Present the Test Protection Gap Report and obtain authorization
+   before Phase 4.
 
 ## Phase 4: Scoped technical debt and defect remediation
 
-Address approved gaps by delegating to Remora's implementation and review skills:
+Delegate approved gaps to Remora's implementation and review skills:
 
-1. **Work packet formulation:** Deconstruct approved technical debt and test gaps into
-   small, independent work packets using `.agents/skills/remora-plan-change/SKILL.md`.
+1. **Packets:** Split approved debt and test gaps into small, independent packets using
+   `.agents/skills/remora-plan-change/SKILL.md`.
 2. **Execution:**
-   - For planned improvements and missing tests, follow `.agents/skills/remora-implement-plan/SKILL.md`.
-   - For defects and regressions, follow `.agents/skills/remora-fix-regression/SKILL.md`,
-     adhering to reproduction-first and verified test-first repairs (writing the failing
-     test before implementing the production fix).
-   - Never weaken or delete existing assertions without empirical proof of obsolete contracts.
-3. **Review Gate 4:** For each completed packet, conduct a split-axis review using
-   `.agents/skills/remora-review-change/SKILL.md` (evaluating Specification Fulfillment and
-   Standards Compliance separately). Review the diff and verify all local checks pass.
+   - Follow `.agents/skills/remora-implement-plan/SKILL.md` for planned improvements
+     and missing tests. Prefer AST/structural codemods over regex find-and-replace
+     for multi-file refactors or dead-code removal.
+   - Follow `.agents/skills/remora-fix-regression/SKILL.md` for defects, verifying
+     failing reproduction before editing production code.
+   - Never weaken or delete existing assertions without proof of obsolete contracts.
+3. **Review Gate 4:** Run split-axis review via
+   `.agents/skills/remora-review-change/SKILL.md` for each packet. Inspect the diff and
+   confirm all local checks pass.
 
 ## Operational boundaries
 
-- **Preserve unrelated project content:** Never modify unrelated source files, tests, docs,
-  or custom project skills.
-- **No unmonitored batch execution:** Never chain phases autonomously without stopping at
-  review gates.
-- **Conflict resolution:** If code conflicts with an approved specification, surface the
-  contradiction to the user rather than silently modifying either to match the other.
-- **Handoff:** Conclude with a clean audit report and verified Git working state ready for
-  pull request creation.
+- **Preserve unrelated content:** Leave unrelated code, tests, docs, and skills intact.
+- **No unmonitored batching:** Always stop at Review Gates 1–4.
+- **Conflict resolution:** Surface spec-vs-code contradictions instead of silently
+  changing either side.
+- **Handoff:** Finish with a concise report and clean Git working state.
