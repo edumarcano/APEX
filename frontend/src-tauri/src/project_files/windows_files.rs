@@ -685,7 +685,8 @@ mod tests {
     #[test]
     fn external_dispatch_requires_the_original_bound_document_and_releases_it() {
         let fixture = Fixture::new();
-        let path = fixture.0.join("Page notes.pdf");
+        // Windows runners can give TEMP an 8.3 alias, which launch deliberately rejects.
+        let path = fs::canonicalize(&fixture.0).unwrap().join("Page notes.pdf");
         fs::write(&path, b"%PDF-1.7").unwrap();
         let id = Uuid::new_v4();
         let (mut source, binding) = prepare(path.clone(), id, "p".into(), "r".into()).unwrap();
