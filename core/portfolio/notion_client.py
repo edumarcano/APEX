@@ -1,4 +1,4 @@
-"""Read a mapped Notion page and bounded previews of its direct child pages."""
+"""Bounded Notion reads for Library pages and legacy child-page intake."""
 
 import asyncio
 import hashlib
@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, overload
 from urllib.parse import urlsplit
 
 import httpx
@@ -92,9 +92,9 @@ def _rate_limited(retry_after: str) -> None:
         _limited_until = max(_limited_until, time.monotonic() + max(1, seconds))
 
 
-async def _get(client: httpx.AsyncClient, path: str) -> dict:
+async def _get(client: httpx.AsyncClient, path: str, *, search: dict | None = None) -> dict:
     await _pace()
-    async with client.stream("GET", path) as response:
+    async with client.stream("GET" if search is None else "POST", path, json=search) as response:
         if response.status_code == 429:
             _rate_limited(response.headers.get("Retry-After", ""))
             raise NotionError("limited")
@@ -161,16 +161,129 @@ async def _note(client: httpx.AsyncClient, child: dict) -> tuple[NotionNote, boo
     return NotionNote(note_id, title, text[:_MAX_PREVIEW], version), more or len(text) > _MAX_PREVIEW
 
 
+@dataclass(frozen=True, slots=True)
+class PageText:
+    title: str
+    blocks: tuple[tuple[str, str], ...]
+    excerpt: bool
+
+
+def _page_text(title: str, blocks: list, more: bool) -> PageText:
+    remaining = 32_000
+    lines = []
+    for block in blocks:
+        kind = block["type"]
+        if kind not in _TEXT_BLOCKS:
+            more = True
+            continue
+        if block.get("has_children") is not False:
+            more = True
+        value = block[kind]
+        text = _plain(value["rich_text"])
+        if kind == "to_do":
+            text = ("☑ " if value["checked"] else "☐ ") + text
+        if len(text) > remaining:
+            more = True
+        if remaining and text.strip():
+            lines.append((kind, text[:remaining]))
+            remaining -= len(lines[-1][1])
+    return PageText(title[:512], tuple(lines), more or len(title) > 512)
+
+
+async def _member(client: httpx.AsyncClient, root: str, page: str) -> dict | None:
+    """Follow actual owners only. A link, mention or search hit is never a parent."""
+    item, kind, first = page, "page", None
+    seen = set()
+    for _ in range(12):
+        if item in seen:
+            break
+        seen.add(item)
+        route = {"page": "pages", "block": "blocks", "database": "databases", "data_source": "data_sources"}[kind]
+        row = await _get(client, f"{route}/{item}")
+        if row["object"] != kind or _id(row["id"]) != item or row.get("archived") or row.get("in_trash"):
+            return None
+        if first is None:
+            first = row
+        if item == root and kind == "page":
+            return first
+        parent = row["parent"]
+        key = parent["type"]
+        if key not in ("page_id", "block_id", "database_id", "data_source_id"):
+            break
+        item, kind = _id(parent[key]), key.removesuffix("_id")
+    return None
+
+
 class NotionClient:
     def __init__(self, token: str):
         self._token = token
 
-    def read(self, page_id: str) -> NotionPage:
+    def memory(self, root: str, *, query: str = "", page_id: str = "") -> list[dict]:
+        try:
+            return asyncio.run(self._memory(_id(root), query, _id(page_id) if page_id else ""))
+        except (httpx.HTTPError, OSError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            raise NotionError("error") from None
+
+    def verify_titles(self, root: str, items: list[dict]) -> bool:
+        """Revalidate only the cited pages, independent of search ranking."""
+        try:
+            selected = tuple(item["item_id"] for item in items)
+            return bool(selected) and asyncio.run(self._memory(_id(root), "", "", selected=selected)) == items
+        except (NotionError, httpx.HTTPError, OSError, TimeoutError, ValueError, KeyError,
+                TypeError, AttributeError, RecursionError):
+            return False
+
+    async def _memory(self, root: str, query: str, page_id: str, *, selected: tuple[str, ...] = ()) -> list[dict]:
+        async with asyncio.timeout(_READ_SECONDS), httpx.AsyncClient(
+            base_url="https://api.notion.com/v1/",
+            headers={"Authorization": f"Bearer {self._token}", "Notion-Version": "2025-09-03"},
+            follow_redirects=False, trust_env=False, timeout=5,
+        ) as client:
+            if selected:
+                ids = [_id(key) for key in selected]
+            elif page_id:
+                ids = [page_id]
+            else:
+                data = await _get(client, "search", search={
+                    "query": query, "filter": {"property": "object", "value": "page"}, "page_size": 10,
+                })
+                ids = [_id(hit["id"]) for hit in data["results"][:10] if hit["object"] == "page"]
+            results = []
+            for key in ids:
+                try:
+                    row = await _member(client, root, key)
+                    if row is None:
+                        continue
+                    titles = [v for v in row["properties"].values() if v["type"] == "title"]
+                    if len(titles) != 1:
+                        continue
+                    item = {"kind": "notion", "available": True, "item_id": key,
+                            "title": _plain(titles[0]["title"])[:256]}
+                    if page_id:
+                        blocks, more = await _children(client, key)
+                        page = _page_text(item["title"], blocks, more)
+                        if await _member(client, root, key) != row:
+                            continue
+                        item["text"] = "\n".join(text for _, text in page.blocks)[:3000]
+                        item["truncated"] = True
+                    results.append(item)
+                except NotionError as exc:
+                    if exc.status != "denied":
+                        raise
+            return results
+
+    @overload
+    def read(self, page_id: str, *, text_only: Literal[False] = False) -> NotionPage: ...
+
+    @overload
+    def read(self, page_id: str, *, text_only: Literal[True]) -> PageText: ...
+
+    def read(self, page_id: str, *, text_only: bool = False) -> NotionPage | PageText:
         """Call from a synchronous worker. One deadline covers all requests and pacing."""
         if not isinstance(self._token, str) or not re.fullmatch(r"[!-~]+", self._token):
             raise NotionError("denied")
         try:
-            return asyncio.run(self._read(_id(page_id)))
+            return asyncio.run(self._read(_id(page_id), text_only))
         except (httpx.TransportError, OSError, TimeoutError):
             status = "offline"
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -178,7 +291,7 @@ class NotionClient:
         # Discard upstream exceptions, which can contain private headers or content.
         raise NotionError(status)
 
-    async def _read(self, page_id: str) -> NotionPage:
+    async def _read(self, page_id: str, text_only: bool) -> NotionPage | PageText:
         async with asyncio.timeout(_READ_SECONDS), httpx.AsyncClient(
             base_url="https://api.notion.com/v1/",
             headers={"Authorization": f"Bearer {self._token}", "Notion-Version": "2025-09-03"},
@@ -194,6 +307,8 @@ class NotionClient:
                 raise NotionError("error")
             title = _plain(titles[0]["title"])
             blocks, truncated = await _children(client, page_id)
+            if text_only:
+                return _page_text(title, blocks, truncated)
             notes = []
             children = [block for block in blocks if block["type"] == "child_page"]
             # Notion returns blocks in page order. New notes may be appended at the bottom.

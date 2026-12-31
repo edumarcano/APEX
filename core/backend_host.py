@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, Callable
 
 from core.host.identity import HostContext, SHUTDOWN_TIMEOUT_SECONDS, create_host_context
@@ -164,6 +165,47 @@ def _send(
         return True
     except Exception:
         return False
+
+
+class ReminderWindow:
+    """Only surface occurrences crossed during this opted-in desktop session."""
+
+    def __init__(self):
+        self.mode = None
+        self.after = None
+        self.sequence = 0
+
+    def advance(self, mode, now, occurrences):
+        start = self.after
+        changed = self.mode != mode
+        self.mode = mode
+        if changed or start is None or not mode:
+            self.after = now
+            return False
+        self.after = max(start, now)
+        # Coalesce simultaneous reminders into one private Windows notification.
+        return any(start < due <= now for due in occurrences)
+
+    def poll(self, store):
+        from core.portfolio.thoughts import scheduled
+        from core.project_scope import current_mode
+        from core.settings import get_settings_store
+
+        def enabled_mode():
+            if store is not None and get_settings_store().get_snapshot().desktop.scheduled_notifications:
+                mode = current_mode()
+                if mode != "demo":
+                    return mode
+            return None
+
+        mode = enabled_mode()
+        now = datetime.now(UTC)
+        if not mode or mode != self.mode:
+            return self.advance(mode, now, ())
+        items = scheduled(store, mode)
+        if enabled_mode() != mode:
+            return self.advance(None, now, ())
+        return self.advance(mode, now, (t.scheduled_at for t in items if t.scheduled_at))
 
 
 def _make_desktop_preferences_sink(
@@ -353,8 +395,16 @@ async def _serve(
     app.state.lifecycle_established = False
     app.state.lifecycle_cleanup_complete = False
     ready_sent = False
+    app.state.document_bridge = None
 
     if channel is not None:
+        from core.host.documents import DocumentBridge
+        app.state.document_bridge = DocumentBridge(
+            str(context.identity.instance_id), lambda body, key: _send(channel, "document_request", body, key),
+            lambda project, binding: _send(channel, "retire_binding", dict(
+                instance_id=str(context.identity.instance_id), project_id=project, binding_id=binding,
+            ), binding),
+        )
         identity = context.identity.as_dict()
 
         def completion_sink(event: dict[str, str]) -> None:
@@ -456,6 +506,20 @@ async def _serve(
                     correlation["shutdown"] = incoming.request_id
                     request_shutdown("requested")
                     return
+                if incoming.type == "retire_binding":
+                    payload = incoming.payload
+                    if (payload["instance_id"] == str(context.identity.instance_id)
+                            and payload["binding_id"] == incoming.request_id):
+                        try:
+                            app.state.portfolio_store.acknowledge_retirement(
+                                payload["project_id"], incoming.request_id,
+                            )
+                        except Exception:
+                            _LOGGER.warning("File cleanup acknowledgement could not be saved.")
+                    continue
+                if incoming.type == "document_result":
+                    app.state.document_bridge.receive(incoming.payload, incoming.request_id)
+                    continue
                 if incoming.type in {"device_state", "device_result"}:
                     from core.device_context import get_device_context_service
                     device_service = get_device_context_service()
@@ -501,6 +565,10 @@ async def _serve(
     try:
         server_task = asyncio.create_task(server.serve(sockets=[listener]), name="apex-uvicorn-server")
         identity = context.identity.as_dict()
+        reminders = ReminderWindow()
+        next_sample = 0.0
+        next_cleanup = 0.0
+        cleanup_cursor = ""
         while not server_task.done():
             if shutdown_requested.is_set():
                 server.should_exit = True
@@ -528,6 +596,26 @@ async def _serve(
                     else:
                         app.state.desktop_preferences_sink()
                         app.state.device_preferences_sink()
+            if channel and ready_sent and not shutdown_requested.is_set() and time.monotonic() >= next_sample:
+                next_sample = time.monotonic() + 5
+                store = getattr(app.state, "portfolio_store", None)
+                if store and time.monotonic() >= next_cleanup:
+                    next_cleanup = time.monotonic() + 300
+                    try:
+                        cursor = await asyncio.to_thread(store.retry_retirements, cleanup_cursor)
+                        cleanup_cursor = cursor or ""
+                        if cursor:
+                            next_cleanup = next_sample
+                    except Exception:
+                        _LOGGER.warning("Desktop file cleanup deferred.")
+                try:
+                    due = await asyncio.to_thread(reminders.poll, getattr(app.state, "portfolio_store", None))
+                    if due and not shutdown_requested.is_set():
+                        reminders.sequence += 1
+                        _send(channel, "scheduled_reminder", {"instance_id": identity["instance_id"]},
+                              f"reminder:{reminders.sequence}")
+                except Exception:
+                    _LOGGER.warning("Scheduled reminder check unavailable.")
             await asyncio.sleep(0.05)
         await server_task
         lifespan = getattr(server, "lifespan", None)

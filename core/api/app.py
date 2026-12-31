@@ -260,6 +260,8 @@ async def _app_lifespan(_app: FastAPI):
             connection=demo_db,
             include_actions=not DEMO_MODE,
         )
+        from core.portfolio.migration import preflight
+        recovery = None if DEMO_MODE else await asyncio.to_thread(preflight, Path(database.DB_NAME))
         database.initialize_db(
             include_actions=not DEMO_MODE,
             connection=demo_db if DEMO_MODE else None,
@@ -269,6 +271,8 @@ async def _app_lifespan(_app: FastAPI):
         )
         if DEMO_MODE or is_dev_mode():
             portfolio_store.seed_synthetic(portfolio_utc_now())
+        await asyncio.to_thread(portfolio_store.prepare_workspace, recovery, demo=DEMO_MODE)
+        portfolio_store.document_bridge = getattr(_app.state, "document_bridge", None)
         _app.state.portfolio_store = portfolio_store
         _app.state.portfolio_notion = await asyncio.to_thread(
             NotionService, portfolio_store, None if DEMO_MODE else os.getenv("APEX_NOTION_TOKEN"),

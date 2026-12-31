@@ -110,6 +110,71 @@ class PortfolioRouteTests(unittest.TestCase):
         stack.callback(setattr, app.state, "portfolio_store", prior)
         return stack
 
+    def test_workspace_uncertain_save_reconciles_in_the_displayed_mode_and_undo_returns_to_general(self):
+        root = f"{ROOT}/workspace"
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        create = {"text": "private writing", "project_id": None, "operation_id": str(UUID(int=123))}
+        with self._use_mode():
+            for head, code in (({}, 422), ({"X-APEX-Portfolio-Mode": "sandbox"}, 412)):
+                failed = self.client.post(f"{root}/thoughts", headers=head, json=create)
+                self.assertEqual(failed.status_code, code)
+                self.assertEqual(failed.headers["cache-control"], "no-store")
+                self.assertNotIn(create["text"], failed.text)
+            invalid = self.client.post(f"{root}/thoughts", headers=headers, json={**create, "invalid": True})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertNotIn(create["text"], invalid.text)
+            self.client.post(f"{root}/thoughts", headers=headers, json=create)
+            receipt = self.client.get(f"{root}/operations/{create['operation_id']}", headers=headers)
+            self.assertEqual(receipt.status_code, 200, receipt.text)
+            self.assertEqual(receipt.headers["cache-control"], "no-store")
+            retry = self.client.post(f"{root}/thoughts", headers=headers, json=create)
+            self.assertEqual(retry.json(), receipt.json())
+            conflict = self.client.post(f"{root}/thoughts", headers=headers, json={**create, "text": "different"})
+            self.assertEqual(conflict.status_code, 409)
+            saved = self.client.get(f"{root}/general", headers=headers).json()
+            self.assertEqual(saved, receipt.json()["thoughts"])
+            project = self.client.post(f"{root}/projects", headers=headers, json={
+                "name": "Local", "operation_id": str(UUID(int=124)),
+            }).json()
+            moved = self.client.post(f"{root}/file", headers=headers, json={
+                "project_id": project["id"], "operation_id": str(UUID(int=125)),
+                "thoughts": [{"id": saved[0]["id"], "revision": saved[0]["revision"]}],
+            })
+            self.assertEqual(moved.status_code, 200, moved.text)
+            self.assertEqual(self.client.get(f"{root}/general", headers=headers).json(), [])
+            undone = self.client.post(f"{root}/undo", headers=headers, json={
+                "receipt": moved.json()["operation_id"], "operation_id": str(UUID(int=126)),
+            })
+            self.assertEqual(undone.status_code, 200, undone.text)
+            self.assertEqual(self.client.get(f"{root}/general", headers=headers).json(), [{**saved[0], "revision": 3}])
+        with self._use_mode(dev=True):
+            other = self.client.get(f"{root}/operations/{create['operation_id']}",
+                                    headers={"X-APEX-Portfolio-Mode": "sandbox"})
+            self.assertEqual(other.status_code, 404)
+            self.assertNotIn(create["text"], other.text)
+
+    def test_recovery_is_private_and_not_part_of_general_or_the_legacy_home(self):
+        root = f"{ROOT}/workspace"
+        headers = {"X-APEX-Portfolio-Mode": "production"}
+        key = {"id": str(UUID(int=90)), "revision": 1}
+        draft = {**key, "text": "private recovery", "context": "home", "origin": None, "project_id": None}
+        with self._use_mode():
+            invalid = self.client.put(f"{root}/drafts", headers=headers, json={**draft, "context": "lynx"})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertNotIn(draft["text"], invalid.text)
+            response = self.client.put(f"{root}/drafts", headers=headers, json=draft)
+            self.assertEqual(response.json(), key)
+            self.assertEqual(self.client.get(f"{root}/drafts").status_code, 422)
+            recovery = self.client.get(f"{root}/drafts", headers=headers)
+            self.assertEqual(recovery.headers["cache-control"], "no-store")
+            self.assertEqual(recovery.json()[0]["text"], draft["text"])
+            for path in ("workspace/general", "home", "workspace/projects"):
+                response = self.client.get(f"{ROOT}/{path}", headers=headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(draft["text"], response.text)
+            self.assertEqual(self.client.post(f"{root}/drafts/discard", headers=headers, json=key).status_code, 204)
+            self.assertEqual(self.client.get(f"{root}/drafts", headers=headers).json(), [])
+
     def test_library_query_is_private_and_bound_to_the_displayed_partition(self) -> None:
         project = self.database.enroll("production", PortfolioEnrollment(name="A", repository="sample/a"))
         endpoint = f"{ROOT}/projects/{project.id}/library/query"
@@ -288,7 +353,8 @@ class PortfolioRouteTests(unittest.TestCase):
             self.assertIsNone(context.json()["source"])
             body = {"source": source, "expected_revision": context.json()["revision"]}
             private_path = "C:/synthetic/private.md"
-            for invalid in ({**source, "path": private_path}, {**source, "filename": private_path},
+            for invalid in ({**source, "filename": "sheet.xlsx.exe"}, {**source, "filename": "file.lnk"},
+                            {**source, "path": private_path}, {**source, "filename": private_path},
                             {**source, "body": "synthetic document body"}, {**source, "filename": "txt"},
                             {**source, "filename": "Plan\u202etxt.md"}):
                 with self.subTest(source=invalid):
@@ -304,6 +370,13 @@ class PortfolioRouteTests(unittest.TestCase):
             path = f"{endpoint}/attachment-context?reference_id={reference['id']}"
             self.assertEqual(self.client.get(path, headers=headers).json()["source"], source)
             self.assertEqual(self.client.get(path).status_code, 422)
+            for filename in ("Reef.PNG", "Plan.PDF", "Draft.docx", "Budget.xlsx", "Deck.pptx", "Note.odt"):
+                current = self.client.get(path, headers=headers).json()
+                revised = {**source, "filename": filename}
+                result = self.client.put(f"{endpoint}/references/{reference['id']}", headers=headers,
+                                         json={"expected_revision": current["revision"], "source": revised})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(self.client.get(path, headers=headers).json()["source"], revised)
         with self._use_mode(dev=True):
             self.assertEqual(self.client.get(path, headers=headers).status_code, 412)
 

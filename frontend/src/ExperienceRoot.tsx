@@ -30,6 +30,7 @@ export default function ExperienceRoot() {
 
 function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
   const [state, setState] = useState<BootState>('loading')
+  const [workspace, setWorkspace] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -42,6 +43,7 @@ function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
         const body = await response.json()
         if (!isBootConfig(body)) throw new Error('Invalid boot configuration')
         if (active && !controller.signal.aborted) {
+          setWorkspace(body.workspace_version === 1)
           applyDisplayPreferences(body)
           setState('ready')
         }
@@ -66,7 +68,7 @@ function ExperienceAttempt({ onRetry }: { onRetry: () => void }) {
 
   return <DeferredPresentation
     load={loadPortfolio}
-    componentProps={{}}
+    componentProps={{ workspace }}
     fallback={<StartupStatus message="Opening your workspace…" />}
     renderError={(retry) => <main className="items-center justify-center gap-5 p-6 text-center">
       <h1>Your workspace could not load</h1>

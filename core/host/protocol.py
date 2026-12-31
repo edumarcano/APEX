@@ -17,8 +17,8 @@ CONTROL_QUEUE_SIZE = 64
 CONTROL_TYPES = frozenset(
     {
         "start", "starting", "ready", "shutdown", "stopping", "stopped",
-        "error", "completion", "desktop_preferences", "device_preferences",
-        "device_request", "device_result", "device_state",
+        "error", "completion", "scheduled_reminder", "desktop_preferences", "device_preferences",
+        "device_request", "device_result", "device_state", "document_request", "document_result", "retire_binding",
     }
 )
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -128,6 +128,10 @@ def _validate_type_payload(message_type: str, payload: Mapping[str, object]) -> 
         code = payload.get("code")
         if set(payload) != {"code"} or not isinstance(code, str) or code not in _ERROR_CODES:
             raise ControlProtocolError("Error payload does not match the safe error contract.")
+    elif message_type == "scheduled_reminder":
+        if set(payload) != {"instance_id"}:
+            raise ControlProtocolError("Unexpected scheduled reminder data.")
+        _validate_uuid(payload.get("instance_id"), "Scheduled reminder")
     elif message_type == "completion":
         if set(payload) != {"instance_id", "run_id", "status"}:
             raise ControlProtocolError("Completion payload does not match the lifecycle contract.")
@@ -168,6 +172,29 @@ def _validate_type_payload(message_type: str, payload: Mapping[str, object]) -> 
         _validate_revision(payload.get("revision"), "Device preferences")
         if type(payload.get("location_enabled")) is not bool:
             raise ControlProtocolError("Device preferences payload does not match the device contract.")
+    elif message_type == "retire_binding":
+        if set(payload) != {"instance_id", "binding_id", "project_id"} or not isinstance(payload["project_id"], str):
+            raise ControlProtocolError("Invalid binding retirement.")
+        _validate_uuid(payload["instance_id"], "Instance")
+        _validate_uuid(payload["binding_id"], "Binding")
+    elif message_type == "document_request":
+        _validate_uuid(payload.get("instance_id"), "Document")
+        source = payload.get("source")
+        if (set(payload) != {"instance_id", "project_id", "reference_id", "source", "query"}
+                or not isinstance(source, dict) or set(source) != {"kind", "binding_id", "filename"}
+                or source["kind"] != "local_file"
+                or not isinstance(source["filename"], str) or not 1 <= len(source["filename"]) <= 255
+                or any(not isinstance(payload[k], str) or not 1 <= len(payload[k]) <= 128
+                       for k in ("project_id", "reference_id"))
+                or not isinstance(payload["query"], str) or len(payload["query"]) > 500):
+            raise ControlProtocolError("Invalid document request.")
+        _validate_uuid(source.get("binding_id"), "Document binding")
+    elif message_type == "document_result":
+        _validate_uuid(payload.get("instance_id"), "Document")
+        text = payload.get("text")
+        if set(payload) != {"instance_id", "text"} or (
+                text is not None and (not isinstance(text, str) or len(text) > 2500)):
+            raise ControlProtocolError("Invalid document response.")
     elif message_type == "device_request":
         if set(payload) != {"instance_id", "revision"}:
             raise ControlProtocolError("Device request payload does not match the device contract.")
@@ -230,7 +257,10 @@ def validate_envelope(
         r"desktop:[1-9][0-9]*", request_id
     ):
         raise ControlProtocolError("Desktop preferences request identifier is invalid.")
+    if message_type in ("document_request", "document_result"):
+        _validate_uuid(request_id, "Document request")
     device_request_pattern = {
+        "scheduled_reminder": r"reminder:([1-9][0-9]*)",
         "device_preferences": r"device-prefs:([1-9][0-9]*)",
         "device_request": r"device:([1-9][0-9]*)",
         "device_result": r"device:([1-9][0-9]*)",
@@ -253,6 +283,8 @@ def validate_envelope(
     if not isinstance(payload, dict) or any(not isinstance(key, str) for key in payload):
         raise ControlProtocolError("Control payload must be an object.")
     _validate_type_payload(message_type, payload)
+    if message_type == "retire_binding" and payload["binding_id"] != request_id:
+        raise ControlProtocolError("Binding retirement correlation mismatch.")
     return ControlEnvelope(version=1, type=message_type, request_id=request_id, payload=payload)
 
 

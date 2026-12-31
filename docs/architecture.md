@@ -73,7 +73,7 @@ Provider settings and schema projections follow the effective request model, inc
 
 ### Tools and actions
 
-The server admits a project scope and rechecks permission and tracking before reads and model attempts, including retries. New scoped turns can use five native reads. Unscoped turns have none. Saved restrictions can narrow access, including disabling all reads. MCP tools, provider grounding and connector calls stay outside Lynx.
+The server admits a project scope and rechecks permission and tracking before reads and model attempts, including retries. New scoped turns can use native reads appropriate to their scope, including separately authorized file excerpts and shared Notion memory. Unscoped turns have none. Saved restrictions can narrow access, including disabling all reads. MCP tools and provider grounding stay outside Lynx. Explicit local commands use the workspace API. Model requests recheck cited sources at transport, including retries.
 
 | Read | Cached evidence |
 | --- | --- |
@@ -174,6 +174,70 @@ Fresh `cortex_runs` tables no longer allow `max_total_tokens` as a stop reason. 
 Unsupported retrieval persistence disables retrieval for that run while canonical knowledge writes continue without derived synchronization. Conversation deletion and archived-conversation retention are also deferred because message deletion triggers can update retrieval rows. Manual deletion returns `409 Conflict`; retention logs the failed sweep and retries on its next scheduled pass.
 
 Existing databases can retain historical reminder records, speech scripts and audio chunks. The app exposes no speech preparation or playback routes. Initialization leaves any residual retired `briefings` table untouched. See [Configuration](configuration.md#briefing-profiles) for ignored legacy preferences and [Privacy](privacy.md#retention-and-deletion) for retained data and deletion boundaries.
+
+## Workspace persistence
+
+The host leases the profile before opening its stores. For pending legacy
+projects, preflight checks the database and creates a consistent SQLite
+backup before writable initialization. The browser and Windows shell use
+the same backend startup path after profile admission. Import leaves the
+source in place. Demo uses a separate in-memory database.
+
+Portfolio v14 fences earlier writers. The workspace has its own version
+marker. Each partition converts independently. Preview rehearses the
+mapping in memory. Confirmation checks the recovery files and compares
+project inputs again inside the write transaction. The transaction imports
+pins and links, places projects and advances the schema. A partition with
+live projects and no active shortlist needs an explicit focus choice.
+See [upgrade and recovery](configuration.md#workspace-upgrade-and-recovery).
+
+Home stores the complete live arrangement under the collection revision.
+Home stages swaps locally until Done. Both lists change in a
+single transaction. Spotlight is local to the running session. The renderer
+uses the permanent project ID for the dust pattern and motion. Size counts
+all thoughts and non-pin references. Dust uses active thoughts. Brightness
+uses the newest dated text version. Atmosphere counts rolling seven-day
+intervals with writing during the last 56 days. Older undated imports add
+no invented activity dates.
+
+Thought saves use the Portfolio write transaction. Current metadata points
+to immutable text versions. A metadata change increments the thought
+revision without replacing the text version. A filing changes the destination
+in place. Operation receipts share the transaction with events and links.
+A repeated operation returns its original result. A failed write rolls back
+the entire batch.
+
+Workspace schema 2 adds groups, a single bookmark per project and an
+immutable text version for each current decision. Version 1 remains readable
+until the first thought mutation installs the additional tables in its
+transaction. Filing and its Undo move unfinished edits with the thought.
+Only uninterrupted filing changes advance the expected revision automatically.
+When the base text version still matches, the writer can keep draft text and
+adopt current metadata. Other conflicts retain the option to copy the text.
+Draft writes check both project IDs inside the write transaction so a late
+first write cannot recreate private material after permanent deletion.
+
+Relinking or deleting a desktop reference records pending cleanup in the
+workspace operation log in the same transaction. The managed host replays
+small batches at startup and periodically. The desktop app removes the
+grant before the binding and echoes the retirement frame on success.
+Only a matching instance, project and binding can clear the pending record.
+
+
+Archiving clears the bookmark and reminder. Ordinary restoration keeps
+both clear. Undo checks every affected revision before restoring prior state.
+
+A scheduled reminder stores an absolute instant. The workspace evaluates it
+locally on entry, while open and after the window regains focus. Next visit
+stores the project entry UUID at save time. A later entry has a different
+UUID. Refreshing the board or opening a dialog keeps the original UUID.
+Next visit stays in-app. When Scheduled notifications is enabled, the managed
+host checks active scheduled reminders every five seconds, even when the
+Windows shell is in the tray. It coalesces newly due reminders into one
+`scheduled_reminder` control frame with an instance ID and sequence number.
+No thought text or project identifiers cross the pipe. The shell attempts a
+generic toast once per sequence. A fresh session skips past deadlines. The
+in-app list still shows missed reminders.
 
 ## Distributed tracing
 

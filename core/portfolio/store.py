@@ -13,13 +13,19 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from clients.github_client import GitHubItemIdentity, GitHubOpenKind, is_github_item_url, is_github_repository_slug
 from core.persistence_schema import validate_versioned_schema
 from core.portfolio.demo import build_portfolio
 from core.portfolio.models import (
     MAX_LINK_REVISION,
+    Arrangement,
+    ManageProject,
+    StarActivity,
+    LocalProjectCreate,
+    RepositoryAttachment,
+    WorkspaceProject,
     OPEN_WORK_KINDS,
     OPEN_WORK_PREVIEW_SIZE,
     OpenWorkCoverage,
@@ -81,6 +87,7 @@ from core.portfolio.project_choices import (
     WaitingChoice,
 )
 from core.portfolio.project_library import matches, ordered_page
+from core.portfolio.workspace import archive_generation, initialize_management, initialize_workspace, reference_event, validate_workspace
 
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
@@ -489,6 +496,13 @@ class PortfolioConflictError(PortfolioStoreError):
     """The requested change conflicts with a saved Portfolio record."""
 
 
+class RepositoryOwnedError(PortfolioConflictError):
+    def __init__(self, owner_id: str, archived: bool) -> None:
+        self.owner_id = owner_id
+        self.archived = archived
+        super().__init__("Repository already belongs to a project.")
+
+
 class PortfolioProjectNotFoundError(PortfolioStoreError):
     """The requested project is absent from this scope."""
 
@@ -527,12 +541,14 @@ class IssueTarget:
     identity: GitHubItemIdentity
     title: str
     retry_at: datetime | None
+    generation: int = 0
 
 
 @dataclass(frozen=True)
 class RefreshTarget:
     repository: PortfolioRepository
     github_id: int | None
+    generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -621,6 +637,9 @@ class PortfolioStore:
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._lock = threading.Lock()
+        self.workspace_host = False
+        self.recovery = None
+        self.document_bridge = None
         self._connection: sqlite3.Connection | None = connection
         try:
             connection.row_factory = sqlite3.Row
@@ -680,7 +699,7 @@ class PortfolioStore:
                     status TEXT, reference_id TEXT, position INTEGER, was_start INTEGER, was_waiting INTEGER,
                     PRIMARY KEY (partition, pin_id)
                 )""")
-                if version != _SCHEMA_VERSION:
+                if version not in (_SCHEMA_VERSION, 14):
                     conn.execute(
                         """INSERT INTO schema_versions(domain, version) VALUES ('portfolio', ?)
                             ON CONFLICT(domain) DO UPDATE SET version = excluded.version""",
@@ -697,8 +716,8 @@ class PortfolioStore:
         version = validate_versioned_schema(
             connection,
             domain="portfolio",
-            version=_SCHEMA_VERSION,
-            legacy_versions=frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}),
+            version=14,
+            legacy_versions=frozenset(range(1, 14)),
             tables=_TABLE_NAMES,
             optional_tables={
                 "portfolio_pin_receipts": (),
@@ -710,6 +729,14 @@ class PortfolioStore:
             },
             error_type=PortfolioStoreError,
         )
+        try:
+            workspace = validate_workspace(connection)
+            if version == 14 and not workspace:
+                raise PortfolioStoreError("Converted workspace is missing.")
+            if workspace is not None and version not in (_SCHEMA_VERSION, 14):
+                raise PortfolioStoreError("Workspace requires a current Portfolio schema.")
+        except RuntimeError as exc:
+            raise PortfolioStoreError(str(exc)) from exc
         expected_schema = dict(_OWNED_SCHEMA)
         if version is not None and version >= 3:
             expected_schema["portfolio_pin_receipts"] = _PIN_RECEIPT_SCHEMA
@@ -966,8 +993,13 @@ class PortfolioStore:
                                 source=source, available=available, url=url, pin_completed=row["pin_status"] == "done")
 
     @staticmethod
-    def _create_pin_reference(conn: sqlite3.Connection, pin: sqlite3.Row) -> str:
-        reference_id = str(uuid4())
+    def _create_pin_reference(conn: sqlite3.Connection, pin: sqlite3.Row, *, seed: bool = False) -> str:
+        if seed:
+            # Rehearsal and the actual upgrade must produce the same missing Desk alias.
+            identity = json.dumps([pin["partition"], pin["project_id"], pin["id"]])
+            reference_id = str(uuid5(NAMESPACE_URL, "apex:desk:pin:" + identity))
+        else:
+            reference_id = str(uuid4())
         title = (pin["anchor_title"] or pin["text"])[:512]
         conn.execute(
             "INSERT INTO portfolio_references VALUES (?, ?, ?, ?, 'pin', ?)",
@@ -1014,7 +1046,7 @@ class PortfolioStore:
         ):
             keys = pin["partition"], pin["project_id"]
             identity = (*keys, pin["id"])
-            ref = assigned.get(identity) or saved.get(identity) or cls._create_pin_reference(conn, pin)
+            ref = assigned.get(identity) or saved.get(identity) or cls._create_pin_reference(conn, pin, seed=True)
             placements[keys][ref] = None
         conn.executemany(
             "INSERT INTO portfolio_desk_items VALUES (?, ?, ?, ?)",
@@ -1218,7 +1250,7 @@ class PortfolioStore:
         return resolved, created
 
     def place_project_desk(
-        self, scope: PortfolioScope, project_id: str, payload: ProjectDeskPlacementRequest,
+        self, scope: PortfolioScope, project_id: str, payload: ProjectDeskPlacementRequest, visit=None,
     ) -> dict:
         keys = scope, project_id
         with self.project_transaction(*keys, write=True) as conn:
@@ -1234,13 +1266,15 @@ class PortfolioStore:
             waiting = resolved[0] if payload.role == "waiting" else current["waiting_reference_id"]
             if not additions and (start, waiting) == (current["start_here_id"], current["waiting_reference_id"]):
                 return self._desk_snapshot(conn, *keys)
+            for ref in additions:
+                reference_event(conn, keys, visit, "place", ref, datetime.now(UTC).isoformat())
             ordered[index:index] = additions
             return self._commit_desk(conn, keys, current, ordered, start, waiting, created)
 
     def update_project_desk(
         self, scope: PortfolioScope, project_id: str, *, revision: int, desk_revision: int,
         items: list[str], start_here_id: str | None, waiting_id: str | None, pin_id: str | None = None,
-        github_item_id: str | None = None,
+        github_item_id: str | None = None, visit=None,
     ) -> dict:
         keys = scope, project_id
         with self.project_transaction(*keys, write=True) as conn:
@@ -1260,6 +1294,9 @@ class PortfolioStore:
                 if all(refs[ref] != (source.kind, source.id) for ref in items):
                     extra, created = self._resolve_desk_sources(conn, keys, refs, placed, [source])
                     ordered.extend(extra)
+            for ref in set(ordered) ^ set(placed):
+                reference_event(conn, keys, visit, "place" if ref in ordered else "unplace", ref,
+                                datetime.now(UTC).isoformat())
             return self._commit_desk(conn, keys, current, ordered, start_here_id, waiting_id, created)
 
     def _commit_desk(
@@ -1672,17 +1709,74 @@ class PortfolioStore:
                     source = LocalFileSource.model_validate_json(row["source_value"])
             return AttachmentContext(revision=self._home_revision(conn, scope), source=source)
 
+    @staticmethod
+    def _file_binding(conn, keys, reference_id):
+        row = conn.execute("""SELECT source_value FROM portfolio_references
+            WHERE (partition,project_id,id)=(?,?,?) AND source_kind='local_file'""",
+            (*keys, reference_id)).fetchone()
+        return LocalFileSource.model_validate_json(row[0]).binding_id if row else None
+
+    @staticmethod
+    def _queue_retirement(conn, scope, project_id, binding):
+        if not binding or scope != "production" or not validate_workspace(conn):
+            return
+        if conn.execute("""SELECT 1 FROM portfolio_references WHERE partition=? AND project_id=?
+            AND source_kind='local_file' AND json_extract(source_value,'$.binding_id')=?""",
+            (scope, project_id, binding)).fetchone():
+            return
+        # Binding IDs are immutable. Namespace these receipts separately from client UUIDs.
+        payload = json.dumps([project_id, binding])
+        conn.execute("""INSERT OR IGNORE INTO workspace_operations VALUES
+            ('production',?,'retire_binding',?,?)""",
+            ("retire:" + binding, sha256(payload.encode()).digest(), payload))
+
+    def retry_retirements(self, after=""):
+        with self._transaction() as conn:
+            if not validate_workspace(conn):
+                return None
+            rows = conn.execute("""SELECT operation_id,result FROM workspace_operations
+                WHERE partition='production' AND kind='retire_binding' AND operation_id>?
+                ORDER BY operation_id LIMIT 8""", (after,)).fetchall()
+        for _, payload in rows:
+            project, binding = json.loads(payload)
+            self._retire_binding("production", project, binding)
+        return rows[-1][0] if len(rows) == 8 else None
+
+    def acknowledge_retirement(self, project, binding):
+        with self._transaction(write=True) as conn:
+            if validate_workspace(conn):
+                conn.execute("""DELETE FROM workspace_operations WHERE partition='production'
+                    AND kind='retire_binding' AND operation_id=? AND result=?""",
+                    ("retire:" + binding, json.dumps([project, binding])))
+
+    def _retire_binding(self, scope, project_id, binding):
+        bridge = self.document_bridge
+        if scope != "production" or not binding or not bridge or not bridge.retire:
+            return
+        with self._transaction() as conn:
+            if conn.execute("""SELECT 1 FROM portfolio_references WHERE partition=? AND project_id=?
+                AND source_kind='local_file' AND json_extract(source_value,'$.binding_id')=?""",
+                (scope, project_id, binding)).fetchone():
+                return
+        bridge.retire(project_id, binding)
+
     def save_reference(
-        self, scope: PortfolioScope, project_id: str, change: ReferenceWrite, reference_id: str | None = None,
+        self, scope: PortfolioScope, project_id: str, change: ReferenceWrite, reference_id: str | None = None, *, visit=None,
     ) -> ProjectReference:
         with self._transaction(write=True) as conn:
             self._check_home_revision(conn, scope, change.expected_revision)
             self._require_project(conn, scope, project_id, tracked=True)
             keys = (scope, project_id)
+            binding = self._file_binding(conn, keys, reference_id) if reference_id else None
             source = change.source
             if isinstance(source, LinkSource):
                 value, default_title = source.locator, source.default_title
             elif isinstance(source, LocalFileSource):
+                if scope == "production" and validate_workspace(conn) and conn.execute(
+                    "SELECT 1 FROM workspace_operations WHERE partition=? AND operation_id=?",
+                    (scope, "retire:" + source.binding_id),
+                ).fetchone():
+                    raise PortfolioConflictError("Choose the file again.")
                 value, default_title = source.model_dump_json(), source.filename
                 if reference_id is not None:
                     existing_file = conn.execute(
@@ -1722,6 +1816,12 @@ class PortfolioStore:
                 ).fetchone()[0] == 2:
                     raise PortfolioConflictError("That pin is already on the Desk.")
             title = change.title or default_title[:512]
+            action = "save" if reference_id is None else "change"
+            if reference_id and conn.execute(
+                "SELECT 1 FROM portfolio_references WHERE (partition,project_id,id,title,source_kind,source_value) = (?,?,?,?,?,?)",
+                (*keys, reference_id, title, source.kind, value),
+            ).fetchone():
+                action = None
             if reference_id is None:
                 # A retry of the same picker selection must never create a second row.
                 reference_id = source.binding_id if isinstance(source, LocalFileSource) else str(uuid4())
@@ -1744,12 +1844,17 @@ class PortfolioStore:
                         WHERE (partition, project_id, id) = (?, ?, ?)""",
                     (title, source.kind, value, *keys, reference_id),
                 )
+            if action:
+                reference_event(conn, keys, visit, action, reference_id, datetime.now(UTC).isoformat())
             self._advance_home_revision(conn, scope)
-            return self._reference(conn.execute(
+            result = self._reference(conn.execute(
                 f"{_REFERENCE_ROWS} WHERE (ref.partition, ref.project_id, ref.id) = (?, ?, ?)", (*keys, reference_id),
             ).fetchone())
+            self._queue_retirement(conn, scope, project_id, binding)
+        self._retire_binding(scope, project_id, binding)
+        return result
 
-    def delete_reference(self, scope: PortfolioScope, project_id: str, reference_id: str, expected_revision: int) -> None:
+    def delete_reference(self, scope: PortfolioScope, project_id: str, reference_id: str, expected_revision: int, *, visit=None) -> None:
         with self._transaction(write=True) as conn:
             self._check_home_revision(conn, scope, expected_revision)
             self._require_project(conn, scope, project_id, tracked=True)
@@ -1766,8 +1871,12 @@ class PortfolioStore:
                 (*keys, reference_id),
             ).rowcount:
                 self._advance_desk(conn, keys)
+            binding = self._file_binding(conn, keys, reference_id)
+            reference_event(conn, keys, visit, "delete", reference_id, datetime.now(UTC).isoformat())
             conn.execute("DELETE FROM portfolio_references WHERE (partition, project_id, id) = (?, ?, ?)", (*keys, reference_id))
             self._advance_home_revision(conn, scope)
+            self._queue_retirement(conn, scope, project_id, binding)
+        self._retire_binding(scope, project_id, binding)
 
     def read(
         self, scope: PortfolioScope, *, mode: PortfolioMode, now: datetime, include_inactive: bool = False,
@@ -1984,6 +2093,271 @@ class PortfolioStore:
         conn.execute("INSERT INTO portfolio_desks(partition, project_id) VALUES (?, ?)", (scope, project_id))
         PortfolioStore._advance_home_revision(conn, scope)
 
+    @staticmethod
+    def _require_workspace(conn: sqlite3.Connection, scope: PortfolioScope) -> None:
+        initialize_workspace(conn)
+        if conn.execute(
+            """SELECT 1 FROM portfolio_projects p LEFT JOIN workspace_projects w
+                ON (p.partition,p.id)=(w.partition,w.project_id)
+                WHERE p.partition=? AND (w.project_id IS NULL OR p.tracked != (w.placement!='archived')) LIMIT 1""",
+            (scope,),
+        ).fetchone():
+            raise PortfolioConflictError("Review legacy projects before using this workspace.")
+
+    @staticmethod
+    def _move_slots(conn, scope, current, target):
+        # Vacate every occupied slot before assigning the new order. Focus positions are bounded.
+        offset = len(current) + max(position for _, position in current.values())
+        conn.executemany(
+            "UPDATE workspace_projects SET placement='deck',position=? WHERE partition=? AND project_id=?",
+            [(offset + i, scope, identity) for i, identity in enumerate(current)],
+        )
+        conn.executemany(
+            """UPDATE workspace_projects SET placement=?, position=?, revision=revision+?
+               WHERE partition=? AND project_id=?""",
+            [(*slot, int(slot != current[identity]), scope, identity) for identity, slot in target.items()],
+        )
+
+    @staticmethod
+    def _change_placement(conn, scope, project, request):
+        current = {row[0]: (row[1], row[2]) for row in conn.execute(
+            "SELECT project_id,placement,position FROM workspace_projects WHERE partition=? ORDER BY position",
+            (scope,),
+        )}
+        groups = {group: [key for key, slot in current.items() if slot[0] == group]
+                  for group in ("focus", "deck", "archived")}
+        restoring = request.action == "restore"
+        if restoring != (project in groups["archived"]):
+            raise PortfolioConflictError("Placement changed.")
+        groups[current[project][0]].remove(project)
+        if restoring:
+            groups["deck" if groups["focus"] else "focus"].insert(0, project)
+        else:
+            groups["archived"].insert(0, project)
+            if not groups["focus"] and groups["deck"]:
+                if request.replacement not in groups["deck"]:
+                    raise PortfolioConflictError("Choose a replacement from the deck.")
+                groups["deck"].remove(request.replacement)
+                groups["focus"].append(request.replacement)
+            elif request.replacement:
+                raise PortfolioConflictError("No replacement needed.")
+            conn.execute("UPDATE portfolio_notion_sources SET refresh_id=NULL WHERE partition=? AND project_id=?",
+                         (scope, project))
+        target = {key: (place, index) for place, ids in groups.items() for index, key in enumerate(ids)}
+        PortfolioStore._move_slots(conn, scope, current, target)
+        conn.execute("UPDATE portfolio_projects SET tracked=? WHERE partition=? AND id=?", (restoring, scope, project))
+
+    def project_logo(self, scope: PortfolioScope, project: str) -> str | None:
+        with self._transaction() as conn:
+            self._require_project(conn, scope, project)
+            if (validate_workspace(conn) or 0) < 3:
+                return None
+            row = conn.execute("SELECT pixels FROM workspace_logos WHERE partition=? AND project_id=?",
+                               (scope, project)).fetchone()
+            return row[0].hex() if row else None
+
+    def manage_project(self, scope: PortfolioScope, project: str, request: ManageProject, now: datetime) -> int:
+        with self._transaction(write=True) as conn:
+            self._require_workspace(conn, scope)
+            initialize_management(conn)
+            digest = sha256((project + ":" + request.model_dump_json(exclude_unset=True)).encode()).digest()
+            operation = scope, str(request.operation_id)
+            receipt = conn.execute("SELECT * FROM workspace_operations WHERE partition=? AND operation_id=?",
+                                   operation).fetchone()
+            if receipt:
+                if receipt["kind"] != "manage" or receipt["digest"] != digest:
+                    raise PortfolioConflictError("Operation already used.")
+                return int(receipt["result"])
+            self._check_home_revision(conn, scope, request.expected_revision)
+            key = scope, project
+            row = conn.execute("SELECT * FROM workspace_projects WHERE partition=? AND project_id=?", key).fetchone()
+            if not row or row["revision"] != request.project_revision:
+                raise PortfolioConflictError("Project changed.")
+            action = request.action
+            stamp = now.astimezone(UTC).isoformat()
+            if action in ("archive", "restore"):
+                self._change_placement(conn, scope, project, request)
+            elif action == "edit":
+                if row["placement"] == "archived":
+                    raise PortfolioConflictError("Archived projects are read-only.")
+                conn.execute("UPDATE portfolio_projects SET name=? WHERE partition=? AND id=?", (request.name, *key))
+                color = request.color if "color" in request.model_fields_set else row["color"]
+                conn.execute("""UPDATE workspace_projects SET color=?,revision=revision+1
+                    WHERE partition=? AND project_id=?""", (color, *key))
+                if "logo" in request.model_fields_set:
+                    conn.execute("DELETE FROM workspace_logos WHERE partition=? AND project_id=?", key)
+                    if request.logo:
+                        conn.execute("INSERT INTO workspace_logos VALUES (?,?,?)", (*key, bytes.fromhex(request.logo)))
+            else:
+                if (action == "complete") == bool(row["completed_at"]):
+                    raise PortfolioConflictError("Completion changed.")
+                conn.execute("""UPDATE workspace_projects SET completed_at=?,revision=revision+1
+                    WHERE partition=? AND project_id=?""", (stamp if action == "complete" else None, *key))
+            if action != "edit":
+                conn.execute("INSERT INTO workspace_milestones VALUES (?,?,?,?,?)",
+                             (*key, operation[1], action, stamp))
+            revision = self._advance_home_revision(conn, scope)
+            conn.execute("INSERT INTO workspace_operations VALUES (?,?,'manage',?,?)",
+                         (*operation, digest, str(revision)))
+            return revision
+
+    def arrange_workspace(self, scope: PortfolioScope, request: Arrangement) -> int:
+        with self._transaction(write=True) as conn:
+            self._require_workspace(conn, scope)
+            digest = sha256(request.model_dump_json().encode()).digest()
+            key = scope, str(request.operation_id)
+            receipt = conn.execute(
+                "SELECT * FROM workspace_operations WHERE partition=? AND operation_id=?", key,
+            ).fetchone()
+            if receipt:
+                if receipt["kind"] != "arrange" or receipt["digest"] != digest:
+                    raise PortfolioConflictError("Operation already used.")
+                return int(receipt["result"])
+            self._check_home_revision(conn, scope, request.expected_revision)
+            current = {row[0]: (row[1], row[2]) for row in conn.execute(
+                "SELECT project_id,placement,position FROM workspace_projects WHERE partition=? AND placement!='archived'",
+                (scope,),
+            )}
+            target = {identity: (place, position) for place in ("focus", "deck")
+                      for position, identity in enumerate(getattr(request, place))}
+            if target.keys() != current.keys():
+                raise PortfolioConflictError("The live project list changed.")
+            revision = request.expected_revision
+            if current != target:
+                self._move_slots(conn, scope, current, target)
+                revision = self._advance_home_revision(conn, scope)
+            conn.execute("INSERT INTO workspace_operations VALUES (?,?,'arrange',?,?)", (*key, digest, str(revision)))
+            return revision
+
+    @staticmethod
+    def _star_activity(conn: sqlite3.Connection, scope: PortfolioScope, now: datetime) -> dict[str, StarActivity]:
+        if now.utcoffset() is None:
+            raise ValueError("Expected a timezone-aware clock.")
+        # A pin alias already has a thought. Only deliberate references contribute another object.
+        rows = conn.execute("""
+            WITH objects AS (
+                SELECT project_id, 1-archived AS active FROM workspace_thoughts
+                    WHERE partition=:scope AND project_id IS NOT NULL
+                UNION ALL
+                SELECT project_id, 0 FROM portfolio_references WHERE partition=:scope AND source_kind!='pin'
+            ), changes AS (
+                SELECT t.project_id, max(0, julianday(:now)-julianday(v.saved_at)) AS age
+                FROM workspace_versions v JOIN workspace_thoughts t
+                  ON (v.partition,v.thought_id)=(t.partition,t.id)
+                WHERE t.partition=:scope AND t.project_id IS NOT NULL AND v.saved_at IS NOT NULL
+            ), activity AS (
+                SELECT project_id, min(age) AS recent,
+                    count(DISTINCT CASE WHEN age<56 THEN CAST(age/7 AS INTEGER) END) AS weeks
+                FROM changes GROUP BY project_id
+            )
+            SELECT project_id,count(*) AS saved,sum(active) AS active,coalesce(recent,60) AS days_since_edit,
+                coalesce(weeks,0) AS weeks FROM objects LEFT JOIN activity USING(project_id) GROUP BY project_id
+            """, {"scope": scope, "now": now.astimezone(UTC).isoformat()})
+        return {row["project_id"]: StarActivity(**{k: row[k] for k in row.keys() if k != "project_id"}) for row in rows}
+
+    def workspace_projects(self, scope: PortfolioScope, now: datetime | None = None) -> tuple[int, list[WorkspaceProject]]:
+        with self._transaction() as conn:
+            if validate_workspace(conn) is None:
+                if conn.execute("SELECT 1 FROM portfolio_projects WHERE partition=?", (scope,)).fetchone():
+                    raise PortfolioConflictError("Review legacy projects before using this workspace.")
+                return self._home_revision(conn, scope), []
+            self._require_workspace(conn, scope)
+            rows = conn.execute(
+                """SELECT p.id,p.name,w.placement,w.position,w.color,w.completed_at,w.revision
+                   FROM workspace_projects w JOIN portfolio_projects p
+                     ON (p.partition,p.id)=(w.partition,w.project_id)
+                   WHERE w.partition=? ORDER BY CASE placement WHEN 'focus' THEN 0 WHEN 'deck' THEN 1 ELSE 2 END,
+                     position""", (scope,),
+            )
+            activity = self._star_activity(conn, scope, now or datetime.now(UTC))
+            bookmarks = {}
+            if validate_workspace(conn) >= 2:
+                bookmarks = dict(conn.execute(
+                    """SELECT d.bookmark_project,v.text FROM workspace_details d
+                       JOIN workspace_thoughts t ON (t.partition,t.id)=(d.partition,d.thought_id)
+                       JOIN workspace_versions v ON (v.partition,v.thought_id,v.version)=(t.partition,t.id,t.text_version)
+                       WHERE d.partition=? AND d.bookmark_project=t.project_id AND t.archived=0""", (scope,),
+                ))
+            return self._home_revision(conn, scope), [
+                WorkspaceProject(**dict(row), activity=activity.get(row["id"], StarActivity()),
+                                 bookmark=bookmarks[row["id"]].split("\n", 1)[0] if row["id"] in bookmarks else None)
+                for row in rows
+            ]
+
+    def create_local_project(self, scope: PortfolioScope, request: LocalProjectCreate) -> WorkspaceProject:
+        with self._transaction(write=True) as conn:
+            self._require_workspace(conn, scope)
+            digest = sha256(request.model_dump_json().encode()).digest()
+            key = (scope, str(request.operation_id))
+            receipt = conn.execute(
+                "SELECT * FROM workspace_operations WHERE partition=? AND operation_id=?", key,
+            ).fetchone()
+            if receipt:
+                if receipt["kind"] != "project" or receipt["digest"] != digest:
+                    raise PortfolioConflictError("Operation already used.")
+                return WorkspaceProject.model_validate_json(receipt["result"])
+            live = conn.execute(
+                "SELECT 1 FROM workspace_projects WHERE partition=? AND placement!='archived' LIMIT 1", (scope,),
+            ).fetchone()
+            if live:
+                # Stage existing positions above their old range to avoid transient collisions.
+                offset = conn.execute(
+                    "SELECT COALESCE(MAX(position),0)+2 FROM workspace_projects WHERE partition=? AND placement='deck'",
+                    (scope,),
+                ).fetchone()[0]
+                for delta in (offset, 1 - offset):
+                    conn.execute(
+                        "UPDATE workspace_projects SET position=position+? WHERE partition=? AND placement='deck'",
+                        (delta, scope),
+                    )
+            project = WorkspaceProject(
+                id=str(uuid4()), name=request.name, color=request.color, placement="deck" if live else "focus",
+                position=0, completed_at=None, revision=1,
+            )
+            self._insert_project(conn, scope, project.id, project.name)
+            conn.execute(
+                """INSERT INTO workspace_projects(partition,project_id,placement,position,color)
+                   VALUES (?,?,?,0,?)""", (scope, project.id, project.placement, project.color),
+            )
+            conn.execute("INSERT INTO workspace_operations VALUES (?,?,'project',?,?)",
+                         (*key, digest, project.model_dump_json()))
+            return project
+
+    def workspace_repositories(self, scope: PortfolioScope, project_id: str) -> list[PortfolioRepository]:
+        with self.project_transaction(scope, project_id) as conn:
+            if not self._workspace_owner(conn, scope, project_id):
+                raise PortfolioConflictError("Review legacy projects before using this workspace.")
+            return self._read_projects(conn, scope, include_inactive=False, project_id=project_id)[0].repositories
+
+    def attach_repository(self, scope: PortfolioScope, project_id: str, request: RepositoryAttachment) -> str:
+        with self.project_transaction(scope, project_id, write=True) as conn:
+            self._require_workspace(conn, scope)
+            owners = conn.execute(
+                """SELECT r.id,r.project_id,p.tracked FROM portfolio_repositories r JOIN portfolio_projects p
+                   ON (p.partition,p.id)=(r.partition,r.project_id)
+                   WHERE r.partition=? AND (r.enrollment_slug=? OR r.canonical_slug=? COLLATE NOCASE)""",
+                (scope, request.repository, request.repository),
+            ).fetchall()
+            for owner in owners:
+                if owner["project_id"] != project_id:
+                    raise RepositoryOwnedError(owner["project_id"], not owner["tracked"])
+            if owners:
+                return owners[0]["id"]
+            if conn.execute(
+                "SELECT 1 FROM portfolio_repositories WHERE partition=? AND project_id=? LIMIT 1",
+                (scope, project_id),
+            ).fetchone():
+                raise PortfolioConflictError("This project already has a repository.")
+            repository_id = str(uuid4())
+            conn.execute(
+                "INSERT INTO portfolio_repositories(partition,id,project_id,enrollment_slug) VALUES (?,?,?,?)",
+                (scope, repository_id, project_id, request.repository),
+            )
+            conn.execute("UPDATE workspace_projects SET revision=revision+1 WHERE partition=? AND project_id=?",
+                         (scope, project_id))
+            self._advance_home_revision(conn, scope)
+            return repository_id
+
     def enroll(self, scope: PortfolioScope, request: PortfolioEnrollment) -> PortfolioProject:
         with self._transaction(write=True) as conn:
             existing = conn.execute(
@@ -1997,6 +2371,8 @@ class PortfolioStore:
                 if existing["name"] != request.name:
                     raise PortfolioConflictError("Repository already belongs to a Portfolio project.")
                 project_id = existing["id"]
+                if self._workspace_owner(conn, scope, project_id):
+                    self._require_project(conn, scope, project_id, tracked=True)
                 restored = conn.execute(
                     "UPDATE portfolio_projects SET tracked = 1 WHERE partition = ? AND id = ? AND tracked = 0",
                     (scope, project_id),
@@ -2004,6 +2380,10 @@ class PortfolioStore:
                 if restored.rowcount:
                     self._advance_home_revision(conn, scope)
             else:
+                if validate_workspace(conn) and conn.execute(
+                    "SELECT 1 FROM workspace_projects WHERE partition=? LIMIT 1", (scope,),
+                ).fetchone():
+                    raise PortfolioConflictError("Create a workspace project before linking a repository.")
                 project_id = str(uuid4())
                 self._insert_project(conn, scope, project_id, request.name)
                 conn.execute(
@@ -2013,8 +2393,16 @@ class PortfolioStore:
                 )
             return self._read_projects(conn, scope, include_inactive=True, project_id=project_id)[0]
 
+    @staticmethod
+    def _workspace_owner(conn, scope, project_id):
+        return validate_workspace(conn) and conn.execute(
+            "SELECT 1 FROM workspace_projects WHERE partition=? AND project_id=?", (scope, project_id),
+        ).fetchone()
+
     def update(self, scope: PortfolioScope, project_id: str, request: PortfolioProjectPatch) -> PortfolioProject:
         with self._transaction(write=True) as conn:
+            if self._workspace_owner(conn, scope, project_id):
+                raise PortfolioConflictError("Manage this project in Projects.")
             cursor = conn.execute(
                 """UPDATE portfolio_projects
                     SET name = COALESCE(?, name), tracked = COALESCE(?, tracked), focus = COALESCE(?, focus)
@@ -2082,7 +2470,7 @@ class PortfolioStore:
         pin_id = str(request.id)
         digest = _pin_digest(pin_id, project_id, request.item_id, request.text, request.status)
         with self._transaction(write=True) as conn:
-            self._require_project(conn, scope, project_id)
+            self._require_project(conn, scope, project_id, tracked=bool(self._workspace_owner(conn, scope, project_id)))
             if request.item_id is not None and conn.execute(
                 "SELECT 1 FROM portfolio_items WHERE partition = ? AND project_id = ? AND id = ?",
                 (scope, project_id, request.item_id),
@@ -2193,6 +2581,9 @@ class PortfolioStore:
         self, scope: PortfolioScope, pin_id: str, request: PortfolioPinPatch, *, now: datetime,
     ) -> PortfolioPin:
         with self._transaction(write=True) as conn:
+            pin = self._pin_row(conn, scope, pin_id)
+            if pin and self._workspace_owner(conn, scope, pin["project_id"]):
+                self._require_project(conn, scope, pin["project_id"], tracked=True)
             if request.status == "done":
                 raise PortfolioConflictError("Complete the pin with the current Desk and project revisions.")
             # SQLite's integer affinity compares decimal parameters without a Python int64 packing limit.
@@ -2208,6 +2599,9 @@ class PortfolioStore:
 
     def delete_pin(self, scope: PortfolioScope, pin_id: str, expected_revision: int) -> None:
         with self._transaction(write=True) as conn:
+            pin = self._pin_row(conn, scope, pin_id)
+            if pin and self._workspace_owner(conn, scope, pin["project_id"]):
+                self._require_project(conn, scope, pin["project_id"], tracked=True)
             deleted = conn.execute(
                 "DELETE FROM portfolio_pins WHERE partition = ? AND id = ? AND revision = ?",
                 (scope, pin_id, str(expected_revision)),
@@ -2310,6 +2704,7 @@ class PortfolioStore:
                     WHERE (i.partition, i.project_id, i.id) = (?, ?, ?) AND i.kind = 'issue' AND p.tracked""",
                 (scope, project_id, item_id),
             ).fetchone()
+            generation = archive_generation(conn, scope, project_id)
         if row is None:
             raise PortfolioRepositoryNotFoundError("Tracked issue was not found.")
         if not is_github_item_url(row["url"], row["slug"], "issue"):
@@ -2318,7 +2713,7 @@ class PortfolioStore:
         return IssueTarget(
             row["repository_id"], row["github_id"], row["slug"], row["link_revision"],
             int(identity.url.rsplit("/", 1)[1]), identity, row["title"],
-            datetime.fromisoformat(row["retry_at"]) if row["retry_at"] else None,
+            datetime.fromisoformat(row["retry_at"]) if row["retry_at"] else None, generation,
         )
 
     def refresh_target(
@@ -2326,7 +2721,7 @@ class PortfolioStore:
     ) -> RefreshTarget:
         with self._transaction() as conn:
             row = conn.execute(
-                f"""SELECT {_REPOSITORY_FIELDS}, r.github_id
+                f"""SELECT {_REPOSITORY_FIELDS}, r.github_id, r.project_id AS owner
                     FROM portfolio_repositories r
                     JOIN portfolio_projects p ON (p.partition, p.id) = (r.partition, r.project_id)
                     WHERE r.partition = ? AND r.id = ? AND p.tracked""",
@@ -2335,6 +2730,7 @@ class PortfolioStore:
             if row is None:
                 raise PortfolioRepositoryNotFoundError("Tracked Portfolio repository was not found.")
             values = dict(row)
+            generation = archive_generation(conn, scope, values.pop("owner"))
             github_id = values.pop("github_id")
             if include_open_work:
                 previews = self._open_previews(
@@ -2343,7 +2739,7 @@ class PortfolioStore:
                 )
                 if repository_id in previews:
                     values["open_work"] = previews[repository_id]
-            return RefreshTarget(PortfolioRepository.model_validate(values), github_id)
+            return RefreshTarget(PortfolioRepository.model_validate(values), github_id, generation)
 
     def rate_limit_until(self, scope: PortfolioScope) -> datetime | None:
         with self._transaction() as conn:
@@ -2351,7 +2747,7 @@ class PortfolioStore:
             return datetime.fromisoformat(retry_at) if retry_at else None
 
     def save_refresh(
-        self, scope: PortfolioScope, repository_id: str, observation: RefreshObservation,
+        self, scope: PortfolioScope, repository_id: str, observation: RefreshObservation, *, generation: int = 0,
     ) -> PortfolioRepository:
         identity = observation.identity
         status, reason, retry_at = observation.status, observation.reason_code, observation.retry_at
@@ -2361,7 +2757,9 @@ class PortfolioStore:
                     FROM portfolio_repositories WHERE partition = ? AND id = ?""",
                 (scope, repository_id),
             ).fetchone()
-            if row is None:
+            if (row is None or archive_generation(conn, scope, row["project_id"]) != generation
+                    or not conn.execute("SELECT 1 FROM portfolio_projects WHERE partition=? AND id=? AND tracked",
+                                        (scope, row["project_id"])).fetchone()):
                 raise PortfolioRepositoryNotFoundError("Portfolio repository was not found.")
 
             links_blocked = True if reason == "identity_conflict" else None
@@ -2565,10 +2963,18 @@ class PortfolioStore:
             (*keys, status, reason, _timestamp(attempt), _timestamp(usable), _timestamp(complete), _timestamp(retry)),
         )
 
+    def prepare_workspace(self, recovery, *, demo=False):
+        from core.portfolio.migration import prepare_workspace
+        prepare_workspace(self, recovery, demo=demo)
+
     def seed_synthetic(self, now: datetime) -> None:
         """Add sandbox fixtures once per enrollment, preserving local changes and dates."""
         fixtures = build_portfolio("sandbox", clock=lambda: now)
         with self._transaction(write=True) as conn:
+            if validate_workspace(conn) and conn.execute(
+                "SELECT 1 FROM workspace_projects WHERE partition='sandbox'"
+            ).fetchone():
+                return
             for project in fixtures.projects:
                 (repo,) = project.repositories
                 existing = conn.execute(

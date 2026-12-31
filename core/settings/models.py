@@ -68,6 +68,13 @@ class CloudSettings(BaseModel):
         return value
 
 
+class NotionMemory(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    root: str = Field(pattern=r"^(?:[0-9a-f]{32})?$")
+    allow_read: StrictBool
+
+
 class AgentSettings(BaseModel):
     """APEX Agent query enablement, selected model, and runtime preferences."""
 
@@ -78,6 +85,7 @@ class AgentSettings(BaseModel):
     sandbox_mode: bool = False
     allow_project_cloud: StrictBool = False
     allow_project_search: StrictBool = False
+    notion_memory: NotionMemory = Field(default_factory=lambda: NotionMemory(root="", allow_read=False))
     cloud: CloudSettings = Field(default_factory=CloudSettings)
 
     @field_validator("selected_model")
@@ -305,6 +313,7 @@ class DesktopSettings(BaseModel):
 
     launch_on_startup: StrictBool = False
     completion_notifications: StrictBool = False
+    scheduled_notifications: StrictBool = False
 
 
 class DesktopPatch(BaseModel):
@@ -314,6 +323,7 @@ class DesktopPatch(BaseModel):
 
     launch_on_startup: StrictBool | None = None
     completion_notifications: StrictBool | None = None
+    scheduled_notifications: StrictBool | None = None
 
 
 class DeviceContextSettings(BaseModel):
@@ -353,6 +363,12 @@ class UiSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     experience: UiExperience = "portfolio"
+    remember_spotlight: StrictBool = False
+    use_last_model: StrictBool = True
+    focus_speed: Literal["cinematic", "slow"] = 'cinematic'
+    deck_speed: Literal["cinematic", "slow"] = 'slow'
+    return_speed: Literal["cinematic", "slow"] = 'cinematic'
+    switch_speed: Literal["cinematic", "slow"] = 'cinematic'
     reduced_motion: StrictBool = False
     show_backdrop: StrictBool = True
     project_layout: ProjectLayout = Field(default_factory=ProjectLayout)
@@ -364,6 +380,12 @@ class UiPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     experience: UiExperience | None = None
+    remember_spotlight: StrictBool | None = None
+    use_last_model: StrictBool | None = None
+    focus_speed: Literal["cinematic", "slow"] | None = None
+    deck_speed: Literal["cinematic", "slow"] | None = None
+    return_speed: Literal["cinematic", "slow"] | None = None
+    switch_speed: Literal["cinematic", "slow"] | None = None
     reduced_motion: StrictBool | None = None
     show_backdrop: StrictBool | None = None
     project_layout: ProjectLayout | None = None
@@ -382,7 +404,7 @@ class RuntimeSettingsSnapshot(BaseModel):
     agent_display_name: str = Field(
         default="",
         max_length=80,
-        description="Optional local display name for the APEX Agent.",
+        description="Retired local alias retained for recovery.",
     )
     features: FeaturesSettings = Field(default_factory=FeaturesSettings)
     ui: UiSettings = Field(default_factory=UiSettings)
@@ -502,6 +524,7 @@ class AgentSettingsPatch(BaseModel):
     selected_model: str | None = None
     sandbox_mode: bool | None = None
     allow_project_cloud: StrictBool | None = None
+    notion_memory: NotionMemory | None = None
     cloud: CloudSettingsPatch | None = None
 
     @field_validator("selected_model")
@@ -610,5 +633,6 @@ class SettingsResponse(BaseModel):
     load_warning: str | None = None
     dev_mode_active: bool
     demo_mode_active: bool
+    archived_retention_days: int | None = None
     github_configured: bool
     notion_configured: bool

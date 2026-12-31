@@ -18,6 +18,8 @@ fn main() {
             "desktop_visibility_state",
             "desktop_pick_project_file",
             "desktop_preview_project_file",
+            "desktop_lynx_file_permission",
+            "desktop_open_project_file",
         ]),
     ))
     .expect("failed to build the Tauri application manifest")

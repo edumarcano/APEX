@@ -110,7 +110,10 @@ class PortfolioRefreshService:
                 if not self._provider.acquire(timeout=max(0, deadline - time.monotonic())):
                     raise RefreshUnavailable()
                 try:
-                    target = self._store.issue_target(scope, project_id, item_id)
+                    current = self._store.issue_target(scope, project_id, item_id)
+                    if current.generation != target.generation:
+                        raise PortfolioConflictError("Project changed during retrieval.")
+                    target = current
                     if target.github_id is None:
                         raise PortfolioConflictError("Unverified repository.")
                     now = self._clock()
@@ -156,11 +159,13 @@ class PortfolioRefreshService:
                 return self._store.refresh_target("sandbox", repository_id).repository
             # Confirm scope before waiting for the shared provider. Recheck
             # tracking and cooldown at the point where the fetch can start.
-            self._store.refresh_target("production", repository_id, include_open_work=False)
+            admitted = self._store.refresh_target("production", repository_id, include_open_work=False)
             if not self._provider.acquire(timeout=max(0, deadline - time.monotonic())):
                 raise RefreshUnavailable()
             try:
                 target = self._store.refresh_target("production", repository_id)
+                if target.generation != admitted.generation:
+                    raise PortfolioConflictError("Project changed during refresh.")
                 started = self._clock()
                 retry_at = self._detail_outages.get((repository_id, None))
                 if retry_at and retry_at > started:
@@ -169,7 +174,7 @@ class PortfolioRefreshService:
                 if self._client is None:
                     raise RefreshUnavailable()
                 observation = self._collect(self._client, target, started, deadline)
-                return self._store.save_refresh("production", repository_id, observation)
+                return self._store.save_refresh("production", repository_id, observation, generation=target.generation)
             finally:
                 self._provider.release()
 

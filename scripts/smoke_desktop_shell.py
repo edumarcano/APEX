@@ -435,10 +435,25 @@ def _capture_failure_diagnostics(
     return captured
 
 
-def _http_json(path: str, timeout: float = 2.0) -> object:
+def _check_workspace_entry() -> None:
+    config = _http_json("/api/v1/config")
+    mode = _http_json("/api/v1/portfolio/workspace/mode")
+    if not isinstance(config, dict) or config.get("workspace_version") != 1:
+        raise SmokeFailure("Backend did not advertise workspace entry")
+    name = mode.get("mode") if isinstance(mode, dict) else None
+    if name not in ("production", "sandbox", "demo"):
+        raise SmokeFailure("Workspace mode unavailable")
+    snapshot = _http_json("/api/v1/portfolio/workspace/projects", mode=name)
+    if not isinstance(snapshot, dict) or snapshot.get("mode") != name or not isinstance(snapshot.get("projects"), list):
+        raise SmokeFailure("Workspace snapshot unavailable")
+    if name == "demo" and not snapshot["projects"]:
+        raise SmokeFailure("Missing converted demo projects")
+
+
+def _http_json(path: str, timeout: float = 2.0, *, mode: str | None = None) -> object:
     request = urllib.request.Request(
         API_ORIGIN + path,
-        headers={"Accept": "application/json"},
+        headers={"Accept": "application/json", **({"X-APEX-Portfolio-Mode": mode} if mode else {})},
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=timeout) as response:
@@ -509,9 +524,9 @@ def _run_completion_replayed(run_id: str) -> bool:
 
 
 def _conversation_agent_result(
-    conversation_id: str, agent_message_id: str, *, all_projects: bool = False,
+    conversation_id: str, agent_message_id: str, *, home_chat: bool = False,
 ) -> dict[str, object] | None:
-    query = "?project_scope=all" if all_projects else ""
+    query = "?project_scope=general&workspace=1" if home_chat else ""
     detail = _http_json(f"/api/v1/cortex/conversations/{conversation_id}{query}", timeout=10.0)
     messages = detail.get("messages") if isinstance(detail, dict) else None
     if not isinstance(messages, list):
@@ -744,7 +759,7 @@ def _run_idle_workload_scenario(
 
 def _http_sse_event_types(run_id: str, timeout: float = 15.0, *, portfolio: bool = False, after: int = 0) -> list[str]:
     request = urllib.request.Request(
-        f"{API_ORIGIN}/api/v1/cortex/runs/{run_id}/events" + ("?project_scope=all" if portfolio else ""),
+        f"{API_ORIGIN}/api/v1/cortex/runs/{run_id}/events" + ("?project_scope=general&workspace=1" if portfolio else ""),
         headers={"Accept": "text/event-stream", **({"Last-Event-ID": str(after)} if after else {})},
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -761,7 +776,7 @@ def _http_sse_event_types(run_id: str, timeout: float = 15.0, *, portfolio: bool
 
 def _wait_sse_event_type(run_id: str, expected: str, timeout: float) -> int | None:
     request = urllib.request.Request(
-        f"{API_ORIGIN}/api/v1/cortex/runs/{run_id}/events?project_scope=all",
+        f"{API_ORIGIN}/api/v1/cortex/runs/{run_id}/events?project_scope=general&workspace=1",
         headers={"Accept": "text/event-stream"},
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1603,14 +1618,16 @@ def _type_native_folder_path(path: Path, shell_pid: int, timeout: float) -> None
 
 LYNX_XPATH = "//dialog[@open and @aria-label='Lynx']"
 LYNX_DIALOG = 'dialog[open][aria-label="Lynx"]'
-PROJECT_VIEWS = {"Desk": "Desk objects", "Library": "Library", "Activity": "Project activity"}
+# Keep the report keys stable across shell versions.
+PROJECT_VIEWS = {
+    "Desk": ('button[aria-label="Library"]', 'button[aria-label="Archive"]'),
+    "Library": ('dialog[open][aria-label="Library"]', 'input[aria-label="Search Library"]'),
+    "Activity": ('.flight-title button', 'section[aria-label="Project history"]'),
+}
 
 
 def _project_view_visible(driver: WebDriver, view: str) -> bool:
-    active = driver.find(
-        "xpath", f"//nav[@aria-label='Project views']//button[@aria-current='page' and normalize-space(.)='{view}']"
-    )
-    content = driver.find("css selector", f'section[aria-label="{PROJECT_VIEWS[view]}"]')
+    active, content = (driver.find("css selector", selector) for selector in PROJECT_VIEWS[view])
     return bool(active and content and driver.is_displayed(active) and driver.is_displayed(content))
 
 
@@ -1639,13 +1656,13 @@ def _demo_answer_visible(driver: WebDriver) -> bool:
     log = driver.find("css selector", f'{LYNX_DIALOG} [role="log"]')
     if not log or not driver.is_displayed(log):
         return False
-    runs = _http_json("/api/v1/cortex/runs?project_scope=all&limit=1")
+    runs = _http_json("/api/v1/cortex/runs?project_scope=general&workspace=1&limit=1")
     if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
         return False
     run = runs[0]
     if run.get("status") != "completed":
         return False
-    message = _conversation_agent_result(run["conversation_id"], run["agent_message_id"], all_projects=True)
+    message = _conversation_agent_result(run["conversation_id"], run["agent_message_id"], home_chat=True)
     if not message or message.get("role") != "agent" or message.get("status") != "completed":
         return False
     answer = message.get("content")
@@ -1653,7 +1670,7 @@ def _demo_answer_visible(driver: WebDriver) -> bool:
 
 
 def _home_ready(driver: WebDriver, timeout: float) -> bool:
-    return _wait_for_ready_element(driver, "css selector", "header button#projects-all", timeout) is not None
+    return _wait_for_ready_element(driver, "css selector", 'button.open-general', timeout) is not None
 
 
 def _lynx_delta_visible(driver: WebDriver) -> bool:
@@ -1661,13 +1678,14 @@ def _lynx_delta_visible(driver: WebDriver) -> bool:
     return bool(log and driver.is_displayed(log) and "first streamed segment" in driver.element_text(log).lower())
 
 
-def _open_desktop_settings(driver: WebDriver, timeout: float) -> bool:
+def _open_desktop_settings(driver: WebDriver, timeout: float, *, workspace: bool = True) -> bool:
+    labels = ("launch apex at sign-in", "completion notifications") if workspace else ("startup registration", "windows notifications")
     return (
         _click_button(driver, "Settings", timeout)
-        and _click_button(driver, "App & Display", timeout, within="//nav[@aria-label='Settings categories']")
+        and _click_button(driver, "General" if workspace else "App & Display", timeout, within="//nav[@aria-label='Settings categories']")
         and driver.wait_for(
             "desktop services",
-            lambda: all(label in driver.text().casefold() for label in ("startup registration", "windows notifications")),
+            lambda: all(label in driver.text().casefold() for label in labels),
             timeout,
         )
     )
@@ -1692,14 +1710,17 @@ def _exercise_demo_navigation(driver: WebDriver, report: Report, timeout: float)
     ):
         return
     project = _wait_for_ready_element(
-        driver, "css selector", 'main section article h3 button[id^="project-row-"][aria-disabled="false"]', bound
+        driver, "css selector", 'button[data-project][data-focus="true"]', bound
     )
     if project is None:
         report.add("project_desk", "failed", "Home had no available demo project")
         return
     driver.click(project)
     for view in PROJECT_VIEWS:
-        opened = view == "Desk" or _click_button(driver, view, bound, within="//nav[@aria-label='Project views']")
+        if view == "Activity" and not _click_button(driver, "Close Library", bound):
+            report.add("project_activity", "failed", "Library could not be closed")
+            return
+        opened = view == "Desk" or _click_button(driver, "History" if view == "Activity" else view, bound)
         if not check(
             f"project_{view.lower()}",
             opened and driver.wait_for(view, lambda view=view: _project_view_visible(driver, view), bound),
@@ -1711,11 +1732,11 @@ def _exercise_demo_navigation(driver: WebDriver, report: Report, timeout: float)
     if not check(
         "settings",
         _open_desktop_settings(driver, bound)
-        and _click_button(driver, "Close settings", bound),
+        and _click_button(driver, "Close Settings", bound),
         "Settings did not open with categories or could not be closed",
     ):
         return
-    if not _click_button(driver, "Lynx", bound):
+    if not _click_button(driver, "Open Lynx", bound):
         report.add("demo_conversation", "failed", "Lynx was unavailable")
         return
     prompt = _wait_for_ready_element(
@@ -1729,7 +1750,7 @@ def _exercise_demo_navigation(driver: WebDriver, report: Report, timeout: float)
         "demo_conversation",
         _click_button(driver, "Send", bound, within=LYNX_XPATH)
         and driver.wait_for("completed demo answer", lambda: _demo_answer_visible(driver), min(90.0, timeout)),
-        "Lynx did not show the completed All projects demo answer",
+        "Lynx did not show the completed General demo answer",
     )
 
 
@@ -1759,7 +1780,7 @@ def _run_desktop_import_smoke(
             root = Path(temp_name)
         source = root / "source-profile"
         result = subprocess.run(
-            [sys.executable, str(helper), "seed", str(source)],
+            [sys.executable, str(helper), "seed", str(source), "--legacy-workspace"],
             cwd=Path(__file__).resolve().parents[1],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             timeout=min(60.0, timeout), check=False,
@@ -1862,6 +1883,9 @@ def _run_desktop_import_smoke(
         runtime = _runtime_identity(profile_root, min(180.0, timeout))
         if runtime.get("hosting_mode") != "managed":
             raise SmokeFailure("imported desktop profile did not start a managed backend")
+        if not _click_button(driver, "Upgrade workspace", min(30.0, timeout)) or not _home_ready(driver, timeout):
+            raise SmokeFailure("Imported legacy profile did not upgrade to Home")
+        _check_workspace_entry()
         _check_historical_briefing(seed["briefing_session_id"])
         verify = subprocess.run(
             [sys.executable, str(helper), "verify", str(profile_root)],
@@ -1927,6 +1951,7 @@ def _run_desktop_import_smoke(
         restarted_runtime = _runtime_identity(profile_root, min(90.0, timeout))
         if restarted_runtime.get("hosting_mode") != "managed" or restarted_runtime.get("data_root_fingerprint") != runtime.get("data_root_fingerprint"):
             raise SmokeFailure("repeat desktop launch did not reopen the imported data root")
+        _check_workspace_entry()
         _check_historical_briefing(seed["briefing_session_id"])
         report.add("historical_briefing", "passed", "Imported session, artifact and evidence loaded through GET")
         verify = subprocess.run(
@@ -2021,7 +2046,7 @@ def _capture_cortex_stream_failure(
         json.dumps(fixture.diagnostics(), ensure_ascii=False)[:8_000],
     )
     try:
-        raw_runs = _http_json("/api/v1/cortex/runs?project_scope=all&limit=10")
+        raw_runs = _http_json("/api/v1/cortex/runs?project_scope=general&workspace=1&limit=10")
     except (SmokeFailure, OSError, ValueError) as exc:
         report.add_diagnostic("cortex_stream_public_runs_error", str(exc)[:2_000])
         return
@@ -2325,6 +2350,7 @@ def _run_smoke(
                 _close_handle(stream_backend_handle)
                 stream_backend_handle = None
                 raise SmokeFailure("fixture runtime identity changed while opening its exact child process handle")
+            _check_workspace_entry()
             report.add("fixture_backend_identity", "passed", "second managed launch used its isolated profile and synthetic demo")
             if measure_idle:
                 report.measurement_metadata["application_build"] = {
@@ -2351,7 +2377,7 @@ def _run_smoke(
                     report.add("idle_cold_tray_show", "passed", "actual tray Show restored the measured non-demo window")
                 finally:
                     _close_handle(shell_handle)
-            if not _home_ready(driver, min(20.0, timeout)) or not _click_button(driver, "Lynx", min(8.0, timeout)):
+            if not _home_ready(driver, min(20.0, timeout)) or not _click_button(driver, "Open Lynx", min(8.0, timeout)):
                 report.add("cortex_stream", "failed", "Lynx was unavailable in the fixture session")
             else:
                 prompt_selector = f'{LYNX_DIALOG} textarea[aria-label^="Ask "]:not([readonly])'
@@ -2387,7 +2413,7 @@ def _run_smoke(
                             )
                             report.add("cortex_stream", "failed", "demo fixture did not produce an incremental delta visible in the native WebView")
                         else:
-                            running = _http_json("/api/v1/cortex/runs?project_scope=all&status=running&limit=5")
+                            running = _http_json("/api/v1/cortex/runs?project_scope=general&workspace=1&status=running&limit=5")
                             run_id = next((item.get("id") for item in running if isinstance(item, dict) and isinstance(item.get("id"), str)), None) if isinstance(running, list) else None
                             if run_id is None:
                                 report.add("cortex_stream", "failed", "no running Cortex record was available while the fixture held its stream")
@@ -2401,7 +2427,7 @@ def _run_smoke(
                                     report.add("cortex_cancel", "failed", "Cancel run control was unavailable while the fixture stream was held")
                                 else:
                                     def cancellation_accepted() -> bool:
-                                        value = _http_json(f"/api/v1/cortex/runs/{run_id}?project_scope=all")
+                                        value = _http_json(f"/api/v1/cortex/runs/{run_id}?project_scope=general&workspace=1")
                                         return isinstance(value, dict) and value.get("status") in {"cancelling", "cancelled"}
 
                                     cancel_acknowledged = driver.wait_for(
@@ -2423,7 +2449,7 @@ def _run_smoke(
                                         )
                                     fixture.release("cancel")
                                     def cancelled() -> bool:
-                                        value = _http_json(f"/api/v1/cortex/runs/{run_id}?project_scope=all")
+                                        value = _http_json(f"/api/v1/cortex/runs/{run_id}?project_scope=general&workspace=1")
                                         return isinstance(value, dict) and value.get("status") == "cancelled"
 
                                     if cancel_acknowledged:
@@ -2437,7 +2463,7 @@ def _run_smoke(
                                             report.add("cortex_cancel", "failed", "Cancel run did not persist cancellation before the bound expired")
                                     else:
                                         def terminal_after_failed_cancel() -> bool:
-                                            value = _http_json(f"/api/v1/cortex/runs/{run_id}?project_scope=all")
+                                            value = _http_json(f"/api/v1/cortex/runs/{run_id}?project_scope=general&workspace=1")
                                             return isinstance(value, dict) and value.get("status") in {
                                                 "completed", "failed", "cancelled", "interrupted"
                                             }

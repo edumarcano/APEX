@@ -44,7 +44,7 @@ def managed_fingerprint(profile: Path) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def seed(profile: Path) -> dict[str, Any]:
+def seed(profile: Path, *, legacy_workspace: bool = False) -> dict[str, Any]:
     profile.mkdir(parents=True, exist_ok=True)
     if any(profile.iterdir()):
         raise RuntimeError("fixture destination must be empty")
@@ -72,6 +72,9 @@ def seed(profile: Path) -> dict[str, Any]:
     db_path = profile / "apex_memory.db"
     with closing(sqlite3.connect(db_path)) as connection, connection:
         database.initialize_db(connection=connection)
+        if legacy_workspace:
+            from tests.support.portfolio import seed_workspace_legacy
+            seed_workspace_legacy(connection)
 
     conversations = ConversationStore(db_path)
     conversations.initialize()
@@ -406,13 +409,14 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     seed_parser = subparsers.add_parser("seed")
     seed_parser.add_argument("profile", type=Path)
+    seed_parser.add_argument("--legacy-workspace", action="store_true")
     verify_parser = subparsers.add_parser("verify")
     verify_parser.add_argument("profile", type=Path)
     fingerprint_parser = subparsers.add_parser("fingerprint")
     fingerprint_parser.add_argument("profile", type=Path)
     args = parser.parse_args(argv)
     if args.command == "seed":
-        result = seed(args.profile.expanduser().resolve())
+        result = seed(args.profile.expanduser().resolve(), legacy_workspace=args.legacy_workspace)
     elif args.command == "verify":
         result = verify(args.profile.expanduser().resolve())
     else:

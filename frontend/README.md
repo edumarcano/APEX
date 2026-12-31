@@ -71,7 +71,7 @@ npm run desktop:package -- --bundle "C:\path\to\backend-bundle"
 
 `desktop:build` re-verifies and stages the bundle, then invokes the locked Tauri CLI; its build hook compiles the production frontend. It assembles a portable folder at `build/desktop-shell/APEX/` containing `APEX.exe` and `backend-bundle/`. `desktop:package` uses the same verified bundle and locked x64 MSVC target to create an NSIS per-user installer. It keeps the portable folder and writes the installer with its `distribution-manifest.json` receipt under `build/desktop-shell/installers/`. The installed app uses `apex-desktop.exe` beside `backend-bundle/apex-backend.exe`; its writable data remains under `%LOCALAPPDATA%\APEX`. See [Getting Started](../docs/getting-started.md#windows-desktop-installation) for installation and first run, and [Backend Bundle](../docs/backend-bundle.md#desktop-build-installer-and-validation) for the build and distribution validation gate.
 
-In the native window, APEX waits for the owned backend and checks the fixed local runtime identity endpoint before mounting workspace API hooks. Startup, port/profile conflict, origin rejection, identity mismatch, and backend failure states provide retry or quit actions. Retrying asks first because restarting closes the current workspace and discards unsent text; drafts are not persisted.
+In the native window, APEX waits for the owned backend and checks the fixed local runtime identity endpoint before mounting workspace API hooks. Startup, port/profile conflict, origin rejection, identity mismatch, and backend failure states provide retry or quit actions. Retrying asks first because restarting closes the current workspace and discards unsent text; the workspace saves thought drafts locally and drops unsent chat text.
 
 In the packaged app, closing the window hides it to the tray while its backend remains available to the CLI. Tray **Show** restores the window and **Quit** shuts down the owned backend. A second app launch activates the existing window, and the shell restores saved geometry. Runtime Settings includes opt-in Windows startup and completion notifications. Startup launches hidden; OS integration failures are surfaced separately from the saved preferences. Completion notifications contain only generic text and are limited to successful committed runs while the app is hidden or minimized. Validate these installed Windows integrations with the packaged-app gate in [Backend Bundle](../docs/backend-bundle.md#build); browser development does not exercise OS tray, startup, or notification behavior.
 
@@ -79,7 +79,13 @@ The native device context adapter stays behind `src/platform`. The [status endpo
 
 ## Source organization
 
-Home and project workspaces live in `src/portfolio/`. The shared drawer lives in `src/components/LynxDrawer.tsx`. Keep presentation in components, lifecycle and request state in hooks, and API boundaries in `src/lib/`.
+After admission, `ExperienceRoot` reads the boot configuration. A backend
+advertising `workspace_version: 1` opens `WorkspaceVisit` by default.
+Legacy profiles see a conversion preview. The review query
+`?workspace=review` also uses real storage. Use disposable profiles for
+tests. The separate `npm run build:flight` study uses temporary data.
+
+Home and project workspaces live in `src/portfolio/`. The workspace drawer lives in `src/portfolio/WorkspaceChat.tsx`. Keep presentation in components, lifecycle and request state in hooks, and API boundaries in `src/lib/`.
 
 ## State ownership
 

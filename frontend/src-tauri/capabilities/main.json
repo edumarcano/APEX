@@ -22,6 +22,8 @@
     "allow-desktop-check-location-permission",
     "allow-desktop-visibility-state",
     "allow-desktop-pick-project-file",
-    "allow-desktop-preview-project-file"
+    "allow-desktop-preview-project-file",
+    "allow-desktop-lynx-file-permission",
+    "allow-desktop-open-project-file"
   ]
 }

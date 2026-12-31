@@ -2,6 +2,13 @@
   "ui": {
     "experience": "portfolio",
     "reduced_motion": false,
+    "remember_spotlight": false,
+    "use_last_model": true,
+    "focus_speed": "cinematic",
+    "deck_speed": "slow",
+    "return_speed": "cinematic",
+    "switch_speed": "cinematic",
+
     "show_backdrop": true,
     "project_layout": {
       "desk_width": 35,
@@ -48,6 +55,7 @@
     "sandbox_mode": false,
     "allow_project_cloud": false,
     "allow_project_search": false,
+    "notion_memory": {"root": "", "allow_read": false},
     "cloud": {
       "last_model": "meta/muse-ember-1.1",
       "personal_context_enabled": false,
@@ -75,6 +83,7 @@
   },
   "desktop": {
     "launch_on_startup": false,
+    "scheduled_notifications": false,
     "completion_notifications": false
   },
   "device_context": {

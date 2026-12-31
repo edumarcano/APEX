@@ -295,7 +295,12 @@ def _normalize_ui(
                 normalized[key] = item
             else:
                 _record_error(issues, "ui.experience must be classic or portfolio")
-        elif key in ("reduced_motion", "show_backdrop"):
+        elif key in ("focus_speed", "deck_speed", "return_speed", "switch_speed"):
+            if item in ("cinematic", "slow"):
+                normalized[key] = item
+            else:
+                _record_error(issues, f"ui.{key} must be cinematic or slow")
+        elif key in ("reduced_motion", "show_backdrop", "remember_spotlight", "use_last_model"):
             if isinstance(item, bool):
                 normalized[key] = item
             else:
@@ -318,7 +323,7 @@ def _normalize_desktop(
     if not isinstance(value, dict):
         _record_error(issues, "desktop must be an object")
         return None
-    allowed = {"launch_on_startup", "completion_notifications"}
+    allowed = {"launch_on_startup", "completion_notifications", "scheduled_notifications"}
     for key in value:
         if key not in allowed:
             _record_error(issues, f"desktop contains unsupported field {key!r}")
@@ -673,9 +678,16 @@ def _normalize_agent_settings(
         return {}
 
     toggles = ("enabled", "sandbox_mode", "allow_project_cloud", "allow_project_search")
-    allowed = {*toggles, "selected_model", "cloud", "local"}
+    allowed = {*toggles, "selected_model", "cloud", "local", "notion_memory"}
     _record_unsupported_agent_fields(value, allowed=allowed, path="ask_apex", layer_name=layer_name, errors=errors)
     result: dict[str, Any] = {}
+    if "notion_memory" in value:
+        from core.settings.models import NotionMemory
+        try:
+            result["notion_memory"] = NotionMemory.model_validate(value["notion_memory"]).model_dump()
+        except ValueError:
+            result["notion_memory"] = {"root": "", "allow_read": False}
+            _record_error(errors, "Invalid Notion read settings")
     for key in toggles:
         if isinstance(value.get(key), bool):
             result[key] = value[key]

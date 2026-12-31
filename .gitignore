@@ -45,3 +45,5 @@ weights/
 benchmarks/results/*.json
 benchmarks/results/*.md
 benchmarks/.benchmark.lock
+
+workspace-recovery-*/

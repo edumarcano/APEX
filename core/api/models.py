@@ -507,6 +507,7 @@ class ShortcutLabel(BaseModel):
 
 
 class ShortcutCatalog(BaseModel):
+    general: list[ShortcutLabel] = Field(default_factory=list)
     all: list[ShortcutLabel]
     project: list[ShortcutLabel]
 

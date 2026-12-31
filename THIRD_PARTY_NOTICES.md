@@ -18,6 +18,8 @@ The loader source archive also carries a verified MIT grant for the 0.2.4 Python
 
 ## Frontend attributions
 
+The frontend bundles Orbitron (The Orbitron Project Authors, 2018) and Exo 2 (The Exo 2 Project Authors, 2013) under the [SIL Open Font License 1.1](frontend/public/fonts/OFL.txt). The font files and license ship together in `fonts/`.
+
 The APEX source distribution also includes frontend software under separate licenses. React and related frontend libraries and assistant-ui (`@assistant-ui/react`) are MIT-licensed; Lucide is ISC-licensed. The frontend package manifests and lockfile identify the exact versions. These source-project attributions remain relevant when distributing the frontend; they are not part of the standalone backend bundle's generated dependency inventory.
 
 ## Source project attributions

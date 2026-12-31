@@ -1914,7 +1914,7 @@ async fn run_start(
                 return fail_start(&app, &state, generation, session, code, identity.as_ref())
                     .await;
             }
-            "completion" | "stopping" | "stopped" => {}
+            "completion" | "scheduled_reminder" | "stopping" | "stopped" => {}
             _ => {
                 return fail_start(
                     &app,
@@ -1973,6 +1973,7 @@ async fn monitor_backend(
     supervisor: Supervisor,
     generation: u64,
 ) {
+    let mut last_reminder = 0u64;
     loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
         if state.snapshot().generation != generation {
@@ -1993,7 +1994,10 @@ async fn monitor_backend(
         let mut preferences_changed = false;
         let mut startup_preference_changed = false;
         let mut location_preferences_changed = false;
+        let mut documents = Vec::new();
+        let mut retirements = Vec::new();
         let mut pending_device_requests = Vec::new();
+        let mut reminder_due = false;
         let mut eligible_completions = 0usize;
         match session.child.try_wait() {
             Ok(Some(_)) | Err(_) => outcome = Some((false, "backend_crashed")),
@@ -2002,6 +2006,22 @@ async fn monitor_backend(
         if outcome.is_none() {
             loop {
                 match session.rx.try_recv() {
+                    Ok(Ok(frame)) if frame.kind == "scheduled_reminder" => {
+                        if frame.payload.get("instance_id").and_then(Value::as_str)
+                            != Some(expected_instance)
+                        {
+                            outcome = Some((false, "protocol_error"));
+                        } else if let Some(seq) = frame
+                            .request_id
+                            .strip_prefix("reminder:")
+                            .and_then(|id| id.parse::<u64>().ok())
+                        {
+                            if seq > last_reminder {
+                                last_reminder = seq;
+                                reminder_due = true;
+                            }
+                        }
+                    }
                     Ok(Ok(frame)) if frame.kind == "completion" => {
                         let run_id = frame
                             .payload
@@ -2052,6 +2072,20 @@ async fn monitor_backend(
                         ) {
                             Ok(changed) => location_preferences_changed |= changed,
                             Err(code) => outcome = Some((false, code)),
+                        }
+                    }
+                    Ok(Ok(frame)) if frame.kind == "retire_binding" => {
+                        if frame.payload["instance_id"] == expected_instance {
+                            retirements.push(frame);
+                        }
+                    }
+                    Ok(Ok(frame)) if frame.kind == "document_request" => {
+                        if let Ok(request) =
+                            serde_json::from_value::<project_files::DocumentRequest>(frame.payload)
+                        {
+                            if request.instance_id.to_string() == expected_instance {
+                                documents.push((request, frame.request_id));
+                            }
                         }
                     }
                     Ok(Ok(frame)) if frame.kind == "device_request" => {
@@ -2149,6 +2183,75 @@ async fn monitor_backend(
                 let _ = app.emit("desktop-device-state", json!({}));
             }
         }
+        for frame in retirements {
+            let Some(runtime) = snapshot.runtime.clone() else {
+                continue;
+            };
+            let app = app.clone();
+            let state = state.clone();
+            let supervisor = supervisor.clone();
+            tauri::async_runtime::spawn(async move {
+                let fingerprint = runtime.data_root_fingerprint.clone();
+                let payload = frame.payload.clone();
+                let removed = tokio::task::spawn_blocking(move || {
+                    project_files::retire(&app, &fingerprint, &payload)
+                })
+                .await
+                .unwrap_or(false);
+                if !removed {
+                    return;
+                }
+                let mut owned = supervisor.session.lock().await;
+                let current = state.snapshot();
+                if current.generation != generation
+                    || current.runtime.as_ref() != Some(&runtime)
+                    || supervisor.quitting.load(Ordering::Acquire)
+                {
+                    return;
+                }
+                if let Some(session) = owned.as_mut() {
+                    let _ = send_device_control(
+                        &mut session.stdin,
+                        "retire_binding",
+                        frame.request_id,
+                        frame.payload,
+                    )
+                    .await;
+                }
+            });
+        }
+        for (request, request_id) in documents {
+            let Some(runtime) = snapshot.runtime.clone() else {
+                continue;
+            };
+            let app = app.clone();
+            let state = state.clone();
+            let supervisor = supervisor.clone();
+            tauri::async_runtime::spawn(async move {
+                let fingerprint = runtime.data_root_fingerprint.clone();
+                let text = tokio::task::spawn_blocking(move || request.read(&app, &fingerprint))
+                    .await
+                    .ok()
+                    .flatten();
+                let mut owned = supervisor.session.lock().await;
+                let current = state.snapshot();
+                if current.generation != generation
+                    || current.runtime.as_ref() != Some(&runtime)
+                    || supervisor.quitting.load(Ordering::Acquire)
+                {
+                    return;
+                }
+                if let Some(session) = owned.as_mut() {
+                    let _ = send_device_control(
+                        &mut session.stdin,
+                        "document_result",
+                        request_id,
+                        json!({"instance_id": runtime.instance_id, "text": text}),
+                    )
+                    .await;
+                }
+            });
+        }
         for (context, request_id) in pending_device_requests {
             let app = app.clone();
             let state = state.clone();
@@ -2158,6 +2261,12 @@ async fn monitor_backend(
             });
         }
         if outcome.is_none() {
+            if reminder_due
+                && !supervisor.quitting.load(Ordering::Acquire)
+                && state.snapshot().generation == generation
+            {
+                tokio::task::spawn_blocking(notifications::show_reminder);
+            }
             for _ in 0..eligible_completions {
                 if supervisor.quitting.load(Ordering::Acquire)
                     || state.snapshot().generation != generation
@@ -2521,6 +2630,8 @@ fn main() {
             desktop_visibility_state,
             project_files::desktop_pick_project_file,
             project_files::desktop_preview_project_file,
+            project_files::desktop_lynx_file_permission,
+            project_files::desktop_open_project_file,
             desktop_setup_status,
             desktop_import_pick_source,
             desktop_import_preview,

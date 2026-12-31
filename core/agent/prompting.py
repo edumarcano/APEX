@@ -10,6 +10,10 @@ were performed."""
 
 # ID -> (label, version, effective user message), scoped to the admitted conversation.
 _SHORTCUTS = {
+    "general": {
+        "review_notes": ("Review my notes", 1, "Summarize my saved General thoughts and point out possible connections."),
+        "find_reminders": ("Find reminders", 1, "Find reminders in my saved General thoughts."),
+    },
     "all": {
         "catch_me_up": (
             "Catch me up", 1,
@@ -37,8 +41,8 @@ _SHORTCUTS = {
             "resume.",
         ),
         "where_left_off": (
-            "Where did I leave off?", 1,
-            "Help me recover my train of thought on this project. Focus on my Desk, pins, saved "
+            "Where did I leave off?", 2,
+            "Help me recover my train of thought on this project. Focus on my bookmark, thoughts, saved "
             "references and unfinished work.",
         ),
         "next_steps": (

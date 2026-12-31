@@ -27,6 +27,172 @@ NOW = datetime(2026, 12, 1, tzinfo=UTC)
 KEYS = ("production", "beacon")
 
 
+class WorkspaceEvidenceTests(unittest.TestCase):
+    def test_shared_memory_works_without_local_projects_and_revocation_blocks_retry(self):
+        from core.agent.capabilities import list_agent_capabilities
+        from core.settings.models import AgentSettings, NotionMemory
+        store = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(store.close)
+        self.enterContext(patch.dict("os.environ", APEX_NOTION_TOKEN="fixture"))
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=False))
+        root = "a" * 32
+        settings = self.enterContext(patch("core.project_scope._agent_settings"))
+        settings.return_value = AgentSettings(allow_project_cloud=True,
+            notion_memory=NotionMemory(root=root, allow_read=True))
+        access = admit_project(ProjectScope(kind="general"), store, workspace=True)
+        item = dict(kind="notion", available=True, item_id="b" * 32, title="Shared")
+        with bind_project(access), patch.object(NotionClient, "memory", return_value=[item]) as memory:
+            self.assertIn("notion_memory", {d.name for d in list_agent_capabilities()})
+            result = invoke_capability("notion_memory", {"query": "Shared"})
+            with patch.object(NotionClient, "verify_titles", return_value=True) as verify:
+                access.require_model("cloud")
+                verify.assert_called_once_with(root, [item])
+            self.assertEqual(memory.call_count, 1)
+            source, = project_sources("notion_memory", result)
+            self.assertIsNone(source.project_id)
+            self.assertEqual(source.item_id, item["item_id"])
+            settings.return_value = AgentSettings(allow_project_cloud=True)
+            self.assertNotIn("notion_memory", {d.name for d in list_agent_capabilities()})
+            with self.assertRaises(PermissionError):
+                access.require_model("cloud")
+
+    def test_desktop_read_requires_current_grant_and_live_binding(self):
+        from uuid import uuid4
+        from core.host.documents import DocumentBridge
+        from core.host.protocol import encode_envelope
+        from core.portfolio.models import LocalProjectCreate
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        store = PortfolioStore(conn)
+        self.addCleanup(store.close)
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=False))
+        self.enterContext(patch("core.project_scope._agent_settings")).return_value.allow_project_cloud = True
+        pid = store.create_local_project("production", LocalProjectCreate(operation_id=uuid4(), name="Files")).id
+        access = admit_project(ProjectScope(kind="project", project_id=pid), store, workspace=True)
+        with conn:
+            for ref in ("one", "two"):
+                source = dict(kind="local_file", filename=ref + ".md", binding_id=str(uuid4()))
+                conn.execute("INSERT INTO portfolio_references VALUES ('production',?,?,?,'local_file',?)",
+                             (pid, ref, ref, json.dumps(source)))
+        args = dict(project_id=pid, kind="reference", item_id="one")
+        self.assertNotIn("text", read_item(access, **args))
+        permitted = {"one": "private paragraph"}
+        instance = str(uuid4())
+
+        def send(body, key):
+            encode_envelope(dict(version=1, type="document_request", payload=body, request_id=key))
+            bridge.receive(dict(instance_id=str(uuid4()), text="stale"), key)
+            result = dict(instance_id=instance, text=permitted.get(body["reference_id"]))
+            encode_envelope(dict(version=1, type="document_result", payload=result, request_id=key))
+            bridge.receive(result, key)
+            return True
+
+        store.document_bridge = bridge = DocumentBridge(instance, send)
+        with bind_project(access):
+            results = search_library(access, project_id=pid, query="paragraph")
+            self.assertEqual([x["item_id"] for x in results["items"]], ["one"])
+            self.assertNotIn("text", read_item(access, **{**args, "item_id": "two"}))
+            item = invoke_capability("read_item", args)
+            self.assertEqual(item["text"], permitted["one"])
+            self.assertNotIn("binding_id", json.dumps(item))
+            permitted.clear()
+            with self.assertRaises(PermissionError):
+                access.require_model("cloud")
+
+    def test_empty_activity_refresh_changes_coverage_without_invalidating_evidence(self):
+        from core.portfolio.lynx import cited_content
+        from core.portfolio.models import LocalProjectCreate, RepositoryAttachment
+        from uuid import uuid4
+        db = sqlite3.connect(":memory:")
+        store = PortfolioStore(db)
+        self.addCleanup(store.close)
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=False))
+        from core.settings.models import AgentSettings
+        self.enterContext(patch("core.project_scope._agent_settings", return_value=AgentSettings()))
+        pid = store.create_local_project("production", LocalProjectCreate(operation_id=uuid4(), name="Work")).id
+        store.attach_repository("production", pid, RepositoryAttachment(repository="example/work"))
+        access = admit_project(ProjectScope(kind="project", project_id=pid), store, workspace=True)
+        before = read_activity(access, project_id=pid)
+        with db:
+            db.execute("UPDATE portfolio_repositories SET last_usable_at=?, status='complete'", (NOW.isoformat(),))
+        after = read_activity(access, project_id=pid)
+        self.assertNotEqual(before["available"], after["available"])
+        self.assertEqual(cited_content(before), cited_content(after))
+
+    def test_saved_scope_and_revalidation_at_transport(self):
+        from uuid import uuid4
+        import httpx
+        from core.agent.capabilities import list_agent_capabilities
+        from core.agent.providers.openrouter import OpenRouterModelProfile, OpenRouterProvider
+        from core.agent.types import AgentMessage
+        from core.api.cortex import _request_context
+        from core.portfolio import thoughts
+        from core.portfolio.models import LocalProjectCreate
+
+        store = PortfolioStore(sqlite3.connect(":memory:", check_same_thread=False))
+        self.addCleanup(store.close)
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=False))
+        settings = self.enterContext(patch("core.project_scope._agent_settings")).return_value
+        settings.allow_project_cloud = True
+        pid = store.create_local_project("production", LocalProjectCreate(operation_id=uuid4(), name="ProjectOnly")).id
+        for target, phrase in [(None, "GeneralOnly"), (pid, "ProjectOnly"), (pid, "ArchiveOnly")]:
+            saved = thoughts.apply(store, "production", thoughts.Save(
+                operation_id=uuid4(), project_id=target, text=phrase), NOW).thoughts[0]
+        def archive(note):
+            thoughts.apply(store, "production", thoughts.Organize(
+                operation_id=uuid4(), project_id=pid, action="archive",
+                thoughts=[thoughts.Target(id=note.id, revision=note.revision)]), NOW)
+        archive(saved)
+        thoughts.preserve(store, "production", thoughts.Draft(id=uuid4(), revision=1, context="home",
+                           origin=None, project_id=None, text="DraftOnly"))
+        profile = OpenRouterModelProfile(display_name="Test", api_model="test", max_tool_turns=2,
+                    max_tool_calls=2, system_instruction="Test", reasoning_effort=None)
+        provider = OpenRouterProvider("fixture")
+        self.addCleanup(provider.client.close)
+        payloads = []
+
+        def capture(transport, request):
+            payloads.append(request.content.decode())
+            settings.allow_project_cloud = False
+            return httpx.Response(503, json={"error": {"message": "Unavailable"}})
+
+        self.enterContext(patch.object(httpx.HTTPTransport, "handle_request", capture))
+        general = admit_project(ProjectScope(kind="general"), store)
+        with bind_project(general):
+            self.assertNotEqual(general.key, admit_project(ProjectScope(kind="all"), store).key)
+            tools = list_agent_capabilities()
+            self.assertEqual([tool.name for tool in tools], ["search_thoughts"])
+            with self.assertRaises(CapabilityError):
+                invoke_capability("search_thoughts", {"project_id": pid})
+            result = invoke_capability("search_thoughts", {})
+            self.assertIsNone(project_sources("search_thoughts", result)[0].project_id)
+            with self.assertRaises(PermissionError):
+                provider.generate_turn([AgentMessage(role="user", content=json.dumps(result))],
+                                       tools, profile, _request_context(general, "", True))
+        self.assertEqual(len(payloads), 1)
+        self.assertIn("GeneralOnly", payloads[0])
+        for forbidden in ("DraftOnly", "ProjectOnly", "ArchiveOnly", pid, "latest_activity_refresh"):
+            self.assertNotIn(forbidden, payloads[0])
+        settings.allow_project_cloud = True
+        scope = ProjectScope(kind="all")
+        with bind_project(admit_project(scope, store, workspace=True, include_archived=True)):
+            self.assertIn("ArchiveOnly", json.dumps(invoke_capability("search_thoughts", {"project_id": pid})))
+        current = admit_project(scope, store, workspace=True)
+        with bind_project(current):
+            activity = invoke_capability("read_activity", {"project_id": pid})
+            self.assertIn("items", activity)
+            result = invoke_capability("search_thoughts", {"project_id": pid})
+            self.assertEqual([r["text"] for r in result["items"]], ["ProjectOnly"])
+            archive(thoughts.read(store, "production", pid)[0])
+            with self.assertRaises(PermissionError):
+                provider.generate_turn([AgentMessage(role="user", content=json.dumps(result))], [], profile)
+        self.assertEqual(len(payloads), 1)
+
+
 class PortfolioEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)

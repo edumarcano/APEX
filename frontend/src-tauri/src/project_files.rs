@@ -48,6 +48,8 @@ struct Context {
 enum Format {
     Markdown,
     Text,
+    Image,
+    External,
 }
 
 #[derive(Serialize)]
@@ -147,6 +149,9 @@ impl<'a> Session<'a> {
             .join(&self.identity.data_root_fingerprint))
     }
 }
+
+#[cfg(windows)]
+static IMAGE_OR_TEXT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 static PICKER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -250,7 +255,9 @@ pub async fn desktop_preview_project_file(
         let bound_project = project_id.clone();
         let bound_reference = reference_id.clone();
         let bound_source = source.clone();
+        let guard = IMAGE_OR_TEXT.try_lock().map_err(|_| "busy")?;
         let preview = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
             windows_files::preview(directory, &bound_project, &bound_reference, &bound_source)
         })
         .await
@@ -269,6 +276,158 @@ pub async fn desktop_preview_project_file(
     }
     #[cfg(not(windows))]
     Err("unavailable")
+}
+
+#[tauri::command]
+pub async fn desktop_open_project_file(
+    window: WebviewWindow,
+    state: State<'_, DesktopState>,
+    mode: Mode,
+    project_id: String,
+    reference_id: String,
+    binding_id: Uuid,
+) -> Result<(), &'static str> {
+    validate_caller(&window)?;
+    if mode != Mode::Production {
+        return Err("unsupported");
+    }
+    #[cfg(windows)]
+    {
+        let session = Session::new(&state, mode)?;
+        let directory = session.binding_dir(&window)?;
+        let source = session
+            .context(&project_id, Some(&reference_id))
+            .await?
+            .source
+            .filter(|s| s.binding_id == binding_id)
+            .ok_or("stale")?;
+        let ids = (project_id.clone(), reference_id.clone(), source.clone());
+        let document = tokio::task::spawn_blocking(move || {
+            windows_files::external(directory, &ids.0, &ids.1, &ids.2)
+        })
+        .await
+        .map_err(|_| "unavailable")??;
+        if session
+            .context(&project_id, Some(&reference_id))
+            .await?
+            .source
+            != Some(source)
+        {
+            return Err("stale");
+        }
+        validate_caller(&window)?;
+        tokio::task::spawn_blocking(move || document.open())
+            .await
+            .map_err(|_| "unavailable")?
+    }
+    #[cfg(not(windows))]
+    Err("unavailable")
+}
+
+#[tauri::command]
+pub async fn desktop_lynx_file_permission(
+    window: WebviewWindow,
+    state: State<'_, DesktopState>,
+    mode: Mode,
+    project_id: String,
+    reference_id: String,
+    binding_id: Uuid,
+    allow: Option<bool>,
+) -> Result<bool, &'static str> {
+    validate_caller(&window)?;
+    if mode != Mode::Production {
+        return Err("unavailable");
+    }
+    #[cfg(windows)]
+    {
+        let session = Session::new(&state, mode)?;
+        let source = session
+            .context(&project_id, Some(&reference_id))
+            .await?
+            .source
+            .filter(|s| s.binding_id == binding_id)
+            .ok_or("stale")?;
+        let dir = session.binding_dir(&window)?;
+        validate_caller(&window)?;
+        let (p, r, s) = (project_id.clone(), reference_id.clone(), source.clone());
+        let result =
+            tokio::task::spawn_blocking(move || windows_files::permission(&dir, &p, &r, &s, allow))
+                .await
+                .map_err(|_| "unavailable")??;
+        if session
+            .context(&project_id, Some(&reference_id))
+            .await?
+            .source
+            != Some(source)
+        {
+            return Err("stale");
+        }
+        validate_caller(&window)?;
+        Ok(result)
+    }
+    #[cfg(not(windows))]
+    Err("unavailable")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentRequest {
+    pub instance_id: Uuid,
+    project_id: String,
+    reference_id: String,
+    source: Source,
+    query: String,
+}
+
+impl DocumentRequest {
+    pub fn valid(&self) -> bool {
+        !self.project_id.is_empty()
+            && self.project_id.len() <= 512
+            && !self.reference_id.is_empty()
+            && self.reference_id.len() <= 512
+            && self.query.chars().count() <= 500
+            && self.source.filename.len() <= 1024
+    }
+    pub fn read(self, app: &tauri::AppHandle, fingerprint: &str) -> Option<String> {
+        #[cfg(windows)]
+        {
+            let dir = app
+                .path()
+                .app_local_data_dir()
+                .ok()?
+                .join("project-file-bindings")
+                .join(fingerprint);
+            windows_files::excerpt(
+                &dir,
+                &self.project_id,
+                &self.reference_id,
+                &self.source,
+                &self.query,
+            )
+            .ok()
+            .flatten()
+        }
+        #[cfg(not(windows))]
+        None
+    }
+}
+
+pub fn retire(app: &tauri::AppHandle, fingerprint: &str, payload: &serde_json::Value) -> bool {
+    #[cfg(windows)]
+    if let (Ok(root), Some(project), Some(id)) = (
+        app.path().app_local_data_dir(),
+        payload["project_id"].as_str(),
+        payload["binding_id"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok()),
+    ) {
+        return windows_files::retire(
+            &root.join("project-file-bindings").join(fingerprint),
+            project,
+            id,
+        );
+    }
+    false
 }
 
 #[cfg(windows)]

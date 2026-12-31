@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './fonts.css';
 @config '../tailwind.config.js';
 
 html[data-apex-presentation='dormant'] * {
@@ -45,6 +46,37 @@ html[data-apex-presentation='dormant'] * {
     --z-celestial-stars: 10;
     --z-bento-hud: 40;
     --z-overlay: 50;
+  }
+
+  /* Shared by the constellation and project horizon. Keep legacy HUD colors intact. */
+  .projects-shell {
+    --workspace-sky: #040811;
+    --workspace-panel: #0b1324;
+    --workspace-text: #eff5ff;
+    --workspace-muted: #acbdd4;
+    --workspace-gold: #ffd18a;
+    --workspace-violet: #c5a4ff;
+    --workspace-space: 4px;
+    --workspace-gutter: clamp(18px, 3.2cqw, 64px);
+    --workspace-body: 400 clamp(14px, 1.24cqw, 20px) / 1.4 var(--hud-body);
+    --workspace-title: 700 clamp(26px, 3.4cqw, 52px) / 1.2 var(--hud-display);
+    --workspace-title-tracking: 0.035em;
+  }
+
+  @media (min-width: 920px) {
+    .projects-shell {
+      --workspace-title: 700 clamp(26px, 2.55cqw, 33px) / 1.2 var(--hud-display);
+    }
+  }
+
+  @media (max-width: 640px) {
+    .projects-shell {
+      --workspace-title: 700 clamp(18px, 5.95cqw, 27px) / 1.2 var(--hud-display);
+    }
+  }
+
+  @media (max-width: 639px) {
+    .projects-shell { --workspace-gutter: 16px; }
   }
 
   *,

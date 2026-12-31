@@ -113,7 +113,7 @@ export function LibraryWorkspace(props: Props) {
   // A citation may be outside the filtered collection or on a later page.
   // Keep its drill-down separate so collection refreshes cannot replace the target.
   if (!props.managing && citation && citation.project_id === props.projectId &&
-      citation.item_kind !== 'project' && citation.requestId !== cited?.requestId) {
+      citation.item_kind !== 'project' && citation.item_kind !== 'thought' && citation.requestId !== cited?.requestId) {
     setCited({ requestId: citation.requestId, path: [{ kind: citation.item_kind, id: citation.item_id }] })
   }
 

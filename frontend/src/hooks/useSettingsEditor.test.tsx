@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useSettingsEditor } from './useSettingsEditor'
+import { useSettingsEditor, useWorkspacePreferences } from './useSettingsEditor'
 import {
   BASE_SETTINGS,
   buildSettingsResponse,
@@ -15,6 +15,35 @@ describe('useSettingsEditor', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('retries a rejected route preference without overwriting the other routes', async () => {
+    const saved = structuredClone(BASE_SETTINGS)
+    saved.ui.focus_speed = 'slow'
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(buildSettingsResponse()))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(jsonResponse(buildSettingsResponse(saved)))
+    const { result } = renderHook(() => useWorkspacePreferences('production'))
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    act(() => result.current.save({ ui: { focus_speed: 'slow' } }))
+    await waitFor(() => expect(result.current.status).toBe('error'))
+    expect(result.current.data?.settings.ui.focus_speed).toBeUndefined()
+    await act(async () => result.current.retry())
+    expect(result.current.data?.settings.ui.focus_speed).toBe('slow')
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body))).toEqual({ ui: { focus_speed: 'slow' } })
+  })
+
+  it('reloads authoritative settings instead of replaying a rejected change', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(buildSettingsResponse()))
+      .mockResolvedValueOnce(new Response(null, { status: 422 }))
+      .mockResolvedValueOnce(jsonResponse(buildSettingsResponse()))
+    const { result } = renderHook(() => useWorkspacePreferences('production'))
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    act(() => result.current.save({ ui: { focus_speed: 'slow' } }))
+    await waitFor(() => expect(result.current.status).toBe('error'))
+    await act(async () => result.current.retry())
+    expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.method ?? 'GET').toBe('GET')
+    expect(result.current.status).toBe('ready')
   })
 
   it('loads a fresh editable snapshot when opened', async () => {

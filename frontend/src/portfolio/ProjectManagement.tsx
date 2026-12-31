@@ -1,3 +1,4 @@
+import { starColors } from './starColors'
 import { useState, type SubmitEvent } from 'react'
 
 import { ExternalAnchor } from '../components/ExternalAnchor'
@@ -198,4 +199,53 @@ function RepositoryManagement({ repository, asOf, blocked, refreshing, notice, o
     {onRefresh && <button type="button" disabled={blocked} aria-label={`Refresh ${repository.full_name}`}
       onClick={onRefresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>}
   </div>
+}
+
+
+export function CreateLocalProject({ create, first, preview }: {
+  create: (name: string, operation: string, color: string) => Promise<void>
+  first: boolean
+  preview: (color: string) => import('react').ReactNode
+}) {
+  const [name, setName] = useState('')
+  const [color, setColor] = useState(starColors[7])
+  const [attempt, setAttempt] = useState<{ name: string; id: string; color: string }>()
+  const [state, setState] = useState<'ready' | 'pending' | 'failed'>('ready')
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault()
+    if (!name.trim() || state === 'pending') return
+    const operation = attempt?.name === name && attempt.color === color ? attempt : { name, color, id: crypto.randomUUID() }
+    setAttempt(operation)
+    setState('pending')
+    try {
+      await create(name.trim(), operation.id, color)
+      setState('ready')
+      setName('')
+      setColor(starColors[(starColors.indexOf(color) + 1) % starColors.length])
+      setAttempt(undefined)
+    } catch {
+      setState('failed')
+    }
+  }
+
+  return <form className="local-creation" aria-busy={state === 'pending'} onSubmit={submit}>
+    <div className="new-star">
+      {preview(color)}
+      <input aria-label="Project name" placeholder="Project name" maxLength={100} value={name}
+        disabled={state === 'pending'} onChange={e => setName(e.target.value)} />
+      <p style={{ color }}>New project · {first ? 'Starts in focus' : 'Starts on deck'}</p>
+    </div>
+    <div className="new-properties">
+      <h2>Star color</h2>
+      <div>{starColors.map((value, i) => <button type="button" key={value} aria-pressed={value === color}
+        aria-label={['Turquoise','Blue','Sky','Violet','Rose','Coral','Orange','Gold','Green'][i]}
+        style={{ backgroundColor: value }} disabled={state === 'pending'} onClick={() => setColor(value)}>
+        {value === color && '✓'}
+      </button>)}</div>
+      {state === 'failed' && <p role="alert">Couldn’t confirm creation. Retry with the same name and color.</p>}
+      <footer><button type="button" disabled={state === 'pending'} onClick={e => e.currentTarget.closest('dialog')?.close()}>Cancel</button>
+        <button disabled={!name.trim() || state === 'pending'}>Create project</button></footer>
+    </div>
+  </form>
 }

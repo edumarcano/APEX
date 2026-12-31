@@ -15,7 +15,7 @@ uv run apex status
 uv run apex models
 ```
 
-`status` checks backend readiness, including configuration and database access, and shows the APEX Agent display name (or Lynx when unset), its selected model, runtime, and saved cloud reasoning preference. `models` lists the unified model catalog under that same display name and model-specific availability.
+`status` checks backend readiness, including configuration and database access, and shows the APEX Agent name Lynx, its selected model, runtime, and saved cloud reasoning preference. `models` lists the unified model catalog under that same display name and model-specific availability.
 
 ## Agent requests
 

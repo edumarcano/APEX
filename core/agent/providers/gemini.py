@@ -19,7 +19,7 @@ from core.agent.providers.contract import (
     merge_token_usage,
 )
 from core.agent.providers.gemini_models import GeminiModelProfile
-from core.agent.providers.project_access import bind_model_attempt, model_tools
+from core.agent.providers.project_access import bind_model_attempt, model_tools, require_model_attempt
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
@@ -403,8 +403,10 @@ class GeminiProvider:
         config = types.GenerateContentConfig(**config_kwargs)
 
         def _request_config() -> types.GenerateContentConfig:
+            check_access()
             request_config = config
             if execution_control is not None:
+                execution_control.before_provider_attempt()
                 request_config = config.model_copy(update={
                     "http_options": types.HttpOptions(
                         timeout=max(
@@ -419,7 +421,6 @@ class GeminiProvider:
                         )
                     )
                 })
-            check_access()
             return request_config
 
         def _generate() -> Any:
@@ -434,7 +435,7 @@ class GeminiProvider:
         def check_attempt() -> None:
             if execution_control is not None:
                 execution_control.before_provider_attempt()
-            check_access()
+            require_model_attempt("cloud", tools)
 
         def _consume() -> Any:
             stream = _generate()
@@ -566,7 +567,6 @@ class GeminiProvider:
             and not message.tool_calls
             and _gemini_finish_reason(response) == "STOP"
         ):
-            check_access()
             if execution_control is not None:
                 execution_control.before_retry(retry_count + 1)
                 execution_control.before_provider_attempt()

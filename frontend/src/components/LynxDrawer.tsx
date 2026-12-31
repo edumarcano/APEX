@@ -137,7 +137,7 @@ function Workspace({ project, projectId, item, dialog, client, expanded, rail, s
     <header className="lynx-head">
       <button type="button" aria-label="Conversations" aria-expanded={rail} onClick={() => setRail(!rail)}><PanelLeft /></button>
       <h2><Sparkles aria-hidden />{name}</h2>
-      <button type="button" aria-label="New conversation" onClick={() => open()}><Plus /></button>
+      <button type="button" aria-label="New conversation" onClick={() => { model.resetDefault(); open() }}><Plus /></button>
       <button type="button" aria-label={expanded ? 'Collapse focus view' : 'Expand to focus view'} onClick={toggleSize}>
         {expanded ? <Minimize2 /> : <Maximize2 />}
       </button>

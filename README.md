@@ -4,7 +4,7 @@
   <img src="docs/assets/apex-logo.png" alt="The APEX logo" width="180">
 </p>
 
-APEX is a local-first workspace for tracking projects. Organize saved references and pins, review cached GitHub activity and ask Lynx about the work behind each update.
+APEX is a local-first workspace for tracking projects. Capture thoughts, organize saved references, review cached GitHub activity and ask Lynx about the work behind each update.
 
 Run APEX as a Windows desktop app with tray controls or open it in a browser from source. APEX saves history locally. Cloud requests can include earlier messages from the selected conversation. You choose which services to connect and whether to send requests to a cloud model.
 
@@ -12,15 +12,16 @@ APEX began as a small experiment in spoken daily briefings, inspired by the Jarv
 
 ## Find your way around
 
-Start on **Home**. Bring a project into focus to add it to your shortlist. Open the project to switch between three views.
+Start on **Home**. Open a star to resume a project, or press **N** to capture a thought. Leave the destination on **General** if you want to file it later.
 
 | View | What you can do |
 |---|---|
-| **Desk** | Choose where to start, record what is waiting and reorder the queue. |
-| **Library** | Search saved references, pins and cached GitHub items. |
-| **Activity** | Review releases and merges in Feed or group events by week in Timeline. |
+| **Projects** | Create a project, link sources, change its color or revisit the archive. |
+| **Project** | Resume from a bookmark, collect thoughts, make groups and set reminders. |
+| **Library** | Find saved references and cached GitHub items. |
+| **History** | Revisit changes and earlier versions of your thoughts. |
 
-Press **Ctrl+K** to open Lynx over your workspace. Home starts in **All projects**. Inside a project, Lynx starts with that project alone. With [cloud access](docs/privacy.md#lynx-and-project-data), Lynx can read cached project records and pins. It cannot refresh a repository, search the web or change your work.
+Press **Ctrl+K** to open Lynx. Home starts in **General**. Inside a project, Lynx starts with that project alone. With [cloud access](docs/privacy.md#lynx-and-project-data), Lynx can answer questions about permitted records. Explicit local commands can save, group, move or schedule thoughts. They do not write to GitHub or Notion.
 
 ## Get started
 
@@ -65,14 +66,16 @@ Earlier briefings are read-only. Open a saved conversation to review the origina
 
 ### Ask Lynx
 
-[Set up your first answer](docs/getting-started.md#ask-lynx-about-your-work), then choose a shortcut in an empty conversation. Selecting one sends a question immediately. **Catch me up** asks where to resume across your projects or in the current project. Continue with a follow-up in the same chat.
+[Set up your first answer](docs/getting-started.md#ask-lynx-about-your-work). Choose a shortcut in an empty conversation, check the scope and press Send. Editing the shortcut sends your own wording.
+
+Use **+** to attach an item. Expand **Sources consulted** when available to see which records Lynx used. To capture something locally, try `Save note: Check the staging build`. Look for **Local change on Send** before sending.
+
+General offers **Review my notes** and **Find reminders**. Project shortcuts depend on the scope.
 
 | Scope | Resume | Review priorities | Plan |
 | --- | --- | --- | --- |
 | All projects | Catch me up | What should I work on? | What's waiting on me? |
 | One project | Catch me up | Where did I leave off? | What should I do next? |
-
-Open the inspector in Library or Activity and select **Ask Lynx**. Check the scope and remove the attachment if you no longer want to include it. After the answer arrives, expand **Sources consulted** to see which records Lynx used. Expand the drawer to revisit conversations in the selected scope.
 
 ## What stays local
 

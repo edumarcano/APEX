@@ -17,7 +17,7 @@ from core.agent.providers.contract import (
     ProviderStreamEvent,
     ProviderStreamObserver,
 )
-from core.agent.providers.project_access import bind_model_attempt, model_tools
+from core.agent.providers.project_access import bind_model_attempt, model_tools, require_model_attempt
 from core.agent.providers.retries import (
     call_with_bounded_retries,
     exponential_backoff_seconds,
@@ -137,12 +137,13 @@ class OpenRouterProvider:
                 policy.update(only=[profile.endpoint], allow_fallbacks=False)
             call_request = dict(request)
             call_request["extra_body"] = {**request["extra_body"], "provider": policy}
+            check_access()
             if execution_control is not None:
+                execution_control.before_provider_attempt()
                 call_request["timeout"] = min(
                     OPENROUTER_REQUEST_TIMEOUT_SECONDS,
                     max(0.1, execution_control.remaining_seconds()),
                 )
-            check_access()
             return self.client.chat.completions.create(
                 **call_request, stream=True, stream_options={"include_usage": True}
             )
@@ -150,7 +151,7 @@ class OpenRouterProvider:
         def check_attempt() -> None:
             if execution_control is not None:
                 execution_control.before_provider_attempt()
-            check_access()
+            require_model_attempt("cloud", tools)
 
         def _consume() -> Any:
             stream = _create()

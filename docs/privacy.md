@@ -10,7 +10,7 @@ Portfolio stores display names, repository slugs, refresh coverage, selected Git
 
 Library searches stay in the loopback request body. APEX reads the selected project's local cache without contacting GitHub, Notion or saved link destinations. Results can include private pin text and pending Notion titles. Blocked GitHub titles and denied Notion notes cannot contribute matches or counts. A pin remains searchable by its own text when its anchor is blocked. Search responses use `Cache-Control: no-store`, and validation errors omit submitted text.
 
-Windows desktop file attachments store the filename and an opaque binding ID with the project. The desktop app keeps selected paths in machine-local binding records scoped to the active profile. The original file stays in its existing location. APEX reads it on demand through the native bridge, and the preview displays Markdown links and images as text. Paths and file contents stay out of loopback APIs, profile imports and connector requests. Relinking writes a new binding and leaves earlier machine-local records on disk. A failed reference save can also leave its binding record on disk. Only the binding on the current reference can be previewed.
+Windows desktop file attachments store the filename and an opaque binding ID with the project. The desktop app keeps selected paths in machine-local binding records scoped to the active profile. The original file stays in its existing location. APEX reads it on demand through the native bridge, and the preview displays Markdown links and images as text. Ordinary preview keeps paths and file contents out of loopback APIs, profile imports and connector requests. After relinking or deleting a reference, APEX asks the desktop app to remove the unused binding and its Lynx grant. The workspace queues the project and binding IDs until the desktop app confirms removal. Cleanup retries at startup and periodically while running. A failed reference save can also leave its binding record on disk. Only the current binding can be previewed or opened. Image previews use locally decoded pixels. When you open a PDF or office document, Windows passes the file to its registered application. That application controls any subsequent network access. Attaching a file grants no access to Lynx.
 
 In production, Portfolio checks due repositories after the local Projects home renders, after enrollment, or when you select **Refresh**. The backend sends repository identifiers and, if configured, the dedicated Portfolio token to the GitHub API. These refresh requests omit project names, choices, saved reference locators, pins and shipping acknowledgements. [Lynx requests](#lynx-and-project-data) have separate permissions. Reference candidate searches send their text in the loopback request body. APEX saves a pasted link without visiting it.
 
@@ -34,11 +34,35 @@ Keep credential files, tokens, databases, and local overrides out of source cont
 
 The Windows desktop Import flow copies a selected source profile into its private data folder and leaves the source unchanged. Its preview shows managed file categories and safe labels, not credential values or external absolute paths. An external Context vault stays where configured. Later backup or sync copies follow those services' retention and access controls. See [Configuration](configuration.md#desktop-first-run-and-import) for import and recovery behavior.
 
+The workspace keeps local project identities, thought text,
+earlier text versions, links, event metadata and retry receipts in the
+profile database. Receipts can include the original saved text. Treat
+database copies as private. Unfinished thoughts are stored locally until saved or discarded. A retired draft retains only its ID, partition and revision. Recovery text stays out of saved thoughts, events and Lynx. The workspace routes do not send thoughts
+to external services. Attaching a repository adds it to Portfolio, where
+the existing refresh policy applies.
+
+
 ## Lynx and project data
+
+Attaching or previewing a local file grants no Lynx access. A separate
+Windows permission binds a read to the selected file identity. Replacing
+the file can require a new grant. Authorized excerpts may reach the chosen
+model under the project cloud permission. Revocation cannot recall earlier
+requests or erase saved conversations.
+
+With shared memory enabled, title searches send the query to Notion.
+APEX checks page ancestry against the configured root before returning
+matches. Opening a result reads a bounded excerpt and checks membership
+again. This does not add the page to Library or write to Notion.
+
+Permanent deletion requires an archived item and confirmation. It removes
+local workspace material. Separate chat records and earlier backups can
+retain text. Deleted projects no longer open their chats. External files,
+GitHub items and Notion originals stay in place.
 
 Lynx can read a tracked project only when the request selects that project or **All projects**. APEX checks the selection against the current production, sandbox or demo data. Each selection has its own conversation and briefing history. A request without a selection, including a legacy thread or CLI request, has no project access. A saved tool profile cannot grant it.
 
-Project cloud access defaults to off in **Settings → Lynx & Models**. Live project questions require this permission. Opening the drawer, changing the model or browsing history sends no request to a model provider. Selecting a shortcut sends its full question immediately.
+Project cloud access defaults to off in **Settings → Privacy & Data**. Live project questions require this permission. Opening the drawer, changing the model or browsing history sends no request to a model provider. A shortcut fills the composer. Press Send to submit it. Explicit local commands can save, group, move or schedule thoughts without a model request.
 
 APEX checks the entire conversation before allowing a follow-up. A local turn on any branch, mixed or unverifiable model history, or a link to a briefing makes the conversation read-only. A new chat copies nothing.
 
@@ -46,9 +70,9 @@ APEX checks the entire conversation before allowing a follow-up. A local turn on
 | --- | --- |
 | Question | Your text, including anything you paste, or the expanded shortcut question. Configured assistant instructions and personalization also go to the model. |
 | History | Recent completed exchanges on the selected branch of a verified cloud chat, even if you switch providers. APEX excludes sibling branches, raw tool history, earlier attachment data, briefing evidence and previous reasoning. An earlier answer can still quote private details. |
-| Attachment and lookups | APEX resolves the selected item from the local cache. The model can also request other permitted records in scope, including private pin text, waiting reasons, titles, GitHub item URLs and canonical Notion page links. Removing an attachment leaves scoped lookups available. |
+| Attachment and lookups | APEX can include a selected passage, saved thoughts, reference titles, cached GitHub records, authorized desktop file excerpts and permitted Notion memory results. Removing an attachment leaves scoped lookups available. |
 
-Lynx cannot open linked pages, fetch issue bodies or refresh repositories. Project reads exclude arbitrary saved locators, local paths, file contents and pending Notion previews. Project questions also exclude the personal context index, even in **All projects**.
+Lynx cannot browse arbitrary links, fetch live issue bodies or refresh repositories. Project reads exclude local paths, unapproved file contents and pending Notion previews. Project questions also exclude the personal context index, even in **All projects**.
 
 APEX saves source identifiers and short labels with the answer. The answer itself can quote private material. New project answers omit separate copies of raw tool results. Older conversations can still contain tool results and briefing evidence.
 
@@ -60,7 +84,7 @@ For OpenRouter, APEX requests `zdr: true`, `data_collection: "deny"` and `requir
 
 OpenRouter may supply reasoning details during a tool call. APEX returns them to the provider for continuation within the turn and excludes them from saved messages and traces. Optional provider spans record the billing source as `apex.is_byok` only when OpenRouter reports a boolean.
 
-Lynx cannot use MCP, Google Search, Maps, Calendar or other external connectors, even if configured. It can draft changes in an answer but cannot apply them, create action proposals or save personal memories. [Google Calendar](configuration.md#google-calendar-selection) remains a separate opt-in, read-only integration. Legacy email settings do not grant Gmail access.
+Shared Notion memory uses a separate read permission. Lynx cannot use MCP, Google Search, Maps or Calendar. Model replies cannot apply changes, create action proposals or save personal memories. [Google Calendar](configuration.md#google-calendar-selection) remains a separate opt-in, read-only integration. Legacy email settings do not grant Gmail access.
 
 ## Personal context
 

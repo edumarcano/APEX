@@ -1232,6 +1232,9 @@ def _run_installed_services_gate(
         runtime = desktop_smoke._runtime_identity(data, 45)
         if runtime.get("app_version") != expected_version:
             raise DistributionError("installed desktop shell runtime version does not match the requested version")
+        workspace = desktop_smoke._http_json("/api/v1/config").get("workspace_version") == 1
+        if expected_version == args.expected_version:
+            desktop_smoke._check_workspace_entry()
         current = _patch_runtime_settings({"desktop": {"launch_on_startup": False, "completion_notifications": False}}, work)
         desktop_settings = current.get("desktop")
         if not isinstance(desktop_settings, dict) or desktop_settings.get("launch_on_startup") is not False or desktop_settings.get("completion_notifications") is not False:
@@ -1250,7 +1253,7 @@ def _run_installed_services_gate(
         run_command, approval = _run_value_and_approval()
         if run_command is not None or approval is not None:
             raise DistributionError("disabled startup preference left a Windows sign-in registration or approval value")
-        if not desktop_smoke._open_desktop_settings(driver, 8):
+        if not desktop_smoke._open_desktop_settings(driver, 8, workspace=workspace):
             raise DistributionError("installed Settings UI did not expose the Desktop preference page")
         _notification_history(work)
         enabled = _patch_runtime_settings({"desktop": {"launch_on_startup": True, "completion_notifications": True}}, work)
@@ -1276,16 +1279,16 @@ def _run_installed_services_gate(
         history = _notification_history(work)
         if history["setting"].casefold() != "enabled":
             raise DistributionError("Windows reports APEX completion notifications are disabled")
-        if not driver.wait_for("effective desktop preferences", lambda: "Saved startup preference" in driver.text() and "Enabled" in driver.text(), 15):
+        if not driver.wait_for("effective desktop preferences", lambda: ("Windows startup" if workspace else "Saved startup preference") in driver.text() and "Enabled" in driver.text(), 15):
             raise DistributionError("installed Settings UI did not reflect the enabled requested and effective preferences")
 
         # Simulate an operator disabling this test account's APEX sign-in entry
         # in Task Manager, then reopen the production Desktop page so its
         # native status command refreshes actual OS state without reconciling it.
         _set_startup_approval_disabled()
-        if not _click_for_driver(driver, "Close settings", 8):
+        if not _click_for_driver(driver, "Close Settings" if workspace else "Close settings", 8):
             raise DistributionError("could not close the isolated Settings panel to refresh OS startup state")
-        if not desktop_smoke._open_desktop_settings(driver, 8):
+        if not desktop_smoke._open_desktop_settings(driver, 8, workspace=workspace):
             raise DistributionError("could not reopen the installed Desktop page after the startup mismatch fixture")
         mismatch = _native_desktop_services_status(driver)
         if (

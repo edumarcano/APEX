@@ -81,7 +81,8 @@ export class LynxAnswer extends PureComponent<{ text: string }, unknown, Selecti
   }
 }
 
-export function AnswerActions({ text, sources, inspect, status }: {
+export function AnswerActions({ text, sources, inspect, status, action }: {
+  action?: React.ReactNode
   text: string
   sources: LynxSource[]
   inspect: (item: LynxItem) => void
@@ -103,6 +104,7 @@ export function AnswerActions({ text, sources, inspect, status }: {
         <li key={JSON.stringify(item)}><button onClick={() => inspect(item)}><bdi>{label}</bdi></button></li>)}</ul>
       {status && <span role="status">{status}</span>}
     </details>}
+    {action}
     <button aria-label="Copy answer" onClick={() => void copyAnswer()}>Copy</button>
     {copy && <span role="status">{copy}</span>}
   </div>

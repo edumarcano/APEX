@@ -12,6 +12,7 @@ export async function sourceAvailable(item: LynxItem, mode: Portfolio['mode'], s
   const home = parseProjectsHome(await snapshot.json())
   signal.throwIfAborted()
   if (home.mode !== mode || !home.projects.some(entry => entry.id === project)) return false
+  if (kind === 'thought') return false
   if (kind === 'project') return id === project
   if (kind === 'reference') {
     const response = await projectRequest(projectChoiceUrls(project).references, signal, mode)

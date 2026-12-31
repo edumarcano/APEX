@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from core.portfolio.lynx import PROJECT_TOOLS
+from core.portfolio.lynx import PROJECT_TOOLS, cited_content
 from core.project_scope import current_access
 from core.agent.capabilities import (
     CapabilityDescriptor,
@@ -19,6 +19,14 @@ _NATIVE_MAX_OUTPUT_CHARS = 8_000
 PROJECT_TOOL_NAMES = tuple(PROJECT_TOOLS)
 
 
+def allowed_read(access, name: str) -> bool:
+    if name == "notion_memory":
+        return bool(access.memory_root())
+    if access.scope.kind == "general":
+        return name == "search_thoughts"
+    return name != ("read_desk" if access.workspace else "search_thoughts")
+
+
 def _project_handler(name: str):
     handler = PROJECT_TOOLS[name].handler
 
@@ -27,16 +35,36 @@ def _project_handler(name: str):
         if access is None:
             raise CapabilityError(CapabilityErrorCategory.UNAVAILABLE, "Project scope required.")
         try:
-            access.require_model("cloud")
+            access.require_model("cloud", verify_sources=False)
+            if not allowed_read(access, name):
+                raise PermissionError
             target = arguments.get("project_id")
             if target is not None and access.scope.project_id not in (None, target):
                 raise PermissionError
+            root = access.memory_root() if name == "notion_memory" else None
             result = handler(access, **arguments)
+            if name == "notion_memory" and result.get("items"):
+                if not root or access.memory_root() != root:
+                    raise PermissionError
+                def verify_memory():
+                    if access.memory_root() != root:
+                        return False
+                    if arguments.get("page_id"):
+                        return handler(access, **arguments) == result
+                    import os
+                    from core.portfolio.notion_client import NotionClient
+                    client = NotionClient(os.getenv("APEX_NOTION_TOKEN", ""))
+                    return client.verify_titles(root, result["items"]) and access.memory_root() == root
+
+                access.guard(verify_memory)
+            elif access.workspace and name != "notion_memory":
+                expected = cited_content(result)
+                access.guard(lambda: cited_content(handler(access, **arguments)) == expected)
             if name == "list_projects":
                 access.record_contributors(row["project_id"] for row in result.get("projects", []))
             elif target is not None:
                 access.record_contributors([target])
-            access.require_model("cloud")
+            access.require_model("cloud", verify_sources=False)
             return result
         except PermissionError as exc:
             raise CapabilityError(CapabilityErrorCategory.UNAVAILABLE, "Project unavailable.") from exc

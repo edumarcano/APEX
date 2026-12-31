@@ -1,3 +1,4 @@
+import type { SkyLayout, SkyProject } from './sky'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
@@ -524,4 +525,44 @@ function WaitEditor({ project, mode, blocked, onClose, onSave, linkPolicy }: {
       <button type="button" onClick={onClose}>Cancel</button>
     </div>
   </form>
+}
+
+export function ProjectStars({ stars, open, hover, arranging, selected, swap, spotlight }: {
+  stars: SkyLayout['stars']
+  arranging?:boolean
+  selected?:string
+  swap?:(from:string,to:string)=>void
+  spotlight?:(id:string)=>void
+  open: (project: SkyProject) => void
+  hover: (id: string | null) => void
+}) {
+  return stars.map(({ project, x, y, d, focused }) => (
+    <button
+      className="flight-star"
+      data-focus={focused}
+      data-project={project.id}
+      key={project.id}
+      style={{ left: x, top: y, width: d }}
+      title={project.name}
+      aria-label={arranging ? project.name + (focused ? ', in focus' : ', on deck') : undefined}
+      draggable={!!arranging}
+      aria-pressed={arranging ? selected===project.id : undefined}
+      data-spotlight={project.spotlight || undefined}
+      onDragStart={e=>{e.dataTransfer.setData('application/x-apex-project',project.id);e.dataTransfer.effectAllowed='move'}}
+      onDragOver={e=>{if(arranging&&e.dataTransfer.types.includes('application/x-apex-project'))e.preventDefault()}}
+      onDrop={e=>{if(arranging){e.preventDefault();swap?.(e.dataTransfer.getData('application/x-apex-project'),project.id)}}}
+      onClick={e => e.shiftKey&&focused&&spotlight?spotlight(project.id):open(project)}
+      onPointerEnter={() => {
+        hover(project.id)
+      }}
+      onPointerLeave={() => {
+        hover(null)
+      }}
+    >
+      <span>
+        <strong>{project.name}</strong>
+        {focused && project.cue && <small>{project.cue.split('\n')[0]}</small>}
+      </span>
+    </button>
+  ))
 }

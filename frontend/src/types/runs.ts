@@ -57,11 +57,27 @@ export interface RunError {
   message: string
 }
 
+export type LynxScope = { kind: 'general' } | { kind: 'all' } | { kind: 'project'; project_id: string }
+
 export type LynxItem = {
+  revision?: number
+  title?: string
   project_id: string
-  item_kind: 'project' | 'github' | 'pin' | 'reference'
+  item_kind: 'project' | 'github' | 'pin' | 'reference' | 'thought' | 'notion'
   item_id: string
 }
+
+export type PassageTarget = {
+  id: string
+  origin: string | null
+  history: boolean
+  selected: boolean
+  revision: number
+  start: number
+}
+
+export type LynxPassage = { item_kind: 'text'; text: string; target?: PassageTarget }
+export type ConversationAttachment = LynxItem | LynxPassage
 
 export type LynxSource = LynxItem & { label: string }
 

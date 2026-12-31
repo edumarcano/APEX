@@ -80,10 +80,12 @@ export type DesktopSetupState = {
 
 export type DesktopProjectScope = { mode: 'production' | 'sandbox' | 'demo'; projectId: string }
 export type DesktopFileSource = { kind: 'local_file'; binding_id: string; filename: string }
-export type DesktopFilePreview = { format: 'markdown' | 'text'; text: string }
+export type DesktopFilePreview = { format: 'markdown' | 'text' | 'image'; text: string }
 
 export type DesktopPlatform = {
   pickProjectFile(scope: DesktopProjectScope & { referenceId?: string; expectedRevision: number }): Promise<DesktopFileSource | null>
+  openProjectFile(scope: DesktopProjectScope & { referenceId: string; bindingId: string }): Promise<void>
+  lynxFilePermission(scope: DesktopProjectScope & { referenceId: string; bindingId: string; allow?: boolean }): Promise<boolean>
   previewProjectFile(scope: DesktopProjectScope & { referenceId: string; bindingId: string }): Promise<DesktopFilePreview>
   getVisibilityState(): Promise<DesktopVisibilityState>
   subscribeVisibilityState(onChange: (state: DesktopVisibilityState) => void): Promise<() => void>
