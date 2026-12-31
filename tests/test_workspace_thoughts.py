@@ -351,6 +351,8 @@ class ThoughtTests(unittest.TestCase):
     def test_v1_read_does_not_upgrade_until_first_mutation(self):
         original = self.write_project("before", intent="decided")
         with self.db:
+            for table in ("completions", "reference_events", "logos", "milestones"):
+                self.db.execute(f"DROP TABLE workspace_{table}")
             self.db.execute("DROP TABLE workspace_details")
             self.db.execute("DROP TABLE workspace_groups")
             self.db.execute("UPDATE schema_versions SET version=1 WHERE domain='workspace'")

@@ -16,7 +16,7 @@ from core.host.profile_lock import ProfileLock
 from core.persistence_validation import validate_persistence
 from core.portfolio.models import PortfolioScope
 from core.portfolio.store import PortfolioConflictError, PortfolioStore, PortfolioStoreError
-from core.portfolio.workspace import initialize_workspace, validate_workspace
+from core.portfolio.workspace import WORKSPACE_VERSION, initialize_workspace, validate_workspace
 
 
 @dataclass(frozen=True)
@@ -253,7 +253,8 @@ def preflight(path: Path) -> Path | None:
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as original:
         original.execute("BEGIN")
         source = inventory(original)
-        if not any(_pending(original, source, part) for part in ("production", "sandbox")):
+        needs_schema = source.workspace_version is not None and source.workspace_version < WORKSPACE_VERSION
+        if not needs_schema and not any(_pending(original, source, part) for part in ("production", "sandbox")):
             return None
         validate_persistence(original, check_integrity=True)
         configs = [path.parent / name for name in ("config.json", "config.local.json")]
@@ -350,6 +351,20 @@ def prepare_workspace(store, recovery, *, demo=False):
     """A real host owns one writer. Demo is ephemeral and needs no upgrade decision."""
     with store._transaction(write=True) as conn:
         source = inventory(conn)
+        if source.workspace_version is not None and source.workspace_version < WORKSPACE_VERSION:
+            if not demo:
+                if not recovery or not recovery.is_file():
+                    raise PortfolioStoreError("Missing workspace recovery copy.")
+                with closing(sqlite3.connect(recovery.as_uri() + "?mode=ro", uri=True)) as backup:
+                    validate_persistence(backup, check_integrity=True)
+                    # DEV_MODE may seed Portfolio rows between preflight and activation.
+                    if validate_workspace(backup) != source.workspace_version or any(
+                        a != b for a, b in zip_longest(
+                            backup.iterdump(filter="workspace_%"), conn.iterdump(filter="workspace_%")
+                        )
+                    ):
+                        raise PortfolioStoreError("Recovery inventory changed.")
+            initialize_workspace(conn, upgrade=True)
         pending = _pending(conn, source, "sandbox")
         if pending and (demo or (all(p.id.startswith("synthetic-project-") for p in pending))):
             live = next((p.id for p in pending if p.tracked), None)
