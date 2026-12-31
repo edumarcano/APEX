@@ -164,9 +164,11 @@ fn validate_payload(frame: &Envelope) -> Result<(), &'static str> {
             }
         }
         "retire_binding" => {
-            if payload.len() != 3 || uuid_value(payload.get("instance_id")).is_none()
+            if payload.len() != 3
+                || uuid_value(payload.get("instance_id")).is_none()
                 || uuid_value(payload.get("binding_id")) != Some(frame.request_id.as_str())
-                || payload.get("project_id").and_then(Value::as_str).is_none() {
+                || payload.get("project_id").and_then(Value::as_str).is_none()
+            {
                 return Err("protocol_error");
             }
         }
@@ -178,9 +180,13 @@ fn validate_payload(frame: &Envelope) -> Result<(), &'static str> {
             }
         }
         "document_result" => {
-            if payload.len()!=2 || uuid_value(payload.get("instance_id")).is_none()
-                || !payload.get("text").is_some_and(|v| v.is_null() || v.as_str().is_some_and(|t| t.chars().count() <= 2500))
-                || uuid::Uuid::parse_str(&frame.request_id).is_err() {
+            if payload.len() != 2
+                || uuid_value(payload.get("instance_id")).is_none()
+                || !payload.get("text").is_some_and(|v| {
+                    v.is_null() || v.as_str().is_some_and(|t| t.chars().count() <= 2500)
+                })
+                || uuid::Uuid::parse_str(&frame.request_id).is_err()
+            {
                 return Err("protocol_error");
             }
         }

@@ -2011,7 +2011,9 @@ async fn monitor_backend(
                             != Some(expected_instance)
                         {
                             outcome = Some((false, "protocol_error"));
-                        } else if let Some(seq) = frame.request_id.strip_prefix("reminder:")
+                        } else if let Some(seq) = frame
+                            .request_id
+                            .strip_prefix("reminder:")
                             .and_then(|id| id.parse::<u64>().ok())
                         {
                             if seq > last_reminder {
@@ -2078,7 +2080,9 @@ async fn monitor_backend(
                         }
                     }
                     Ok(Ok(frame)) if frame.kind == "document_request" => {
-                        if let Ok(request) = serde_json::from_value::<project_files::DocumentRequest>(frame.payload) {
+                        if let Ok(request) =
+                            serde_json::from_value::<project_files::DocumentRequest>(frame.payload)
+                        {
                             if request.instance_id.to_string() == expected_instance {
                                 documents.push((request, frame.request_id));
                             }
@@ -2180,7 +2184,9 @@ async fn monitor_backend(
             }
         }
         for frame in retirements {
-            let Some(runtime) = snapshot.runtime.clone() else { continue };
+            let Some(runtime) = snapshot.runtime.clone() else {
+                continue;
+            };
             let app = app.clone();
             let state = state.clone();
             let supervisor = supervisor.clone();
@@ -2189,38 +2195,60 @@ async fn monitor_backend(
                 let payload = frame.payload.clone();
                 let removed = tokio::task::spawn_blocking(move || {
                     project_files::retire(&app, &fingerprint, &payload)
-                }).await.unwrap_or(false);
+                })
+                .await
+                .unwrap_or(false);
                 if !removed {
                     return;
                 }
                 let mut owned = supervisor.session.lock().await;
                 let current = state.snapshot();
-                if current.generation != generation || current.runtime.as_ref() != Some(&runtime)
-                    || supervisor.quitting.load(Ordering::Acquire) {
+                if current.generation != generation
+                    || current.runtime.as_ref() != Some(&runtime)
+                    || supervisor.quitting.load(Ordering::Acquire)
+                {
                     return;
                 }
                 if let Some(session) = owned.as_mut() {
-                    let _ = send_device_control(&mut session.stdin, "retire_binding",
-                        frame.request_id, frame.payload).await;
+                    let _ = send_device_control(
+                        &mut session.stdin,
+                        "retire_binding",
+                        frame.request_id,
+                        frame.payload,
+                    )
+                    .await;
                 }
             });
         }
         for (request, request_id) in documents {
-            let Some(runtime) = snapshot.runtime.clone() else { continue };
+            let Some(runtime) = snapshot.runtime.clone() else {
+                continue;
+            };
             let app = app.clone();
             let state = state.clone();
             let supervisor = supervisor.clone();
             tauri::async_runtime::spawn(async move {
                 let fingerprint = runtime.data_root_fingerprint.clone();
                 let text = tokio::task::spawn_blocking(move || request.read(&app, &fingerprint))
-                    .await.ok().flatten();
+                    .await
+                    .ok()
+                    .flatten();
                 let mut owned = supervisor.session.lock().await;
                 let current = state.snapshot();
-                if current.generation != generation || current.runtime.as_ref() != Some(&runtime)
-                    || supervisor.quitting.load(Ordering::Acquire) { return; }
+                if current.generation != generation
+                    || current.runtime.as_ref() != Some(&runtime)
+                    || supervisor.quitting.load(Ordering::Acquire)
+                {
+                    return;
+                }
                 if let Some(session) = owned.as_mut() {
-                    let _ = send_device_control(&mut session.stdin, "document_result", request_id,
-                        json!({"instance_id": runtime.instance_id, "text": text})).await;
+                    let _ = send_device_control(
+                        &mut session.stdin,
+                        "document_result",
+                        request_id,
+                        json!({"instance_id": runtime.instance_id, "text": text}),
+                    )
+                    .await;
                 }
             });
         }

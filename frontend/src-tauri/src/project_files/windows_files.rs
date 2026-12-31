@@ -129,7 +129,9 @@ pub(super) fn save(
 static GRANT_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(super) fn retire(directory: &Path, project: &str, id: Uuid) -> bool {
-    let Ok(_guard) = GRANT_WRITES.lock() else { return false };
+    let Ok(_guard) = GRANT_WRITES.lock() else {
+        return false;
+    };
     let path = binding_path(directory, id);
     match fs::read(&path) {
         Ok(bytes) => match serde_json::from_slice::<Binding>(&bytes) {
