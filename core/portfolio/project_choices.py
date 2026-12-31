@@ -68,6 +68,11 @@ class PinSource(ProjectContract):
     pin_id: PortfolioItemId
 
 
+_DOCUMENT_EXTENSIONS = {
+    "md", "markdown", "txt", "png", "jpg", "jpeg", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+}
+
+
 class LocalFileSource(ProjectContract):
     kind: Literal["local_file"]
     binding_id: Annotated[str, StringConstraints(
@@ -79,7 +84,7 @@ class LocalFileSource(ProjectContract):
     @classmethod
     def validate_filename(cls, value: str) -> str:
         _, separator, extension = value.rpartition(".")
-        if (not separator or extension.lower() not in {"md", "markdown", "txt"}
+        if (not separator or extension.lower() not in _DOCUMENT_EXTENSIONS
                 or _UNSAFE_FILENAME_CHARACTERS.search(value)):
             raise ValueError("Invalid attachment filename")
         return value

@@ -9,9 +9,9 @@ from pydantic import Field, field_validator
 
 from core.portfolio.demo import utc_now
 from core.portfolio.models import PortfolioScope
-from core.portfolio.notion_client import NotionClient, NotionError, NotionNote, NotionPage, normalize_page_id
-from core.portfolio.project_choices import ProjectContract
-from core.portfolio.store import PortfolioConflictError, PortfolioStore
+from core.portfolio.notion_client import NotionClient, NotionError, NotionNote, NotionPage, PageText, normalize_page_id
+from core.portfolio.project_choices import LinkSource, ProjectContract
+from core.portfolio.store import PortfolioConflictError, PortfolioReferenceNotFoundError, PortfolioStore
 
 Keys = tuple[PortfolioScope, str]
 _MAX_DECISIONS = 256
@@ -127,6 +127,33 @@ class NotionService:
     def read(self, keys: Keys) -> NotionSnapshot:
         with self.store.project_transaction(*keys) as conn:
             return self._snapshot(conn, keys)
+
+    def preview(self, keys: Keys, reference_id: str, revision: int) -> PageText:
+        def target() -> str:
+            snapshot = self.store.read_references(*keys)
+            if snapshot.revision != revision:
+                raise PortfolioConflictError("Library changed.")
+            ref = next((r for r in snapshot.references if r.id == reference_id), None)
+            if ref and isinstance(ref.source, LinkSource):
+                try:
+                    return normalize_page_id(ref.source.locator)
+                except ValueError:
+                    pass
+            raise PortfolioReferenceNotFoundError("Notion page link unavailable.")
+
+        page_id = target()
+        if keys[0] == "sandbox":
+            return PageText("Project notebook", (
+                ("heading_2", "Review checklist"),
+                ("paragraph", "Check the release notes and confirm the next milestone."),
+            ), False)
+        if self.client is None:
+            raise NotionError("offline")
+        page = self.client.read(page_id, text_only=True)
+        # Never hold the store during network I/O or return a removed or replaced source.
+        if target() != page_id:
+            raise PortfolioConflictError("Library changed.")
+        return page
 
     def map_page(self, keys: Keys, page_url: str) -> NotionSnapshot:
         page_id = normalize_page_id(page_url)

@@ -1,3 +1,4 @@
+import { fileProblemMessage } from './fileTypes'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 
 import { loadDesktopPlatform } from '../platform'
@@ -215,9 +216,7 @@ export function ProjectReferences({ projectId, mode, repairId, onPin, onBack, li
     } catch (error) {
       if (!controller.signal.aborted) {
         setFileProblem(error === 'stale' ? 'Projects changed while choosing the file. Choose it again after reloading.' :
-          error === 'oversized' ? 'Choose a file no larger than 512 KiB.' :
-            error === 'unsupported' ? 'Choose a regular UTF-8 Markdown or text file on a local drive.' :
-              'APEX could not prepare the file. Try choosing it again.')
+          fileProblemMessage(error) ?? 'APEX could not prepare the file. Try choosing it again.')
         if (error === 'stale') refs.reload(true)
       }
     } finally {

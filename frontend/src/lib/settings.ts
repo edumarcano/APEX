@@ -345,10 +345,16 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     return null
   }
 
+  const speed = (v: unknown) => v === 'cinematic' || v === 'slow' ? v : undefined
   const ui: RuntimeSettings['ui'] | null = value.ui === undefined
     ? { experience: 'classic' as const }
     : isRecord(value.ui) && (value.ui.experience === 'classic' || value.ui.experience === 'portfolio')
-      ? { experience: value.ui.experience, project_layout: parseProjectLayout(value.ui.project_layout),
+      ? { experience: value.ui.experience,
+          focus_speed: speed(value.ui.focus_speed), deck_speed: speed(value.ui.deck_speed),
+          return_speed: speed(value.ui.return_speed), switch_speed: speed(value.ui.switch_speed),
+          remember_spotlight: typeof value.ui.remember_spotlight === 'boolean' ? value.ui.remember_spotlight : undefined,
+          use_last_model: typeof value.ui.use_last_model === 'boolean' ? value.ui.use_last_model : undefined,
+          project_layout: parseProjectLayout(value.ui.project_layout),
           reduced_motion: value.ui.reduced_motion === true, show_backdrop: value.ui.show_backdrop !== false }
       : null
   const features = parseFeatures(value.features)
@@ -367,6 +373,8 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
       ? {
           launch_on_startup: value.desktop.launch_on_startup,
           completion_notifications: value.desktop.completion_notifications,
+          ...(typeof value.desktop.scheduled_notifications === 'boolean'
+            ? { scheduled_notifications: value.desktop.scheduled_notifications } : {}),
         }
       : null
   const device_context = isRecord(value.device_context) &&
@@ -428,6 +436,7 @@ function parseRuntimeSettings(value: unknown): RuntimeSettings | null {
     calendar,
     context_vault,
     ask_apex: {
+      notion_memory: parseMemory(value.ask_apex.notion_memory),
       allow_project_cloud: value.ask_apex.allow_project_cloud === true,
       enabled: value.ask_apex.enabled,
       selected_model: selectedModel?.trim() ?? null,
@@ -525,6 +534,7 @@ export function parseSettingsResponse(body: unknown): SettingsResponse | null {
 
   return {
     settings,
+    archived_retention_days: typeof body.archived_retention_days === 'number' ? body.archived_retention_days : undefined,
     github_configured: typeof body.github_configured === 'boolean' ? body.github_configured : undefined,
     notion_configured: typeof body.notion_configured === 'boolean' ? body.notion_configured : undefined,
     local_file_present: body.local_file_present,
@@ -756,4 +766,10 @@ export async function extractSettingsErrorDetail(response: Response): Promise<st
     // Fall through to status-based message.
   }
   return `Settings request failed (${response.status})`
+}
+
+function parseMemory(value: unknown) {
+  if (!value || typeof value !== 'object' || !('root' in value) ||
+    typeof value.root !== 'string' || !/^[a-f0-9]{32}$/.test(value.root)) return undefined
+  return {root: value.root, allow_read: 'allow_read' in value && value.allow_read === true}
 }

@@ -38,3 +38,25 @@ export async function acknowledgeShipping(projectId: string, mode: Portfolio['mo
   }
   return { kind: 'saved', ids: new Set<string>(value.acknowledged_item_ids) } as const
 }
+
+export class WorkspaceError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super('Workspace request failed')
+    this.status = status
+  }
+}
+
+export async function workspaceRequest(mode: Portfolio['mode'], path: string, method = 'GET', body?: unknown,
+  signal?: AbortSignal): Promise<unknown> {
+  const serialized = body === undefined ? undefined : JSON.stringify(body)
+  const response = await fetch(`${API_ENDPOINTS.portfolio}/workspace/${path}`, {
+    method, headers: { ...modeHeaders(mode), 'Content-Type': 'application/json' },
+    body: serialized,
+    signal: requestSignal(signal ?? new AbortController().signal, path.startsWith('upgrade') ? 180_000 : 10_000),
+    keepalive: method === 'PUT' && !!serialized && serialized.length < 15000,
+    cache: 'no-store',
+  })
+  if (!response.ok) throw new WorkspaceError(response.status)
+  return response.status === 204 ? null : response.json()
+}

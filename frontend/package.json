@@ -7,6 +7,7 @@
     "test": "vitest run && node --test scripts/check-loading.node-test.mjs scripts/prepare-desktop.node-test.mjs",
     "test:watch": "vitest",
     "build": "tsc -b && vite build",
+    "build:flight": "node scripts/build-flight.mjs",
     "check:loading": "node scripts/check-loading.mjs",
     "desktop:prepare": "node scripts/prepare-desktop.mjs",
     "desktop:build": "node scripts/build-desktop.mjs",

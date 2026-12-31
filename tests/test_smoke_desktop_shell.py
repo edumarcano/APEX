@@ -52,7 +52,7 @@ class DesktopSmokeTests(unittest.TestCase):
         self.assertTrue(smoke._lynx_delta_visible(driver))
         driver.element_text.assert_called_with("log")
 
-    def test_demo_requires_visible_answer_and_completed_all_projects_run(self):
+    def test_demo_requires_visible_answer_and_completed_general_run(self):
         driver = Mock(spec=smoke.WebDriver)
         driver.find.return_value = "log"
         driver.is_displayed.return_value = True
@@ -64,7 +64,7 @@ class DesktopSmokeTests(unittest.TestCase):
             self.assertFalse(smoke._demo_answer_visible(driver))
             self.assertTrue(smoke._demo_answer_visible(driver))
             for request in read.call_args_list:
-                self.assertEqual(parse_qs(urlsplit(request.args[0]).query)["project_scope"], ["all"])
+                self.assertEqual(parse_qs(urlsplit(request.args[0]).query)["project_scope"], ["general"])
             driver.is_displayed.return_value = False
             self.assertFalse(smoke._demo_answer_visible(driver))
 
@@ -109,5 +109,5 @@ class DesktopSmokeTests(unittest.TestCase):
                 thread.join()
         self.assertEqual(cursors, [None, "7", None])
         self.assertEqual([parse_qs(request.query) for request in requests], [
-            {"project_scope": ["all"]}, {"project_scope": ["all"]}, {},
+            {"project_scope": ["general"], "workspace": ["1"]}, {"project_scope": ["general"], "workspace": ["1"]}, {},
         ])

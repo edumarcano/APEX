@@ -114,6 +114,8 @@ class LauncherHelperTests(unittest.TestCase):
 
     def test_control_reader_accepts_desktop_preferences_and_answers_device_unsupported(self) -> None:
         from core.host.protocol import decode_frame
+        binding = str(uuid.uuid4())
+        request = str(uuid.uuid4())
 
         launch_id = str(uuid.uuid4())
         instance_id = str(uuid.uuid4())
@@ -147,6 +149,11 @@ class LauncherHelperTests(unittest.TestCase):
                 "device-prefs:4",
                 {"instance_id": instance_id, "revision": 4, "location_enabled": True},
             ),
+            ControlEnvelope(1, "document_request", request, dict(
+                instance_id=instance_id, project_id="p", reference_id="r", query="",
+                source=dict(kind="local_file", binding_id=binding, filename="notes.txt"))),
+            ControlEnvelope(1, "retire_binding", binding, dict(
+                instance_id=instance_id, project_id="p", binding_id=binding)),
             ControlEnvelope(1, "stopping", launch_id, {}),
             ControlEnvelope(1, "stopped", launch_id, {}),
         ]
@@ -165,6 +172,9 @@ class LauncherHelperTests(unittest.TestCase):
             for line in process.stdin.getvalue().splitlines(keepends=True)
         ]
         device_states = [frame for frame in outgoing if frame.type == "device_state"]
+        document, = [frame for frame in outgoing if frame.type == "document_result"]
+        self.assertEqual(document.request_id, request)
+        self.assertEqual(document.payload, dict(instance_id=instance_id, text=None))
         self.assertEqual(len(device_states), 1)
         self.assertEqual(
             device_states[0].payload,

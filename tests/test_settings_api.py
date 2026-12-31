@@ -683,7 +683,7 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertFalse(self.local_path.exists())
 
-    def test_agent_display_name_round_trips_and_feeds_config(self) -> None:
+    def test_agent_display_name_round_trips_without_changing_identity(self) -> None:
         response = self.client.patch(
             "/api/v1/settings",
             json={"agent_display_name": "  Nova  "},
@@ -695,7 +695,7 @@ class SettingsApiTests(unittest.TestCase):
 
         boot = self.client.get("/api/v1/config")
         self.assertEqual(boot.status_code, 200)
-        self.assertEqual(boot.json()["cortex_initial_selection"]["display_name"], "Nova")
+        self.assertEqual(boot.json()["cortex_initial_selection"]["display_name"], "Lynx")
         self.assertEqual(boot.json()["cortex_initial_selection"]["agent"], "apex")
 
         invalid = self.client.patch(

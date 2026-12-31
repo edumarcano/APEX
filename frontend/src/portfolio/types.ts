@@ -130,3 +130,52 @@ export interface TimelineMark {
   at: string
   label: string
 }
+
+export type ThoughtLink = { kind: 'thought' | 'item' | 'reference'; target: string }
+
+type Writing = {
+  project_id: string | null
+  text: string
+  intent: 'note' | 'thinking' | 'decided'
+  links: ThoughtLink[]
+  next_visit_after?:string|null
+  scheduled_at: string | null
+}
+
+export type ThoughtGroup = {id:string; name:string}
+export type Board = {thoughts:Thought[]; groups:ThoughtGroup[]; references:{id:string; title:string; available:boolean}[]}
+export type Thought = Writing & {
+  group_id:string|null
+  bookmarked:boolean
+  decision_version:number|null
+  id: string
+  revision: number
+  text_version: number
+  created_at: string | null
+  edited_at: string | null
+  archived: boolean
+}
+
+export type ThoughtDraft = Writing & {
+  id: string
+  revision: number
+  context: 'home' | 'project' | 'history' | 'edit' | 'develop'
+  origin: string | null
+  group_id: string | null
+  thought_id: string | null
+  expected_revision: number | null
+  base_text_version?: number | null
+  operation_id: string | null
+}
+
+export type WorkspaceProject = {
+  activity?: { saved: number; active:number; days_since_edit:number; weeks:number }
+  bookmark?:string|null
+  id: string
+  name: string
+  color: string | null
+  placement: 'focus' | 'deck' | 'archived'
+  completed_at: string | null
+  position: number
+  revision: number
+}

@@ -94,6 +94,7 @@ def get_global_config() -> dict[str, Any]:
     snapshot = get_settings_store().get_snapshot()
     runtime, model_id, effort = resolve_model_selection(snapshot.ask_apex)
     return {
+        "workspace_version": 1,
         "ui_experience": snapshot.ui.experience,
         "reduced_motion": snapshot.ui.reduced_motion,
         "show_backdrop": snapshot.ui.show_backdrop,
@@ -107,7 +108,7 @@ def get_global_config() -> dict[str, Any]:
             "runtime": runtime,
             "agent": "apex",
             "canonical_name": AGENT_SPECS["apex"].canonical_name,
-            "display_name": resolve_agent_display_name(snapshot.agent_display_name),
+            "display_name": resolve_agent_display_name(),
             "model_id": model_id,
             "effort": effort,
         },
@@ -127,6 +128,7 @@ def _build_settings_response() -> SettingsResponse:
         load_warning=store.load_warning,
         dev_mode_active=dev_mode,
         demo_mode_active=DEMO_MODE,
+        archived_retention_days=config.CORTEX_CONVERSATIONS_ARCHIVED_RETENTION_DAYS,
         github_configured=production and bool(os.getenv("APEX_PORTFOLIO_GITHUB_TOKEN", "").strip()),
         notion_configured=production and bool(os.getenv("APEX_NOTION_TOKEN", "").strip()),
     )
@@ -273,6 +275,11 @@ def get_google_calendar_choices() -> dict[str, Any]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google Calendar is unavailable.",
         ) from None
+
+
+@router.get("/api/v1/diagnostics/resources")
+def get_workspace_resources() -> dict:
+    return scanner.workspace_resources()
 
 
 @router.get("/api/v1/diagnostics")

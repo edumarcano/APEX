@@ -3,11 +3,15 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { installDialogStub } from '../test/portfolioFixture'
 import { DeskLibrary } from './DeskLibrary'
+import { ProjectCatalog } from './ProjectCatalog'
+import { workspaceClient } from './workspaceData'
+import { LibraryReader } from './LibraryReader'
+import { workspaceSources } from './workspaceSources'
 import { ProjectFileAction } from './ProjectFileAction'
 import { ProjectReferences } from './ProjectReferences'
 import { projectChoiceUrls, type ProjectReference } from './projectChoices'
 
-const desktop = vi.hoisted(() => ({ pickProjectFile: vi.fn(), previewProjectFile: vi.fn() }))
+const desktop = vi.hoisted(() => ({ pickProjectFile: vi.fn(), previewProjectFile: vi.fn(), openProjectFile: vi.fn() }))
 vi.mock('../platform', () => ({ loadDesktopPlatform: async () => desktop }))
 const source = { kind: 'local_file', binding_id: 'afddaac1-1c38-486f-ae29-997643aab9d1', filename: 'Plan 👩‍💻.md' } as const
 const scope = { mode: 'production', projectId: 'sample' } as const
@@ -105,7 +109,8 @@ it('previews fresh Markdown in desktop without clickable links, images, or raw H
     .mockResolvedValueOnce({ format: 'text', text: 'Edited original' })
   render(<ProjectFileAction source={source} scope={scope} referenceId={saved.id} />)
   const button = screen.getByRole('button', { name: `Preview ${source.filename}` })
-  fireEvent.click(button)
+  await act(async () => { fireEvent.click(button) })
+  await act(async () => vi.dynamicImportSettled())
   const modal = screen.getByRole('dialog')
   expect(await within(modal).findByRole('heading', { name: 'Original' })).toBeInTheDocument()
   expect(within(modal).getByText('link')).toBeInTheDocument()
@@ -152,4 +157,64 @@ it('opens native repair on the saved binding and replaces it without changing th
   expect(fetch.mock.calls[1][1]?.method).toBe('PUT')
   expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ source: replacement, expected_revision: 3 })
   expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('opens the Library document through its existing binding and reloads a stale selection', async () => {
+  installDialogStub()
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  const reload = vi.fn()
+  const reference = { ...saved, id: 'saved-reference' }
+  desktop.previewProjectFile.mockRejectedValueOnce('stale')
+    .mockResolvedValueOnce({ format: 'markdown', text: '# Field observations' })
+  render(<LibraryReader api={workspaceSources(scope.mode, vi.fn())} reference={reference} revision={8} reload={reload} />)
+  const trigger = screen.getByRole('button', { name: 'Read document' })
+  fireEvent.click(trigger)
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(desktop.previewProjectFile).toHaveBeenCalledWith({
+    ...scope, referenceId: reference.id, bindingId: source.binding_id,
+  })
+  fireEvent.click(trigger)
+  expect(await screen.findByRole('heading', { name: 'Field observations' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Library' }))
+  expect(screen.queryByText('Field observations')).toBeNull()
+})
+
+it('relinks the existing file without submitting the display title as attachment metadata', async () => {
+  installDialogStub()
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  const client = workspaceClient('production', vi.fn())
+  vi.spyOn(client, 'logo').mockResolvedValue(null)
+  vi.spyOn(client.sources, 'inventory').mockResolvedValue({ revision: 8, files: [saved], repositories: [] })
+  const replacement = { ...source, filename: 'Diagram.png', binding_id: crypto.randomUUID() }
+  desktop.pickProjectFile.mockResolvedValueOnce(replacement)
+  const fetch = vi.fn().mockResolvedValue(Response.json({ ...saved, source: replacement }))
+  vi.stubGlobal('fetch', fetch)
+  const refresh = vi.fn().mockResolvedValue(undefined)
+  render(<ProjectCatalog client={client} projects={[{
+    id: scope.projectId, name: 'Sample', color: null, placement: 'focus', position: 0, revision: 3, completed_at: null,
+  }]} revision={8} refresh={refresh} preview={() => null} close={vi.fn()} create={vi.fn()} open={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Links & files/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Relink' }))
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+  expect(desktop.pickProjectFile).toHaveBeenCalledWith({ ...scope, expectedRevision: 8, referenceId: saved.id })
+  const [url, init] = fetch.mock.calls[0]
+  expect(url).toBe(projectChoiceUrls(scope.projectId).reference(saved.id))
+  expect(init.method).toBe('PUT')
+  expect(JSON.parse(init.body)).toEqual({ expected_revision: 8, source: replacement })
+})
+
+it('launches a PDF only after an explicit production action and sends no path', async () => {
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  const ref = { ...saved, id: 'reference', source: { ...source, filename: 'Paper.pdf' } }
+  const reader = (mode: 'production' | 'demo') =>
+    <LibraryReader api={workspaceSources(mode, vi.fn())} reference={ref} revision={3} reload={vi.fn()} />
+  const view = render(reader('demo'))
+  expect(screen.queryByRole('button')).toBeNull()
+  view.rerender(reader('production'))
+  expect(desktop.openProjectFile).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: /Open/ }))
+  await waitFor(() => expect(desktop.openProjectFile).toHaveBeenCalledExactlyOnceWith({
+    ...scope, referenceId: ref.id, bindingId: source.binding_id,
+  }))
+  expect(desktop.previewProjectFile).not.toHaveBeenCalled()
 })

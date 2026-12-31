@@ -68,9 +68,16 @@ class ConversationPatchRequest(BaseModel):
 class ConversationAttachment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    project_id: str = Field(min_length=1, max_length=128)
-    item_kind: Literal["project", "pin", "reference", "github"]
+    project_id: str | None = Field(min_length=1, max_length=128)
+    item_kind: Literal["project", "pin", "reference", "github", "thought"]
     item_id: str = Field(min_length=1, max_length=512)
+
+
+class PassageAttachment(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    item_kind: Literal["text"]
+    text: str = Field(min_length=1, max_length=100000)
 
 
 class ConversationTurnRequest(BaseModel):
@@ -81,7 +88,8 @@ class ConversationTurnRequest(BaseModel):
     agent_message_id: UUID
     parent_message_id: UUID | None = None
     shortcut_id: str | None = Field(default=None, min_length=1, max_length=64)
-    attachment: ConversationAttachment | None = None
+    include_archived: bool | None = Field(default=None, strict=True)
+    attachment: ConversationAttachment | PassageAttachment | None = None
     prompt: str = Field(min_length=1, max_length=10000)
     agent: AgentKey | None = None
     effort: ApexEffort | None = None

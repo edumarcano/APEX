@@ -29,8 +29,12 @@ const COMPLETION_TITLE: &str = "APEX";
 const COMPLETION_BODY: &str = "An APEX run has completed.";
 
 fn completion_xml() -> String {
+    toast_xml(COMPLETION_BODY)
+}
+
+fn toast_xml(body: &str) -> String {
     format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{COMPLETION_TITLE}</text><text>{COMPLETION_BODY}</text></binding></visual></toast>"
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{COMPLETION_TITLE}</text><text>{body}</text></binding></visual></toast>"
     )
 }
 
@@ -95,8 +99,16 @@ pub fn query_setting() -> Result<NotificationSettingProbe, &'static str> {
     ))
 }
 
-#[cfg(windows)]
 pub fn show_completion() -> Result<CompletionAttempt, &'static str> {
+    show_toast(completion_xml())
+}
+
+pub fn show_reminder() -> Result<CompletionAttempt, &'static str> {
+    show_toast(toast_xml("You have a scheduled reminder in APEX."))
+}
+
+#[cfg(windows)]
+fn show_toast(xml_string: String) -> Result<CompletionAttempt, &'static str> {
     use windows::{
         core::HSTRING,
         Data::Xml::Dom::XmlDocument,
@@ -116,7 +128,6 @@ pub fn show_completion() -> Result<CompletionAttempt, &'static str> {
         return Ok(CompletionAttempt { probe });
     }
     let xml = XmlDocument::new().map_err(|_| "notification_failed")?;
-    let xml_string = completion_xml();
     let xml_text = HSTRING::from(xml_string);
     xml.LoadXml(&xml_text).map_err(|_| "notification_failed")?;
     let toast =
@@ -126,7 +137,7 @@ pub fn show_completion() -> Result<CompletionAttempt, &'static str> {
 }
 
 #[cfg(not(windows))]
-pub fn show_completion() -> Result<CompletionAttempt, &'static str> {
+fn show_toast(_xml_string: String) -> Result<CompletionAttempt, &'static str> {
     Err("notification_unavailable")
 }
 

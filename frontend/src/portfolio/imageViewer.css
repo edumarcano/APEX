@@ -1,0 +1,93 @@
+﻿.image-viewer {
+  height: min(65dvh, 800px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  .image-frame {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    touch-action: none;
+    overscroll-behavior: contain;
+    user-select: none;
+    cursor: zoom-in;
+  }
+  .image-frame:focus-visible {
+    outline: 1px solid #acdfff68;
+    outline-offset: -1px;
+  }
+  .image-frame[data-zoomed='true'] {
+    cursor: grab;
+  }
+  .image-frame[data-zoomed='true']:active {
+    cursor: grabbing;
+  }
+  .image-frame img {
+    flex: none;
+    max-height: 100%;
+    max-width: 100%;
+    width: auto;
+    height: auto;
+    pointer-events: none;
+  }
+  .image-controls {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 7px;
+    padding: 12px;
+    font-size: 14px;
+    color: #d6e3f1;
+  }
+  .image-controls output {
+    width: 54px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .image-controls button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 9px;
+  }
+  .image-controls button:last-child {
+    margin-left: 10px;
+    padding: 0 12px;
+    background: #97bfee12;
+  }
+  .image-controls button:hover {
+    background: #97bfee22;
+  }
+  .image-controls button:disabled {
+    opacity: 0.4;
+  }
+  .image-controls svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+.flight-stage dialog.source-library dialog.library-reader {
+  .image-viewer {
+    height: auto;
+    flex: 1;
+  }
+  .reader-tools span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #a8c0dc;
+  }
+  .reader-tools button {
+    flex: none;
+  }
+}
+.flight-stage dialog.source-library .open-reader {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

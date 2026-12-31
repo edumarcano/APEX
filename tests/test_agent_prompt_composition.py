@@ -43,7 +43,7 @@ class ApexAgentPromptTests(unittest.TestCase):
         self.assertIn("Behavior instructions.", instruction)
         self.assertEqual(resolve_agent_display_name("  "), "Lynx")
 
-    def test_custom_name_is_delimited_and_model_neutral(self):
+    def test_legacy_name_is_ignored_and_model_neutral(self):
         instructions = {
             build_provider_profile(
                 native_effort=None, model_id=model, agent_display_name='  Nova "A"\nTeam  ',
@@ -52,9 +52,8 @@ class ApexAgentPromptTests(unittest.TestCase):
         }
         self.assertEqual(len(instructions), 1)
         instruction = instructions.pop()
-        self.assertIn(json.dumps('Nova "A" Team'), instruction)
-        self.assertEqual(instruction.count("Nova"), 1)
-        for obsolete in ("Lynx", "powered by", "telemetry", "{agent_name}"):
+        self.assertIn("Lynx", instruction)
+        for obsolete in ("Nova", "powered by", "telemetry", "{agent_name}"):
             self.assertNotIn(obsolete, instruction)
 
     def test_retired_defaults_do_not_mask_lower_layer_persona(self):
@@ -99,11 +98,12 @@ class ApexAgentPromptTests(unittest.TestCase):
             for item in items:
                 self.assertEqual(set(item), {"id", "label"})
                 version, text = resolve_shortcut(scope, item["id"], item["label"])
-                self.assertEqual(version, 1)
+                self.assertEqual(version, 2 if (scope, item["id"]) == ("project", "where_left_off") else 1)
                 expansions.add(text)
                 with self.assertRaises(ValueError):
                     resolve_shortcut(scope, item["id"], item["label"] + "!")
-        self.assertEqual(len(expansions), 6)
+        self.assertEqual(set(shortcut_catalog()), {"all", "project", "general"})
+        self.assertEqual(len(expansions), sum(map(len, shortcut_catalog().values())))
         for scope, key in (("project", "choose_project"), ("all", "unknown"), ("other", "catch_me_up")):
             with self.assertRaises(ValueError):
                 resolve_shortcut(scope, key, "What should I work on?" if key == "choose_project" else "Catch me up")

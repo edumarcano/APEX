@@ -32,7 +32,7 @@ function feedDue(coverage: CollectionCoverage, now: number) {
     (Date.parse(coverage.retry_at ?? '') || 0) <= now
 }
 
-function repositoryDue(repository: PortfolioRepository, now: number) {
+export function repositoryDue(repository: PortfolioRepository, now: number) {
   const openWork = repository.open_work
   return feedDue(repository, now) || (openWork && openWorkKinds.some((kind) => feedDue(openWork[kind].coverage, now)))
 }
@@ -44,7 +44,7 @@ function retryAfter(response: Response) {
   return Number.isFinite(time.getTime()) ? time.toISOString() : undefined
 }
 
-async function readPortfolio(signal: AbortSignal, includeInactive = false) {
+export async function readPortfolio(signal: AbortSignal, includeInactive = false) {
   const url = includeInactive ? `${API_ENDPOINTS.portfolio}?include_inactive=true` : API_ENDPOINTS.portfolio
   const response = await fetch(url, { signal: requestSignal(signal) })
   if (!response.ok) throw new Error('Portfolio unavailable')

@@ -111,6 +111,18 @@ class SettingsStoreTests(unittest.TestCase):
         store.apply_patch(SettingsPatch.model_validate({"ui": {"experience": "portfolio"}}))
         self.assertEqual(self._store().get_snapshot().ui.experience, "portfolio")
 
+    def test_route_preferences_survive_independent_changes_and_restart(self):
+        store = self._store()
+        for patch in ({"focus_speed": "slow", "remember_spotlight": True},
+                      {"deck_speed": "cinematic", "use_last_model": False}, {"reduced_motion": True}):
+            store.apply_patch(SettingsPatch.model_validate({"ui": patch}))
+        ui = self._store().get_snapshot().ui
+        self.assertEqual((ui.focus_speed, ui.deck_speed, ui.switch_speed), ("slow", "cinematic", "cinematic"))
+        self.assertTrue(ui.reduced_motion and ui.remember_spotlight)
+        self.assertFalse(ui.use_last_model)
+        with self.assertRaises(ValueError):
+            SettingsPatch.model_validate({"ui": {"return_speed": "instant"}})
+
     def test_layout_patches_preserve_profile_and_inherited_preferences(self) -> None:
         _write_json(self.config_path, {"ui": {"project_layout": {"library_width": 44}}})
         _write_json(self.local_path, {"ui": {"experience": "portfolio"}})
@@ -155,7 +167,10 @@ class SettingsStoreTests(unittest.TestCase):
             json.loads(self.local_path.read_text(encoding="utf-8"))["desktop"],
             {"launch_on_startup": True, "completion_notifications": True},
         )
-        self.assertTrue(self._store().get_snapshot().desktop.completion_notifications)
+        store.apply_patch(SettingsPatch.model_validate({"desktop": {"scheduled_notifications": True}}))
+        restored = self._store().get_snapshot().desktop
+        self.assertTrue(restored.completion_notifications)
+        self.assertTrue(restored.scheduled_notifications)
 
     def test_desktop_preferences_require_real_booleans_and_known_fields(self) -> None:
         for value in (

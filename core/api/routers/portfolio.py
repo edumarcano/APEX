@@ -1,10 +1,12 @@
 """Local Portfolio reads, enrollment, refresh, catch-up, and private pins."""
 
+import sqlite3
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from math import ceil
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -13,8 +15,15 @@ from fastapi.routing import APIRoute
 
 from clients.github_client import GitHubError, GitHubOpenKind
 from core.config import DEMO_MODE, is_dev_mode
+from core.portfolio import thoughts
 from core.portfolio.demo import utc_now
 from core.portfolio.models import (
+    Arrangement,
+    ManageProject,
+    LocalProjectCreate,
+    RepositoryAttachment,
+    WorkspaceProject,
+    WorkspaceSnapshot,
     OpenWorkPage,
     PortfolioCatchUp,
     PortfolioCatchUpResult,
@@ -33,7 +42,9 @@ from core.portfolio.models import (
     PortfolioScope,
     RoutineMergePage,
 )
+from core.portfolio import history
 from core.portfolio.notion import NotionDecision, NotionMapping, NotionService, NotionSnapshot
+from core.portfolio.notion_client import NotionError, PageText
 from core.portfolio.project_choices import (
     AttachmentContext,
     DeskWrite,
@@ -62,11 +73,28 @@ from core.portfolio.store import (
     PortfolioReferenceNotFoundError,
     PortfolioRepositoryNotFoundError,
     PortfolioStore,
+    PortfolioStoreError,
     PortfolioWorkCursorError,
+    RepositoryOwnedError,
 )
 from core.settings import get_settings_store
 
-router = APIRouter(prefix="/api/v1/portfolio", tags=["portfolio"])
+def _current_writer(request: Request) -> None:
+    store = getattr(request.app.state, "portfolio_store", None)
+    if not getattr(store, "workspace_host", False) or request.method in {"GET", "OPTIONS", "HEAD"}:
+        return
+    path = request.url.path.removeprefix("/api/v1/portfolio/")
+    if (path.startswith("workspace/") or path.startswith("repositories/") or
+            path.endswith(("/library/query", "/reference-candidates")) or "/notion/preview/" in path):
+        return
+    if request.headers.get("X-APEX-Workspace") == "1" and (
+            "/references" in path or path.endswith(("/desk", "/desk/placements"))):
+        return
+    raise HTTPException(status_code=409, detail="Reload the workspace before changing projects.",
+                        headers={"Cache-Control": "no-store"})
+
+
+router = APIRouter(prefix="/api/v1/portfolio", tags=["portfolio"], dependencies=[Depends(_current_writer)])
 
 
 class _PrivatePortfolioRoute(APIRoute):
@@ -231,6 +259,19 @@ NotionGeneration = Annotated[str, Header(alias="X-APEX-Notion-Generation")]
 _NOTION_PATH = "/projects/{project_id}/notion"
 
 
+@_private_router.post(_NOTION_PATH + "/preview/{reference_id}")
+def preview_notion(
+    project_id: str, reference_id: str, expected_revision: Annotated[int, Query(ge=0, le=(1 << 53) - 1)],
+    mode: RequiredWriteMode, service: Notion,
+) -> PageText:
+    with _choice_errors():
+        try:
+            return service.preview((_partition(mode), project_id), reference_id, expected_revision)
+        except NotionError as exc:
+            code = {"denied": 403, "limited": 429}.get(exc.status, 503)
+            raise HTTPException(code, "Notion preview unavailable.") from exc
+
+
 @_private_router.get(_NOTION_PATH)
 def get_notion(project_id: str, mode: RequiredWriteMode, service: Notion) -> NotionSnapshot:
     with _choice_errors():
@@ -275,18 +316,17 @@ def get_project_desk(project_id: str, store: Store, mode: RequiredWriteMode) -> 
 
 
 @_private_router.put("/projects/{project_id}/desk", response_model=ProjectDesk)
-def update_project_desk(project_id: str, payload: DeskWrite, store: Store, mode: RequiredWriteMode) -> ProjectDesk:
+def update_project_desk(project_id: str, payload: DeskWrite, store: Store, mode: RequiredWriteMode, visit: UUID | None = None) -> ProjectDesk:
     with _choice_errors():
-        result = store.update_project_desk(_partition(mode), project_id, **payload.model_dump())
+        result = store.update_project_desk(_partition(mode), project_id, visit=visit, **payload.model_dump())
         return ProjectDesk.model_validate(result)
 
 
 @_private_router.post("/projects/{project_id}/desk/placements", response_model=ProjectDesk)
 def place_project_desk(
-    project_id: str, payload: ProjectDeskPlacementRequest, store: Store, mode: RequiredWriteMode,
-) -> ProjectDesk:
+    project_id: str, payload: ProjectDeskPlacementRequest, store: Store, mode: RequiredWriteMode, visit: UUID | None = None) -> ProjectDesk:
     with _choice_errors():
-        return ProjectDesk.model_validate(store.place_project_desk(_partition(mode), project_id, payload))
+        return ProjectDesk.model_validate(store.place_project_desk(_partition(mode), project_id, payload, visit=visit))
 
 
 @_private_router.get("/projects/{project_id}/references", response_model=ProjectReferences)
@@ -312,26 +352,24 @@ def list_reference_candidates(
 
 
 @_private_router.post("/projects/{project_id}/references", response_model=ProjectReference, status_code=status.HTTP_201_CREATED)
-def create_project_reference(project_id: str, payload: ReferenceWrite, store: Store, mode: RequiredWriteMode) -> ProjectReference:
+def create_project_reference(project_id: str, payload: ReferenceWrite, store: Store, mode: RequiredWriteMode, visit: UUID | None = None) -> ProjectReference:
     with _choice_errors():
-        return store.save_reference(_partition(mode), project_id, payload)
+        return store.save_reference(_partition(mode), project_id, payload, visit=visit)
 
 
 @_private_router.put("/projects/{project_id}/references/{reference_id}", response_model=ProjectReference)
 def replace_project_reference(
-    project_id: str, reference_id: str, payload: ReferenceWrite, store: Store, mode: RequiredWriteMode,
-) -> ProjectReference:
+    project_id: str, reference_id: str, payload: ReferenceWrite, store: Store, mode: RequiredWriteMode, visit: UUID | None = None) -> ProjectReference:
     with _choice_errors():
-        return store.save_reference(_partition(mode), project_id, payload, reference_id)
+        return store.save_reference(_partition(mode), project_id, payload, reference_id, visit=visit)
 
 
 @_private_router.delete("/projects/{project_id}/references/{reference_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_project_reference(
     project_id: str, reference_id: str, expected_revision: Annotated[int, Query(ge=0, le=(1 << 53) - 1)],
-    store: Store, mode: RequiredWriteMode,
-) -> Response:
+    store: Store, mode: RequiredWriteMode, visit: UUID | None = None) -> Response:
     with _choice_errors():
-        store.delete_reference(_partition(mode), project_id, reference_id, expected_revision)
+        store.delete_reference(_partition(mode), project_id, reference_id, expected_revision, visit=visit)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -487,6 +525,202 @@ def delete_pin(
     with _pin_errors():
         store.delete_pin(_partition(mode), pin_id, expected_revision)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@contextmanager
+def _workspace_errors() -> Iterator[None]:
+    try:
+        with _choice_errors():
+            try:
+                yield
+            except RepositoryOwnedError as exc:
+                raise HTTPException(status_code=409, detail={
+                    "owner_id": exc.owner_id, "archived": exc.archived,
+                }) from exc
+    except (sqlite3.Error, PortfolioStoreError) as exc:
+        raise HTTPException(status_code=503, detail="Workspace storage is unavailable.") from exc
+
+
+@_private_router.get("/workspace/mode")
+def workspace_mode(mode: Mode) -> dict:
+    return {"mode": mode}
+
+
+@_private_router.post("/workspace/upgrade")
+def upgrade_workspace(store: Store, mode: RequiredWriteMode, focus: str | None = None,
+                      confirm: str | None = None) -> dict:
+    from core.portfolio.migration import upgrade
+    if not store.workspace_host or not store.recovery or not store.recovery.is_file():
+        raise HTTPException(status_code=409, detail="Verified recovery copy required.")
+    with _workspace_errors():
+        return upgrade(store, _partition(mode), focus=focus, confirm=confirm)
+
+
+@_private_router.post("/workspace/projects/{project_id}/erasure")
+def erase_archived(project_id: str, store: Store, mode: RequiredWriteMode,
+                   thought: str | None = None, confirm: str | None = None) -> dict:
+    from core.portfolio.retention import erase
+    with _workspace_errors():
+        result = erase(store, _partition(mode), project_id, thought, confirm)
+    bindings = result.pop("bindings", [])
+    if mode == "production" and store.document_bridge and store.document_bridge.retire:
+        # Remaining removals drain in bounded batches on the host loop.
+        for binding in bindings[:8]:
+            store.document_bridge.retire(project_id, binding)
+    return result
+
+
+@_private_router.get("/workspace/memory/{page_id}")
+def memory_page(page_id: str, mode: RequiredWriteMode, store: Store) -> dict:
+    from core.portfolio.lynx import notion_memory
+    from core.project_scope import ProjectScope, admit_project
+
+    if mode == "production":
+        try:
+            access = admit_project(ProjectScope(kind="general"), store, workspace=True)
+            rows = notion_memory(access, page_id=page_id).get("items", [])
+            if rows:
+                return rows[0]
+        except PermissionError:
+            pass
+    raise HTTPException(status_code=404, detail="Page unavailable.")
+
+
+@_private_router.get("/workspace/projects")
+def workspace_projects(store: Store, mode: RequiredWriteMode, now: Clock) -> WorkspaceSnapshot:
+    with _workspace_errors():
+        revision, projects = store.workspace_projects(_partition(mode), now)
+        return WorkspaceSnapshot(mode=mode, revision=revision, projects=projects)
+
+
+@_private_router.post("/workspace/projects/{project_id}/manage")
+def manage_project(project_id: str, payload: ManageProject, store: Store, mode: RequiredWriteMode, now: Clock) -> dict[str, int]:
+    with _workspace_errors():
+        return {"revision": store.manage_project(_partition(mode), project_id, payload, now)}
+
+
+@_private_router.get("/workspace/projects/{project_id}/logo")
+def project_logo(project_id: str, store: Store, mode: RequiredWriteMode) -> dict[str, str | None]:
+    with _workspace_errors():
+        return {"logo": store.project_logo(_partition(mode), project_id)}
+
+
+@_private_router.get("/workspace/projects/{project_id}/archived")
+def archived_board(project_id: str, store: Store, mode: RequiredWriteMode) -> thoughts.Board:
+    with _workspace_errors():
+        return thoughts.board(store, _partition(mode), project_id, archived=True)
+
+
+@_private_router.post("/workspace/arrange")
+def arrange_workspace(payload: Arrangement, store: Store, mode: RequiredWriteMode) -> dict[str, int]:
+    with _workspace_errors():
+        return {"revision": store.arrange_workspace(_partition(mode), payload)}
+
+
+@_private_router.post("/workspace/projects")
+def create_local_project(payload: LocalProjectCreate, store: Store, mode: RequiredWriteMode) -> WorkspaceProject:
+    with _workspace_errors():
+        return store.create_local_project(_partition(mode), payload)
+
+
+@_private_router.get("/workspace/projects/{project_id}/repositories")
+def workspace_repositories(project_id: str, store: Store, mode: RequiredWriteMode) -> list[PortfolioRepository]:
+    with _workspace_errors():
+        return store.workspace_repositories(_partition(mode), project_id)
+
+
+@_private_router.post("/workspace/projects/{project_id}/repositories")
+def attach_repository(project_id: str, payload: RepositoryAttachment, store: Store, mode: RequiredWriteMode) -> dict[str, str]:
+    with _workspace_errors():
+        return {"repository_id": store.attach_repository(_partition(mode), project_id, payload)}
+
+
+@_private_router.get("/workspace/scheduled")
+def scheduled_thoughts(store: Store, mode: RequiredWriteMode) -> list[thoughts.Thought]:
+    with _workspace_errors():
+        return thoughts.scheduled(store, _partition(mode))
+
+
+@_private_router.get("/workspace/general")
+def general_thoughts(store: Store, mode: RequiredWriteMode) -> list[thoughts.Thought]:
+    with _workspace_errors():
+        return thoughts.read(store, _partition(mode), None)
+
+
+@_private_router.get("/workspace/projects/{project_id}/thoughts")
+def project_thoughts(project_id: str, store: Store, mode: RequiredWriteMode) -> list[thoughts.Thought]:
+    with _workspace_errors():
+        return thoughts.read(store, _partition(mode), project_id)
+
+
+@_private_router.get("/workspace/projects/{project_id}/history")
+def project_history(project_id: str, store: Store, mode: RequiredWriteMode, archived: bool = False) -> history.Timeline:
+    with _workspace_errors():
+        return history.read(store, _partition(mode), project_id, archived=archived)
+
+
+@_private_router.get("/workspace/projects/{project_id}/board")
+def project_board(project_id: str, store: Store, mode: RequiredWriteMode) -> thoughts.Board:
+    with _workspace_errors():
+        return thoughts.board(store, _partition(mode), project_id)
+
+
+@_private_router.post("/workspace/owner-message")
+def owner_message(payload: thoughts.OwnerMessage, store: Store, mode: RequiredWriteMode, now: Clock,
+                  visit: UUID | None = None) -> thoughts.Result:
+    with _workspace_errors():
+        return thoughts.apply(store, _partition(mode), payload, now, visit=visit)
+
+
+@_private_router.post("/workspace/organize")
+def organize_thoughts(payload: thoughts.Organize, store: Store, mode: RequiredWriteMode, now: Clock, visit: UUID | None = None) -> thoughts.Result:
+    with _workspace_errors():
+        return thoughts.apply(store, _partition(mode), payload, now, visit=visit)
+
+
+@_private_router.post("/workspace/thoughts")
+def save_thought(payload: thoughts.Save, store: Store, mode: RequiredWriteMode, now: Clock, visit: UUID | None = None) -> thoughts.Result:
+    with _workspace_errors():
+        return thoughts.apply(store, _partition(mode), payload, now, visit=visit)
+
+
+@_private_router.post("/workspace/file")
+def file_thoughts(payload: thoughts.File, store: Store, mode: RequiredWriteMode, now: Clock, visit: UUID | None = None) -> thoughts.Result:
+    with _workspace_errors():
+        return thoughts.apply(store, _partition(mode), payload, now, visit=visit)
+
+
+@_private_router.post("/workspace/undo")
+def undo_filing(payload: thoughts.Undo, store: Store, mode: RequiredWriteMode, now: Clock, visit: UUID | None = None) -> thoughts.Result:
+    with _workspace_errors():
+        return thoughts.apply(store, _partition(mode), payload, now, visit=visit)
+
+
+@_private_router.get("/workspace/operations/{operation_id}")
+def thought_operation(operation_id: UUID, store: Store, mode: RequiredWriteMode) -> thoughts.Result:
+    with _workspace_errors():
+        return thoughts.reconcile(store, _partition(mode), operation_id)
+
+
+
+@_private_router.get("/workspace/drafts")
+def workspace_drafts(store: Store, mode: RequiredWriteMode) -> list[thoughts.Draft]:
+    with _workspace_errors():
+        return thoughts.drafts(store, _partition(mode))
+
+
+@_private_router.put("/workspace/drafts")
+def preserve_draft(payload: thoughts.Draft, store: Store, mode: RequiredWriteMode) -> thoughts.DraftKey:
+    with _workspace_errors():
+        return thoughts.preserve(store, _partition(mode), payload)
+
+
+@_private_router.post("/workspace/drafts/discard", status_code=204)
+def discard_draft(payload: thoughts.DraftKey, store: Store, mode: RequiredWriteMode) -> Response:
+    with _workspace_errors():
+        thoughts.discard(store, _partition(mode), payload)
+        return Response(status_code=204)
+
 
 
 router.include_router(_private_router)

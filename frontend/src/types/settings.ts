@@ -17,7 +17,14 @@ export interface ProjectLayout {
   library_view: 'list' | 'table'
 }
 
-export interface UiSettings {
+export type FlightSpeed = 'cinematic' | 'slow'
+export type FlightRoute = 'focus_speed' | 'deck_speed' | 'switch_speed' | 'return_speed'
+export interface WorkspacePreferences extends Partial<Record<FlightRoute, FlightSpeed>> {
+  remember_spotlight?: boolean
+  use_last_model?: boolean
+}
+
+export interface UiSettings extends WorkspacePreferences {
   reduced_motion?: boolean
   show_backdrop?: boolean
   project_layout?: ProjectLayout
@@ -34,6 +41,7 @@ export interface MicrosoftTodoSettings {
 export interface DesktopSettings {
   launch_on_startup: boolean
   completion_notifications: boolean
+  scheduled_notifications?: boolean
 }
 
 export interface DeviceContextSettings {
@@ -92,6 +100,7 @@ export interface CloudSettings {
 }
 
 export interface AgentSettings {
+  notion_memory?: {root: string; allow_read: boolean}
   allow_project_cloud: boolean
   enabled: boolean
   selected_model: string | null
@@ -174,6 +183,7 @@ export interface CloudSettingsPatch {
 }
 
 export interface AgentSettingsPatch {
+  notion_memory?: {root: string; allow_read: boolean}
   allow_project_cloud?: boolean
   enabled?: boolean
   selected_model?: string
@@ -203,6 +213,7 @@ export interface MicrosoftTodoPatch {
 export interface DesktopPatch {
   launch_on_startup?: boolean
   completion_notifications?: boolean
+  scheduled_notifications?: boolean
 }
 
 export interface DeviceContextPatch {
@@ -210,7 +221,7 @@ export interface DeviceContextPatch {
 }
 
 export interface SettingsPatch {
-  ui?: {
+  ui?: WorkspacePreferences & {
     reduced_motion?: boolean
     show_backdrop?: boolean
     experience?: UiExperience
@@ -233,6 +244,7 @@ export interface SettingsPatch {
 }
 
 export interface SettingsResponse {
+  archived_retention_days?: number
   github_configured?: boolean
   notion_configured?: boolean
   settings: RuntimeSettings

@@ -140,3 +140,31 @@ if __name__ == "__main__":
     )
     throttled = is_system_throttled()
     print(f"[SCANNER]: Hardware throttle active: {throttled}")
+
+
+def workspace_resources() -> dict:
+    """Measure the profile volume without returning its path or inventing zero samples."""
+    from core.runtime_paths import get_runtime_paths
+
+    sample = {"cpu": None, "ram": None, "disk": None}
+    errors = (OSError, psutil.Error, ValueError, TypeError, AttributeError)
+    try:
+        # Different worker threads have independent non-blocking CPU baselines.
+        cpu = psutil.cpu_percent(interval=0.1)
+        if 0 <= cpu <= 100:
+            sample["cpu"] = cpu
+    except errors:
+        pass
+    try:
+        mem = psutil.virtual_memory()
+        if mem.total > 0 and 0 <= mem.available <= mem.total:
+            sample["ram"] = {"total": mem.total, "free": mem.available}
+    except errors:
+        pass
+    try:
+        disk = psutil.disk_usage(os.fspath(get_runtime_paths().data_root))
+        if disk.total > 0 and 0 <= disk.free <= disk.total:
+            sample["disk"] = {"total": disk.total, "free": disk.free}
+    except errors:
+        pass
+    return sample

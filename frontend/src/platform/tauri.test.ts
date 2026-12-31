@@ -18,9 +18,11 @@ it('passes only project scope, revision and opaque IDs to the native file comman
   native.invoke.mockResolvedValue(undefined)
   await platform.pickProjectFile({ ...scope, expectedRevision: 9 })
   await platform.previewProjectFile({ ...scope, bindingId: 'binding' })
+  await platform.openProjectFile({ ...scope, bindingId: 'binding' })
   expect(native.invoke.mock.calls).toEqual([
     ['desktop_pick_project_file', { ...scope, expectedRevision: 9 }],
     ['desktop_preview_project_file', { ...scope, bindingId: 'binding' }],
+    ['desktop_open_project_file', { ...scope, bindingId: 'binding' }],
   ])
 })
 

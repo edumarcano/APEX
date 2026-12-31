@@ -119,6 +119,20 @@ it.each(['unauthorized', 'model_unavailable'])('refreshes the route after a fail
   expect(screen.queryByText('private detail')).toBeNull()
 })
 
+it('keeps a chat effort change local when a fixed default is selected', async () => {
+  const user = userEvent.setup()
+  const requests = serve(path => path === 'settings'
+    ? Response.json({ settings: { ask_apex: saved, ui: { use_last_model: false } } }) : undefined)
+  render(<LynxDrawer {...props} />)
+  await user.click(await screen.findByRole('button', { name: /Model: Cloud A/ }))
+  await user.click(screen.getByRole('button', { name: /Reasoning, currently/ }))
+  await user.click(screen.getByRole('button', { name: 'High' }))
+  expect(requests.mock.calls.some(([, init]) => init.method === 'PATCH')).toBe(false)
+  await user.click(screen.getByRole('button', { name: 'New conversation' }))
+  await user.click(await screen.findByRole('button', { name: /Model: Cloud A/ }))
+  expect(screen.getByRole('button', { name: /Reasoning, currently low/i })).toBeInTheDocument()
+})
+
 it('saves reasoning before sending a scoped question with only the selected item identity', async () => {
   const user = userEvent.setup()
   const fetch = serve((path, init) => {

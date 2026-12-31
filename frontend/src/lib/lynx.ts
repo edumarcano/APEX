@@ -1,6 +1,6 @@
 import { API_ENDPOINTS as api } from './api'
 import type { BriefingEvidence, BriefingSessionDetail, BriefingSessionSummary } from '../types/briefings'
-import type { LynxItem, LynxSource, RunRecord } from '../types/runs'
+import type { ConversationAttachment, LynxItem, LynxSource, LynxScope, RunRecord } from '../types/runs'
 import type { AgentSettingsPatch, SettingsResponse } from '../types/settings'
 import type { CortexAgent } from '../types/telemetry'
 
@@ -11,15 +11,23 @@ function sourceId(value: unknown, limit: number): value is string {
   return typeof value === 'string' && !!value.trim() && !value.includes('\0') && [...value].length <= limit
 }
 
-export function answerSources(value: unknown, projectId?: string): LynxSource[] {
+export function answerSources(value: unknown, projectId?: string, workspace?: LynxScope): LynxSource[] {
   if (!Array.isArray(value)) return []
   const sources = new Map<string, LynxSource>()
   for (const entry of value) {
     if (!entry || typeof entry !== 'object') continue
-    const { project_id, item_kind, item_id, label } = entry
-    if (!sourceId(project_id, 128) || (projectId && project_id !== projectId) ||
+    const { item_kind, item_id, label } = entry
+    if (workspace && item_kind === 'notion' && entry.project_id === null &&
+      typeof item_id === 'string' && /^[a-f0-9]{32}$/.test(item_id)) {
+      sources.set('notion:' + item_id, {project_id: '', item_kind, item_id, label: 'Notion page'})
+      continue
+    }
+    const general = workspace?.kind === 'general'
+    const project_id = general && entry.project_id === null ? '' : entry.project_id
+    if (general && (project_id !== '' || item_kind !== 'thought')) continue
+    if ((!general && !sourceId(project_id, 128)) || (projectId && project_id !== projectId) ||
         !sourceId(item_id, 512) || typeof label !== 'string' ||
-        !['project', 'github', 'pin', 'reference'].includes(item_kind) ||
+        !(workspace && item_kind === 'thought') && !['project', 'github', 'pin', 'reference'].includes(item_kind) ||
         (item_kind === 'project' && project_id !== item_id)) continue
     const text = label.replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').trim()
     const key = JSON.stringify([project_id, item_kind, item_id])
@@ -36,7 +44,7 @@ type Message = {
   content: string
   status: 'pending' | 'completed' | 'failed' | 'interrupted'
   response_metadata?: { sources?: LynxSource[] } | null
-  request_metadata?: { briefing_session_id?: string } | null
+  request_metadata?: { briefing_session_id?: string; attachment?: ConversationAttachment; include_archived?: boolean } | null
 }
 export type Thread = Conversation & {
   continuation?: 'eligible' | 'read_only_local' | 'read_only_mixed' | 'read_only_unknown' | 'read_only_briefing'
@@ -69,8 +77,8 @@ export function activeMessages(thread: Thread) {
   return branch
 }
 
-export function lynxClient(mode: LynxMode, projectId: string | undefined, onConflict: () => void) {
-  const scope = projectId ? { kind: 'project', project_id: projectId } : { kind: 'all' }
+export function lynxClient(mode: LynxMode, projectId: string | undefined, onConflict: () => void, workspace?: LynxScope) {
+  const scope = workspace ?? (projectId ? { kind: 'project', project_id: projectId } : { kind: 'all' })
   function scoped(url: string) {
     const address = new URL(url)
     address.searchParams.set('project_scope', scope.kind)
@@ -82,7 +90,9 @@ export function lynxClient(mode: LynxMode, projectId: string | undefined, onConf
     const headers = new Headers(init.headers)
     headers.set('X-APEX-Portfolio-Mode', mode)
     if (init.body) headers.set('Content-Type', 'application/json')
-    const response = await fetch(url, { ...init, headers, cache: 'no-store' })
+    const target = new URL(url)
+    if (workspace && target.pathname.match(/\/cortex\/(runs|conversations)/)) target.searchParams.set('workspace', '1')
+    const response = await fetch(target.href, { ...init, headers, cache: 'no-store' })
     init.signal?.throwIfAborted()
     if (response.status === 412) onConflict()
     if (!response.ok) throw new Error('Lynx request failed')

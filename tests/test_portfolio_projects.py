@@ -793,6 +793,9 @@ class PortfolioProjectsTests(unittest.TestCase):
                        WaitingAction(action="waiting", expected_revision=revision + 1,
                                      waiting=WaitingChoice(reference_id=saved.id))):
             self.store.change_project_choice(scope, project, action)
+        from core.host.documents import DocumentBridge
+        retired = []
+        self.store.document_bridge = DocumentBridge(str(uuid4()), None, lambda p, b: retired.append((p, b)))
         replacement = LocalFileSource(kind="local_file", binding_id=str(uuid4()), filename="Moved plan.txt")
         saved_again = self.store.save_reference(scope, project, ReferenceWrite(
             expected_revision=self.home().revision, source=replacement,
@@ -803,6 +806,9 @@ class PortfolioProjectsTests(unittest.TestCase):
         self.assertEqual(beacon.waiting_reference, saved_again)
         self.assertEqual(self.store.attachment_context(scope, project, saved.id).source, replacement)
         self.assertCountEqual(self.store.read_references(scope, project).references, [*original, saved_again])
+        self.assertEqual(retired, [(project, source.binding_id)])
+        self.store.delete_reference(scope, project, saved.id, self.home().revision)
+        self.assertEqual(retired[-1], (project, replacement.binding_id))
 
     def test_attachment_migration_preserves_populated_v9_choices_and_references(self) -> None:
         path = self.path.with_name("version-nine.db")

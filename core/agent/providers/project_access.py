@@ -14,7 +14,7 @@ def model_tools(
     access = current_access()
     if access is None:
         return [], frozenset()
-    access.require_model(runtime)
+    access.require_model(runtime, verify_sources=False)
     if not tools:
         return [], frozenset()
     return [tool for tool in list_agent_capabilities() if tool in tools], frozenset()
@@ -38,6 +38,8 @@ def bind_model_attempt(runtime: str, tools: list[CapabilityDescriptor]) -> Calla
     def check() -> None:
         if current_access() is not admitted:
             raise PermissionError("Project scope changed.")
+        if admitted is not None:
+            admitted.require_model(runtime)
         require_model_attempt(runtime, tools)
 
     return check

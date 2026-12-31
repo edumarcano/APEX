@@ -39,7 +39,7 @@ def _admit_scope(request: Request, scope: ProjectScope | None) -> ProjectAccess 
 
 async def _session_scope(
     request: Request,
-    project_scope: Literal["all", "project"] | None = None,
+    project_scope: Literal["all", "project", "general"] | None = None,
     project_id: str | None = None,
 ) -> AsyncIterator[None]:
     # Bind in the request task so the sync handler inherits the admitted scope.

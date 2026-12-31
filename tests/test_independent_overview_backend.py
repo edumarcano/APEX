@@ -78,7 +78,7 @@ class CortexAgentCatalogTests(unittest.TestCase):
         self.store.apply_patch(SettingsPatch(agent_display_name="Nova"))
         response = cortex_agent()
         self.assertEqual(response.key, "apex")
-        self.assertEqual(response.display_name, "Nova")
+        self.assertEqual(response.display_name, "Lynx")
 
 
 class TrySpeakLockTests(unittest.TestCase):

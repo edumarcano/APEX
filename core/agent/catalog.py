@@ -63,9 +63,8 @@ AGENT_SPECS: dict[str, AgentSpec] = {
 
 
 def resolve_agent_display_name(saved: str = "") -> str:
-    """Return the saved display name when set, otherwise the catalog default."""
-    normalized = " ".join(saved.split())
-    return normalized if normalized else AGENT_SPECS["apex"].display_name
+    """Keep old profiles readable without using their retired alias."""
+    return AGENT_SPECS["apex"].display_name
 
 
 def is_agent_visible(key: str) -> bool:

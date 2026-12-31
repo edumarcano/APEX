@@ -65,3 +65,11 @@ export async function openExternal(url: string): Promise<void> {
   }
   opened.opener = null
 }
+
+export function notificationAvailability(state?: DesktopServicesStatus | null) {
+  if(state===undefined)return ''
+  const setting=state?.notifications.os_setting
+  if(!state || state.notifications.error_code || !setting || setting==='unavailable'||setting==='unknown')
+    return 'Windows notification availability could not be verified.'
+  return setting==='enabled'?'':'Windows notifications are blocked. Check system settings or policy.'
+}

@@ -11,7 +11,7 @@ from core.api import app
 from core.api.routers import portfolio
 from core.portfolio.models import PortfolioProjectPatch
 from core.portfolio.notion import NotionService
-from core.portfolio.notion_client import NotionClient, NotionError, NotionNote, NotionPage
+from core.portfolio.notion_client import NotionClient, NotionError, NotionNote, NotionPage, PageText
 from core.portfolio.project_choices import LinkSource, ReferenceWrite
 from core.portfolio.store import PortfolioConflictError, PortfolioStore
 from tests.support import LOOPBACK_API_BASE_URL
@@ -67,6 +67,35 @@ class NotionTests(unittest.TestCase):
         snapshot = self.request("PUT", json={"page_url": URL})
         self.generation = snapshot["source"]["generation"]
         return snapshot
+
+    def test_preview_is_bound_to_saved_page_and_discards_late_content(self):
+        def attach(url):
+            return self.store.save_reference(*KEYS, ReferenceWrite(
+                expected_revision=self.store.read_references(*KEYS).revision,
+                source=LinkSource(kind="link", locator=url)))
+
+        first = attach(URL)
+        other = attach(URL.replace(PAGE, OTHER))
+        revision = self.store.read_references(*KEYS).revision
+        path = f"/preview/{other.id}?expected_revision={revision}"
+        preview = PageText("Second", (("paragraph", "Private text"),), False)
+        self.read.return_value = preview
+        result = self.request("POST", path)
+        self.read.assert_called_once_with(OTHER, text_only=True)
+        self.assertEqual(result["blocks"], [["paragraph", "Private text"]])
+        self.assertIsNone(self.request("GET")["source"])
+        self.read.side_effect = NotionError("denied")
+        self.request("POST", path, code=403)
+
+        def remove(*args, **kwargs):
+            self.store.delete_reference(*KEYS, other.id, revision)
+            return preview
+
+        self.read.side_effect = remove
+        self.request("POST", path, code=409)
+        self.read.reset_mock()
+        self.request("POST", path.replace(other.id, first.id), code=409)
+        self.read.assert_not_called()
 
     def test_stale_tab_cannot_refresh_disconnect_or_replace_a_reconnected_page(self):
         for page_id in (OTHER, PAGE):

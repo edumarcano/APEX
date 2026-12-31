@@ -1,0 +1,443 @@
+.flight-stage {
+  .project-board {
+    scrollbar-gutter: stable;
+    padding-right: 6px;
+    overflow-wrap: anywhere;
+  }
+  .project-board .flight-refs {
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: thin;
+  }
+  .recent-cue {
+    margin: 0 0 24px;
+    padding: 9px 0 12px;
+    color: #d4e0ef;
+    font: 500 21px var(--hud-body);
+  }
+  .recent-cue div {
+    font: 600 12px var(--hud-display);
+    color: #a5b9d2;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+  }
+  .recent-cue p {
+    font-size: 16px;
+  }
+  .project-board :is(.recent-cue, .flight-bookmark) :is(button, p) {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-align: left;
+  }
+  .bookmark-action:empty { display: none; }
+  .board-jump svg,
+  .project-board article button[aria-pressed='true'] svg {
+    color: var(--workspace-gold);
+  }
+  .project-board .flight-columns {
+    grid-template-columns: minmax(0, 65%) minmax(0, 30%);
+    margin-top: 12px;
+  }
+  .thought-rows :is(button, summary) {
+    scroll-margin-top: var(--toolbar-inset);
+  }
+  .project-board aside,
+  .board-tools {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    z-index: 1;
+  }
+  .project-board aside .group-action:before {
+    display: none;
+  }
+  .project-board aside .group-action {
+    color: #aebed5;
+    min-height: 36px;
+    font-weight: 400;
+  }
+  .project-board aside button:before {
+    flex: none;
+  }
+  .board-tools,
+  .selection-bar,
+  .board-tools label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .board-tools {
+    border-bottom: 1px solid #aacfff30;
+    padding: 3px 6px;
+  }
+  .board-tools h2 {
+    border: 0;
+    margin-right: auto;
+  }
+  .board-tools label {
+    gap: 6px;
+    color: #99afc9;
+  }
+  .board-tools label svg {
+    width: 15px;
+  }
+  .board-tools input {
+    width: 8em;
+  }
+  .selection-bar {
+    width: 100%;
+    padding-bottom: 5px;
+  }
+  .selection-bar select,
+  .thought-options select {
+    background: #101b2b;
+    max-width: 12em;
+    border-radius: 6px;
+    padding: 5px;
+  }
+  .thought-options select {
+    width: auto;
+    field-sizing: content;
+    min-width: 7em;
+  }
+  .project-board article {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid #97b7ce24;
+    min-height: 62px;
+    padding: 8px 4px;
+  }
+  .project-board article > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .project-board .note-body {
+    font: 400 16px/1.45 var(--hud-body);
+    white-space: pre-wrap;
+    text-align: left;
+    display: block;
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .project-board article > button {
+    width: 28px;
+    flex: none;
+    opacity: 0.45;
+  }
+  .project-board article:is(:hover, :focus-within) > button,
+  .project-board article > button[aria-pressed='true'] {
+    opacity: 1;
+  }
+  .project-board dialog :is(button, input) {
+    padding: 8px;
+    display: inline-flex;
+  }
+  .project-board dialog input {
+    width: 100%;
+    border-bottom: 1px solid #aacfff30;
+    margin-bottom: 14px;
+  }
+  .flight-reading .thought-composer .flight-jot {
+    transition: min-height 0.25s;
+  }
+  .flight-reading .thought-composer:has(:focus-within, .thought-options:not(:empty)) .flight-jot {
+    min-height: min(72px, 13vh);
+  }
+  @media (max-width: 760px) {
+    .project-board .flight-columns {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+    .project-board aside {
+      width: 100%;
+      display: flex;
+      overflow: auto;
+      gap: 8px;
+      min-height: 43px;
+    }
+    .project-board aside h2 {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+    .project-board aside button {
+      flex: none;
+      white-space: nowrap;
+      width: auto;
+      min-height: 34px;
+    }
+    .project-board aside button:before {
+      display: none;
+    }
+    .project-board .board-tools {
+      top: 43px;
+      gap: 8px;
+    }
+    .board-tools input {
+      width: 4.4em;
+    }
+    .project-board .note-body {
+      font-size: 15px;
+    }
+    .project-board article {
+      gap: 3px;
+    }
+  }
+}
+
+.flight-stage .project-board {
+  .remove-mark {
+    position: absolute;
+    right: 10px;
+    top: 4px;
+    width: 32px;
+  }
+  .flight-refs span {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .flight-refs svg {
+    width: 15px;
+    height: 18px;
+    color: #ebc292;
+  }
+  .board-tools {
+    gap: 4px 15px;
+    padding: 0;
+  }
+  .board-tools button svg {
+    width: 18px;
+    height: 18px;
+  }
+  .board-tools h2 {
+    padding: 6px 0;
+  }
+  .board-tools input {
+    flex-basis: 100%;
+    padding: 5px 10px;
+    border-radius: 8px;
+  }
+  .board-tools nav {
+    display: flex;
+    gap: clamp(9px, 2vw, 24px);
+    flex-basis: 100%;
+    flex-wrap: wrap;
+  }
+  .board-tools nav button {
+    font-size: 14px;
+    color: #a3b5cc;
+    border-bottom: 2px solid transparent;
+    padding-bottom: 6px;
+  }
+  .board-tools nav button[aria-pressed='true'] {
+    color: white;
+    border-color: #ffde96;
+  }
+  .board-tools nav button:last-child:has(svg) {
+    margin-left: auto;
+  }
+  .board-select {
+    background: #101925;
+    border: 1px solid #a3cde733;
+    padding: 4px 12px;
+    border-radius: 8px;
+  }
+  aside .add-group {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 36px;
+  }
+  aside button:nth-of-type(1):before {
+    background: none;
+    clip-path: none;
+    border: 1px solid #8299b1;
+    width: 23px;
+    height: 15px;
+    margin: 4px;
+  }
+  aside button:nth-of-type(4n):before {
+    background: linear-gradient(145deg, #ffc792, #8b5543);
+  }
+  article {
+    min-height: 54px;
+    padding: 5px 2px;
+  }
+  article > button:first-child {
+    width: 12px;
+    margin-right: 6px;
+    opacity: 1;
+  }
+  article[data-selecting='false']
+    > button:first-child:not([aria-pressed='true']):not(:focus-visible):not(:hover)
+    svg {
+    width: 8px;
+    height: 8px;
+    background: var(--dot, #ae93fb);
+    border-radius: 50%;
+    stroke: none;
+    box-shadow: 0 0 12px #ad9dff42;
+  }
+  article[data-intent='decided'] {
+    --dot: #74d5ca;
+  }
+  article[data-intent='thinking'] {
+    --dot: #f5b171;
+  }
+  article > div {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .note-body {
+    flex: 1 1 70%;
+    width: auto;
+    font-weight: 500;
+  }
+  .thought-intent {
+    color: #70d6c0;
+    font-size: 12px;
+    border: 1px solid #45bdb454;
+    border-radius: 16px;
+    padding: 1px 9px;
+  }
+  .thought-age {
+    white-space: nowrap;
+  }
+  @media (max-width: 760px) {
+    aside .add-group {
+      position: static;
+      order: -1;
+      min-width: 36px;
+    }
+    .thought-age {
+      display: none;
+    }
+    .board-tools nav {
+      gap: 5px 12px;
+    }
+    .board-tools nav button {
+      font-size: 12px;
+    }
+    .board-tools {
+      gap: 2px 10px;
+    }
+  }
+}
+
+.flight-stage {
+  .home-due {
+    position: absolute;
+    left: var(--workspace-gutter);
+    top: calc(var(--workspace-gutter) + 44px);
+    z-index: 4;
+  }
+  .home-due .due-trigger,
+  .board-tools nav .due-trigger {
+    color: #ffd795;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .board-tools nav .due-trigger {
+    margin-left: auto;
+  }
+  .flight-jot button.reminder-trigger {
+    width: auto;
+    max-width: 35%;
+    border: none;
+    background: none;
+    color: #a6c5ea;
+    grid-column: auto;
+    padding: 0;
+    gap: 6px;
+  }
+  .flight-jot button.reminder-trigger:is(:hover, :has(span)) {
+    color: var(--workspace-gold);
+  }
+  .reminder-trigger span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+  }
+  .flight-jot .reminder-trigger svg {
+    flex: none;
+    color: inherit;
+  }
+  & dialog.reminder-picker,
+  & dialog.due-list {
+    font: 400 16px var(--hud-body);
+    padding: 22px;
+    max-height: 75dvh;
+    overflow: auto;
+    color: var(--workspace-text);
+  }
+  & dialog:is(.reminder-picker, .due-list) button {
+    display: inline-flex;
+    min-height: 36px;
+    height: auto;
+    width: auto;
+    padding: 7px 10px;
+    border: none;
+    background: #142137;
+    border-radius: 8px;
+    color: #d4e6fd;
+    font-size: 14px;
+    margin: 5px 6px 5px 0;
+  }
+  & dialog:is(.reminder-picker, .due-list) button:hover {
+    color: #ffda98;
+  }
+  & dialog:is(.reminder-picker, .due-list) button:first-child[aria-label^='Close'] {
+    float: right;
+    margin: 0;
+  }
+  & dialog:is(.reminder-picker, .due-list) h2 {
+    font: 600 19px var(--hud-body);
+    margin: 0 0 18px;
+    padding: 4px 0;
+  }
+  .reminder-picker input {
+    display: block;
+    background: #071120;
+    padding: 12px;
+    color-scheme: dark;
+    width: 100%;
+    margin: 12px 0;
+  }
+  .due-list section {
+    padding: 12px 0;
+    border-top: 1px solid #bcd4ff20;
+  }
+  .due-list p {
+    margin: 8px 0;
+    white-space: pre-wrap;
+  }
+  @media (max-width: 550px) {
+    .flight-reading > .thought-composer .reminder-trigger span {
+      max-width: 64px;
+    }
+  }
+}
+
+.flight-stage .project-board .row-reminder {
+  color: #edc48b;
+}
+.flight-stage .project-board .board-tools nav .due-trigger {
+  color: #ffda94;
+}
+.flight-stage .project-board .due-list p {
+  display: block;
+}
+.flight-stage .project-board .due-list p::before {
+  display: none;
+}
+.flight-stage .reminder-trigger {
+  min-width: 24px;
+}

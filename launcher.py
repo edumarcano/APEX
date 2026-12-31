@@ -127,14 +127,23 @@ class _ManagedBackendControl:
                         expected.add(self._shutdown_request_id)
                 elif envelope.type == "completion":
                     expected = {str(envelope.payload.get("run_id", ""))}
-                elif envelope.type in {"desktop_preferences", "device_preferences"}:
+                elif envelope.type in {"desktop_preferences", "device_preferences", "scheduled_reminder",
+                                      "document_request", "retire_binding"}:
                     if (
                         self._identity is None
                         or envelope.payload.get("instance_id")
                         != self._identity.get("instance_id")
                     ):
                         raise ValueError("backend preference instance did not match ready identity")
-                    if envelope.type == "device_preferences":
+                    if envelope.type == "document_request":
+                        from core.host.protocol import ControlEnvelope
+
+                        # A browser host has no native file bindings or grants.
+                        if not self._send(ControlEnvelope(1, "document_result", envelope.request_id, {
+                            "instance_id": self._identity["instance_id"], "text": None,
+                        })):
+                            raise BrokenPipeError
+                    elif envelope.type == "device_preferences":
                         revision = envelope.payload["revision"]
                         if revision <= self._device_preferences_revision:
                             continue
@@ -155,9 +164,9 @@ class _ManagedBackendControl:
                         )
                         if not self._send(response):
                             raise BrokenPipeError
-                if not expected or envelope.request_id not in expected:
-                    if envelope.type not in {"desktop_preferences", "device_preferences"}:
-                        raise ValueError("backend control response correlation mismatch")
+                    continue
+                if envelope.request_id not in expected:
+                    raise ValueError("backend control response correlation mismatch")
                 if envelope.type == "ready":
                     self._identity = dict(envelope.payload)
                     self._ready.set()

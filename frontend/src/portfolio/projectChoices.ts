@@ -132,7 +132,7 @@ export function isReference(value: unknown, projectId: string): value is Project
       value.source.kind === 'local_file' && typeof value.source.binding_id === 'string' &&
       bindingId.test(value.source.binding_id) && typeof value.source.filename === 'string' &&
       [...value.source.filename].length <= 255 &&
-      /\.(md|markdown|txt)$/i.test(value.source.filename) && !invalidFilenameCharacter.test(value.source.filename) &&
+      /\.(md|markdown|txt|png|jpe?g|pdf|docx?|xlsx?|pptx?|odt|ods|odp)$/i.test(value.source.filename) && !invalidFilenameCharacter.test(value.source.filename) &&
       value.url === null && value.repository === null
     ))
 }

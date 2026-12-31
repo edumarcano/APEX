@@ -12,6 +12,30 @@ If startup fails, retry loading Home.
 
 Windows desktop project attachments use the selected profile's native file bindings under `%LOCALAPPDATA%\com.edumarcano.apex\project-file-bindings`. Profile import transfers the saved filename with the reference. Use **Relink file** in the destination profile to choose the original or a replacement. [Attachment privacy](privacy.md#local-storage-and-credentials)
 
+### Workspace upgrade and recovery
+
+Review focus, deck and archive placements before choosing **Upgrade workspace**.
+APEX keeps a `workspace-recovery-*` folder beside the selected database.
+It contains a preflight copy of `apex_memory.db` and available local
+configuration files. Keep the earliest copy from before the upgrade.
+Credentials and desktop file bindings stay in place. Protect these files
+and back them up separately.
+
+If verification fails, stop APEX and preserve the entire current profile,
+including any SQLite sidecars. Restore the recovery database and matching
+configuration into a separate empty folder. Open that copy with a compatible
+earlier build and compare projects, text and links before resuming work.
+Never point an older build at the converted profile. If you wrote anything
+after upgrading, keep both profiles and reconcile the later changes before
+switching. Recovery copies contain private data.
+
+### Lynx shared memory
+
+Set `APEX_NOTION_TOKEN` in the environment and choose a shared root in
+Settings under Connections. `ask_apex.notion_memory.root` identifies that
+root. `allow_read` defaults to false. Access is read-only. See
+[privacy](privacy.md#lynx-and-project-data).
+
 ### Project layout
 
 The optional `ui.project_layout` object sets Portfolio desktop defaults. Widths are percentages of the split view and accept numbers from 10 through 90. Available space can limit the displayed width.
@@ -114,18 +138,23 @@ The default mapping is `apex` -> `meta/muse-ember-1.1` for fresh profiles. The t
 
 `selected_model` chooses the model for new requests. A per-turn model or effort override leaves saved preferences unchanged.
 
-Optional `user_designation` and `agent_display_name` are machine-local personalization fields stored only in `config.local.json`. An empty `agent_display_name` keeps the default visible name Lynx.
+The optional `user_designation` tells Lynx how to address you. APEX preserves the retired `agent_display_name` for recovery. Both fields are machine-local and stored only in `config.local.json`.
 
-The packaged Windows desktop shell also has two opt-in preferences, both off by default:
+The review workspace reads `ui.focus_speed`, `ui.deck_speed`, `ui.return_speed` and `ui.switch_speed`. Each accepts `cinematic` (1.18 s) or `slow` (3.8 s). Only deck entry defaults to slow. Reduced motion skips transitions and keeps those choices. `ui.remember_spotlight` defaults to false. When enabled, the browser stores the selected project ID separately for each mode. `ui.use_last_model` defaults to true. When off, chat model changes leave the saved defaults intact.
+
+The packaged Windows desktop shell has three independent opt-in preferences, all off by default.
 
 ```json
 {
   "desktop": {
     "launch_on_startup": false,
+    "scheduled_notifications": false,
     "completion_notifications": false
   }
 }
 ```
+
+Enable **Scheduled notifications** to request generic Windows reminders while APEX is running, including in the tray. Windows can suppress delivery. After quitting, check overdue reminders in APEX. Next visit reminders stay in the project.
 
 Enable **Launch on startup** to register the installed APEX app for the current Windows user; startup launches hidden to the tray. Disabling APEX in Task Manager stays disabled across restarts. Settings shows that mismatch. **Retry desktop services**, or turning **Launch on startup** off and on, writes the Windows approval again. If startup registration or hidden launch fails, the shell shows a visible recovery window and reports the OS error. Enable **Completion notifications** to show a generic Windows notification after a successful committed Cortex run completes while APEX is hidden or minimized. Notifications are session-deduplicated and contain no run content. These controls are available only in the packaged desktop app; backend preferences are stored in the gitignored `config.local.json`, and actual Windows capability or registration errors are reported separately from the saved preference.
 

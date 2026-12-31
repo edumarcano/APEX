@@ -46,10 +46,86 @@ def portfolio_window(now: datetime) -> tuple[datetime, datetime]:
     return end - timedelta(days=WINDOW_DAYS), end
 
 
-class PortfolioEnrollment(BaseModel):
+class LocalProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: ProjectName
+    color: Annotated[str, StringConstraints(pattern=r"^#[a-fA-F0-9]{6}$")] | None = None
+    operation_id: UUID
+
+
+class ManageProject(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    operation_id: UUID
+    expected_revision: LinkRevision
+    project_revision: LinkRevision
+    action: Literal["edit", "complete", "reopen", "archive", "restore"]
+    replacement: PortfolioItemId | None = None
+    name: ProjectName | None = None
+    color: Annotated[str, StringConstraints(pattern=r"^#[a-fA-F0-9]{6}$")] | None = None
+    # A 64px square of RGBA pixels, never an executable file or external URL.
+    logo: Annotated[str, StringConstraints(min_length=32768, max_length=32768, pattern="^[0-9a-f]+$")] | None = None
+
+    @model_validator(mode="after")
+    def valid_action(self) -> Self:
+        if self.action == "edit":
+            if not self.name:
+                raise ValueError("A name is required.")
+        elif self.model_fields_set.intersection({"name", "color", "logo"}):
+            raise ValueError("Unexpected identity changes.")
+        if self.replacement and self.action != "archive":
+            raise ValueError("Unexpected replacement.")
+        return self
+
+
+class Arrangement(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    operation_id: UUID
+    expected_revision: LinkRevision
+    focus: tuple[PortfolioItemId, ...] = Field(min_length=1, max_length=4)
+    deck: tuple[PortfolioItemId, ...]
+
+    @model_validator(mode="after")
+    def unique_projects(self) -> Self:
+        if len(set(self.focus + self.deck)) != len(self.focus) + len(self.deck):
+            raise ValueError("Each project needs one position.")
+        return self
+
+
+class StarActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    saved: int = 0
+    active: int = 0
+    days_since_edit: float = 60
+    weeks: int = 0
+
+
+class WorkspaceProject(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    name: ProjectName
+    bookmark: str | None = None
+    activity: StarActivity = StarActivity()
+    placement: Literal["focus", "deck", "archived"]
+    position: int
+    color: str | None
+    completed_at: AwareDatetime | None
+    revision: int
+
+
+class WorkspaceSnapshot(BaseModel):
+    mode: PortfolioMode
+    revision: LinkRevision
+    projects: list[WorkspaceProject]
+
+
+class RepositoryAttachment(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
     repository: Annotated[
         str, StringConstraints(strict=True, strip_whitespace=True, max_length=GITHUB_REPOSITORY_SLUG_MAX_LENGTH),
     ]
@@ -60,6 +136,10 @@ class PortfolioEnrollment(BaseModel):
         if not is_github_repository_slug(value):
             raise ValueError("Use a GitHub repository slug in owner/repo format")
         return value.lower()
+
+
+class PortfolioEnrollment(RepositoryAttachment):
+    name: ProjectName
 
 
 class PortfolioProjectPatch(BaseModel):

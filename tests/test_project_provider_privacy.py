@@ -63,6 +63,40 @@ class ProjectProviderPrivacyTests(unittest.TestCase):
             prepare.assert_not_called()
             execute.assert_not_called()
 
+    def test_preparing_prompt_does_not_replay_attached_sources(self):
+        from core.project_scope import current_access
+        from core.api.cortex import _request_context, authorize_project_turn, resolve_query_model
+        with self.scope(True, False):
+            access = current_access()
+            check = Mock(return_value=True)
+            access.guard(check)
+            resolve_query_model("apex", GEMINI_HELIUM_MODEL)
+            authorize_project_turn(access, "cloud")
+            _request_context(access, "", True)
+            check.assert_not_called()
+
+    def test_cancellation_during_source_check_prevents_both_transports(self):
+        from core.agent.loop import ExecutionCancelled
+        from core.project_scope import current_access
+        for kind in ("gemini", "openrouter"):
+            with (
+                self.subTest(kind=kind), self.scope(True, False),
+                patch("core.agent.providers.gemini.genai.Client") as gemini,
+                patch("core.agent.providers.openrouter.OpenAI") as router,
+            ):
+                control = Mock()
+                control.remaining_seconds.return_value = 10
+                def cancel():
+                    control.before_provider_attempt.side_effect = ExecutionCancelled()
+                    return True
+                current_access().guard(cancel)
+                provider, profile = ((GeminiProvider("fixture"), self.gemini) if kind == "gemini"
+                                     else (OpenRouterProvider("fixture"), build_cloud_profile()))
+                with self.assertRaises(ExecutionCancelled):
+                    provider.generate_turn(self.messages, [], profile, execution_control=control)
+                gemini.return_value.models.generate_content_stream.assert_not_called()
+                router.return_value.chat.completions.create.assert_not_called()
+
     def test_scoped_provider_payloads(self):
         router = build_cloud_profile()
         for cloud, search in product((False, True), repeat=2):

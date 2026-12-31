@@ -13,7 +13,57 @@ Use the sections below for operation behavior and examples. For a typical integr
 - Poll saved run/session state or subscribe to run events for asynchronous work.
 - Read the current action version or context-review revisions before making a decision.
 
+## Local workspace
+
+The default workspace uses `/api/v1/portfolio/workspace`. Boot config
+advertises `workspace_version: 1`. Read `GET /api/v1/portfolio/workspace/mode`
+first and send the displayed `X-APEX-Portfolio-Mode` on subsequent requests.
+Responses use
+`Cache-Control: no-store`. On `412`, clear the displayed data and reload the
+active mode. Invalid input returns a redacted `422`. Missing targets return
+`404`, revision or operation conflicts return `409`, and unavailable storage
+returns `503`. Legacy projects require a separate upgrade before new writes.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/api/v1/portfolio/workspace/mode` | Discover the active mode without supplying a header. |
+| POST | `/api/v1/portfolio/workspace/upgrade` | Preview pending projects. Repeat with the returned proof as `confirm` and a `focus` ID if required. Review any conflict before retrying. |
+| GET | `/api/v1/portfolio/workspace/memory/{page_id}` | Resolve a Notion citation with the current shared memory permissions. |
+| POST | `/api/v1/portfolio/workspace/owner-message` | Apply a supported local command and return a receipt for Undo. |
+| POST | `/api/v1/portfolio/workspace/projects/{project_id}/erasure` | Preview deletion of an archived project or supply an archived `thought` ID. Show the impact before repeating with `confirm`. A changed impact invalidates the proof. |
+| GET | `/api/v1/portfolio/workspace/projects` | Read the mode, collection revision and projects in placement order. Each project includes its optional bookmark line and activity measures (`saved`, `active`, `days_since_edit` and `weeks`). |
+| POST | `/api/v1/portfolio/workspace/arrange` | Supply a UUID `operation_id`, `expected_revision`, ordered `focus` and ordered `deck`. Include every live project ID exactly once, with one through four in focus. The response contains the resulting collection revision. A stale revision returns 409. Undo submits the prior lists against the returned revision. |
+| POST | `/api/v1/portfolio/workspace/projects` | Supply a name and UUID `operation_id`. Optional `color` uses six hexadecimal digits prefixed with #. The first live project enters focus. Later projects enter the front of the deck. |
+| POST | `/api/v1/portfolio/workspace/projects/{project_id}/manage` | Supply a UUID `operation_id`, collection `expected_revision`, `project_revision` and `action`. Returns the collection revision. Use `edit` with a name and optional color and logo. Omit either to preserve it or send null to clear it. Use `complete` or `reopen` in any placement. Use `archive` with a deck project ID in `replacement` when removing the last focused project with live peers. Use `restore` to return to the deck or to focus if alone. Stale changes return 409. |
+| GET | `/api/v1/portfolio/workspace/projects/{project_id}/logo` | Read `logo` as null or 64 × 64 RGBA pixels in row order, encoded as 32,768 lowercase hexadecimal characters. The editor converts a PNG locally before sending the same format to `manage`. |
+| GET | `/api/v1/portfolio/workspace/projects/{project_id}/archived` | Read the saved board of an archived project without restoring it. Ordinary board access, writing and refresh require a live project. |
+| GET | `/api/v1/portfolio/workspace/projects/{project_id}/repositories` | Read cached repository identities and coverage for a live workspace project, including existing multi-repository projects. No provider request. |
+| POST | `/api/v1/portfolio/workspace/projects/{project_id}/repositories` | Attach the first repository or repeat the same attachment. A different second repository returns 409. Supply `repository` as an owner/repo slug. A collision returns the existing `owner_id` and `archived` flag without restoring the owner. |
+| GET | `/api/v1/portfolio/workspace/scheduled` | List scheduled thoughts in General and live projects. The client compares each instant with the current clock, including on resume. |
+| GET | `/api/v1/portfolio/workspace/general` | Read active General thoughts. |
+| GET | `/api/v1/portfolio/workspace/projects/{project_id}/thoughts` | Read active thoughts in one project. |
+| GET | `/api/v1/portfolio/workspace/projects/{project_id}/history` | Read saved project moments, version text, explicit links, and cached releases and merges. Use `archived=true` only for archived projects. Workspace thought writes and reference and Desk mutations accept an optional `visit` UUID query parameter for grouping committed changes. |
+| GET | `/api/v1/portfolio/workspace/projects/{project_id}/board` | Read project groups, active and archived thoughts, and the ordered reference strip. Search and filtering run locally. |
+| POST | `/api/v1/portfolio/workspace/organize` | Supply `operation_id`, `project_id`, `action` and the affected thought IDs and revisions in `thoughts`. Use `group` with a name to create a group. Use `move` with a group ID or null for Unsorted. For `remove`, include the group ID and every current member, including archived thoughts. For `bookmark`, place the new target first and include any displaced bookmark. Other actions are `unbookmark`, `archive` and `restore`. |
+| POST | `/api/v1/portfolio/workspace/thoughts` | Supply `operation_id`, `project_id` (null for General) and `text`. An edit also requires `thought_id` and `expected_revision`. Omitted `group_id`, `intent`, `scheduled_at` and `links` preserve existing values. For a scheduled reminder use an offset-aware `scheduled_at`. For a project revisit use the current entry UUID as `next_visit_after`. Set both to null to dismiss. Omit both to preserve the current reminder. Link entries contain `kind` (thought, item or reference) and `target`. |
+| POST | `/api/v1/portfolio/workspace/file` | Supply `operation_id`, `project_id` and `thoughts` containing ID and revision pairs. File up to 100 General thoughts in one transaction. |
+| POST | `/api/v1/portfolio/workspace/undo` | Supply a new `operation_id` and the filing or organization operation ID as `receipt`. Every affected revision must still match. |
+| GET | `/api/v1/portfolio/workspace/operations/{operation_id}` | Reconcile an uncertain thought save, filing or Undo before resending the identical request. The receipt describes the original result. Its `changed` flag distinguishes a committed change from an unchanged save. Reload for the latest state. |
+
+| GET | `/api/v1/portfolio/workspace/drafts` | Read unfinished local writing in this mode. |
+| PUT | `/api/v1/portfolio/workspace/drafts` | Save the draft UUID, increasing revision, context, origin, destination, text and editing metadata. An edit may carry `base_text_version` for resolving metadata conflicts. Both project IDs must still exist. A retired ID cannot be reused. |
+| POST | `/api/v1/portfolio/workspace/drafts/discard` | Retire a draft by ID and revision. Returns `204`. |
+
+Include the draft ID and revision in the optional `draft` object on a
+thought save. The matching recovery text is retired in the same transaction.
+A missing group or changed original leaves recovery available.
+
 ## Portfolio
+
+The following section includes legacy contracts. Workspace hosts reject
+old pin, project choice, project enrollment and Notion review mutations
+with `409`. Use the workspace routes above. Shared reference and Desk
+mutations require `X-APEX-Workspace: 1` in addition to the mode header.
 
 `GET /api/v1/portfolio` returns an eight-week UTC window and projects in enrollment order. Rows contain repository IDs and collection coverage, in-window release and pull request items, and pin counts and markers. Each repository includes up to two cached open pull requests and two open issues, regardless of their age. Pin text is available through the dedicated pin routes. The read includes tracked projects by default. Use `?include_inactive=true` to include untracked projects.
 
@@ -67,7 +117,7 @@ References return `id`, `project_id`, `title`, typed `source`, `available`, and 
 
 GitHub-backed references also carry `repository: {id, link: {url, revision}}` when the repository is known. The repository URL is null during an identity block. Clients share these revisions with the Portfolio projection, refresh results, and open-work pages. Withhold an item URL when its repository observation differs from the latest known revision or link. A newer verified repository URL permits a new cache read of the reference. Other reference types return a null `repository`.
 
-A `local_file` source contains a `filename` and an opaque `binding_id` from the Windows desktop picker. Its `url` and `repository` are null. The `available` flag describes the saved metadata. The desktop app checks actual file availability on preview. Omit `title` for attachments. Creation uses the filename as the title and the binding ID as the reference ID, so retrying the same selection can return the same row. Relinking retains the title used for sorting and displays the new filename. File paths and contents stay in the native preview flow.
+A `local_file` source contains a `filename` and an opaque `binding_id` from the Windows desktop picker. Its `url` and `repository` are null. The `available` flag describes the saved metadata. The desktop app checks actual file availability on preview. Omit `title` for attachments. Creation uses the filename as the title and the binding ID as the reference ID, so retrying the same selection can return the same row. Relinking retains the title used for sorting and displays the new filename. File paths and contents stay out of the API. The desktop preview and external open commands accept only project scope, reference ID and binding ID. See [supported file types](getting-started.md).
 
 The choice revision is per partition. It advances on choice and reference writes and on changes through the enrollment and project-management routes. It excludes cache refreshes and pin edits. A stale write returns `409` with the previous state intact. Read the current home or reference list and reapply the intended change after review. A mismatched mode returns `412`, an invalid request or missing required header returns `422`, and an unknown or cross-project target returns `404`. Validation responses omit the submitted content.
 
@@ -108,7 +158,9 @@ Use the typed `key` to distinguish GitHub items, pins, references and pending No
 
 ### Notion project notes
 
-Use `/api/v1/portfolio/projects/{project_id}/notion` with the displayed `X-APEX-Portfolio-Mode`. Each operation returns a local snapshot with the mapped source, connection status, last successful read, pending notes and a `truncated` flag. Responses use `Cache-Control: no-store`.
+Use `/api/v1/portfolio/projects/{project_id}/notion` with the displayed `X-APEX-Portfolio-Mode`. The preview reads only the selected page through the configured Notion integration. It returns at most 100 top-level blocks and 32,000 text characters. Unsupported, nested or clipped content marks an excerpt. It stores no body and grants no Lynx access. A changed revision returns 409. Sandbox reads use sample text.
+
+Other operations return a local snapshot with the mapped source, connection status, last successful read, pending notes and a `truncated` flag. Responses use `Cache-Control: no-store`.
 
 Connect with `PUT` only when no page is mapped. Send the displayed `source.generation` in `X-APEX-Notion-Generation` for refresh and disconnect. If another window changed the mapping, reload the local snapshot after `409`. Only `POST /refresh` reads Notion.
 
@@ -200,6 +252,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | POST | `/api/v1/portfolio/projects/{project_id}/references` | Save a new project reference |
 | PUT | `/api/v1/portfolio/projects/{project_id}/references/{reference_id}` | Replace the source of a saved reference |
 | DELETE | `/api/v1/portfolio/projects/{project_id}/references/{reference_id}` | Remove a saved reference |
+| POST | `/api/v1/portfolio/projects/{project_id}/notion/preview/{reference_id}` | Read one saved page on request. Supply the Library revision as `expected_revision`. Returns a title, ordered plain text block pairs and an `excerpt` flag. |
 | GET | `/api/v1/portfolio/projects/{project_id}/notion` | Read local intake and connection status |
 | PUT | `/api/v1/portfolio/projects/{project_id}/notion` | Map a parent page using `page_url` |
 | DELETE | `/api/v1/portfolio/projects/{project_id}/notion` | Disconnect the page and clear intake |
@@ -221,6 +274,7 @@ Pin text is trimmed and must contain 1 to 2,000 characters. A create retry that 
 | PATCH | `/api/v1/settings` | Persist runtime-setting changes |
 | GET | `/api/v1/google-calendar/calendars` | Readable Google Calendar choices for Runtime Settings |
 | GET | `/api/v1/diagnostics` | Host resource diagnostics |
+| GET | `/api/v1/diagnostics/resources` | CPU percentage and host RAM and active profile volume capacity. Each metric can be null. RAM and disk report total and free bytes. RAM uses available memory. |
 | GET | `/api/v1/briefing-sessions` | Saved briefing-session summaries for the active partition |
 | GET | `/api/v1/briefing-sessions/{session_id}` | Saved briefing-session detail and completed artifact |
 | GET | `/api/v1/briefing-sessions/{session_id}/evidence/{evidence_id}` | Evidence captured by a completed session |
@@ -313,12 +367,11 @@ Use the generated OpenAPI schema for the full envelope and [Configuration](confi
 
 The API accepts both legacy `ui.experience` values. Both open Home. A partial `ui.project_layout` patch updates only the supplied [desktop layout preferences](configuration.md#project-layout) in the selected profile.
 
-Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, voice, desktop launch and completion-notification preferences, device-location enablement, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup` and `desktop.completion_notifications`, both defaulting to `false`; they configure the native shell and do not change backend process lifecycle. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing.
+Accepts a strict partial patch for the optional user designation, optional agent display name, connector features, sports modules, followed football teams, market symbols, Google Calendar selection and label display, Context vault enablement and scopes, Agent query settings, voice, desktop launch, completion and scheduled notification preferences, device-location enablement, tracked MCP enablement, and local activity report folder settings. Desktop preferences are `desktop.launch_on_startup`, `desktop.completion_notifications` and `desktop.scheduled_notifications`, all defaulting to `false`. Settings responses include the read-only `archived_retention_days` for archived conversations. `device_context.location_enabled` defaults to `false`; saving it does not request OS permission. A committed disable clears pending acquisition and the in-memory fix. The supported `features` toggles are `weather`, `sports`, `calendar`, and `market`; `features.news` is retired and returns `422` as an unknown field. Unknown fields return `422`. An empty object returns the current envelope without writing.
 
 ```json
 {
   "user_designation": "Chief",
-  "agent_display_name": "Nova",
   "voice": { "mode": "manual" },
   "context_vault": { "enabled": true, "scopes": [] },
   "mcp": { "servers": { "github": { "enabled": true } } }
@@ -329,7 +382,7 @@ The store validates and transactionally replaces `config.local.json` before publ
 
 A model selection must name a supported cloud model. Retired local settings are ignored when reading older files and rejected in new patches. Unrelated patches preserve an unselected model.
 
-Environment modes, prompt text, credentials, MCP endpoints and commands, allowlists, and tool risks are not patchable. The optional `user_designation` and `agent_display_name` personalization fields persist to the gitignored local settings overlay.
+Environment modes, prompt text, credentials, MCP endpoints and commands, allowlists, and tool risks are not patchable. The optional `user_designation` and retired `agent_display_name` fields persist to the gitignored local settings overlay. Only the first affects how Lynx addresses you.
 
 ### GET `/api/v1/google-calendar/calendars`
 
@@ -348,6 +401,8 @@ The main API no longer serves telemetry, dashboard preflight, market, reminder, 
 ## Project scope for Lynx
 
 Conversation creation, conversation updates, turns and runs accept an optional `project_scope` field in the JSON body. Use `{"kind":"project","project_id":"<tracked-id>"}` for one tracked project or `{"kind":"all"}` for All projects. The server selects the runtime mode. Omitting the field selects an unscoped conversation without tools.
+
+The review workspace adds `?workspace=1` to conversation and run requests and requires an explicit scope. Use `{"kind":"general"}` or `project_scope=general` for unassigned saved thoughts. General has separate history and no project tools or activity metadata. All projects covers live focus and deck projects. In the workspace, `search_thoughts` replaces `read_desk`. It reads current saved versions and their organization and recent event dates. A turn may set `include_archived: true` to include archived thoughts in accessible projects. A thought attachment uses `item_kind: "thought"`, its ID, and the project ID or null for General. Drafts stay local. A changed source or revoked permission stops further provider attempts.
 
 Repeat the same scope on subsequent requests. For list and detail reads, conversation deletion, run events and cancellation, and existing briefing resources, use `?project_scope=project&project_id=<tracked-id>` or `?project_scope=all`. A missing or different scope cannot retrieve a scoped resource. Duplicate scope parameters are invalid. Switching scopes requires a separate conversation.
 
@@ -391,7 +446,7 @@ Returns one immutable evidence snapshot or unavailable-source entry captured wit
 
 `shortcuts.all` and `shortcuts.project` list the available `{id, label}` pairs for All projects and a single project.
 
-Returns the single APEX Agent and its ordered model catalog. Its `canonical_name` is "APEX Agent", and `display_name` defaults to "Lynx" unless a custom `agent_display_name` is saved. Each entry supplies model/provider/runtime, supported reasoning controls, pricing, and availability diagnostics. Provider capability fields describe `streaming` (`native` or `completed_turn`), `structured_output` (`native` or `unavailable`), `usage_reporting` (`reported`, `estimated`, or `unavailable`), and the allowlisted `supported_runtime_measurements`. Native streaming is available for OpenRouter and Google AI Studio (Gemini). Structured output is enforced only on final tool-free turns by providers whose `structured_output` capability is `native`.
+Returns the single APEX Agent and its ordered model catalog. Its `canonical_name` is "APEX Agent", and `display_name` is always "Lynx". Each entry supplies model/provider/runtime, supported reasoning controls, pricing, and availability diagnostics. Provider capability fields describe `streaming` (`native` or `completed_turn`), `structured_output` (`native` or `unavailable`), `usage_reporting` (`reported`, `estimated`, or `unavailable`), and the allowlisted `supported_runtime_measurements`. Native streaming is available for OpenRouter and Google AI Studio (Gemini). Structured output is enforced only on final tool-free turns by providers whose `structured_output` capability is `native`.
 
 Cloud status starts as `configured` when a credential exists; it does not imply a provider has been reached. Explicit checks and completed inferences can report `verified`; sanitized errors can report unauthorized access, unavailable models, rate limits, quota or billing blocks, unreachable providers, or provider errors. The catalog remains available when no model is selected.
 

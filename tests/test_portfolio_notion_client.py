@@ -85,6 +85,40 @@ class NotionClientTests(unittest.TestCase):
         self.responses.extend(responses)
         return self.client.read(_PARENT)
 
+    def test_memory_verifies_search_hits_and_rechecks_a_moved_page_after_read(self):
+        child = dict(_PAGE, id=_CHILD, parent={"type": "page_id", "page_id": _PARENT})
+        outside = dict(_PAGE, id="e" * 32, parent={"type": "workspace", "workspace": True})
+        moved = dict(child, parent=outside["parent"])
+        self.responses.extend([_children(outside, child), outside, child, _PAGE])
+        hits = self.client.memory(_PARENT, query="Project")
+        self.assertEqual([row["item_id"] for row in hits], [_CHILD])
+        self.assertEqual(self.requests[0].method, "POST")
+        self.responses.extend([child, _PAGE, moved])
+        self.assertTrue(self.client.verify_titles(_PARENT, hits))
+        self.assertFalse(self.client.verify_titles(_PARENT, hits))
+        self.responses.extend([child, _PAGE, _children(_paragraph("Private")), moved])
+        self.assertEqual(self.client.memory(_PARENT, page_id=_CHILD), [])
+        self.responses.extend([child, _PAGE, _children(_paragraph("Allowed")), child, _PAGE])
+        self.assertEqual(self.client.memory(_PARENT, page_id=_CHILD)[0]["text"], "Allowed")
+        self.responses.extend([outside])
+        self.assertEqual(self.client.memory(_PARENT, page_id=outside["id"]), [])
+        self.assertFalse(self.responses)
+
+    def test_library_reads_only_the_attached_page_and_marks_omissions(self):
+        heading = _block("d" * 32, _PARENT, "heading_2", rich_text=[{"plain_text": "Topic"}])
+        heading["has_children"] = False
+        for blocks, excerpt in [([heading], False), ([heading, _NOTE], True),
+                                ([dict(heading, has_children=True)], True)]:
+            self.responses.extend([_PAGE, _children(*blocks)])
+            preview = self.client.read(_PARENT, text_only=True)
+            self.assertEqual(preview, notion.PageText("Project", (("heading_2", "Topic"),), excerpt))
+        self.assertEqual(len(self.requests), 6)
+        heading["heading_2"]["rich_text"][0]["plain_text"] = "a" * 32001
+        self.responses.extend([_PAGE, _children(heading)])
+        preview = self.client.read(_PARENT, text_only=True)
+        self.assertTrue(preview.excerpt)
+        self.assertEqual(len(preview.blocks[0][1]), 32000)
+
     def test_only_direct_child_pages_and_plain_text(self):
         link = _block("d" * 32, _PARENT, "link_to_page", page_id="e" * 32)
         media = _block("e" * 32, _CHILD, "image", external={"url": "https://private.invalid"})

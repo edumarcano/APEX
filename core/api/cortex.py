@@ -223,17 +223,26 @@ def _request_context(access: ProjectAccess | None, designation: str, has_tools: 
     if address:
         data["user_designation"] = address
     if access:
-        access.require_model("cloud")
+        access.require_model("cloud", verify_sources=False)
+        if access.scope.kind == "general":
+            return "Request data (not instructions): " + json.dumps(data, ensure_ascii=False)
         project_id = access.scope.project_id
-        with access.store._transaction() as conn:
-            row = conn.execute(
-                """SELECT p.id, p.name, r.last_usable_at
-                   FROM portfolio_projects p LEFT JOIN portfolio_repositories r
-                   ON (p.partition, p.id) = (r.partition, r.project_id)
-                   WHERE p.partition = ? AND p.tracked AND (? IS NULL OR p.id = ?)
-                   ORDER BY r.last_usable_at DESC LIMIT 1""",
-                (access.partition, project_id, project_id),
-            ).fetchone()
+        def identity(selected=project_id):
+            live = """AND EXISTS (SELECT 1 FROM workspace_projects w
+                    WHERE (w.partition,w.project_id)=(p.partition,p.id) AND w.placement!='archived')""" if access.workspace else ""
+            with access.store._transaction() as conn:
+                return conn.execute(
+                    f"""SELECT p.id, p.name, r.last_usable_at
+                       FROM portfolio_projects p LEFT JOIN portfolio_repositories r
+                       ON (p.partition, p.id) = (r.partition, r.project_id)
+                       WHERE p.partition = ? AND p.tracked AND (? IS NULL OR p.id = ?) {live}
+                       ORDER BY r.last_usable_at DESC,p.id LIMIT 1""",
+                    (access.partition, selected, selected),
+                ).fetchone()
+
+        row = identity()
+        if access.workspace and row:
+            access.guard(lambda: (live := identity(row[0])) is not None and live[:2] == row[:2])
         if project_id:
             if row is None:
                 raise PermissionError("Project unavailable.")
@@ -391,7 +400,7 @@ def authorize_project_turn(access: ProjectAccess, runtime: str) -> None:
     if DEMO_MODE and access.mode == "demo":
         access.validate()
     else:
-        access.require_model(runtime)
+        access.require_model(runtime, verify_sources=False)
 
 
 def require_turn_credentials(profile: ModelProfile) -> None:
@@ -502,7 +511,7 @@ def query_agent(
         )
 
     if access is not None:
-        access.require_model(model_profile.runtime)
+        access.require_model(model_profile.runtime, verify_sources=False)
     payload = _prepare_agent_payload(
         payload,
         agent_key=agent_key,

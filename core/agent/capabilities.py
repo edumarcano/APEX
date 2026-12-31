@@ -385,15 +385,16 @@ class CapabilityRegistry:
             return entry.descriptor if entry is not None else None
 
     def list_agent_capabilities(self) -> list[CapabilityDescriptor]:
-        from core.agent.tools import PROJECT_TOOL_NAMES, is_project_read
+        from core.agent.tools import PROJECT_TOOL_NAMES, allowed_read, is_project_read
         from core.project_scope import current_access
 
-        if current_access() is None:
+        access = current_access()
+        if access is None:
             return []
         with self._lock:
             return [
                 entry.descriptor.model_copy(deep=True)
-                for name in PROJECT_TOOL_NAMES
+                for name in PROJECT_TOOL_NAMES if allowed_read(access, name)
                 if (entry := self._entries.get(name)) is not None and is_project_read(entry.descriptor, entry.handler)
             ]
 

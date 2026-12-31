@@ -20,11 +20,11 @@ The word *apex* adds the food-chain imagery: the top of a pyramid and the positi
 
 ## APEX Agent and Lynx
 
-**Lynx** is the default name of the **APEX Agent**, the application's single built-in assistant. The animal connects its name to the predator theme of the pyramid, while the northern constellation connects it to APEX's deep-space aesthetic. Introduced by Johannes Hevelius, the constellation was named for the keen eyesight needed to discern its faint stars. Observation is the link between the two references.
+**Lynx** is the fixed name of the **APEX Agent**, the application's single built-in assistant. The animal connects its name to the predator theme of the pyramid, while the northern constellation connects it to APEX's deep-space aesthetic. Introduced by Johannes Hevelius, the constellation was named for the keen eyesight needed to discern its faint stars. Observation is the link between the two references.
 
 The Lynx drawer lets you read conversations and saved briefings within the selected project scope. **Catch me up** starts a conversation. **Catch Up** names a historical briefing profile.
 
-A local display name preference (`agent_display_name`) can replace Lynx in the interface and the name the assistant uses for itself. Its role remains APEX Agent, with the internal key `apex`.
+APEX retains the legacy `agent_display_name` field for recovery. It has no effect on the interface or assistant instructions. Its role remains APEX Agent, with the internal key `apex`.
 
 The selected **model** determines how the Agent runs, including its provider, reasoning controls, context limits, and available model capabilities. Changing the model does not select a different Agent. The assistant role and APEX's safety rules remain the same.
 
@@ -32,7 +32,11 @@ The selected **model** determines how the Agent runs, including its provider, re
 
 ## Screens and workspaces
 
-APEX opens on **Home**, where the owner's shortlist shows **Start here** and **Waiting** choices. **All projects** opens the project list. Inside a project, **Desk** organizes current work and **Library** holds saved items. **Activity** shows releases and merges in **Feed** and groups repository events by local calendar week in **Timeline**.
+APEX opens on **Home**. Up to four projects can be **In focus** together.
+Other live projects stay **On deck**. **General** holds thoughts without a
+project. The project screen takes its name from the project. **Library**
+holds references and **History** shows the project chronology. **Desk**
+and **Activity** remain in older records and compatibility interfaces.
 
 **Lynx** opens over the workspace for conversations about one project or **All projects**.
 
@@ -45,7 +49,7 @@ APEX opens on **Home**, where the owner's shortlist shows **Start here** and **W
 ## Naming rules
 
 - Use **APEX** for the application as a whole.
-- Use **APEX Agent** when referring to the built-in assistant role, and **Lynx** when referring to its default name.
+- Use **APEX Agent** when referring to the built-in assistant role, and **Lynx** when referring to its name.
 - Use **Lynx drawer** for the user interface and **Cortex Engine** for backend execution.
 - Use model, provider, and runtime names directly; do not turn them into Agent identities.
 - Use **Daily**, **Catch Up**, and **Deep** only for briefing profiles.

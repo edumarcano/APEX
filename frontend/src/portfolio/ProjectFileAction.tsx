@@ -1,3 +1,5 @@
+import { OpenDocument } from './OpenDocument'
+import { fileType, fileProblemMessage } from './fileTypes'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { DeferredPresentation } from '../components/DeferredPresentation'
@@ -23,6 +25,11 @@ export function ProjectFileAction({ source, scope, referenceId, actionId, blocke
   useLayoutEffect(() => () => request.current?.abort(), [])
 
   if (!isNativeDesktop()) return <><span>{source.filename}</span><small>Preview in the Windows desktop app.</small></>
+
+  if (fileType(source.filename) === 'external') {
+    return <OpenDocument key={source.binding_id} scope={scope} source={source} referenceId={referenceId}
+      blocked={blocked} actionId={actionId} onRelink={onRelink} />
+  }
 
   function close() {
     request.current?.abort()
@@ -61,8 +68,7 @@ export function ProjectFileAction({ source, scope, referenceId, actionId, blocke
         {view.phase === 'loading' && <p role="status">Opening file…</p>}
         {view.phase === 'failed' && <>
           <p role="alert">{view.problem === 'stale' ? 'The project reference changed. Reload Projects.' :
-            view.problem === 'oversized' ? 'This file exceeds the 512 KiB preview limit.' :
-              view.problem === 'unsupported' ? 'This file is no longer supported for preview.' :
+            fileProblemMessage(view.problem) ??
                 'The file could not be opened. Relink it if it moved or came from an imported profile.'}</p>
           {onRelink && !blocked && view.problem !== 'stale' && <button type="button" onClick={() => {
             close()

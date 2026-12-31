@@ -376,7 +376,7 @@ def run_agent_loop(
                         access = current_access()
                         if access is None:
                             raise PermissionError("Project scope required.")
-                        access.require_model(runtime)
+                        access.require_model(runtime, verify_sources=False)
                         output = tools_dispatcher(call.name, call.arguments)
                     except PermissionError:
                         raise

@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowLeft, Grid2x2, Pause, Play } from 'lucide-react'
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
 import { CelestialBackground } from '../components/CelestialBackground'
@@ -40,8 +41,13 @@ type Destination = {
   | { entry: Extract<ActivityEntry, { kind: 'project' }>; view: View; repairId?: string; drafts: PinDrafts }
 )
 
-export default function PortfolioApp() {
+export default function PortfolioApp({ workspace = false }: { workspace?: boolean } = {}) {
   const [recovery, setRecovery] = useState<{ position?: HomePosition; pending: boolean }>()
+  if (workspace || new URLSearchParams(window.location.search).get('workspace') === 'review') {
+    return <DeferredPresentation load={() => import('./WorkspaceVisit')} componentProps={{}}
+      fallback={<main role="status">Opening workspace…</main>}
+      renderError={retry => <main><button onClick={retry}>Retry workspace</button></main>} />
+  }
   if (recovery?.pending) return <main className="portfolio projects-shell">
     <div role="alert">The Portfolio mode changed. <button onClick={() => setRecovery({ ...recovery, pending: false })}>
       Reload Projects</button></div>
@@ -339,4 +345,31 @@ function ProjectView({ destination, requestPortfolio, portfolio, onBack, navigat
       renderError={(retry) => <div role="alert"><p>Portfolio activity could not be opened.</p>
         <button type="button" onClick={retry}>Retry activity</button></div>} />}
   </>
+}
+
+export function FlightHeader({ inside, still, locked, navigate, toggle, signal, controls }: {
+  controls?: ReactNode
+  signal?: 'saved' | 'error'
+  inside: boolean
+  still: boolean
+  locked: boolean
+  navigate: () => void
+  toggle: () => void
+}) {
+  return (
+    <header>
+      <button onClick={navigate}>
+        {inside ? <ArrowLeft /> : <Grid2x2 />}
+        {inside ? 'Home' : 'Projects'}
+      </button>
+      <ApexLogo status={signal==='error'?'error':'success'} className="flight-seal" />
+      <span className="flight-word" role="status" data-signal={signal}>{signal==='saved'?'SAVED':signal==='error'?'ERROR':'APEX'}</span>
+      <div className="flight-actions">
+        {controls}
+        <button disabled={locked} aria-label={still ? 'Resume motion' : 'Pause motion'} onClick={toggle}>
+          {still ? <Play /> : <Pause />}
+        </button>
+      </div>
+    </header>
+  )
 }

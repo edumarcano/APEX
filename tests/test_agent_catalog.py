@@ -129,12 +129,12 @@ class ApexAgentCatalogTests(unittest.TestCase):
             self.assertIn("status", model)
             self.assertNotIn("loaded_model", model)
 
-    def test_resolve_agent_display_name_prefers_saved_value(self) -> None:
+    def test_resolve_agent_display_name_ignores_retired_alias(self) -> None:
         from core.agent.catalog import resolve_agent_display_name
 
         self.assertEqual(resolve_agent_display_name(""), "Lynx")
         self.assertEqual(resolve_agent_display_name("   "), "Lynx")
-        self.assertEqual(resolve_agent_display_name("Nova"), "Nova")
+        self.assertEqual(resolve_agent_display_name("Nova"), "Lynx")
 
     def test_provider_display_names_mapping(self) -> None:
         from core.agent.catalog import _PROVIDER_DISPLAY_NAMES

@@ -1,0 +1,440 @@
+dialog.erase-review {
+  margin: auto;
+  width: min(440px, 92vw);
+  padding: 24px;
+  border: 1px solid #adcfff40;
+  border-radius: 18px;
+  background: linear-gradient(125deg, #111d31, #080e1b);
+  color: #ecf4ff;
+  font: 400 16px/1.5 var(--hud-body);
+  overflow-wrap: anywhere;
+  &::backdrop { background: #030715aa; }
+  h2 { font: 600 20px var(--hud-body); }
+  p { margin-top: 12px; color: #c1d1e6; }
+  div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+  button { padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+  button:last-child { background: #ffb4aa; color: #280f10; }
+}
+.workspace-message {
+  display: grid;
+  place-content: center;
+  gap: 16px;
+  text-align: center;
+  background: #040811;
+  color: #ecf4ff;
+}
+.workspace-message button {
+  color: #ffd18a;
+  cursor: pointer;
+}
+.flight-stage {
+  &:has(dialog[aria-label='Create project'][open]) :is(.flight-home, .open-general, header button:last-child),
+  &:has(.live-capture[open]) .first-star {
+    visibility: hidden;
+  }
+  .first-star {
+    text-align: center;
+    top: 67%;
+    width: min(95%, 680px);
+  }
+  .first-star h1 {
+    font: 700 clamp(21px, 3.7cqw, 39px)/1.35 var(--hud-display);
+    letter-spacing: 0.012em;
+    white-space: normal;
+    margin: 0;
+    text-shadow: 0 3px 20px #030b19;
+  }
+  .first-star p {
+    color: #c5d3e7;
+    font-size: clamp(15px, 1.6cqw, 18px);
+    margin: 12px auto 25px;
+    max-width: 55ch;
+    text-wrap: balance;
+  }
+  .first-star > div {
+    display: flex;
+    justify-content: center;
+    gap: 11px;
+  }
+  .first-star button,
+  .gold-action,
+  .local-creation button {
+    border: 1px solid #bed4ff38;
+    background: #111827d9;
+    color: #e7efff;
+    padding: 10px 15px;
+    border-radius: 11px;
+    font: 600 14px var(--hud-body);
+  }
+  .first-star button:first-child,
+  .gold-action,
+  .local-creation button {
+    color: #211709;
+    background: var(--workspace-gold);
+  }
+  .first-star button:first-child svg {
+    color: inherit;
+  }
+  .open-general svg {
+    color: var(--workspace-gold);
+  }
+  & dialog {
+    background: linear-gradient(125deg, #111d31, #080e1b);
+    border-radius: 20px;
+    box-shadow: 0 16px 80px #0009;
+  }
+  & dialog h2 {
+    font: 700 20px var(--hud-display);
+    padding: 0;
+  }
+  & dialog .gold-action {
+    margin-left: auto;
+  }
+  & dialog.live-capture {
+    margin: auto auto 5vh;
+    width: min(650px, 94vw);
+    padding: 22px;
+  }
+  .live-capture::backdrop {
+    background: linear-gradient(transparent 10%, #0307159c);
+    backdrop-filter: none;
+  }
+  .live-capture h2 {
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    font-size: 12px;
+    color: var(--workspace-gold);
+  }
+  .live-capture .flight-jot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 14px;
+    background: none;
+    border: none;
+    padding: 0;
+  }
+  .live-capture .flight-jot > svg {
+    display: none;
+  }
+  .live-capture textarea {
+    grid-column: 1/-1;
+    width: 100%;
+    font: 400 18px/1.5 var(--hud-body);
+    min-height: 5.6em;
+    padding: 0.5em 0;
+    border-bottom: 1px solid #9ab8dc40;
+  }
+  .live-capture .flight-jot > select {
+    width: fit-content;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 16px;
+    padding: 8px 10px;
+    text-overflow: ellipsis;
+    border-radius: 7px;
+    background: #16233c;
+  }
+  .live-capture .flight-jot > .reminder-trigger {
+    grid-column: 2;
+    max-width: 200px;
+  }
+  .live-capture .flight-jot > button[aria-label='Save thought'] {
+    grid-column: 3;
+    border-radius: 24px;
+    width: auto;
+    height: auto;
+    padding: 8px 22px;
+    background: #ffe0a2;
+    color: #211709;
+  }
+  .live-capture .flight-jot > button:disabled {
+    opacity: 0.85;
+  }
+  @media (max-width: 540px) {
+    & dialog.live-capture {
+      padding: 14px;
+    }
+    .live-capture .flight-jot {
+      gap: 6px;
+    }
+    .live-capture .flight-jot > .reminder-trigger {
+      max-width: clamp(68px, 94vw - 240px, 200px);
+    }
+    .live-capture .flight-jot > button[aria-label='Save thought'] {
+      padding-inline: 14px;
+    }
+  }
+  @media (max-width: 760px) {
+    .open-general {
+      font-size: 0;
+      gap: 0;
+      width: 36px;
+    }
+    .open-general svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+  @media (max-width: 540px) {
+    .first-star button {
+      font-size: 13px;
+      padding: 10px;
+    }
+    .first-star {
+      top: 69%;
+    }
+  }
+  .skip-formation {
+    border: 1px solid #ffce8570;
+    border-radius: 24px;
+    padding: 9px 20px;
+    background: #101426e6;
+    color: var(--workspace-gold);
+    margin: auto;
+  }
+  .skip-formation {
+    position: absolute;
+    bottom: 8%;
+    left: 50%;
+    translate: -50% 0;
+    z-index: 4;
+  }
+  .local-creation input {
+    margin: 16px 0;
+    width: 100%;
+    background: #060e1d;
+    padding: 12px;
+    border-radius: 10px;
+  }
+  .visit-thoughts {
+    padding-right: 6px;
+    scrollbar-gutter: stable;
+  }
+  .visit-thoughts h2 {
+    font: 600 clamp(22px, 2.25vw, 32px) var(--hud-body);
+    margin-bottom: 16px;
+  }
+  .visit-thoughts button {
+    border-bottom: 1px solid #93b2da26;
+    width: 100%;
+    justify-content: start;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 14px 0;
+    font-weight: 400;
+  }
+  .visit-thoughts .flight-bookmark button {
+    font: 600 clamp(20px, 2.3vw, 32px)/1.2 var(--hud-body);
+    border: none;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    padding: 0;
+    margin: 10px 0 0;
+  }
+  .visit-thoughts summary {
+    cursor: pointer;
+    color: var(--workspace-gold);
+    padding: 12px 0;
+  }
+  .thought-options {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    overflow: auto;
+    flex-wrap: wrap;
+    max-height: 15vh;
+    font-size: 14px;
+    color: #c1d1e6;
+  }
+  .thought-options:not(:empty) {
+    padding: 6px 0;
+  }
+  .thought-options select {
+    background: #0b1324;
+    padding: 4px 8px;
+    border-radius: 6px;
+  }
+  .thought-options span {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--workspace-gold);
+  }
+  .thought-options button {
+    min-height: 28px;
+  }
+  .thought-options .resume-writing {
+    color: var(--workspace-gold);
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .thought-composer {
+    min-width: 0;
+  }
+  .thought-composer textarea {
+    field-sizing: content;
+    max-height: 20vh;
+  }
+  .thought-composer .flight-jot {
+    width: 100%;
+  }
+  & dialog[aria-label='General'] {
+    width: min(650px, 94vw);
+  }
+}
+
+.flight-stage {
+  dialog[aria-label='Create project'] {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+  dialog[aria-label='Create project']::backdrop {
+    backdrop-filter: none;
+    background: linear-gradient(90deg, #05091550, #03070ea1);
+  }
+  dialog[aria-label='Create project'] > button {
+    position: absolute;
+    right: 3%;
+    top: 3%;
+    z-index: 5;
+  }
+  .local-creation {
+    display: grid;
+    grid-template-columns: 62% 38%;
+    min-height: 100%;
+    align-items: center;
+  }
+  .new-star {
+    text-align: center;
+    position: relative;
+    display: grid;
+    justify-items: center;
+    padding-bottom: 6vh;
+  }
+  .new-star canvas {
+    position: relative;
+    width: min(72%, 60vh);
+    height: auto;
+    mix-blend-mode: screen;
+    animation: seed-turn 16s ease-in-out infinite alternate;
+  }
+  .new-star input {
+    width: min(320px, 82%);
+    text-align: center;
+    border: 1px solid #a9c2f13b;
+    border-radius: 10px;
+    margin: -6vh 0 10px;
+    z-index: 1;
+    background: #091222df;
+  }
+  .new-star p {
+    font-size: 14px;
+  }
+  .new-properties {
+    padding: clamp(16px, 2.3vw, 30px);
+    background: linear-gradient(130deg, #101a2aed, #060c16fc);
+    border: 1px solid #aecfff40;
+    border-radius: 18px;
+    width: 90%;
+    max-width: 480px;
+  }
+  .new-properties h2 {
+    font: 700 12px var(--hud-display);
+    text-transform: uppercase;
+    color: var(--workspace-gold);
+    letter-spacing: 0.13em;
+  }
+  .new-properties > div,
+  .new-properties footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .new-properties > div button {
+    border-radius: 50%;
+    padding: 0;
+    min-height: 22px;
+    width: 22px;
+    height: 22px;
+    color: #142337;
+    font-weight: 700;
+  }
+  .new-properties > div button[aria-pressed='true'] {
+    box-shadow:
+      0 0 0 3px #121726,
+      0 0 0 4px #edfaff87,
+      0 0 24px #ffe1aa66;
+  }
+  .new-properties footer {
+    margin-top: 42px;
+    border-top: 1px solid #c3d9fa24;
+    padding-top: 20px;
+  }
+  .new-properties footer button:first-child {
+    color: var(--workspace-muted);
+    background: none;
+    border: none;
+  }
+  .live-capture .flight-jot textarea {
+    font-size: 18px;
+    min-height: 6.4em;
+  }
+  .open-general {
+    z-index: 4;
+  }
+  @media (max-width: 760px) {
+    .local-creation {
+      grid-template-columns: 100%;
+      justify-items: center;
+      align-content: center;
+    }
+    .new-star canvas {
+      width: min(55vw, 39vh);
+    }
+    .new-star {
+      padding-bottom: 4vh;
+      width: 100%;
+    }
+    .new-properties footer {
+      margin-top: 24px;
+    }
+  }
+}
+@keyframes seed-turn {
+  from {
+    transform: rotate(-6deg);
+  }
+  to {
+    transform: rotate(6deg);
+  }
+}
+
+.upgrade-review {
+  width: min(92vw, 560px);
+  max-height: 88dvh;
+  overflow: auto;
+  padding: 28px;
+  border-radius: 22px;
+  border: 1px solid #aac6e632;
+  background: #0d1527;
+  text-align: left;
+  font: 16px/1.55 var(--hud-body);
+  color: #e1ebff;
+}
+.upgrade-review h1 {font: 600 23px/1.25 var(--hud-display)}
+.upgrade-review p {margin-block: 20px; color: #b8c8dd}
+.upgrade-review label {display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #ffffff15; overflow-wrap:anywhere}
+.upgrade-review span {margin-left:auto; color:#ffce86; flex:none}
+.upgrade-review button {padding: 10px 16px; background: #ffe0a4; color:#101725; border-radius:12px}
+.upgrade-review button:disabled {opacity: .5}

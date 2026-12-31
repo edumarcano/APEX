@@ -1,24 +1,33 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useCallback, useEffect, useRef, useState } from 'react'
 
 import { streamRunEvents } from '../lib/cortexStream'
-import { activeMessages, readOnlyReason, type Conversation, type LynxClient, type LynxItem, type Thread } from '../lib/lynx'
-import type { LynxSource } from '../types/runs'
+import { activeMessages, readOnlyReason, type Conversation, type LynxClient, type Thread } from '../lib/lynx'
+import type { ConversationAttachment, PassageTarget, LynxSource } from '../types/runs'
 import type { BriefingSessionDetail } from '../types/briefings'
 
 type Phase = 'ready' | 'loading' | 'sending' | 'running' | 'cancelling' | 'unavailable'
 
-export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?: () => void) {
+export type ChatMemory = { selected: string; draft: string; context?: ConversationAttachment; targets: Map<string, PassageTarget>; archived: boolean }
+export function useLynxThread(client: LynxClient, item?: ConversationAttachment, onRunFailed?: () => void,
+  memory?: { sessions: Map<string, ChatMemory>; key: string }) {
+  const [initial] = useState(() => memory?.sessions.get(memory.key))
+  const [targets] = useState(() => initial?.targets ?? new Map<string, PassageTarget>())
   const [history, setHistory] = useState<Conversation[] | null>()
   const [thread, setThread] = useState<Thread>()
   const [session, setSession] = useState<BriefingSessionDetail>()
   const [phase, setPhase] = useState<Phase>('ready')
   const [error, setError] = useState('')
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useState(initial?.draft ?? '')
+  const [archived, setArchived] = useState(initial?.archived ?? false)
   const [answer, setAnswer] = useState('')
   const [runId, setRunId] = useState('')
-  const [selected, setSelected] = useState('')
-  const [context, setContext] = useState(item)
+  const [selected, setSelected] = useState(initial?.selected ?? '')
+  const [context, setContext] = useState(item ?? initial?.context)
+  useLayoutEffect(() => {
+    memory?.sessions.set(memory.key, { selected, draft, context, archived, targets })
+  }, [memory, selected, draft, context, archived, targets])
   const readOnly = phase === 'ready' ? readOnlyReason(thread) : undefined
+  const titles = useRef(new Map<string, string>())
   const owner = useRef(new AbortController())
   const submitting = useRef<AbortSignal | null>(null)
   const listing = useRef<AbortController | null>(null)
@@ -35,11 +44,14 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
   useEffect(() => {
     owner.current = new AbortController()
     refresh()
+    if (initial?.selected) void open(initial.selected, true)
     return () => {
       owner.current.abort()
       listing.current?.abort()
     }
-  }, [refresh])
+  // Restore once per mounted scope. Later changes are deliberate conversation choices.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refresh, initial])
 
   async function display(detail: Thread, signal: AbortSignal) {
     let saved: BriefingSessionDetail | undefined
@@ -50,6 +62,12 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
       setError('Saved briefing details are unavailable.')
     }
     signal.throwIfAborted()
+    for (const message of detail.messages) {
+      const attachment = message.request_metadata?.attachment
+      const title = titles.current.get(message.id)
+      if (attachment?.item_kind === 'text') attachment.target = targets.get(message.id)
+      else if (attachment && title) attachment.title = title
+    }
     setThread(detail)
     setSession(saved)
   }
@@ -113,16 +131,15 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
     refresh()
   }
 
-  async function open(id = '') {
+  async function open(id = '', restoring = false) {
     owner.current.abort()
     const controller = new AbortController()
     owner.current = controller
     const { signal } = controller
     setSelected(id)
-    setContext(undefined)
+    if (!restoring) { setContext(undefined); setDraft(''); setArchived(false) }
     setSession(undefined)
     setThread(undefined)
-    setDraft('')
     setError('')
     setRunId('')
     setAnswer('')
@@ -159,18 +176,21 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
         signal.throwIfAborted()
         setSelected(id)
       }
-      const attachment = context && {
-        project_id: context.project_id, item_kind: context.item_kind, item_id: context.item_id,
+      const attachment = context?.item_kind === 'text' ? { item_kind: 'text', text: context.text } : context && {
+        project_id: context.project_id || null, item_kind: context.item_kind, item_id: context.item_id,
       }
       const parent = thread && activeMessages(thread).findLast(
         message => message.role === 'agent' && message.status === 'completed',
       )
       const userId = crypto.randomUUID()
       const result = await client.submit(id, {
-        ...model, prompt: question, shortcut_id: shortcutId, attachment, parent_message_id: parent?.id,
+        ...model, include_archived: archived || undefined, prompt: question, shortcut_id: shortcutId, attachment, parent_message_id: parent?.id,
         user_message_id: userId, agent_message_id: crypto.randomUUID(),
       }, signal)
       signal.throwIfAborted()
+      if (context?.item_kind === 'text') {
+        if (context.target) targets.set(userId, context.target)
+      } else if (context?.title) titles.current.set(userId, context.title)
       const run = result.id
       const messageId = result.agent_message_id
       // The POST supplies both identities. No detail request is needed to
@@ -178,10 +198,11 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
       const previous = thread && parent ? thread.messages.slice(0, thread.messages.indexOf(parent) + 1) : []
       setThread({ id, title: thread?.title ?? '', active_leaf_message_id: messageId, messages: [
         ...previous,
-        { id: userId, parent_message_id: parent?.id ?? null, role: 'user', content: question, status: 'completed' },
+        { id: userId, parent_message_id: parent?.id ?? null, role: 'user', content: question, status: 'completed', request_metadata: { attachment: context, include_archived: archived } },
         { id: messageId, parent_message_id: userId, role: 'agent', content: '', status: 'pending' },
       ] })
       setDraft('')
+      setArchived(false)
       accepted = true
       setContext(undefined)
       setSelected(id)
@@ -214,5 +235,5 @@ export function useLynxThread(client: LynxClient, item?: LynxItem, onRunFailed?:
   }
 
   return { history, thread, session, readOnly, phase, error, draft, answer, selected, context,
-    setDraft, setContext, refresh, send, open, cancel }
+    archived, setArchived, setDraft, setContext, refresh, send, open, cancel }
 }

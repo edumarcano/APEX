@@ -86,6 +86,14 @@ fn validate_payload(frame: &Envelope) -> Result<(), &'static str> {
                 return Err("protocol_error");
             }
         }
+        "scheduled_reminder" => {
+            if payload.len() != 1
+                || uuid_value(payload.get("instance_id")).is_none()
+                || !valid_sequence(&frame.request_id, "reminder:")
+            {
+                return Err("protocol_error");
+            }
+        }
         "completion" => {
             if payload.len() != 3
                 || !payload.contains_key("instance_id")
@@ -152,6 +160,27 @@ fn validate_payload(frame: &Envelope) -> Result<(), &'static str> {
                     .and_then(|value| value.parse::<u64>().ok())
                     != positive_u64(payload.get("revision"))
             {
+                return Err("protocol_error");
+            }
+        }
+        "retire_binding" => {
+            if payload.len() != 3 || uuid_value(payload.get("instance_id")).is_none()
+                || uuid_value(payload.get("binding_id")) != Some(frame.request_id.as_str())
+                || payload.get("project_id").and_then(Value::as_str).is_none() {
+                return Err("protocol_error");
+            }
+        }
+        "document_request" => {
+            let request: crate::project_files::DocumentRequest =
+                serde_json::from_value(frame.payload.clone()).map_err(|_| "protocol_error")?;
+            if !request.valid() || uuid::Uuid::parse_str(&frame.request_id).is_err() {
+                return Err("protocol_error");
+            }
+        }
+        "document_result" => {
+            if payload.len()!=2 || uuid_value(payload.get("instance_id")).is_none()
+                || !payload.get("text").is_some_and(|v| v.is_null() || v.as_str().is_some_and(|t| t.chars().count() <= 2500))
+                || uuid::Uuid::parse_str(&frame.request_id).is_err() {
                 return Err("protocol_error");
             }
         }
@@ -290,6 +319,16 @@ mod tests {
 
     fn parse(input: &[u8]) -> Result<Envelope, &'static str> {
         read_frame(&mut BufReader::new(Cursor::new(input)))
+    }
+
+    #[test]
+    fn scheduled_reminder_forbids_private_text_and_invalid_sequence() {
+        let valid = r#"{"version":1,"type":"scheduled_reminder","request_id":"reminder:1","payload":{"instance_id":"22f2819f-00cc-49f7-896f-2aed9523f972"}}
+"#;
+        assert!(decode(valid.as_bytes()).is_ok());
+        assert!(decode(valid.replace("reminder:1", "reminder:0").as_bytes()).is_err());
+        let extra = valid.replace("instance_id", r#"text":"private","instance_id"#);
+        assert!(decode(extra.as_bytes()).is_err());
     }
 
     #[test]

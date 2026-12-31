@@ -48,6 +48,23 @@ def create_legacy_portfolio(conn: sqlite3.Connection, version: int) -> None:
     conn.execute("INSERT INTO schema_versions VALUES ('portfolio', ?)", (version,))
 
 
+def seed_workspace_legacy(conn: sqlite3.Connection) -> None:
+    create_legacy_portfolio(conn, 9)
+    for number in range(7):
+        project = f"local-{number}"
+        conn.execute(
+            "INSERT INTO portfolio_projects VALUES ('production',?,?,?,?,?)",
+            (project, project, number, int(number != 1), "paused" if number == 2 else "active"),
+        )
+        conn.execute(
+            "INSERT INTO portfolio_project_choices(partition,project_id,shortlist_position) VALUES ('production',?,?)",
+            (project, 6 - number),
+        )
+    conn.execute("""INSERT INTO portfolio_repositories(partition,id,project_id,enrollment_slug,canonical_slug)
+                    VALUES ('production','repo','local-1','org/old','org/renamed')""")
+
+
+
 def seed_version_eight_projects(conn: sqlite3.Connection, now: datetime) -> None:
     """Populate a legacy profile with stable IDs shared by upgrade and launcher checks."""
     create_legacy_portfolio(conn, 8)

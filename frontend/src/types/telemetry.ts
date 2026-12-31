@@ -209,7 +209,7 @@ export type LynxShortcut = { id: string; label: string }
 
 /** The singular native Agent response returned by `/api/v1/cortex/agent`. */
 export interface CortexAgent {
-  shortcuts?: Record<'all' | 'project', LynxShortcut[]>
+  shortcuts?: Record<'all' | 'project', LynxShortcut[]> & { general?: LynxShortcut[] }
   key: AgentKey
   canonical_name?: string
   display_name: string
