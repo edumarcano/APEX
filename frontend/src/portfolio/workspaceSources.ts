@@ -16,7 +16,7 @@ import {
   type ReferenceLinkPolicy,
   type ReferenceSource,
 } from './projectChoices'
-import { queryProjectLibrary, type ProjectLibraryRow } from './projectLibrary'
+import { queryProjectLibrary, type ProjectLibraryQuery, type ProjectLibraryRow } from './projectLibrary'
 import type { Portfolio, ThoughtLink } from './types'
 
 export type LibraryPageText = { title: string; blocks: [string, string][]; excerpt: boolean }
@@ -230,18 +230,22 @@ export function workspaceSources(
         return { references: references.map((r) => guardReferenceLink(r, latest)), desk }
       })
     },
-    page(id: string, query: string, cursor: string | null, signal: AbortSignal, item?: string) {
+    page(id: string, query: string, cursor: string | null, signal: AbortSignal, item?: string,
+      filters?: ProjectLibraryQuery) {
       return checked(async () => {
         const result = await queryProjectLibrary(
           id,
           mode,
-          { source: 'github', query, cursor, key: item ? { kind: 'github', id: item } : undefined },
+          { ...filters, source: 'github', query, cursor, key: item ? { kind: 'github', id: item } : undefined },
           signal,
           policy,
         )
         return {
           rows: result.rows.map((row) => github(row, id, mode)),
           next: result.next_cursor,
+          total: result.total,
+          coverage: result.coverage,
+          repositories: result.repository_links,
           revision: result.revision,
           deskRevision: result.desk_revision,
         }

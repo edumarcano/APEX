@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
+from core.portfolio.migration import upgrade
 from core.portfolio.models import PortfolioPinPatch
 from core.portfolio.notion import NotionService
 from core.portfolio.notion_client import NotionClient, NotionNote, NotionPage
@@ -76,6 +77,32 @@ class ProjectLibraryTests(unittest.TestCase):
             self.query(cursor=first.next_cursor)
         with self.assertRaises(PortfolioConflictError):
             self.query(scope="pull_requests", cursor="malformed")
+
+    def test_drawer_filters_the_entire_cache_before_paging(self):
+        view = upgrade(self.store, "production", focus="beacon")
+        upgrade(self.store, "production", focus="beacon", confirm=view["proof"])
+        self.add_prs(51)
+        with self.conn:
+            self.conn.execute("""INSERT INTO portfolio_items
+                (partition, project_id, id, repository_id, kind, source_id, title, url, created_at)
+                VALUES ('production','beacon','unknown','other','issue','900','Other work',
+                        'https://github.com/example/other/issues/11',?)""", (NOW.isoformat(),))
+            self.conn.execute("INSERT INTO workspace_links VALUES ('production','beacon-pin','item','pr-051')")
+        self.assertEqual(self.query(drawer="browse", query="#11").total, 2)
+        self.assertEqual(self.query(drawer="issues", scope="issues", query="#11").total, 1)
+        self.assertEqual(self.query(drawer="issues", query="#1").total, 0)
+        self.assertEqual(self.query(drawer="issues", query="example/other #11").total, 1)
+        self.assertEqual(self.query(drawer="issues", state="closed").total, 0)
+        self.assertEqual(self.query(drawer="issues", repository_id="other", state="open").total, 0)
+        self.assertEqual(self.query(drawer="activity", state="pull_request", repository_id="other").total, 26)
+        with self.conn:
+            self.conn.execute("DELETE FROM portfolio_open_work WHERE item_id='beacon-issue'")
+        self.assertEqual(self.query(drawer="issues", state="closed").rows[0].key.id, "beacon-issue")
+        with self.conn:
+            self.conn.execute("UPDATE portfolio_open_feeds SET status='partial' WHERE kind='issue'")
+        self.assertEqual(self.query(drawer="issues", state="closed").total, 0)
+        linked = self.query(drawer="linked", pending_items=["pr-050"])
+        self.assertEqual({r.key.id for r in linked.rows}, {"beacon-issue", "pr-051", "pr-050"})
 
     def test_exact_key_limits_results_and_respects_filters_and_project(self):
         self.add_prs(51)

@@ -5,6 +5,7 @@ import { LibraryDrawer } from './LibraryDrawer'
 import { useThoughtDrafts } from './useThoughtDrafts'
 import { workspaceClient } from './workspaceData'
 import type { ProjectReference } from './projectChoices'
+import type { Thought } from './types'
 import { fromReference, type Source } from './workspaceSources'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -24,7 +25,11 @@ const alias: ProjectReference = {
   url: 'https://github.com/org/reef/issues/57',
 }
 const desk = { revision: 5, desk_revision: 3, items: [alias], start_here_id: 'card', waiting: null }
-const page = { rows: [] as Source[], next: null, revision: 5, deskRevision: 3 }
+const page = {
+  rows: [{ ...fromReference(alias), saved: undefined }] as Source[],
+  total: 1,
+  repositories: { repo: alias.repository!.link },
+  coverage: {}, next: null, revision: 5, deskRevision: 3 }
 function setup() {
   installDialogStub()
   const client = workspaceClient('production', vi.fn())
@@ -154,4 +159,67 @@ it('reads only on request and drops private text arriving after the reader close
   await act(async () => finish())
   expect(screen.queryByText('Late page')).toBeNull()
   expect(screen.getByText('Excerpt')).toBeVisible()
+})
+
+const target: Thought = {
+  id: 'first', project_id: 'ocean', text: 'Observe the tide', revision: 4, text_version: 1, intent: 'note',
+  links: [{ kind: 'thought', target: 'other' }], archived: false, created_at: null, edited_at: null,
+  group_id: null, scheduled_at: null, bookmarked: false, decision_version: null,
+}
+it('keeps link picks across views, expansion and Lynx, then commits one saved thought change', async () => {
+  const { client, result, props } = setup()
+  const ask = vi.fn()
+  const link = { ...alias, title: 'Map', id: 'map', source: { kind: 'link' as const, locator: 'https://example.org' },
+    url: 'https://example.org', repository: null }
+  vi.mocked(client.sources.snapshot).mockResolvedValue({ desk, references: [alias, link] })
+  const commit = vi.spyOn(client, 'commit').mockResolvedValue([{ ...target, revision: 5 }])
+  render(<LibraryDrawer {...props} ask={ask} session={result.current('ocean')} notes={[target]} targetThought={target} />)
+  fireEvent.click(await screen.findByRole('button', { name: /Link to thought.*Map/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Issues' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Link to thought.*Reef/ }))
+  fireEvent.click(screen.getByText(/Reef/))
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse Library' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Ask Lynx' }))
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({ item_id: 'card' }))
+  expect(commit).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(props.close).toHaveBeenCalledOnce())
+  expect(commit).toHaveBeenCalledOnce()
+  expect(commit).toHaveBeenCalledWith('thoughts', {
+    operation_id: expect.any(String), project_id: 'ocean', thought_id: 'first', expected_revision: 4,
+    text: target.text, links: [...target.links, { kind: 'reference', target: 'map' }, { kind: 'item', target: 'stable' }],
+  })
+})
+it('keeps an existing edit recoverable and drops pending picks on cancel', async () => {
+  const { client, result, props } = setup()
+  vi.spyOn(client, 'preserve').mockResolvedValue(undefined)
+  const commit = vi.spyOn(client, 'commit')
+  await act(async () => result.current('ocean').start('Unfinished edit', target))
+  const session = result.current('ocean')
+  render(<LibraryDrawer {...props} session={session} notes={[target]} targetThought={target} />)
+  fireEvent.click(await screen.findByRole('button', { name: /Link to thought.*Reef/ }))
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(props.close).toHaveBeenCalledOnce()
+  expect(commit).not.toHaveBeenCalled()
+  expect(result.current('ocean').active?.draft.text).toBe('Unfinished edit')
+})
+it('requests open issues, scopes by repository and warns when coverage is incomplete', async () => {
+  const { client, result, props } = setup()
+  const load = vi.mocked(client.sources.page).mockResolvedValue({
+    ...page, rows: [], total: 0,
+    coverage: { repo: { issue: { status: 'partial', reason_code: 'page_limit', last_attempt_at: null,
+      last_complete_at: null, last_usable_at: null, confirmed_count: 0, cached_count: 0 } } },
+  })
+  render(<LibraryDrawer {...props} session={result.current('ocean')} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Issues' }))
+  expect(await screen.findByText(/coverage is incomplete/)).toBeVisible()
+  expect(load.mock.lastCall?.[5]).toMatchObject({ drawer: 'issues', scope: 'issues' })
+  fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'repo' } })
+  fireEvent.change(screen.getByLabelText('Issue status'), { target: { value: 'Closed' } })
+  await waitFor(() => expect(load.mock.lastCall?.[5]).toMatchObject({
+    drawer: 'issues', scope: 'all', repository_id: 'repo', state: 'closed',
+  }))
+  fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
+  await waitFor(() => expect(load.mock.lastCall?.[5]).toMatchObject({ drawer: 'activity', scope: 'all' }))
 })

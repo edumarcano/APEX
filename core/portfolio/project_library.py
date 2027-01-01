@@ -10,6 +10,16 @@ _CURSOR_KEY = token_bytes(32)
 
 
 def matches(row: ProjectLibraryRow, request: ProjectLibraryQuery, labels: list[str]) -> bool:
+    if request.repository_id and (not row.repository or row.repository.id != request.repository_id):
+        return False
+    if request.drawer:
+        if row.source != "github":
+            return False
+        if request.drawer == "issues" and row.item_kind != "issue":
+            return False
+        activity = row.item_kind in ("pull_request", "release")
+        if request.drawer == "activity" and not activity or request.drawer == "browse" and activity:
+            return False
     if request.source and row.source != request.source:
         return False
     active = row.state in ("note", "next_up")
@@ -32,6 +42,13 @@ def matches(row: ProjectLibraryRow, request: ProjectLibraryQuery, labels: list[s
         }.get(state):
             return False
     query = request.query.strip().casefold()
+    if request.drawer:
+        fields = [text.casefold() for text in (row.title, row.state, row.source, *labels)]
+        return all(
+            word == row.number_label if word.startswith("#") and word[1:].isdigit()
+            else any(word in field for field in fields)
+            for word in query.split()
+        )
     return not query or any(query in text.casefold() for text in (row.title, row.source, *labels))
 
 
@@ -45,6 +62,8 @@ def ordered_page(
         recent = request.sort == "recent"
         missing = (datetime.min if recent else datetime.max).replace(tzinfo=UTC)
         rows.sort(key=lambda row: row.updated_at or missing, reverse=recent)
+    if request.drawer == "browse":
+        rows.sort(key=lambda row: (not row.in_focus, row.reference_id is None, row.state != "open"))
     if request.group_by_source:
         rows.sort(key=lambda row: row.source)
 

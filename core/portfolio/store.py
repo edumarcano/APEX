@@ -1491,8 +1491,6 @@ class PortfolioStore:
         with self.project_transaction(*keys) as conn:
             desk = self._desk_choices(conn, keys)
             revision = self._home_revision(conn, scope)
-            rows = [row for row, labels in self._library_rows(conn, keys, desk, request.key)
-                    if matches(row, request, labels)]
             coverage, links = {}, {}
             github = request.scope in ("all", "issues", "pull_requests") and request.source in (None, "github")
             pins = request.scope in ("all", "pins") and request.source in (None, "pins")
@@ -1516,6 +1514,24 @@ class PortfolioStore:
                             OpenWorkCoverage(status="failed", reason_code="identity_conflict")
                             for kind in kinds
                         }
+            linked = set(request.pending_items)
+            if request.drawer == "linked" and validate_workspace(conn):
+                linked.update(row[0] for row in conn.execute(
+                    """SELECT l.target FROM workspace_links l JOIN workspace_thoughts t
+                       ON (t.partition,t.id)=(l.partition,l.thought_id)
+                       WHERE (t.partition,t.project_id)=(?,?) AND l.kind='item'""", keys,
+                ))
+            rows = []
+            for row, labels in self._library_rows(conn, keys, desk, request.key):
+                if request.drawer == "linked" and not row.reference_id and row.key.id not in linked:
+                    continue
+                # A partial feed cannot establish that an issue left the open list.
+                if request.drawer and row.item_kind == "issue" and row.state == "unknown" and row.repository:
+                    feed = coverage.get(row.repository.id, {}).get("issue")
+                    if feed and feed.status == "complete":
+                        row = row.model_copy(update={"state": "closed"})
+                if matches(row, request, labels):
+                    rows.append(row)
         binding = json.dumps([scope, mode or scope, project_id, revision, desk["revision"]]).encode()
         page = ordered_page(rows, request, binding)
         if page is None:
