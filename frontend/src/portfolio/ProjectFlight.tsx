@@ -21,6 +21,7 @@ import { ProjectStars } from './ProjectsHome'
 import type { Journey, SkyProject } from './sky'
 import { PreviewClock, useFlight, type Frame } from './useFlight'
 import { useArrangement, type ArrangementAccess } from './useArrangement'
+import { useStarDrag } from './useStarDrag'
 import './flight.css'
 import './arrange.css'
 
@@ -135,11 +136,23 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
   const viewing = !!current && workspace?.past === current.id && inside
   const choices = arrange.sky.filter((p) => p.placement !== 'archived')
   const { deck, start, limit, stars } = layout
+  const { drag, preview, events } = useStarDrag(
+    home, layout, arrange.order,
+    workspace && !inside && !traveling && !arrange.busy && !settings && !managing
+      ? `${workspace.mode}:${workspace.arrangement.revision}:${arrange.editing}` : undefined,
+    anchor, setAnchor, arrange.drop,
+  )
   useLayoutEffect(() => {
     if (!trip && !frame) stage.current?.focus({ preventScroll: true })
   }, [trip, frame, stage])
   const lastPick = useRef<string | undefined>(undefined)
   const arrangeButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    // Done, Cancel and Undo can disappear while they own keyboard focus.
+    if (!arrange.busy && document.activeElement === document.body && !inside && !traveling) {
+      arrangeButton.current?.focus({ preventScroll: true })
+    }
+  }, [arrange.busy, arrange.editing, inside, traveling])
   useLayoutEffect(() => {
     const prior = lastPick.current
     lastPick.current = arrange.selected?.id
@@ -313,7 +326,7 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
           Skip
         </button>
       )}
-      <div className="flight-home" inert={inside || traveling} ref={home}>
+      <div className="flight-home" inert={inside || traveling} ref={home} {...events} data-dragging={drag ? true : undefined}>
         {workspace && !choices.length && (
           <div className="first-star">
             <h1>What’s on your mind?</h1>
@@ -336,9 +349,16 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
           hover={hover}
           arranging={arrange.editing}
           selected={arrange.selected?.id}
-          swap={arrange.swap}
+          target={preview?.target}
           spotlight={workspace ? arrange.spotlight : undefined}
         />
+        {drag && preview && (
+          <>
+            <span className="star-ghost" aria-hidden="true"
+              style={{ left: drag.x, top: drag.y, color: drag.source.color }}>{drag.source.name}</span>
+            <span className="star-outcome" role="status">{preview.label}</span>
+          </>
+        )}
         {workspace && choices.length > 0 && (
           <>
             {arrange.editing && !arrange.selected && (
@@ -358,6 +378,7 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
                 </>
               ) : (
                 <button
+                  ref={arrangeButton}
                   disabled={arrange.busy}
                   onClick={() => {
                     priorPage.current = anchor

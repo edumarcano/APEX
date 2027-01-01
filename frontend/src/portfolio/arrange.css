@@ -158,3 +158,45 @@
 .flight-home:has(.arrange-actions[role='alert']) .flight-range {
   visibility: hidden;
 }
+
+.flight-stage {
+  .flight-star {
+    touch-action: none;
+    user-select: none;
+  }
+  .flight-star:is(:hover, :focus-visible, [data-target]) strong {
+    color: var(--star-color);
+  }
+  .flight-home .flight-star[data-target] {
+    outline: 2px dashed var(--star-color);
+    outline-offset: 5px;
+  }
+  .flight-home[data-dragging] {
+    cursor: grabbing;
+  }
+  .flight-home[data-dragging] :is(.flight-capture, .arrange-actions, .arrange-end, .arrange-start) {
+    visibility: hidden;
+  }
+  .flight-home :is(.star-ghost, .star-outcome) {
+    pointer-events: none;
+    z-index: 1;
+    padding: 8px 14px;
+    background: #0a1324ee;
+    border: 1px solid #92bded54;
+    border-radius: 24px;
+    font: 600 14px var(--hud-body);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .flight-home .star-ghost {
+    transform: translate(-50%, calc(-100% - 16px));
+    max-width: 45%;
+    border-color: currentColor;
+  }
+  .flight-home .star-outcome {
+    bottom: 1%;
+    width: max-content;
+    max-width: 94%;
+    transform: translateX(-50%);
+  }
+}
