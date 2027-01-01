@@ -293,6 +293,120 @@ class ThoughtTests(unittest.TestCase):
     def board(self):
         return thoughts.board(self.store, "production", self.project.id)
 
+    def test_completion_preserves_writing_and_undo_restores_bookmark_and_reminder(self):
+        def home():
+            return self.store.workspace_projects("production", self.now)[1][0]
+
+        group = self.organize("group", name="Design").group
+        source = self.write_project("Earlier")
+        note = self.write_project("Review", scheduled_at=self.now, group_id=group.id, intent="decided",
+                                  links=[thoughts.Link(kind="thought", target=source.id)])
+        self.now += timedelta(hours=1)
+        self.write_project("Latest\nDetails", thought_id=source.id, expected_revision=source.revision)
+        marked, = self.organize("bookmark", note).thoughts
+        self.assertEqual(home().bookmark, "Review")
+        command = thoughts.Organize(operation_id=uuid4(), project_id=self.project.id, action="complete",
+                                    thoughts=[dict(id=marked.id, revision=marked.revision)])
+        receipt = self.run_change(command)
+        self.assertEqual(self.run_change(command), receipt)
+        done, = receipt.thoughts
+        self.assertEqual(done, marked.model_copy(update=dict(completed=True, bookmarked=False, scheduled_at=None,
+                                                             revision=marked.revision + 1)))
+        self.assertEqual((home().bookmark, home().activity.saved, home().activity.active), ("Latest", 2, 1))
+        self.assertFalse(thoughts.scheduled(self.store, "production"))
+        with self.assertRaises(PortfolioConflictError):
+            self.organize("bookmark", done)
+        with self.assertRaises(PortfolioConflictError):
+            self.run_change(thoughts.OwnerMessage(operation_id=uuid4(), project_id=self.project.id,
+                message="Remind me in 2 hours", targets=[dict(id=done.id, revision=done.revision)]))
+        restored, = self.undo(receipt).thoughts
+        self.assertEqual(restored, marked.model_copy(update=dict(revision=done.revision + 1)))
+        self.assertEqual(thoughts.scheduled(self.store, "production"), [restored])
+        again = self.organize("complete", restored)
+        reopened, = self.organize("reopen", *again.thoughts).thoughts
+        self.assertFalse(reopened.completed or reopened.scheduled_at or reopened.bookmarked)
+        with self.assertRaises(PortfolioConflictError):
+            self.undo(again)
+        actions = {action for m in history.read(self.store, "production", self.project.id).moments for action in m.actions}
+        self.assertTrue({"Completed", "Reopened"} <= actions)
+        self.assertEqual(home().bookmark, "Latest")
+
+    def test_new_bookmark_rolls_back_entire_completion_undo(self):
+        one = self.write_project("First", scheduled_at=self.now)
+        two = self.write_project("Second")
+        replacement = self.write_project("Continue here")
+        marked, = self.organize("bookmark", one).thoughts
+        completed = self.organize("complete", marked, two)
+        current, = self.organize("bookmark", replacement).thoughts
+        with self.assertRaises(PortfolioConflictError):
+            self.undo(completed)
+        self.assertEqual(set(self.board().thoughts), {*completed.thoughts, current})
+        self.assertFalse(thoughts.scheduled(self.store, "production"))
+
+    def test_completion_clears_next_visit_and_blocks_stale_draft_reminders(self):
+        note = self.write_project("Later", next_visit_after=uuid4())
+        draft = thoughts.Draft(id=uuid4(), context="edit", origin=self.project.id, project_id=self.project.id,
+            revision=1, thought_id=note.id, expected_revision=note.revision, text="Pending",
+            next_visit_after=note.next_visit_after, base_text_version=note.text_version)
+        key = thoughts.preserve(self.store, "production", draft)
+        done, = self.organize("complete", note).thoughts
+        self.assertIsNone(done.next_visit_after)
+        with self.assertRaises(PortfolioConflictError):
+            self.write_project(draft.text, thought_id=note.id, expected_revision=note.revision, draft=key,
+                               next_visit_after=draft.next_visit_after)
+        self.assertEqual(thoughts.drafts(self.store, "production"), [draft])
+        for reminder in (dict(scheduled_at=self.now), dict(next_visit_after=uuid4())):
+            with self.assertRaises(PortfolioConflictError):
+                self.write_project(draft.text, thought_id=note.id, expected_revision=done.revision, **reminder)
+        changed = self.write_project(draft.text, thought_id=note.id, expected_revision=done.revision)
+        self.assertTrue(changed.completed)
+        self.assertIsNone(self.store.workspace_projects("production")[1][0].bookmark)
+
+    def test_general_archive_filing_restart_and_undo_preserve_completion_and_edit(self):
+        def change(action, t):
+            return self.run_change(thoughts.Organize(action=action, operation_id=uuid4(), project_id=None,
+                                   thoughts=[dict(id=t.id, revision=t.revision)]))
+
+        def file(t):
+            return self.run_change(thoughts.File(operation_id=uuid4(), project_id=self.project.id,
+                                   thoughts=[dict(id=t.id, revision=t.revision)]))
+
+        note = self.save("Renew", scheduled_at=self.now)
+        with self.assertRaises(ValueError):
+            change("bookmark", note)
+        with self.assertRaises(PortfolioConflictError):
+            self.organize("complete", note)
+        done, = change("complete", note).thoughts
+        self.assertFalse(thoughts.read(self.store, "production", None))
+        self.assertFalse(thoughts.scheduled(self.store, "production"))
+        archived, = change("archive", done).thoughts
+        self.assertEqual(thoughts.read(self.store, "production", None, include_archived=True), [archived])
+        with self.assertRaises(PortfolioConflictError):
+            file(archived)
+        restored, = change("restore", archived).thoughts
+        self.assertTrue(restored.completed)
+        draft = thoughts.Draft(id=uuid4(), revision=1, text="Rename", context="edit", origin=None, project_id=None,
+            thought_id=note.id, expected_revision=restored.revision, base_text_version=restored.text_version)
+        thoughts.preserve(self.store, "production", draft)
+        filed = file(restored)
+        self.store.close()
+        with closing(PortfolioStore(sqlite3.connect(self.path))) as store:
+            item, = thoughts.board(store, "production", self.project.id).thoughts
+            self.assertEqual(item, restored.model_copy(update=dict(project_id=self.project.id, revision=restored.revision + 1)))
+            pending, = thoughts.drafts(store, "production")
+            self.assertEqual((pending.project_id, pending.expected_revision), (item.project_id, item.revision))
+            back, = thoughts.apply(store, "production", thoughts.Undo(
+                operation_id=uuid4(), receipt=filed.operation_id), self.now).thoughts
+            self.assertEqual(back, restored.model_copy(update=dict(revision=item.revision + 1)))
+            self.assertEqual(thoughts.drafts(store, "production"), [draft.model_copy(update=dict(expected_revision=back.revision))])
+            reopened = thoughts.apply(store, "production", thoughts.Organize(project_id=None, operation_id=uuid4(),
+                action="reopen", thoughts=[dict(id=back.id, revision=back.revision)]), self.now)
+            self.assertEqual(thoughts.read(store, "production", None), reopened.thoughts)
+            self.assertIsNone(reopened.thoughts[0].scheduled_at)
+            undone = thoughts.apply(store, "production", thoughts.Undo(
+                operation_id=uuid4(), receipt=reopened.operation_id), self.now)
+            self.assertTrue(undone.thoughts[0].completed)
+
     def test_bookmark_swap_guard_archive_and_restore(self):
         one = self.write_project("one", scheduled_at=self.now)
         two = self.write_project("two")

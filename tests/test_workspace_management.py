@@ -58,6 +58,8 @@ class ManagementTests(unittest.TestCase):
             return thoughts.apply(self.store, self.scope, thoughts.Save(operation_id=uuid4(),
                 project_id=self.project, text=text), self.now).thoughts[0]
         old = save("EraseMe")
+        old, = thoughts.apply(self.store, self.scope, thoughts.Organize(project_id=self.project, operation_id=uuid4(),
+            action="complete", thoughts=[dict(id=old.id, revision=old.revision)]), self.now).thoughts
         keep = thoughts.apply(self.store, self.scope, thoughts.Save(operation_id=uuid4(),
             project_id=self.project, text="KeepMe", links=[dict(kind="thought", target=old.id)]), self.now).thoughts[0]
         args = self.store, self.scope, self.project
@@ -72,6 +74,7 @@ class ManagementTests(unittest.TestCase):
             erase(*args, old.id, "stale")
         erase(*args, old.id, impact["proof"])
         self.assertIsNone(self.db.execute("SELECT 1 FROM workspace_links WHERE target=?", (old.id,)).fetchone())
+        self.assertIsNone(self.db.execute("SELECT 1 FROM workspace_completions WHERE thought_id=?", (old.id,)).fetchone())
         self.assertNotIn("EraseMe", "".join(self.db.iterdump()))
         self.assertIn("KeepMe", "".join(self.db.iterdump()))
         self.assertTrue(history.read(*args).moments)

@@ -642,9 +642,9 @@ def scheduled_thoughts(store: Store, mode: RequiredWriteMode) -> list[thoughts.T
 
 
 @_private_router.get("/workspace/general")
-def general_thoughts(store: Store, mode: RequiredWriteMode) -> list[thoughts.Thought]:
+def general_thoughts(store: Store, mode: RequiredWriteMode, include_archived: bool = False) -> list[thoughts.Thought]:
     with _workspace_errors():
-        return thoughts.read(store, _partition(mode), None)
+        return thoughts.read(store, _partition(mode), None, include_archived=include_archived)
 
 
 @_private_router.get("/workspace/projects/{project_id}/thoughts")

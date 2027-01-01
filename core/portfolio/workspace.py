@@ -147,6 +147,14 @@ _STAGES = (_SCHEMA, _ORGANIZATION, _MANAGEMENT, _HISTORY, _COMPLETION)
 WORKSPACE_VERSION = len(_STAGES)
 
 
+def completed_sql(version: int) -> str:
+    """Completion for a workspace_thoughts row aliased as t, including older read-only profiles."""
+    if version < 5:
+        return "0"
+    return """EXISTS (SELECT 1 FROM workspace_completions c
+                      WHERE (c.partition,c.thought_id)=(t.partition,t.id))"""
+
+
 def validate_workspace(conn: sqlite3.Connection) -> int | None:
     version = validate_versioned_schema(
         conn, domain="workspace", version=WORKSPACE_VERSION, legacy_versions=frozenset(range(1, WORKSPACE_VERSION)),
@@ -181,16 +189,12 @@ def initialize_workspace(conn: sqlite3.Connection, *, upgrade: bool = False) -> 
                         ON CONFLICT(domain) DO UPDATE SET version=excluded.version""", (number,))
 
 
-def initialize_management(conn: sqlite3.Connection) -> None:
-    initialize_workspace(conn, upgrade=True)
-
-
 def reference_event(conn, keys, visit, action, reference, timestamp):
     if not visit or not validate_workspace(conn) or not conn.execute(
         "SELECT 1 FROM workspace_projects WHERE partition=? AND project_id=?", keys,
     ).fetchone():
         return
-    initialize_management(conn)
+    initialize_workspace(conn, upgrade=True)
     conn.execute("INSERT INTO workspace_reference_events VALUES (?,?,?,?,?,?)",
                  (*keys, reference, str(visit), timestamp, action))
 

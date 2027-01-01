@@ -89,7 +89,7 @@ class WorkspaceTests(unittest.TestCase):
                 project = store.create_local_project(scope, LocalProjectCreate(name=scope, operation_id=uuid4()))
                 saved, = thoughts.apply(store, scope, thoughts.Save(
                     operation_id=uuid4(), text=scope, project_id=project.id, intent="decided"), datetime.now(UTC)).thoughts
-                thoughts.apply(store, scope, thoughts.Organize(
+                archive = thoughts.apply(store, scope, thoughts.Organize(
                     operation_id=uuid4(), action="archive", project_id=project.id,
                     thoughts=[thoughts.Target(id=saved.id, revision=1)]), datetime.now(UTC))
         with closing(self.connect()) as db:
@@ -109,6 +109,12 @@ class WorkspaceTests(unittest.TestCase):
                                 db.execute(f"DROP TABLE workspace_{table}")
                     db.execute("UPDATE schema_versions SET version=? WHERE domain='workspace'", (version,))
                     original = list(db.iterdump())
+                if version == 4:
+                    with patch("core.portfolio.migration.zip_longest", return_value=[("source", "different")]):
+                        with self.assertRaises(PortfolioStoreError):
+                            preflight(self.path)
+                    with closing(self.connect()) as db:
+                        self.assertEqual(list(db.iterdump()), original)
                 backup = preflight(self.path)
                 self.assertEqual(preflight(self.path), backup)
                 copies[backup] = backup.read_bytes()
@@ -136,6 +142,8 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertIsNone(preflight(self.path))
                 with closing(PortfolioStore(self.connect())) as reopened:
                     reopened.prepare_workspace(None)
+                    old = thoughts.reconcile(reopened, "sandbox", archive.operation_id)
+                    self.assertFalse(old.thoughts[0].completed or old.previous[0].completed)
                 with closing(self.connect()) as db:
                     self.assertEqual(validate_workspace(db), 5)
                     self.assertEqual(db.execute("SELECT * FROM workspace_events").fetchall(), snapshots)

@@ -14,7 +14,7 @@ from core.portfolio.models import LinkRevision, PortfolioScope
 from core.portfolio.store import (
     PortfolioConflictError, PortfolioProjectNotFoundError, PortfolioReferenceNotFoundError, PortfolioStore,
 )
-from core.portfolio.workspace import initialize_workspace, validate_workspace
+from core.portfolio.workspace import completed_sql, initialize_workspace, validate_workspace
 
 Text = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=100000, pattern=r"^[^\x00]+$")]
 Intent = Literal["note", "thinking", "decided"]
@@ -44,6 +44,7 @@ class Thought(Contract):
     bookmarked: bool = False
     decision_version: int | None = None
     archived: bool
+    completed: bool = False  # Receipts from workspace versions 1 to 4 omit this field.
     links: tuple[Link, ...]
 
 
@@ -194,16 +195,21 @@ class Group(Contract):
     name: str
 
 
+_LIFECYCLE = ("archive", "restore", "complete", "reopen")
+
+
 class Organize(Contract):
-    project_id: Text
+    project_id: Text | None
     operation_id: UUID
-    action: Literal["group", "remove", "move", "bookmark", "unbookmark", "archive", "restore"]
+    action: Literal["group", "remove", "move", "bookmark", "unbookmark", "archive", "restore", "complete", "reopen"]
     thoughts: tuple[Target, ...] = ()
     group_id: Text | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None = None
 
     @model_validator(mode="after")
     def check_targets(self) -> Self:
+        if self.project_id is None and self.action not in _LIFECYCLE:
+            raise ValueError("This action requires a project.")
         if (self.action == "group") != bool(self.name) or (self.action == "group" and self.thoughts):
             raise ValueError("Supply a name only for a new group.")
         if self.action != "move" and (self.action == "remove") != bool(self.group_id):
@@ -243,7 +249,7 @@ def _owner_change(conn, scope, request: OwnerMessage, now):
         if len(targets) != 1:
             raise PortfolioConflictError("Choose one thought.")
         rows = _load(conn, scope, "t.project_id IS ? AND t.id=? AND t.archived=0", [project, targets[0].id])
-        if not rows or rows[0].revision != targets[0].revision:
+        if not rows or rows[0].completed or rows[0].revision != targets[0].revision:
             raise PortfolioConflictError("Thought changed.")
         delta = timedelta(**{reminder[2].lower().rstrip("s") + "s": int(reminder[1])})
         _update_details(conn, scope, rows[0], rows[0].model_copy(update={
@@ -281,7 +287,7 @@ class Result(Contract):
     visit: UUID | None = None
     changed: bool = True
     operation_id: UUID
-    action: Literal["create", "edit", "file", "undo", "group", "remove", "move", "bookmark", "unbookmark", "archive", "restore", "revert", "remind"]
+    action: Literal["create", "edit", "file", "undo", "group", "remove", "move", "bookmark", "unbookmark", "archive", "restore", "complete", "reopen", "revert", "remind"]
     previous: list[Thought] = []
     group: Group | None = None
     project_id: str | None = None
@@ -289,13 +295,13 @@ class Result(Contract):
 
 
 def _load(conn: sqlite3.Connection, scope: PortfolioScope, condition: str, args: Sequence) -> list[Thought]:
-    modern = conn.execute("SELECT version FROM schema_versions WHERE domain='workspace'").fetchone()[0] >= 2
+    version = conn.execute("SELECT version FROM schema_versions WHERE domain='workspace'").fetchone()[0]
     fields = "CASE WHEN t.intent='decided' THEN t.text_version END AS decision_version"
     join = ""
-    if modern:
+    if version >= 2:
         fields = "d.group_id,d.decision_version,d.next_visit_after,d.bookmark_project IS NOT NULL AS bookmarked"
         join = "LEFT JOIN workspace_details d ON (d.partition,d.thought_id)=(t.partition,t.id)"
-    select = f"""SELECT t.*,v.text,{fields} FROM workspace_thoughts t JOIN workspace_versions v
+    select = f"""SELECT t.*,v.text,{fields},{completed_sql(version)} AS completed FROM workspace_thoughts t JOIN workspace_versions v
         ON (v.partition,v.thought_id,v.version)=(t.partition,t.id,t.text_version) {join}"""
     rows = conn.execute(
         f"{select} WHERE t.partition=? AND {condition} ORDER BY t.created_at DESC,t.id", (scope, *args),
@@ -321,14 +327,19 @@ def _destination(conn: sqlite3.Connection, scope: PortfolioScope, project: str |
             raise PortfolioProjectNotFoundError("Project is unavailable.")
 
 
-def read(store: PortfolioStore, scope: PortfolioScope, project: str | None) -> list[Thought]:
+def read(store: PortfolioStore, scope: PortfolioScope, project: str | None, *,
+         include_archived: bool = False) -> list[Thought]:
     with store._transaction() as conn:
-        if validate_workspace(conn) is None:
+        version = validate_workspace(conn)
+        if version is None:
             if project is not None:
                 raise PortfolioProjectNotFoundError("Project is unavailable.")
             return []
         _destination(conn, scope, project)
-        return _load(conn, scope, "t.project_id IS ? AND t.archived=0", [project])
+        condition = "t.project_id IS ?"
+        if not include_archived:
+            condition += f" AND t.archived=0 AND NOT {completed_sql(version)}"
+        return _load(conn, scope, condition, [project])
 
 
 def _receipt(conn: sqlite3.Connection, scope: PortfolioScope, operation_id: UUID, digest: bytes | None = None) -> Result:
@@ -384,6 +395,8 @@ def _save(conn: sqlite3.Connection, scope: PortfolioScope, request: Save, now: s
     intent = old.intent if old and "intent" not in fields else request.intent
     scheduled = old.scheduled_at if old and "scheduled_at" not in fields else request.scheduled_at
     visit = old.next_visit_after if old and "next_visit_after" not in fields else request.next_visit_after
+    if old and old.completed and (scheduled or visit):
+        raise PortfolioConflictError("Reopen the thought before setting a reminder.")
     if visit and (scheduled or not request.project_id):
         raise PortfolioConflictError("Next visit requires a project and no scheduled time.")
     links = set(old.links if old and "links" not in fields else request.links)
@@ -522,9 +535,10 @@ def apply(store: PortfolioStore, scope: PortfolioScope, request: Save | File | U
 
 def scheduled(store: PortfolioStore, scope: PortfolioScope) -> list[Thought]:
     with store._transaction() as conn:
-        if validate_workspace(conn) is None:
+        version = validate_workspace(conn)
+        if version is None:
             return []
-        return _load(conn, scope, """t.archived=0 AND t.scheduled_at IS NOT NULL AND (
+        return _load(conn, scope, f"""t.archived=0 AND NOT {completed_sql(version)} AND t.scheduled_at IS NOT NULL AND (
             t.project_id IS NULL OR EXISTS (
                 SELECT 1 FROM workspace_projects p WHERE p.partition=t.partition
                 AND p.project_id=t.project_id AND p.placement!='archived'))""", [])
@@ -589,6 +603,11 @@ def _update_details(conn, scope, before: Thought, after: Thought):
                            WHERE partition=? AND id=? AND project_id IS ? AND revision=?""",
                         (after.archived, scheduled, scope, before.id, before.project_id, before.revision)).rowcount:
         raise PortfolioConflictError("Selection has changed.")
+    if before.completed != after.completed:
+        if after.completed:
+            conn.execute("INSERT INTO workspace_completions VALUES (?,?)", (scope, before.id))
+        else:
+            conn.execute("DELETE FROM workspace_completions WHERE partition=? AND thought_id=?", (scope, before.id))
     try:
         conn.execute("""INSERT INTO workspace_details(partition,thought_id,group_id,bookmark_project,next_visit_after)
                      VALUES (?,?,?,?,?) ON CONFLICT(partition,thought_id) DO UPDATE SET
@@ -609,7 +628,7 @@ def _organize(conn, scope, request: Organize):
     group = _require_group(conn, scope, project, request.group_id)
     selection = {target.id: target.revision for target in request.thoughts}
     placeholders = ",".join("?" for _ in selection)
-    rows = _load(conn, scope, f"t.project_id=? AND t.id IN ({placeholders})", [project, *selection])
+    rows = _load(conn, scope, f"t.project_id IS ? AND t.id IN ({placeholders})", [project, *selection])
     before = [t for t in rows if selection.get(t.id) == t.revision]
     if len(before) != len(selection):
         raise PortfolioConflictError("Selection has changed.")
@@ -620,6 +639,8 @@ def _organize(conn, scope, request: Organize):
             raise PortfolioConflictError("Group contents have changed.")
     elif any(t.archived != (action == "restore") for t in before):
         raise PortfolioConflictError("Archive status changed.")
+    if action in ("complete", "reopen", "bookmark") and any(t.completed != (action == "reopen") for t in before):
+        raise PortfolioConflictError("Completion status changed.")
     if action in ("bookmark", "unbookmark"):
         # The first target is the desired thought. Include the displaced bookmark in the guard.
         target = request.thoughts[0].id
@@ -634,8 +655,12 @@ def _organize(conn, scope, request: Organize):
     for t in before:
         if action in ("remove", "move"):
             patch = {"group_id": None if action == "remove" else request.group_id}
-        elif action in ("archive", "restore"):
-            patch = {"archived": action == "archive", "bookmarked": False, "scheduled_at": None, "next_visit_after": None}
+        elif action in _LIFECYCLE:
+            patch = {"bookmarked": False, "scheduled_at": None, "next_visit_after": None}
+            if action in ("complete", "reopen"):
+                patch["completed"] = action == "complete"
+            else:
+                patch["archived"] = action == "archive"
         else:
             patch = {"bookmarked": action == "bookmark" and t.id == target}
         if action == "move" and t.group_id == request.group_id:
@@ -658,7 +683,9 @@ def _revert(conn, scope, prior: Result):
         restore = prior.previous[0] if prior.previous else current.model_copy(update={"archived": True})
         _update_details(conn, scope, current, restore)
         return [current.id]
-    if not project or prior.action not in ("group", "remove", "move", "bookmark", "unbookmark", "archive", "restore"):
+    if prior.action not in _LIFECYCLE and (
+        not project or prior.action not in ("group", "remove", "move", "bookmark", "unbookmark")
+    ):
         raise PortfolioConflictError("Cannot undo this operation.")
     _destination(conn, scope, project)
     if prior.action == "group":

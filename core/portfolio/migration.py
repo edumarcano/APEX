@@ -349,6 +349,7 @@ def upgrade(store, scope, *, focus=None, confirm=None):
 
 def prepare_workspace(store, recovery, *, demo=False):
     """A real host owns one writer. Demo is ephemeral and needs no upgrade decision."""
+    digest = _recovery_digest(recovery) if recovery else None
     with store._transaction(write=True) as conn:
         source = inventory(conn)
         if source.workspace_version is not None and source.workspace_version < WORKSPACE_VERSION:
@@ -374,6 +375,6 @@ def prepare_workspace(store, recovery, *, demo=False):
             _convert(conn, pending, rows)
         if not source.projects or not any(_pending(conn, inventory(conn), scope) for scope in ("production", "sandbox")):
             _convert(conn, (), [])
-    store.recovery_digest = _recovery_digest(recovery) if recovery else None
+    store.recovery_digest = digest
     store.recovery = recovery
     store.workspace_host = True

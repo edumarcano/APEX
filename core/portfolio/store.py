@@ -87,7 +87,9 @@ from core.portfolio.project_choices import (
     WaitingChoice,
 )
 from core.portfolio.project_library import matches, ordered_page
-from core.portfolio.workspace import archive_generation, initialize_management, initialize_workspace, reference_event, validate_workspace
+from core.portfolio.workspace import (
+    archive_generation, completed_sql, initialize_workspace, reference_event, validate_workspace,
+)
 
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
@@ -2159,7 +2161,7 @@ class PortfolioStore:
     def manage_project(self, scope: PortfolioScope, project: str, request: ManageProject, now: datetime) -> int:
         with self._transaction(write=True) as conn:
             self._require_workspace(conn, scope)
-            initialize_management(conn)
+            initialize_workspace(conn, upgrade=True)
             digest = sha256((project + ":" + request.model_dump_json(exclude_unset=True)).encode()).digest()
             operation = scope, str(request.operation_id)
             receipt = conn.execute("SELECT * FROM workspace_operations WHERE partition=? AND operation_id=?",
@@ -2230,13 +2232,13 @@ class PortfolioStore:
             return revision
 
     @staticmethod
-    def _star_activity(conn: sqlite3.Connection, scope: PortfolioScope, now: datetime) -> dict[str, StarActivity]:
+    def _star_activity(conn: sqlite3.Connection, scope: PortfolioScope, now: datetime, version: int) -> dict[str, StarActivity]:
         if now.utcoffset() is None:
             raise ValueError("Expected a timezone-aware clock.")
         # A pin alias already has a thought. Only deliberate references contribute another object.
-        rows = conn.execute("""
+        rows = conn.execute(f"""
             WITH objects AS (
-                SELECT project_id, 1-archived AS active FROM workspace_thoughts
+                SELECT project_id, (archived=0 AND NOT {completed_sql(version)}) AS active FROM workspace_thoughts t
                     WHERE partition=:scope AND project_id IS NOT NULL
                 UNION ALL
                 SELECT project_id, 0 FROM portfolio_references WHERE partition=:scope AND source_kind!='pin'
@@ -2257,7 +2259,8 @@ class PortfolioStore:
 
     def workspace_projects(self, scope: PortfolioScope, now: datetime | None = None) -> tuple[int, list[WorkspaceProject]]:
         with self._transaction() as conn:
-            if validate_workspace(conn) is None:
+            version = validate_workspace(conn)
+            if version is None:
                 if conn.execute("SELECT 1 FROM portfolio_projects WHERE partition=?", (scope,)).fetchone():
                     raise PortfolioConflictError("Review legacy projects before using this workspace.")
                 return self._home_revision(conn, scope), []
@@ -2269,25 +2272,30 @@ class PortfolioStore:
                    WHERE w.partition=? ORDER BY CASE placement WHEN 'focus' THEN 0 WHEN 'deck' THEN 1 ELSE 2 END,
                      position""", (scope,),
             )
-            activity = self._star_activity(conn, scope, now or datetime.now(UTC))
-            bookmarks = {}
-            version = validate_workspace(conn)
             logos = set()
             if version >= 3:
                 logos = {r[0] for r in conn.execute(
                     "SELECT project_id FROM workspace_logos WHERE partition=?", (scope,),
                 )}
+            activity = self._star_activity(conn, scope, now or datetime.now(UTC), version)
+            details = priority = ""
             if version >= 2:
-                bookmarks = dict(conn.execute(
-                    """SELECT d.bookmark_project,v.text FROM workspace_details d
-                       JOIN workspace_thoughts t ON (t.partition,t.id)=(d.partition,d.thought_id)
-                       JOIN workspace_versions v ON (v.partition,v.thought_id,v.version)=(t.partition,t.id,t.text_version)
-                       WHERE d.partition=? AND d.bookmark_project=t.project_id AND t.archived=0""", (scope,),
-                ))
+                details = "LEFT JOIN workspace_details d ON (d.partition,d.thought_id)=(t.partition,t.id)"
+                priority = "(d.bookmark_project IS t.project_id) DESC,"
+            bookmarks = dict(conn.execute(f"""
+                WITH ranked AS (
+                    SELECT t.partition,t.project_id,t.id,t.text_version,
+                        row_number() OVER (PARTITION BY t.project_id ORDER BY {priority}
+                            coalesce(t.edited_at,t.created_at) DESC,t.rowid DESC) AS position
+                    FROM workspace_thoughts t {details}
+                    WHERE t.partition=? AND t.project_id IS NOT NULL AND t.archived=0 AND NOT {completed_sql(version)}
+                )
+                SELECT r.project_id,v.text FROM ranked r JOIN workspace_versions v
+                    ON (v.partition,v.thought_id,v.version)=(r.partition,r.id,r.text_version)
+                WHERE r.position=1""", (scope,)))
             return self._home_revision(conn, scope), [
-                WorkspaceProject(**dict(row), has_logo=row["id"] in logos,
-                                 activity=activity.get(row["id"], StarActivity()),
-                                 bookmark=bookmarks[row["id"]].split("\n", 1)[0] if row["id"] in bookmarks else None)
+                WorkspaceProject(**dict(row), has_logo=row["id"] in logos, activity=activity.get(row["id"], StarActivity()),
+                                 bookmark=bookmarks.get(row["id"], "").strip().partition("\n")[0].rstrip() or None)
                 for row in rows
             ]
 
