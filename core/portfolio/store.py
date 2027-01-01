@@ -87,7 +87,9 @@ from core.portfolio.project_choices import (
     WaitingChoice,
 )
 from core.portfolio.project_library import matches, ordered_page
-from core.portfolio.workspace import archive_generation, initialize_management, initialize_workspace, reference_event, validate_workspace
+from core.portfolio.workspace import (
+    archive_generation, completed_sql, initialize_workspace, reference_event, validate_workspace,
+)
 
 if TYPE_CHECKING:
     from clients.github_client import GitHubItem, GitHubOpenItem, GitHubRepository
@@ -953,6 +955,38 @@ class PortfolioStore:
                     number=number if number is not None and number <= (1 << 53) - 1 else None)
 
     @classmethod
+    def linked_titles(cls, conn: sqlite3.Connection, scope: PortfolioScope, project: str) -> dict[str, str]:
+        targets = """
+            WITH targets(kind,target) AS (
+                SELECT l.kind,l.target FROM workspace_links l JOIN workspace_thoughts t
+                ON (t.partition,t.id)=(l.partition,l.thought_id)
+                WHERE (t.partition,t.project_id)=(?,?)
+                UNION
+                SELECT j.value->>'kind',j.value->>'target'
+                FROM workspace_drafts d, json_each(d.payload,'$.links') j
+                WHERE d.partition=? AND d.payload->>'project_id'=?
+            )
+        """
+        args = (scope, project) * 3
+        titles = {}
+        for row in conn.execute(f"""{targets} {_REFERENCE_ROWS}
+                WHERE (ref.partition,ref.project_id)=(?,?) AND ref.source_kind!='pin'
+                AND ref.id IN (SELECT target FROM targets WHERE kind='reference')""", args):
+            ref = cls._reference(row)
+            if ref.available:
+                titles["reference:" + ref.id] = ref.title
+        for row in conn.execute(f"""{targets} SELECT i.id,i.title,{_GITHUB_FIELDS}
+                FROM portfolio_items i {_GITHUB_JOINS}
+                WHERE (i.partition,i.project_id)=(?,?)
+                AND i.id IN (SELECT target FROM targets WHERE kind='item')""", args):
+            context = cls._github_context(row)
+            if context["available"]:
+                number = context.get("number")
+                prefix = f"{row['full_name']} #{number} " if number else ""
+                titles["item:" + row["id"]] = prefix + row["title"]
+        return titles
+
+    @classmethod
     def _github_source_title(cls, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, item_id: str) -> str:
         item = conn.execute(
             f"""SELECT i.title, {_GITHUB_FIELDS} FROM portfolio_items i {_GITHUB_JOINS}
@@ -1489,8 +1523,6 @@ class PortfolioStore:
         with self.project_transaction(*keys) as conn:
             desk = self._desk_choices(conn, keys)
             revision = self._home_revision(conn, scope)
-            rows = [row for row, labels in self._library_rows(conn, keys, desk, request.key)
-                    if matches(row, request, labels)]
             coverage, links = {}, {}
             github = request.scope in ("all", "issues", "pull_requests") and request.source in (None, "github")
             pins = request.scope in ("all", "pins") and request.source in (None, "pins")
@@ -1514,6 +1546,24 @@ class PortfolioStore:
                             OpenWorkCoverage(status="failed", reason_code="identity_conflict")
                             for kind in kinds
                         }
+            linked = set(request.pending_items)
+            if request.drawer == "linked" and validate_workspace(conn):
+                linked.update(row[0] for row in conn.execute(
+                    """SELECT l.target FROM workspace_links l JOIN workspace_thoughts t
+                       ON (t.partition,t.id)=(l.partition,l.thought_id)
+                       WHERE (t.partition,t.project_id)=(?,?) AND l.kind='item'""", keys,
+                ))
+            rows = []
+            for row, labels in self._library_rows(conn, keys, desk, request.key):
+                if request.drawer == "linked" and not row.reference_id and row.key.id not in linked:
+                    continue
+                # A partial feed cannot establish that an issue left the open list.
+                if request.drawer and row.item_kind == "issue" and row.state == "unknown" and row.repository:
+                    feed = coverage.get(row.repository.id, {}).get("issue")
+                    if feed and feed.status == "complete":
+                        row = row.model_copy(update={"state": "closed"})
+                if matches(row, request, labels):
+                    rows.append(row)
         binding = json.dumps([scope, mode or scope, project_id, revision, desk["revision"]]).encode()
         page = ordered_page(rows, request, binding)
         if page is None:
@@ -2159,7 +2209,7 @@ class PortfolioStore:
     def manage_project(self, scope: PortfolioScope, project: str, request: ManageProject, now: datetime) -> int:
         with self._transaction(write=True) as conn:
             self._require_workspace(conn, scope)
-            initialize_management(conn)
+            initialize_workspace(conn, upgrade=True)
             digest = sha256((project + ":" + request.model_dump_json(exclude_unset=True)).encode()).digest()
             operation = scope, str(request.operation_id)
             receipt = conn.execute("SELECT * FROM workspace_operations WHERE partition=? AND operation_id=?",
@@ -2230,13 +2280,13 @@ class PortfolioStore:
             return revision
 
     @staticmethod
-    def _star_activity(conn: sqlite3.Connection, scope: PortfolioScope, now: datetime) -> dict[str, StarActivity]:
+    def _star_activity(conn: sqlite3.Connection, scope: PortfolioScope, now: datetime, version: int) -> dict[str, StarActivity]:
         if now.utcoffset() is None:
             raise ValueError("Expected a timezone-aware clock.")
         # A pin alias already has a thought. Only deliberate references contribute another object.
-        rows = conn.execute("""
+        rows = conn.execute(f"""
             WITH objects AS (
-                SELECT project_id, 1-archived AS active FROM workspace_thoughts
+                SELECT project_id, (archived=0 AND NOT {completed_sql(version)}) AS active FROM workspace_thoughts t
                     WHERE partition=:scope AND project_id IS NOT NULL
                 UNION ALL
                 SELECT project_id, 0 FROM portfolio_references WHERE partition=:scope AND source_kind!='pin'
@@ -2257,7 +2307,8 @@ class PortfolioStore:
 
     def workspace_projects(self, scope: PortfolioScope, now: datetime | None = None) -> tuple[int, list[WorkspaceProject]]:
         with self._transaction() as conn:
-            if validate_workspace(conn) is None:
+            version = validate_workspace(conn)
+            if version is None:
                 if conn.execute("SELECT 1 FROM portfolio_projects WHERE partition=?", (scope,)).fetchone():
                     raise PortfolioConflictError("Review legacy projects before using this workspace.")
                 return self._home_revision(conn, scope), []
@@ -2269,25 +2320,39 @@ class PortfolioStore:
                    WHERE w.partition=? ORDER BY CASE placement WHEN 'focus' THEN 0 WHEN 'deck' THEN 1 ELSE 2 END,
                      position""", (scope,),
             )
-            activity = self._star_activity(conn, scope, now or datetime.now(UTC))
-            bookmarks = {}
-            if validate_workspace(conn) >= 2:
-                bookmarks = dict(conn.execute(
-                    """SELECT d.bookmark_project,v.text FROM workspace_details d
-                       JOIN workspace_thoughts t ON (t.partition,t.id)=(d.partition,d.thought_id)
-                       JOIN workspace_versions v ON (v.partition,v.thought_id,v.version)=(t.partition,t.id,t.text_version)
-                       WHERE d.partition=? AND d.bookmark_project=t.project_id AND t.archived=0""", (scope,),
-                ))
+            logos = set()
+            if version >= 3:
+                logos = {r[0] for r in conn.execute(
+                    "SELECT project_id FROM workspace_logos WHERE partition=?", (scope,),
+                )}
+            activity = self._star_activity(conn, scope, now or datetime.now(UTC), version)
+            details = priority = ""
+            if version >= 2:
+                details = "LEFT JOIN workspace_details d ON (d.partition,d.thought_id)=(t.partition,t.id)"
+                priority = "(d.bookmark_project IS t.project_id) DESC,"
+            bookmarks = dict(conn.execute(f"""
+                WITH ranked AS (
+                    SELECT t.partition,t.project_id,t.id,t.text_version,
+                        row_number() OVER (PARTITION BY t.project_id ORDER BY {priority}
+                            coalesce(t.edited_at,t.created_at) DESC,t.rowid DESC) AS position
+                    FROM workspace_thoughts t {details}
+                    WHERE t.partition=? AND t.project_id IS NOT NULL AND t.archived=0 AND NOT {completed_sql(version)}
+                )
+                SELECT r.project_id,v.text FROM ranked r JOIN workspace_versions v
+                    ON (v.partition,v.thought_id,v.version)=(r.partition,r.id,r.text_version)
+                WHERE r.position=1""", (scope,)))
             return self._home_revision(conn, scope), [
-                WorkspaceProject(**dict(row), activity=activity.get(row["id"], StarActivity()),
-                                 bookmark=bookmarks[row["id"]].split("\n", 1)[0] if row["id"] in bookmarks else None)
+                WorkspaceProject(**dict(row), has_logo=row["id"] in logos, activity=activity.get(row["id"], StarActivity()),
+                                 bookmark=bookmarks.get(row["id"], "").strip().partition("\n")[0].rstrip() or None)
                 for row in rows
             ]
 
     def create_local_project(self, scope: PortfolioScope, request: LocalProjectCreate) -> WorkspaceProject:
         with self._transaction(write=True) as conn:
             self._require_workspace(conn, scope)
-            digest = sha256(request.model_dump_json().encode()).digest()
+            # Keep the digest of pre-logo creation receipts unchanged.
+            payload = request.model_dump_json(exclude={"logo"} if request.logo is None else set())
+            digest = sha256(payload.encode()).digest()
             key = (scope, str(request.operation_id))
             receipt = conn.execute(
                 "SELECT * FROM workspace_operations WHERE partition=? AND operation_id=?", key,
@@ -2312,13 +2377,17 @@ class PortfolioStore:
                     )
             project = WorkspaceProject(
                 id=str(uuid4()), name=request.name, color=request.color, placement="deck" if live else "focus",
-                position=0, completed_at=None, revision=1,
+                position=0, completed_at=None, revision=1, has_logo=request.logo is not None,
             )
             self._insert_project(conn, scope, project.id, project.name)
             conn.execute(
                 """INSERT INTO workspace_projects(partition,project_id,placement,position,color)
                    VALUES (?,?,?,0,?)""", (scope, project.id, project.placement, project.color),
             )
+            if request.logo is not None:
+                initialize_workspace(conn, upgrade=True)
+                conn.execute("INSERT INTO workspace_logos VALUES (?,?,?)",
+                             (scope, project.id, bytes.fromhex(request.logo)))
             conn.execute("INSERT INTO workspace_operations VALUES (?,?,'project',?,?)",
                          (*key, digest, project.model_dump_json()))
             return project

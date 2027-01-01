@@ -143,8 +143,9 @@ type Writing = {
 }
 
 export type ThoughtGroup = {id:string; name:string}
-export type Board = {thoughts:Thought[]; groups:ThoughtGroup[]; references:{id:string; title:string; available:boolean}[]}
+export type Board = {link_titles?: Record<string,string>; thoughts:Thought[]; groups:ThoughtGroup[]; references:{id:string; title:string; available:boolean}[]}
 export type Thought = Writing & {
+  completed?: boolean
   group_id:string|null
   bookmarked:boolean
   decision_version:number|null
@@ -169,6 +170,7 @@ export type ThoughtDraft = Writing & {
 }
 
 export type WorkspaceProject = {
+  has_logo?: boolean
   activity?: { saved: number; active:number; days_since_edit:number; weeks:number }
   bookmark?:string|null
   id: string

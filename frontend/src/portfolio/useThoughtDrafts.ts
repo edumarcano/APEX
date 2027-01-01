@@ -29,8 +29,8 @@ export function useThoughtDrafts(
       ),
     )
   }
-  function select(origin: string | null, id: string, history = false) {
-    setSelected((old) => ({ ...old, [JSON.stringify([origin, history])]: id }))
+  function select(origin: string | null, id: string, history = false, thought?: string | null) {
+    setSelected((old) => ({ ...old, [JSON.stringify([origin, history, thought ?? null])]: id }))
   }
   // Keep the first write immediate and only the latest revision behind it.
   const writing = useRef(new Set<string>())
@@ -82,7 +82,7 @@ export function useThoughtDrafts(
   }
   function write(draft: ThoughtDraft, rewrite?: Rewrite) {
     replace(draft, 'pending', rewrite)
-    select(draft.origin, draft.id, draft.context === 'history')
+    select(draft.origin, draft.id, draft.context === 'history', draft.thought_id)
     void preserve(draft)
   }
   function start(
@@ -170,7 +170,7 @@ export function useThoughtDrafts(
       return false
     }
   }
-  function context(origin: string | null, history = false) {
+  function context(origin: string | null, history = false, editor?: string | null) {
     const drafts = entries.filter(
       ({ draft: d }) =>
         d.origin === origin &&
@@ -178,7 +178,12 @@ export function useThoughtDrafts(
           ? d.context === 'history'
           : d.context === 'edit' || d.context === 'develop' || d.context === (origin ? 'project' : 'home')),
     )
-    const active = drafts.find((e) => e.draft.id === selected[JSON.stringify([origin, history])])
+    // The capture and each inline edit own separate selections. Unscoped callers
+    // (history and source pickers) also need to see other pending edits.
+    const visible = editor === undefined ? drafts : drafts.filter(e => e.draft.thought_id === editor)
+    const active = visible.find(e => e.draft.id === selected[JSON.stringify([origin,history,editor ?? null])])
+      ?? (editor ? visible[0] : editor === undefined ? drafts.find(e => e.draft.thought_id &&
+          e.draft.id === selected[JSON.stringify([origin,history,e.draft.thought_id])]) : undefined)
     const undo = active?.rewrite
     return {
       active,
@@ -232,8 +237,8 @@ export function useThoughtDrafts(
           }),
         )
       },
-      others: drafts.filter((e) => e !== active),
-      select: (id: string) => select(origin, id, history),
+      others: visible.filter((e) => e !== active),
+      select: (id: string) => select(origin, id, history, editor),
       start: (
         text: string,
         original?: Thought,

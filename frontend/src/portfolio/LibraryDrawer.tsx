@@ -1,5 +1,5 @@
 import { fileProblemMessage } from './fileTypes'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -20,6 +20,7 @@ import { LibraryReader } from './LibraryReader'
 import { issueProblem, type IssueDetail, type IssueSource } from './issueDetail'
 import { ProjectRequestError } from './projectChoices'
 import { fromReference, sameLink, type Source, type SourceClient } from './workspaceSources'
+import type { ProjectLibraryQuery } from './projectLibrary'
 import type { Thought, ThoughtDraft, ThoughtLink } from './types'
 import type { DraftSession } from './useThoughtDrafts'
 import type { WorkspaceClient } from './workspaceData'
@@ -33,12 +34,21 @@ type Props = {
   notes: Thought[]
   initial?: ThoughtLink
   draft?: ThoughtDraft
+  draftTitles?: (labels: Record<string, string>) => void
+  targetThought?: Thought
+  onReferenceChange?: () => void
   session: DraftSession
   edit: (note: Thought) => void
   close: () => void
   refresh: () => Promise<void>
   saved: (note: Thought) => void
 }
+const views = { browse: 'Browse', issues: 'Issues', linked: 'Saved & linked', activity: 'Activity' }
+type View = keyof typeof views
+const kinds = { Issue: 'issue', 'Pull request': 'pull_request', Release: 'release' } as const
+const localTypes = ['Document', 'Notion', 'Link', 'Thread', 'Pin']
+const allTypes = 'All types'
+
 type Snapshot = Awaited<ReturnType<SourceClient['snapshot']>>
 type Page = Awaited<ReturnType<SourceClient['page']>>
 type Selection = { link: ThoughtLink; alias?: string }
@@ -94,6 +104,9 @@ export function LibraryDrawer({
   notes,
   initial,
   draft,
+  targetThought,
+  draftTitles,
+  onReferenceChange,
   session,
   edit,
   close,
@@ -102,21 +115,40 @@ export function LibraryDrawer({
 }: Props) {
   const api = client.sources
   const modal = useRef<HTMLDialogElement>(null)
-  const [wide, setWide] = useState(!!draft)
+  // Keep the revision that the picks were based on, even if the board refreshes.
+  const [target] = useState(targetThought)
+  const linking = draft ?? target
+  const [wide, setWide] = useState(!!linking)
   const [query, setQuery] = useState('')
-  const [used, setUsed] = useState(false)
-  const [filter, setFilter] = useState('All sources')
+  const [view, setView] = useState<View>('browse')
+  const [repository, setRepository] = useState('')
+  const [filter, setFilter] = useState(allTypes)
+  const [take, setTake] = useState(25)
   const [choice, choose] = useState<Selection | undefined>(
     initial ? { link: initial, alias: initial.kind === 'reference' ? initial.target : undefined } : undefined,
   )
   const [panel, setPanel] = useState<'item' | 'add' | 'link'>('item')
   const [find, setFind] = useState('')
-  const [pending, setPending] = useState(draft?.links ?? [])
+  const labels = useRef<Record<string, string>>({})
+  const [pending, setPending] = useState(linking?.links ?? [])
+  const picks = view === 'linked' ? pending : undefined
+  const filters = useMemo<ProjectLibraryQuery>(() => ({
+    drawer: view,
+    repository_id: repository || undefined,
+    scope: view === 'issues' && filter === 'Open' ? 'issues' : 'all',
+    state: filter === 'Closed' ? 'closed' : kinds[filter as keyof typeof kinds],
+    pending_items: picks?.filter((link) => link.kind === 'item').map((link) => link.target),
+  }), [view, repository, filter, picks])
+  const localOnly = localTypes.includes(filter)
+  const types = view === 'issues' ? ['Open', 'Closed', 'Any state']
+    : view === 'activity' ? [allTypes, 'Pull request', 'Release']
+      : [allTypes, 'Issue', ...localTypes, ...(view === 'linked' ? ['Pull request', 'Release'] : [])]
   const [version, reload] = useState(0)
   const [data, setData] = useState<{
     snapshot: Snapshot
     page: Page
     query: string
+    filters: ProjectLibraryQuery
     version: number
     exact?: Source
   }>()
@@ -128,23 +160,21 @@ export function LibraryDrawer({
   const active = useRef(true)
   const search = useRef<HTMLInputElement>(null)
   const detail = useRef<HTMLElement>(null)
-  const current = data?.version === version && data.query === query ? data : undefined
+  const current = data?.version === version && data.query === query && data.filters === filters ? data : undefined
   const desk = current?.snapshot.desk
-  const remote = current?.page.rows ?? []
+  const remote = localOnly ? [] : current?.page.rows ?? []
   const refs = (current?.snapshot.references ?? []).map((ref) => {
     const source = fromReference(ref)
     const match = remote.find((row) => sameLink(row.link, source.link))
-    return match ? { ...source, issue: match.issue, updated: match.updated } : source
+    return match ? { ...source, label: match.label, issue: match.issue, updated: match.updated } : source
   })
-  const all = remote
-    .flatMap((row) => {
-      const aliases = refs.filter((ref) => sameLink(row.link, ref.link))
-      return aliases.length ? aliases : [row]
-    })
-    .concat(refs.filter((ref) => !remote.some((row) => sameLink(row.link, ref.link))))
+  const github = remote.map((row) => {
+    const aliases = refs.filter((ref) => sameLink(row.link, ref.link))
+    return aliases.length ? aliases : [row]
+  })
   const selected = choice?.alias
     ? refs.find((r) => r.saved?.id === choice.alias)
-    : choice && (all.find((s) => sameLink(s.link, choice.link)) ?? current?.exact)
+    : choice && (refs.find((s) => sameLink(s.link, choice.link)) ?? remote.find((s) => sameLink(s.link, choice.link)) ?? current?.exact)
   const issue =
     selected?.issue ??
     (selected?.saved?.source.kind === 'github' &&
@@ -176,18 +206,25 @@ export function LibraryDrawer({
       ? links.filter((l) => !matches(l, source))
       : [...links, source.link]
   }
-  const checked = (source: Source) => (draft ? pending.some((l) => matches(l, source)) : !!inStrip(source))
-  const rows = all.filter((s) => {
-    const hit =
-      !s.saved ||
-      remote.some((r) => sameLink(r.link, s.link)) ||
-      [s.title, s.label, s.url].some((v) => v?.toLowerCase().includes(query.trim().toLowerCase()))
-    return (
-      hit &&
-      (!used || s.saved || linked(s).length) &&
-      (filter === 'All sources' || s.label.startsWith(filter))
-    )
-  })
+  const checked = (source: Source) => (linking ? pending.some((l) => matches(l, source)) : !!inStrip(source))
+  const words = query.trim().toLowerCase().split(/\s+/)
+  const local = view === 'issues' || view === 'activity' ? [] : refs.filter((s) =>
+    s.link.kind === 'reference' && (filter === allTypes || s.label === filter) &&
+    words.every((word) => !/^#\d+$/.test(word) &&
+      [s.title, s.label, s.url].some((v) => v?.toLowerCase().includes(word))),
+  ).map((s) => [s])
+  const groups = [...local, ...github]
+  if (view === 'browse') groups.sort((a, b) => Number(b.some(inStrip)) - Number(a.some(inStrip)))
+  const rows = groups.slice(0, take).flat()
+  const total = local.length + (localOnly ? 0 : current?.page.total ?? 0)
+  const repositories = Object.entries(data?.page.repositories ?? {}).filter(([, link]) => link.url)
+  const incomplete = !localOnly && filter !== 'Release' && Object.entries(current?.page.coverage ?? {})
+    .some(([repo, feeds]) => (!repository || repo === repository) &&
+      ((view !== 'activity' && filter !== 'Pull request' && feeds.issue?.status !== 'complete') ||
+        ((view === 'activity' || view === 'linked') && filter !== 'Issue' && feeds.pull_request?.status !== 'complete')))
+  const editing = (t: Thought) => [session.active, ...session.others].some((entry) => entry?.draft.thought_id === t.id)
+  const blocked = target && (editing(target) || target.archived || target.project_id !== id ||
+    notes.find((note) => note.id === target.id)?.revision !== target.revision)
   const count = desk?.items.length ?? 0
   const changed = () => {
     setError('')
@@ -220,7 +257,7 @@ export function LibraryDrawer({
           const cached = snapshotCache.current
           const [snapshot, page, exact] = await Promise.all([
             cached?.id === id && cached.version === version ? cached.snapshot : api.snapshot(id, signal),
-            api.page(id, query, null, signal),
+            api.page(id, query, null, signal, undefined, filters),
             initial?.kind === 'item' && !query ? api.page(id, '', null, signal, initial.target) : undefined,
           ])
           if (signal.aborted) return
@@ -233,7 +270,7 @@ export function LibraryDrawer({
           )
             throw new ProjectRequestError(409)
           snapshotCache.current = { id, version, snapshot }
-          setData({ snapshot, page, version, query, exact: exact?.rows[0] })
+          setData({ snapshot, page, version, query, filters, exact: exact?.rows[0] })
         } catch {
           if (!signal.aborted) setError('Couldn’t load the latest Library.')
         }
@@ -244,25 +281,44 @@ export function LibraryDrawer({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [api, id, query, version, initial])
+  }, [api, id, query, version, initial, filters])
   async function more() {
+    if (groups.length >= take + 25 || !current?.page.next) {
+      setTake(take + 25)
+      return
+    }
     const signal = requests.current?.signal
     if (!current || !signal || !current.page.next) return
     setLoadingMore(true)
     try {
-      const page = await api.page(id, query, current.page.next, signal)
+      const page = await api.page(id, query, current.page.next, signal, undefined, filters)
       if (signal.aborted) return
       if (
         page.revision !== current.snapshot.desk.revision ||
         page.deskRevision !== current.snapshot.desk.desk_revision
       )
         throw new ProjectRequestError(409)
+      setTake(take + 25)
       setData({ ...current, page: { ...page, rows: [...current.page.rows, ...page.rows] } })
     } catch {
       if (!signal.aborted) setError('Results changed. Reload to continue.')
     } finally {
       if (!signal.aborted) setLoadingMore(false)
     }
+  }
+  function resetResults() {
+    choose(undefined)
+    setPanel('item')
+    setFind('')
+    setLoadingMore(false)
+    setError('')
+    setTake(25)
+  }
+  function switchView(next: View) {
+    setView(next)
+    setFilter(next === 'issues' ? 'Open' : allTypes)
+    setRepository('')
+    resetResults()
   }
   function results() {
     choose(undefined)
@@ -300,12 +356,13 @@ export function LibraryDrawer({
   }
   function act(source: Source) {
     if (!current || !desk || busy) return
-    if (draft) {
+    if (linking) {
       if (!checked(source) && pending.length >= 100) {
         setError('Remove a link before adding another.')
         return
       }
       setError('')
+      labels.current[source.link.kind + ':' + source.link.target] = source.title
       setPending(toggleSource(pending, source))
       return
     }
@@ -318,11 +375,13 @@ export function LibraryDrawer({
       const snapshot = { desk: next, references: [...references.values()] }
       snapshotCache.current = { id, version, snapshot }
       setData({ ...current, snapshot })
+      onReferenceChange?.()
       if (current.page.next) changed()
       await refresh()
     })
   }
-  function changeLink(t: Thought, source: Source) {
+  function changeLinks(t: Thought, links: ThoughtLink[]) {
+    if (editing(t) || links.length > 100) return
     void write(async () => {
       const [next] = await client.commit('thoughts', {
         operation_id: crypto.randomUUID(),
@@ -330,9 +389,11 @@ export function LibraryDrawer({
         thought_id: t.id,
         expected_revision: t.revision,
         text: t.text,
-        links: toggleSource(t.links, source),
+        links,
       })
       saved(next)
+      if (target) close()
+      else if (view === 'linked') changed()
     })
   }
   function add(title?: string, url?: string) {
@@ -346,15 +407,17 @@ export function LibraryDrawer({
       if (!source || !active.current) return
       await api.add(id, desk.revision, source, title)
       setQuery('')
-      setFilter('All sources')
-      setUsed(false)
+      onReferenceChange?.()
+      switchView('browse')
       results()
       changed()
       await refresh()
     })
   }
   const action = (s: Source) =>
-    draft
+    target && !draft
+      ? checked(s) ? 'Unlink from thought' : 'Link to thought'
+      : draft
       ? checked(s)
         ? 'Remove from draft'
         : 'Link to draft'
@@ -396,8 +459,8 @@ export function LibraryDrawer({
     >
       <div className="shelf-heading">
         {wide && <span>{name} /</span>}
-        <h2>Library</h2>
-        {!draft && (
+        <h2>{draft ? 'Link to draft' : target ? 'Link to thought' : 'Library'}</h2>
+        {!linking && (
           <button
             title="Add source"
             aria-label="Add source"
@@ -450,31 +513,40 @@ export function LibraryDrawer({
                   setPanel('item')
                 }
               }}
-              placeholder="Search Library"
+              placeholder="Title, #57 or repository"
               value={query}
               disabled={busy}
               onChange={(e) => {
                 setQuery(e.target.value)
-                choose(undefined)
-                setPanel('item')
-                setLoadingMore(false)
-                setError('')
+                resetResults()
               }}
             />
           </label>
-          <nav>
-            <button aria-pressed={!used} onClick={() => setUsed(false)}>
-              All
-            </button>
-            <button aria-pressed={used} onClick={() => setUsed(true)}>
-              Saved & linked
-            </button>
-            <select aria-label="Source type" value={filter} onChange={(e) => setFilter(e.target.value)}>
-              {['All sources', 'GitHub', 'Notion', 'Document', 'Link', 'Thread', 'Pin'].map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
+          <nav aria-label="Library views">
+            {(Object.keys(views) as View[]).map((tab) => (
+              <button key={tab} disabled={busy} aria-pressed={tab === view} onClick={() => switchView(tab)}>
+                {views[tab]}
+              </button>
+            ))}
           </nav>
+          <div className="shelf-filters">
+            <select aria-label={view === 'issues' ? 'Issue status' : 'Source type'} disabled={busy}
+              value={filter} onChange={(e) => { setFilter(e.target.value); resetResults() }}>
+              {types.map((x) => <option key={x}>{x}</option>)}
+            </select>
+            {(view === 'issues' || view === 'activity') && (
+              <select aria-label="Repository" disabled={busy} value={repository}
+                onChange={(e) => { setRepository(e.target.value); resetResults() }}>
+                <option value="">All repos</option>
+                {repositories.map(([repo, link]) => (
+                  <option key={repo} value={repo}>{link.url?.replace('https://github.com/', '')}</option>
+                ))}
+              </select>
+            )}
+            <small role="status">{current && total + ' found'}</small>
+          </div>
+          {incomplete && <small className="shelf-warning">Cached coverage is incomplete. Some results may be missing.</small>}
+          {filter === 'Closed' && <small>Previously cached issues absent from a complete open issue check.</small>}
           <div className="shelf-rows">
             {rows.map((s) => (
               <div key={key(s)} aria-current={!!selected && key(selected) === key(s)}>
@@ -491,6 +563,7 @@ export function LibraryDrawer({
                     <strong>{s.title}</strong>
                     <small>
                       {s.label}
+                      {inStrip(s) && ' \u00b7 Reference'}
                       {linked(s).length ? ' · ' + linked(s).length + ' linked' : ''}
                     </small>
                   </span>
@@ -509,12 +582,15 @@ export function LibraryDrawer({
               <p>
                 {!current
                   ? 'Opening…'
-                  : query || used || filter !== 'All sources'
+                  : query || view !== 'browse' || filter !== allTypes
                     ? 'No matches.'
                     : 'No sources yet. Add a link to get started.'}
               </p>
             )}
-            {current?.page.next && (
+            {current && !rows.length && !error && (query || repository || filter !== allTypes) && (
+              <button onClick={() => { setQuery(''); switchView(view) }}>Clear filters</button>
+            )}
+            {current && take < total && (
               <button disabled={loadingMore || busy} onClick={() => void more()}>
                 Load more
               </button>
@@ -576,19 +652,18 @@ export function LibraryDrawer({
                   />
                   {choices.map((t) => {
                     const has = linkedNotes.includes(t)
-                    const editing = [session.active, ...session.others].some(
-                      (entry) => entry?.draft.thought_id === t.id,
-                    )
+                    const draftOpen = editing(t)
+                    const atLimit = !has && t.links.length >= 100
                     return (
                       <button
                         className="shelf-bridge"
                         key={t.id}
                         aria-pressed={has}
-                        disabled={busy || editing}
-                        onClick={() => changeLink(t, selected)}
+                        disabled={busy || draftOpen || atLimit}
+                        onClick={() => changeLinks(t, toggleSource(t.links, selected))}
                       >
                         <span>{t.text}</span>
-                        {editing ? 'Draft open' : has ? <Check /> : <Plus />}
+                        {draftOpen ? 'Draft open' : atLimit ? 'Link limit' : has ? <Check /> : <Plus />}
                       </button>
                     )
                   })}
@@ -636,7 +711,7 @@ export function LibraryDrawer({
                         item_kind: selected.saved ? 'reference' : 'github',
                         item_id: selected.saved?.id ?? selected.link.target})}>Ask Lynx</button>
                     )}
-                    {!draft && selected.available && (
+                    {!linking && selected.available && (
                       <button onClick={() => setPanel('link')}>
                         <Link2 />
                         Link to thought
@@ -654,7 +729,7 @@ export function LibraryDrawer({
                     <button
                       key={t.id}
                       className="shelf-bridge"
-                      disabled={busy || !!draft || t.archived}
+                      disabled={busy || !!linking || t.archived}
                       onClick={() => {
                         close()
                         edit(t)
@@ -674,14 +749,33 @@ export function LibraryDrawer({
         </section>
       </div>
       <footer>
-        {draft ? (
+        {target && !draft ? (
+          <>
+            <span>
+              <strong>{target.text}</strong>
+              {blocked ? editing(target) ? 'Finish the open edit first.' : 'Thought changed. Reopen Library.' : pending.length + ' linked'}
+            </span>
+            <button disabled={busy} onClick={close}>Cancel</button>
+            <button className="shelf-primary" disabled={busy || blocked || pending.length > 100}
+              onClick={() => {
+                if (pending.length === target.links.length && pending.every((l) => target.links.some((t) => sameLink(l, t)))) close()
+                else changeLinks(target, pending)
+              }}>
+              Apply
+            </button>
+          </>
+        ) : draft ? (
           <>
             <span>{pending.length} linked · Save the thought to keep changes</span>
+            <button onClick={close}>Cancel</button>
             <button
               className="shelf-primary"
               disabled={session.active?.draft !== draft || pending.length > 100}
               onClick={() => {
-                if (pending !== draft.links) session.change(draft, { links: pending })
+                if (pending !== draft.links) {
+                  draftTitles?.(labels.current)
+                  session.change(draft, { links: pending })
+                }
                 close()
               }}
             >

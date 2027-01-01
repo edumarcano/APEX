@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { CrestContext } from './crest'
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   ArrowUpRight,
@@ -38,7 +39,7 @@ type Props = {
   sessions: Map<string, ChatMemory>
   id?: string
   item?: ConversationAttachment
-  editor: (origin: string | null, history: boolean) => DraftSession
+  editor: (origin: string | null, history: boolean, draftId:string) => DraftSession
   conflict: () => void
   close: () => void
 }
@@ -169,7 +170,7 @@ function DraftPreview({
 function rewriteAction(passage: LynxPassage, replacement: string, id: string, editor: Props['editor']) {
   const target = passage.target
   if (!target) return null
-  const session = editor(target.origin, target.history)
+  const session = editor(target.origin, target.history,target.id)
   if (session.active?.rewrite?.message === id) return <button onClick={session.undoRewrite}>Undo</button>
   const apply = session.suggest(passage, replacement, id)
   return apply ? <button onClick={apply}>Apply</button> : null
@@ -202,7 +203,11 @@ function Conversation({
   const client = useMemo(() => lynxClient(api.mode, pid, conflict, scope), [api.mode, pid, conflict, scope])
   const demo = api.mode === 'demo'
   const model = useLynxModel(client, demo)
-  const chat = useLynxThread(client, item, demo ? undefined : model.retry, { sessions, key: scopeKey })
+  const { setLynx, fail } = useContext(CrestContext) ?? {}
+  const chat = useLynxThread(client, item, () => {
+    fail?.('lynxError')
+    if (!demo) model.retry()
+  }, { sessions, key: scopeKey })
   const [source, inspect] = useState<{ target?: LynxItem; archived: boolean }>()
   const shortcut = useRef<{ id: string; label: string } | null>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -210,6 +215,14 @@ function Conversation({
   const follow = useRef(true)
   const { thread, phase, draft, session, answer, context } = chat
   const busy = ['running', 'sending', 'cancelling'].includes(phase)
+  useLayoutEffect(() => {
+    if (!busy) return
+    setLynx?.(phase === 'cancelling' ? 'stopping' : 'lynx')
+    return () => setLynx?.(undefined)
+  }, [busy, phase, setLynx])
+  useLayoutEffect(() => {
+    if (chat.error) fail?.('lynxError')
+  }, [chat.error, fail])
   const local = useOwnerMessage(api, scope, draft, context, changed, () => {
     chat.setDraft('')
     chat.setContext(undefined)

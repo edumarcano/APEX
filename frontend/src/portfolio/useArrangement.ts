@@ -120,7 +120,10 @@ export function useArrangement(
     error,
     choose,
     cancel,
-    swap,
+    drop(next: Order) {
+      if (editing) stage(next)
+      else void apply({ revision, order: next })
+    },
     spotlight,
     begin() {
       setError('')

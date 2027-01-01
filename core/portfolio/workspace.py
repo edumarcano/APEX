@@ -135,43 +135,58 @@ _HISTORY = {
 }
 
 
+_COMPLETION = {
+    "workspace_completions": """CREATE TABLE workspace_completions (
+        partition TEXT NOT NULL, thought_id TEXT NOT NULL,
+        PRIMARY KEY(partition,thought_id),
+        FOREIGN KEY(partition,thought_id) REFERENCES workspace_thoughts(partition,id) ON DELETE CASCADE
+    )""",
+}
+
+_STAGES = (_SCHEMA, _ORGANIZATION, _MANAGEMENT, _HISTORY, _COMPLETION)
+WORKSPACE_VERSION = len(_STAGES)
+
+
+def completed_sql(version: int) -> str:
+    """Completion for a workspace_thoughts row aliased as t, including older read-only profiles."""
+    if version < 5:
+        return "0"
+    return """EXISTS (SELECT 1 FROM workspace_completions c
+                      WHERE (c.partition,c.thought_id)=(t.partition,t.id))"""
+
+
 def validate_workspace(conn: sqlite3.Connection) -> int | None:
     version = validate_versioned_schema(
-        conn, domain="workspace", version=4, legacy_versions=frozenset({1, 2, 3}),
-        tables=dict.fromkeys(_SCHEMA, ()), optional_tables=dict.fromkeys(_ORGANIZATION | _MANAGEMENT | _HISTORY, ()),
+        conn, domain="workspace", version=WORKSPACE_VERSION, legacy_versions=frozenset(range(1, WORKSPACE_VERSION)),
+        tables=dict.fromkeys(_SCHEMA, ()),
+        optional_tables=dict.fromkeys((name for stage in _STAGES[1:] for name in stage), ()),
     )
     if version is not None:
         definitions = dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table' AND name GLOB 'workspace_*'"))
-        for name, sql in (_SCHEMA | _ORGANIZATION | _MANAGEMENT | _HISTORY).items():
-            actual = definitions.get(name)
-            introduced = 4 if name in _HISTORY else 3 if name in _MANAGEMENT else 2 if name in _ORGANIZATION else 1
-            if version < introduced and not actual:
-                continue
-            if not actual or version < introduced or actual.split() != sql.split():
-                raise RuntimeError(f"Invalid workspace definition for {name}.")
+        for introduced, stage in enumerate(_STAGES, 1):
+            for name, sql in stage.items():
+                actual = definitions.get(name)
+                if version < introduced and not actual:
+                    continue
+                if not actual or version < introduced or actual.split() != sql.split():
+                    raise RuntimeError(f"Invalid workspace definition for {name}.")
     return version
 
 
 def initialize_workspace(conn: sqlite3.Connection, *, upgrade: bool = False) -> None:
     version = validate_workspace(conn)
-    if version is None:
-        for sql in _SCHEMA.values():
+    if version is not None and not upgrade:
+        return
+    for number, stage in enumerate(_STAGES, 1):
+        if number <= (version or 0):
+            continue
+        for sql in stage.values():
             conn.execute(sql)
-        conn.execute("INSERT INTO schema_versions VALUES ('workspace', 1)")
-    if version is None or (upgrade and version == 1):
-        for sql in _ORGANIZATION.values():
-            conn.execute(sql)
-        conn.execute("""INSERT INTO workspace_details(partition,thought_id,decision_version)
-                        SELECT partition,id,text_version FROM workspace_thoughts WHERE intent='decided'""")
-        conn.execute("UPDATE schema_versions SET version=2 WHERE domain='workspace'")
-
-
-def initialize_management(conn: sqlite3.Connection) -> None:
-    initialize_workspace(conn, upgrade=True)
-    if validate_workspace(conn) == 2:
-        for sql in _MANAGEMENT.values():
-            conn.execute(sql)
-        conn.execute("UPDATE schema_versions SET version=3 WHERE domain='workspace'")
+        if stage is _ORGANIZATION:
+            conn.execute("""INSERT INTO workspace_details(partition,thought_id,decision_version)
+                            SELECT partition,id,text_version FROM workspace_thoughts WHERE intent='decided'""")
+        conn.execute("""INSERT INTO schema_versions VALUES ('workspace', ?)
+                        ON CONFLICT(domain) DO UPDATE SET version=excluded.version""", (number,))
 
 
 def reference_event(conn, keys, visit, action, reference, timestamp):
@@ -179,11 +194,7 @@ def reference_event(conn, keys, visit, action, reference, timestamp):
         "SELECT 1 FROM workspace_projects WHERE partition=? AND project_id=?", keys,
     ).fetchone():
         return
-    initialize_management(conn)
-    if validate_workspace(conn) == 3:
-        for sql in _HISTORY.values():
-            conn.execute(sql)
-        conn.execute("UPDATE schema_versions SET version=4 WHERE domain='workspace'")
+    initialize_workspace(conn, upgrade=True)
     conn.execute("INSERT INTO workspace_reference_events VALUES (?,?,?,?,?,?)",
                  (*keys, reference, str(visit), timestamp, action))
 

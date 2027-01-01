@@ -25,14 +25,19 @@ async function lookup(
 ) {
   const items: LynxItem[] = []
   const kind = target?.item_kind
-  if (target?.item_kind === 'notion') return [{...target, title: await api.memory(target.item_id, signal)}]
+  if (target?.item_kind === 'notion') return [{ ...target, title: await api.memory(target.item_id, signal) }]
   if (!kind || kind === 'thought') {
-    const thoughts =
-      project && archived
-        ? (await api.board(project, signal)).thoughts
-        : await api.thoughts(project || null, signal)
-    for (const t of thoughts)
-      items.push({ project_id: project, item_kind: 'thought', item_id: t.id, revision: t.revision, title: t.text })
+    const thoughts = project
+      ? (await api.board(project, signal)).thoughts
+      : await api.thoughts(null, signal, true)
+    for (const t of thoughts.filter((t) => !t.archived || (project && archived)))
+      items.push({
+        project_id: project,
+        item_kind: 'thought',
+        item_id: t.id,
+        revision: t.revision,
+        title: t.completed ? 'Completed · ' + t.text : t.text,
+      })
   }
   if (project && (!kind || kind === 'reference')) {
     const { references } = await api.sources.snapshot(project, signal)
@@ -74,8 +79,9 @@ export function ChatSources({ api, projects, scope, target, archived, close, att
   const [preview, setPreview] = useState<LynxItem>()
   const [page, setPage] = useState<{ project: string; query: string; items: LynxItem[]; failed?: boolean }>()
   const panel = useRef<HTMLDivElement>(null)
-  const allowed = target?.item_kind === 'notion' || (
-    scope.kind === 'general'
+  const allowed =
+    target?.item_kind === 'notion' ||
+    (scope.kind === 'general'
       ? project === '' && (!target || target.item_kind === 'thought')
       : !!project &&
         projects.some((p) => p.id === project) &&
@@ -83,15 +89,18 @@ export function ChatSources({ api, projects, scope, target, archived, close, att
   useEffect(() => {
     const controller = new AbortController()
     if (!allowed || project === undefined) return
-    const timer = window.setTimeout(() => {
-      void lookup(api, project, query, archived, controller.signal, target)
-        .then((items) => {
-          if (!controller.signal.aborted) setPage({ project, query, items })
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setPage({ project, query, items: [], failed: true })
-        })
-    }, query && !target ? 200 : 0)
+    const timer = window.setTimeout(
+      () => {
+        void lookup(api, project, query, archived, controller.signal, target)
+          .then((items) => {
+            if (!controller.signal.aborted) setPage({ project, query, items })
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) setPage({ project, query, items: [], failed: true })
+          })
+      },
+      query && !target ? 200 : 0,
+    )
     return () => {
       window.clearTimeout(timer)
       controller.abort()
@@ -100,7 +109,11 @@ export function ChatSources({ api, projects, scope, target, archived, close, att
   useEffect(() => {
     panel.current?.querySelector<HTMLElement>('input,button:last-child')?.focus()
   }, [preview])
-  const current = !allowed ? { items: [], failed: true } : page && page.project === project && page.query === query ? page : undefined
+  const current = !allowed
+    ? { items: [], failed: true }
+    : page && page.project === project && page.query === query
+      ? page
+      : undefined
   const item = target ? current?.items[0] : allowed ? preview : undefined
   return (
     <div className="chat-sources" ref={panel}>
@@ -133,7 +146,13 @@ export function ChatSources({ api, projects, scope, target, archived, close, att
       {item ? (
         <>
           <small>
-            {item.item_kind === 'notion' ? 'Notion excerpt' : <>{item.item_kind} · {projects.find((p) => p.id === project)?.name ?? 'General'}</>}
+            {item.item_kind === 'notion' ? (
+              'Notion excerpt'
+            ) : (
+              <>
+                {item.item_kind} · {projects.find((p) => p.id === project)?.name ?? 'General'}
+              </>
+            )}
           </small>
           <p>{item.title}</p>
           {attach && (

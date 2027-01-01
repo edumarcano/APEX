@@ -1,10 +1,12 @@
 import { EraseButton } from './EraseButton'
 import { createPortal } from 'react-dom'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Archive, FileText, Bookmark, Plus, Search, SquareCheck, X } from 'lucide-react'
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Ellipsis, ChevronUp, FileText, Bookmark, Plus, Search, SquareCheck, X } from 'lucide-react'
 import type { Board, Thought, ThoughtLink } from './types'
 import type { WorkspaceClient } from './workspaceData'
 import './board.css'
+import { thoughtView, resumeThought, type ThoughtView } from './thoughtView'
+import { ThoughtActions, ThoughtTabs, type Inspection } from './ThoughtActions'
 
 type Props = {
   id: string
@@ -18,7 +20,9 @@ type Props = {
   inbox: ReactNode
   reminders?: ReactNode
   browse?: (source: ThoughtLink) => void
-  edit: (note: Thought) => void
+  inspection?: Inspection
+  reveal?: { id: string; editing: boolean }
+  consumed?: () => void
   develop: (notes: Thought[]) => void
 }
 function timestamp(t: Thought) {
@@ -47,7 +51,9 @@ export function ProjectBoard({
   setFilter,
   inbox,
   reminders,
-  edit,
+  inspection,
+  reveal,
+  consumed,
   browse,
   develop,
 }: Props) {
@@ -55,7 +61,21 @@ export function ProjectBoard({
   const [selecting, setSelecting] = useState(false)
   const [intent, setIntent] = useState('')
   const [query, setQuery] = useState('')
-  const [archive, setArchive] = useState(false)
+  const [view, setView] = useState<ThoughtView>('Active')
+  const archive = view === 'Archived'
+  const [open, setOpen] = useState<{ id: string; editing: boolean }>()
+  function inspect(t: Thought, editing = false) {
+    setSelecting(false)
+    select([])
+    setOpen({ id: t.id, editing })
+  }
+  function locate(t: Thought, editing = false) {
+    setFilter('')
+    setQuery('')
+    setIntent('')
+    setView(thoughtView(t))
+    inspect(t, editing)
+  }
   const [selectedIds, select] = useState<string[]>([])
   const [receipt, setReceipt] = useState<string>()
   const [error, setError] = useState('')
@@ -97,25 +117,45 @@ export function ProjectBoard({
       board.removeEventListener('scroll', clipRows)
     }
   }, [])
-  const active = notes.filter((t) => !t.archived).sort((a, b) => timestamp(b) - timestamp(a))
-  const marked = active.find((t) => t.bookmarked)
-  const resume = marked ?? active[0]
+  const resume = resumeThought(notes)
+  const marked = resume?.bookmarked ? resume : undefined
+  const showRequested = useEffectEvent(() => {
+    const t = reveal && notes.find((n) => n.id === reveal.id)
+    if (!t || !reveal) return
+    locate(t, reveal.editing)
+    consumed?.()
+  })
+  useLayoutEffect(() => {
+    if (!reveal) return
+    const frame = requestAnimationFrame(showRequested)
+    return () => cancelAnimationFrame(frame)
+  }, [reveal, notes])
+  useLayoutEffect(() => {
+    if (!open) return
+    const row = rows.current?.querySelector<HTMLElement>('article[data-open]')
+    if (!row) return
+    const container = scroll.current!
+    const top = row.getBoundingClientRect().top
+    const start = toolbar.current!.getBoundingClientRect().bottom + 4
+    if (top < start || top > container.getBoundingClientRect().bottom - 60) container.scrollTop += top - start
+    if (!open.editing) row.querySelector<HTMLButtonElement>('.note-body')?.focus({ preventScroll: true })
+  }, [open])
   const [title, ...detail] = resume?.text.trim().split('\n') ?? []
   const counts = new Map<string, number>()
   for (const t of notes) {
-    if (t.archived !== archive) continue
+    if (thoughtView(t) !== view) continue
     const key = t.group_id ?? 'unsorted'
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   const groups = [{ id: 'unsorted', name: 'Unsorted' }, ...board.groups]
   const group = board.groups.find((g) => g.id === filter)
-  const source = archive ? notes.filter((t) => t.archived) : active
+  const source = notes.filter((t) => thoughtView(t) === view).sort((a, b) => timestamp(b) - timestamp(a))
   const byId = new Map(source.map((t) => [t.id, t]))
   const selection = selectedIds.flatMap((id) => byId.get(id) ?? [])
   const shown = source.filter(
     (t) =>
       (!intent || intent === t.intent) &&
-      (t !== marked || selecting || !!filter || !!query || !!intent) &&
+      (t !== marked || open?.id === t.id || selecting || !!filter || !!query || !!intent) &&
       (!filter || (t.group_id ?? 'unsorted') === filter) &&
       t.text.toLowerCase().includes(query.trim().toLowerCase()),
   )
@@ -134,6 +174,7 @@ export function ProjectBoard({
           thoughts: items.map(({ id, revision }) => ({ id, revision })),
           ...extra,
         })
+      setOpen(undefined)
       setReceipt(action === 'undo' ? undefined : operation_id)
       if (action === 'remove') setFilter('')
       if (action === 'group') setName('')
@@ -163,11 +204,15 @@ export function ProjectBoard({
   }
   return (
     <>
-      {jump && marked && jumpTarget && createPortal(
-        <button className="board-jump" aria-label="Return to bookmark" onClick={back}>
-          <Bookmark fill="currentColor" />
-        </button>, jumpTarget
-      )}
+      {jump &&
+        marked &&
+        jumpTarget &&
+        createPortal(
+          <button className="board-jump" aria-label="Return to bookmark" onClick={back}>
+            <Bookmark fill="currentColor" />
+          </button>,
+          jumpTarget,
+        )}
       <div
         ref={scroll}
         className="flight-work project-board"
@@ -192,7 +237,7 @@ export function ProjectBoard({
               {marked ? 'Pick up here' : 'Last thought'} <small>{age(resume)}</small>
             </div>
             <h2>
-              <button onClick={() => edit(resume)}>{title}</button>
+              <button onClick={() => locate(resume)}>{title}</button>
             </h2>
             {detail.length > 0 && <p>{detail.join(' ')}</p>}
           </section>
@@ -244,9 +289,15 @@ export function ProjectBoard({
           </aside>
           <section>
             <div ref={toolbar} className="board-tools">
-              <h2>
-                Thoughts <small>{shown.length}</small>
-              </h2>
+              <ThoughtTabs
+                value={view}
+                change={(v) => {
+                  setView(v)
+                  setOpen(undefined)
+                  setSelecting(false)
+                  select([])
+                }}
+              />
               <button
                 aria-label="Search thoughts"
                 aria-pressed={searching}
@@ -261,23 +312,12 @@ export function ProjectBoard({
                 className="board-select"
                 aria-pressed={selecting}
                 onClick={() => {
+                  setOpen(undefined)
                   setSelecting(!selecting)
                   select([])
                 }}
               >
                 {selecting ? 'Done' : 'Select'}
-              </button>
-              <button
-                aria-label="Archive"
-                aria-pressed={archive}
-                onClick={() => {
-                  setArchive(!archive)
-                  select([])
-                  setIntent('')
-                  setFilter('')
-                }}
-              >
-                <Archive />
               </button>
               {searching && (
                 <input
@@ -295,16 +335,14 @@ export function ProjectBoard({
                     {['All', 'Notes', 'Thinking', 'Decided'][i]}
                   </button>
                 ))}
-                {(filter || archive) && (
+                {filter && (
                   <button
-                    aria-label={archive ? 'Exit archive' : 'Clear group filter'}
+                    aria-label="Clear group filter"
                     onClick={() => {
                       setFilter('')
-                      if (archive) select([])
-                      setArchive(false)
                     }}
                   >
-                    {archive ? 'Archive' : (group?.name ?? 'Unsorted')} <X />
+                    {group?.name ?? 'Unsorted'} <X />
                   </button>
                 )}
                 {reminders}
@@ -354,6 +392,12 @@ export function ProjectBoard({
                       >
                         Develop idea
                       </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => void change(view === 'Completed' ? 'reopen' : 'complete', selection)}
+                      >
+                        {view === 'Completed' ? 'Reopen selected' : 'Complete selected'}
+                      </button>
                       <button disabled={busy} onClick={() => void change('archive', selection)}>
                         Archive selected
                       </button>
@@ -365,7 +409,12 @@ export function ProjectBoard({
             </div>
             <div className="thought-rows" ref={rows}>
               {shown.map((t) => (
-                <article key={t.id} data-selecting={selecting || archive} data-intent={t.intent}>
+                <article
+                  key={t.id}
+                  data-open={open?.id === t.id || undefined}
+                  data-selecting={selecting}
+                  data-intent={t.intent}
+                >
                   <button
                     aria-label={'Select ' + t.text.slice(0, 40)}
                     aria-pressed={selection.some((s) => s.id === t.id)}
@@ -376,44 +425,68 @@ export function ProjectBoard({
                   <div>
                     <button
                       className="note-body"
-                      onClick={() => (archive || selecting ? toggle(t) : edit(t))}
+                      aria-expanded={open?.id === t.id}
+                      onClick={() =>
+                        selecting ? toggle(t) : open?.id === t.id ? setOpen(undefined) : inspect(t)
+                      }
                     >
                       {t.text}
                     </button>
-                    {t.intent !== 'note' && (
-                      <small className="thought-intent">
-                        {t.intent === 'thinking' ? 'Thinking' : 'Decided · v' + t.decision_version}
-                      </small>
-                    )}
-                    {t.links.map((l) =>
-                      l.kind === 'thought' ? (
-                        <small key={l.kind + l.target}>
-                          ↗ {notes.find((n) => n.id === l.target)?.text.slice(0, 42) ?? 'Unavailable thought'}
-                        </small>
-                      ) : (
-                        <button className="source-chip" key={l.kind + l.target} onClick={() => browse?.(l)}>
-                          ↗{' '}
-                          {board.references.find((r) => r.id === l.target && r.available)?.title ??
-                            (l.kind === 'item' ? 'GitHub' : 'Source')}
-                        </button>
-                      ),
+                    <div className="thought-meta">
+                      {t.intent !== 'note' && (
+                        <span>
+                          {t.intent === 'thinking' ? 'Thinking' : 'Decided · v' + t.decision_version}
+                        </span>
+                      )}
+                      <span>{board.groups.find((g) => g.id === t.group_id)?.name ?? 'Unsorted'}</span>
+                      <span>{age(t)}</span>
+                      {inspection?.hasDraft(t) && <span>Draft</span>}
+                      {(t.scheduled_at || t.next_visit_after) && (
+                        <span className="row-reminder">
+                          {t.next_visit_after ? 'Next visit' : new Date(t.scheduled_at!).toLocaleString()}
+                        </span>
+                      )}
+                      {t.links.map((l) => {
+                        const target = l.kind === 'thought' ? notes.find((n) => n.id === l.target) : undefined
+                        const label =
+                          l.kind === 'thought'
+                            ? target?.text.slice(0, 60)
+                            : (board.link_titles?.[l.kind + ':' + l.target] ??
+                              (l.kind === 'reference'
+                                ? board.references.find((r) => r.id === l.target && r.available)?.title
+                                : undefined))
+                        return (
+                          <button
+                            key={l.kind + l.target}
+                            className="source-chip"
+                            title={label}
+                            disabled={l.kind === 'thought' && !target}
+                            onClick={() => (target ? locate(target) : browse?.(l))}
+                          >
+                            {label ?? (l.kind === 'thought' ? 'Unavailable thought' : 'Source details')}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {open?.id === t.id && (
+                      <ThoughtActions
+                        note={t}
+                        groups={board.groups}
+                        inspection={inspection}
+                        busy={busy}
+                        startEditing={open.editing}
+                        action={(action, group_id) =>
+                          void change(
+                            action,
+                            action === 'bookmark' && marked && marked !== t ? [t, marked] : [t],
+                            action === 'move' ? { group_id: group_id ?? null } : undefined,
+                          )
+                        }
+                        close={() => setOpen(undefined)}
+                        develop={() => develop([t])}
+                      />
                     )}
                   </div>
-                  {(t.scheduled_at || t.next_visit_after) && (
-                    <small className="row-reminder">
-                      {t.next_visit_after
-                        ? 'Next visit'
-                        : new Date(t.scheduled_at!).toLocaleDateString(undefined, {
-                            month: 'short',
-                            day: 'numeric',
-                          })}
-                    </small>
-                  )}
-                  <small className="thought-age">
-                    {age(t)
-                      .replace(' days ago', 'd')
-                      .replace(/ weeks? ago/, 'w')}
-                  </small>
                   {archive && (
                     <EraseButton
                       client={client}
@@ -429,27 +502,31 @@ export function ProjectBoard({
                       }}
                     />
                   )}
-                  {!archive && (
+                  {!selecting && (
                     <button
-                      aria-label={(t.bookmarked ? 'Unbookmark ' : 'Bookmark ') + t.text.slice(0, 40)}
-                      aria-pressed={t.bookmarked}
-                      disabled={busy}
-                      onClick={() =>
-                        void change(
-                          t.bookmarked ? 'unbookmark' : 'bookmark',
-                          marked && marked !== t ? [t, marked] : [t],
-                        )
-                      }
+                      aria-label={'Actions for ' + t.text.slice(0, 40)}
+                      aria-expanded={open?.id === t.id}
+                      onClick={() => (open?.id === t.id ? setOpen(undefined) : inspect(t))}
                     >
-                      <Bookmark fill={t.bookmarked ? 'currentColor' : 'none'} />
+                      {open?.id === t.id ? <ChevronUp /> : <Ellipsis />}
                     </button>
                   )}
                 </article>
               ))}
               {!shown.length && (
-                <p>{query ? 'No matches' : archive ? 'No archived thoughts' : 'No thoughts here yet'}</p>
+                <p>
+                  {query
+                    ? 'No matches'
+                    : archive
+                      ? 'No archived thoughts'
+                      : view === 'Completed'
+                        ? 'No completed thoughts'
+                        : marked
+                          ? 'No other thoughts here yet'
+                          : 'No thoughts here yet'}
+                </p>
               )}
-              <div className="visit-thoughts">{inbox}</div>
+              {view === 'Active' && <div className="visit-thoughts">{inbox}</div>}
             </div>
           </section>
         </div>

@@ -1,3 +1,4 @@
+import { LogoPicker } from './ProjectLogo'
 import { starColors } from './starColors'
 import { useState, type SubmitEvent } from 'react'
 
@@ -203,23 +204,30 @@ function RepositoryManagement({ repository, asOf, blocked, refreshing, notice, o
 
 
 export function CreateLocalProject({ create, first, preview }: {
-  create: (name: string, operation: string, color: string) => Promise<void>
+  create: (name: string, operation: string, color: string, logo?: string) => Promise<void>
   first: boolean
   preview: (color: string) => import('react').ReactNode
 }) {
   const [name, setName] = useState('')
   const [color, setColor] = useState(starColors[7])
-  const [attempt, setAttempt] = useState<{ name: string; id: string; color: string }>()
+  const [logo, setLogo] = useState<string | null>(null)
+  const [reading, setReading] = useState(false)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState<{ name: string; id: string; color: string; logo: string | null }>()
   const [state, setState] = useState<'ready' | 'pending' | 'failed'>('ready')
 
+  const busy = reading || state === 'pending'
   async function submit(event: SubmitEvent) {
     event.preventDefault()
-    if (!name.trim() || state === 'pending') return
-    const operation = attempt?.name === name && attempt.color === color ? attempt : { name, color, id: crypto.randomUUID() }
+    if (!name.trim() || busy) return
+    const operation = attempt?.name === name && attempt.color === color && attempt.logo === logo
+      ? attempt : { name, color, logo, id: crypto.randomUUID() }
     setAttempt(operation)
     setState('pending')
     try {
-      await create(name.trim(), operation.id, color)
+      await create(name.trim(), operation.id, color, logo ?? undefined)
+      setLogo(null)
+      setError('')
       setState('ready')
       setName('')
       setColor(starColors[(starColors.indexOf(color) + 1) % starColors.length])
@@ -229,7 +237,7 @@ export function CreateLocalProject({ create, first, preview }: {
     }
   }
 
-  return <form className="local-creation" aria-busy={state === 'pending'} onSubmit={submit}>
+  return <form className="local-creation" aria-busy={busy} onSubmit={submit}>
     <div className="new-star">
       {preview(color)}
       <input aria-label="Project name" placeholder="Project name" maxLength={100} value={name}
@@ -243,9 +251,14 @@ export function CreateLocalProject({ create, first, preview }: {
         style={{ backgroundColor: value }} disabled={state === 'pending'} onClick={() => setColor(value)}>
         {value === color && '✓'}
       </button>)}</div>
-      {state === 'failed' && <p role="alert">Couldn’t confirm creation. Retry with the same name and color.</p>}
-      <footer><button type="button" disabled={state === 'pending'} onClick={e => e.currentTarget.closest('dialog')?.close()}>Cancel</button>
-        <button disabled={!name.trim() || state === 'pending'}>Create project</button></footer>
+      <fieldset disabled={busy}>
+        <LogoPicker value={logo} busy={setReading} error={setError}
+          change={(value) => { setLogo(value); setError('') }} />
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {state === 'failed' && <p role="alert">Couldn’t confirm creation. Retry with the same details.</p>}
+      <footer><button type="button" disabled={busy} onClick={e => e.currentTarget.closest('dialog')?.close()}>Cancel</button>
+        <button disabled={!name.trim() || busy}>Create project</button></footer>
     </div>
   </form>
 }

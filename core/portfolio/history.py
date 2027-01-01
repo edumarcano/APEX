@@ -75,8 +75,9 @@ def _thoughts(conn, keys):
         if item.get("bookmarked", False) != prior.get("bookmarked", False):
             moment.actions.append("Bookmarked" if item.get("bookmarked") else "Bookmark cleared")
         action = receipt["action"]
-        if action in ("archive", "restore", "file", "move", "revert"):
+        if action in ("archive", "restore", "file", "move", "revert", "complete", "reopen"):
             moment.actions.append({"archive": "Archived", "restore": "Restored", "file": "Filed",
+                                   "complete": "Completed", "reopen": "Reopened",
                                    "move": "Moved", "revert": "Undone"}[action])
         for link in item["links"]:
             target = link["kind"] + ":" + link["target"]

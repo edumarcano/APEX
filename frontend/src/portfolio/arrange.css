@@ -74,20 +74,6 @@
     outline-offset: 6px;
     box-shadow: 0 0 34px #efb44920;
   }
-  & header:has(.flight-word[data-signal='saved']) .flight-seal {
-    filter: drop-shadow(0 0 22px #ffc456aa);
-  }
-  & header:has(.flight-word[data-signal='error']) .flight-seal {
-    filter: drop-shadow(0 0 22px #ff585899);
-  }
-  .flight-word[data-signal='saved'] {
-    color: #ffdc91;
-    text-shadow: 0 0 18px #ffbe4f;
-  }
-  .flight-word[data-signal='error'] {
-    color: #ff947a;
-    text-shadow: 0 0 18px #ff563d;
-  }
   @media (max-width: 760px) {
     .flight-home :is(.arrange-start, .arrange-end, .arrange-actions) {
       font-size: 12px;
@@ -157,4 +143,46 @@
 
 .flight-home:has(.arrange-actions[role='alert']) .flight-range {
   visibility: hidden;
+}
+
+.flight-stage {
+  .flight-star {
+    touch-action: none;
+    user-select: none;
+  }
+  .flight-star:is(:hover, :focus-visible, [data-target]) strong {
+    color: var(--star-color);
+  }
+  .flight-home .flight-star[data-target] {
+    outline: 2px dashed var(--star-color);
+    outline-offset: 5px;
+  }
+  .flight-home[data-dragging] {
+    cursor: grabbing;
+  }
+  .flight-home[data-dragging] :is(.flight-capture, .arrange-actions, .arrange-end, .arrange-start) {
+    visibility: hidden;
+  }
+  .flight-home :is(.star-ghost, .star-outcome) {
+    pointer-events: none;
+    z-index: 1;
+    padding: 8px 14px;
+    background: #0a1324ee;
+    border: 1px solid #92bded54;
+    border-radius: 24px;
+    font: 600 14px var(--hud-body);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .flight-home .star-ghost {
+    transform: translate(-50%, calc(-100% - 16px));
+    max-width: 45%;
+    border-color: currentColor;
+  }
+  .flight-home .star-outcome {
+    bottom: 1%;
+    width: max-content;
+    max-width: 94%;
+    transform: translateX(-50%);
+  }
 }

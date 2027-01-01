@@ -15,6 +15,8 @@ Windows desktop project attachments use the selected profile's native file bindi
 ### Workspace upgrade and recovery
 
 Review focus, deck and archive placements before choosing **Upgrade workspace**.
+Workspace schema 5 adds completion records. Upgrading a converted profile from versions 1 through 4 also requires a verified recovery copy. Previous archives stay archived. Older builds may reject the new schema.
+
 APEX keeps a `workspace-recovery-*` folder beside the selected database.
 It contains a preflight copy of `apex_memory.db` and available local
 configuration files. Keep the earliest copy from before the upgrade.

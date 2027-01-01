@@ -20,6 +20,7 @@ from core.portfolio.store import (
     PortfolioProjectNotFoundError,
     PortfolioStore,
 )
+from core.portfolio.workspace import completed_sql, validate_workspace
 from core.project_scope import ProjectAccess
 
 _LIMIT = 25
@@ -389,7 +390,8 @@ def search_thoughts(access: ProjectAccess, *, project_id=None, query="", item_id
     items = []
     with transaction as conn:
         for row in conn.execute(
-            """SELECT t.id AS item_id,t.project_id,v.text,t.intent,t.archived,t.scheduled_at,
+            f"""SELECT t.id AS item_id,t.project_id,v.text,t.intent,t.archived,t.scheduled_at,
+                      {completed_sql(validate_workspace(conn))} AS completed,
                       t.created_at,t.edited_at,g.name AS group_name,d.next_visit_after,
                       d.bookmark_project IS NOT NULL AS bookmarked
                FROM workspace_thoughts t JOIN workspace_versions v
@@ -403,7 +405,8 @@ def search_thoughts(access: ProjectAccess, *, project_id=None, query="", item_id
             item = dict(row)
             if term and not any(term in (item[k] or "").casefold() for k in ("text","group_name","intent")):
                 continue
-            item.update(kind="thought", available=True)
+            item.update(kind="thought", available=True, completed=bool(row["completed"]),
+                        active=not (row["archived"] or row["completed"]))
             if project_id:
                 item["history"] = [dict(event) for event in conn.execute(
                     """SELECT action,occurred_at FROM workspace_events WHERE partition=? AND project_id=?
@@ -604,7 +607,8 @@ PROJECT_TOOLS = {
     "search_thoughts": _tool(
         search_thoughts, "Saved thoughts",
         "Find saved thoughts, groups, bookmarks and reminders. Omit project_id in General. "
-        "In All projects specify one project_id. Omit query for recent thoughts.",
+        "In All projects specify one project_id. Omit query for recent thoughts. "
+        "Only active thoughts are pending work. Completed thoughts remain searchable.",
         {"project_id": _ID, "query": {"type": "string", "maxLength": 500}, "item_id": _ID},
         optional=("project_id", "query", "item_id"),
     ),

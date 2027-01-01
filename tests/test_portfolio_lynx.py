@@ -28,6 +28,39 @@ KEYS = ("production", "beacon")
 
 
 class WorkspaceEvidenceTests(unittest.TestCase):
+    def test_completed_attachment_and_citation_follow_filing_scope(self):
+        from uuid import uuid4
+        from core.portfolio import thoughts
+        from core.portfolio.lynx import read_attachment, search_thoughts
+        from core.portfolio.models import LocalProjectCreate
+
+        store = PortfolioStore(sqlite3.connect(":memory:"))
+        self.addCleanup(store.close)
+        self.enterContext(patch("core.config.DEMO_MODE", False))
+        self.enterContext(patch("core.config.is_dev_mode", return_value=False))
+        self.enterContext(patch("core.project_scope._agent_settings"))
+        pid = store.create_local_project("production", LocalProjectCreate(operation_id=uuid4(), name="Files")).id
+        general = admit_project(ProjectScope(kind="general"), store, workspace=True)
+        projects = admit_project(ProjectScope(kind="all"), store, workspace=True)
+        note, = thoughts.apply(store, "production", thoughts.Save(
+            operation_id=uuid4(), project_id=None, text="Renew domain"), NOW).thoughts
+        done, = thoughts.apply(store, "production", thoughts.Organize(operation_id=uuid4(), project_id=None,
+            action="complete", thoughts=[dict(id=note.id, revision=note.revision)]), NOW).thoughts
+        attachment = dict(item_kind="thought", item_id=note.id)
+        self.assertFalse(search_thoughts(projects, project_id=pid)["items"])
+        self.assertTrue(read_attachment(general, project_id=None, **attachment)["completed"])
+        thoughts.apply(store, "production", thoughts.File(operation_id=uuid4(), project_id=pid,
+            thoughts=[dict(id=done.id, revision=done.revision)]), NOW)
+        with self.assertRaises(ValueError):
+            read_attachment(general, project_id=None, **attachment)
+        result = search_thoughts(projects, query="domain", project_id=pid)
+        item, = result["items"]
+        self.assertTrue(item["completed"])
+        self.assertFalse(item["active"])
+        self.assertEqual(read_attachment(projects, project_id=pid, **attachment), item)
+        source, = project_sources("search_thoughts", result)
+        self.assertEqual((source.project_id, source.item_id), (pid, note.id))
+
     def test_shared_memory_works_without_local_projects_and_revocation_blocks_retry(self):
         from core.agent.capabilities import list_agent_capabilities
         from core.settings.models import AgentSettings, NotionMemory

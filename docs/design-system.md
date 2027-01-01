@@ -93,6 +93,10 @@ Use uppercase text and wide tracking primarily for short operational labels. Avo
 
 ### Home and project workspaces
 
+Drag between open areas to move projects or drop on another star to swap. Keep Arrange available for keyboard users. Match project names to their stars on hover and focus. Reserve optional project logos for management, the project heading and the switcher. Keep the crest exterior blue. Use gold at rest and on save, violet for Lynx, green for sync and red for errors in the core.
+
+Expand thought actions in place and keep capture separate from Edit. Use Active, Completed and Archived in projects and General. Open Library on Browse and keep Issues separate from pull requests and releases in Activity.
+
 Use one to four peer stars when there are active projects. The deck can grow independently. Keep the centered crest clear of header actions. With no projects, offer General capture and project creation.
 
 Support keyboard and tap access when arranging projects. Preview exchanges and offer Undo while the revision remains current. Spotlight is optional.

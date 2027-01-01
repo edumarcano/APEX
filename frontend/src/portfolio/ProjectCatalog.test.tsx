@@ -2,6 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import { installDialogStub } from '../test/portfolioFixture'
 import { ProjectRequestError } from './projectChoices'
+import { CreateLocalProject } from './ProjectManagement'
 import { ProjectCatalog } from './ProjectCatalog'
 import { workspaceClient } from './workspaceData'
 import type { WorkspaceProject } from './types'
@@ -133,7 +134,7 @@ it('checks only due production repositories and keeps links when the initial ref
   repo.last_usable_at = null
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json(data))
-    .mockResolvedValueOnce(Response.json(repo))
+    .mockResolvedValueOnce(Response.json({ ...repo, status: 'complete', reason_code: 'ok' }))
     .mockResolvedValueOnce(Response.json({ repository_id: 'new-repo' }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
   vi.stubGlobal('fetch', fetch)
@@ -142,11 +143,33 @@ it('checks only due production repositories and keeps links when the initial ref
     for (const mode of ['demo', 'sandbox'] as const)
       await workspaceClient(mode, vi.fn()).sources.refreshDue(new Set(['project-a']), signal)
     expect(fetch).not.toHaveBeenCalled()
-    const source = workspaceClient('production', vi.fn()).sources
+    const finish = vi.fn()
+    const source = workspaceClient('production', vi.fn(), () => finish).sources
     await source.refreshDue(new Set(['project-a']), signal)
+    expect(finish).toHaveBeenCalledWith(false)
     expect(fetch.mock.calls[1][0]).toContain('/repositories/repo-a/refresh')
     await source.attach('project-a', 'sample/example')
+    expect(finish).toHaveBeenLastCalledWith(true)
     expect(fetch.mock.calls[3][0]).toContain('/repositories/new-repo/refresh')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('rejects a renamed file before decoding and keeps creation available without a logo', async () => {
+  const create = vi.fn().mockResolvedValue(undefined)
+  const decode = vi.fn()
+  vi.stubGlobal('createImageBitmap', decode)
+  try {
+    render(<CreateLocalProject create={create} first preview={() => null} />)
+    fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Light' } })
+    fireEvent.change(screen.getByLabelText('Project logo PNG'), {
+      target: { files: [new File(['<svg></svg>'], 'picture.png', { type: 'image/png' })] },
+    })
+    await screen.findByRole('alert')
+    expect(decode).not.toHaveBeenCalled()
+    click('Create project')
+    await waitFor(() => expect(create).toHaveBeenCalledWith('Light', expect.any(String), expect.any(String), undefined))
   } finally {
     vi.unstubAllGlobals()
   }

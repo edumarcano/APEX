@@ -1,3 +1,4 @@
+import { CrestContext, useCrestActivity } from './crest'
 import type { ChatMemory } from '../hooks/useLynxThread'
 import type { ConversationAttachment } from '../types/runs'
 import { DeferredPresentation } from '../components/DeferredPresentation'
@@ -8,6 +9,9 @@ import { DueList, type Reminder } from './Reminders'
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import { ProjectFlight } from './ProjectFlight'
 import { CreateLocalProject } from './ProjectManagement'
+import { GeneralThoughts } from './GeneralThoughts'
+import { resumeThought, thoughtView } from './thoughtView'
+import { type Inspection } from './ThoughtActions'
 import { ProjectBoard } from './ProjectBoard'
 import { ThoughtComposer } from './ThoughtComposer'
 import { useThoughtDrafts } from './useThoughtDrafts'
@@ -29,39 +33,52 @@ type Initial = {
   general: Thought[]
   scheduled: Thought[]
 }
-type State = Initial | 'loading' | 'changed' | 'failed' | {upgrade: WorkspaceClient['mode']}
+type State = Initial | 'loading' | 'changed' | 'failed' | { upgrade: WorkspaceClient['mode'] }
 
 export default function WorkspaceVisit() {
+  const activity = useCrestActivity()
+  const { beginSync } = activity
   const [state, setState] = useState<State>('loading')
   const conflict = useCallback(() => setState('changed'), [])
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     async function load() {
-      const { mode } = await (await projectRequest(API_ENDPOINTS.portfolio + '/workspace/mode', signal)).json()
+      const { mode } = await (
+        await projectRequest(API_ENDPOINTS.portfolio + '/workspace/mode', signal)
+      ).json()
       if (mode !== 'production' && mode !== 'sandbox' && mode !== 'demo') throw Error('Unknown profile')
-      const client = workspaceClient(mode, () => {
-        if (!signal.aborted) setState('changed')
-      })
-      const collection = await client.projects(signal).catch(error => {
+      const client = workspaceClient(
+        mode,
+        () => {
+          if (!signal.aborted) setState('changed')
+        },
+        beginSync,
+      )
+      const collection = await client.projects(signal).catch((error) => {
         if (!(error instanceof WorkspaceError) || error.status !== 409) throw error
-        if (!signal.aborted) setState({upgrade: mode})
+        if (!signal.aborted) setState({ upgrade: mode })
       })
       if (!collection || signal.aborted) return
       const [drafts, general, scheduled] = await Promise.all([
         client.drafts(signal),
-        client.thoughts(null, signal),
+        client.thoughts(null, signal, true),
         client.scheduled(signal),
       ])
       if (!signal.aborted) setState({ client, ...collection, drafts, general, scheduled })
     }
     void load().catch(() => {
-      if (!signal.aborted) setState(current => current === 'changed' ? current : 'failed')
+      if (!signal.aborted) setState((current) => (current === 'changed' ? current : 'failed'))
     })
     return () => controller.abort()
-  }, [])
+  }, [beginSync])
   if (typeof state !== 'string' && 'upgrade' in state) return <Upgrade mode={state.upgrade} />
-  if (typeof state !== 'string') return <Session {...state} conflict={conflict} />
+  if (typeof state !== 'string')
+    return (
+      <CrestContext value={activity}>
+        <Session {...state} conflict={conflict} />
+      </CrestContext>
+    )
   return (
     <main className="workspace-message">
       <p role="status">
@@ -73,9 +90,7 @@ export default function WorkspaceVisit() {
           }[state]
         }
       </p>
-      {state !== 'loading' && (
-        <button onClick={() => location.reload()}>Reload</button>
-      )}
+      {state !== 'loading' && <button onClick={() => location.reload()}>Reload</button>}
     </main>
   )
 }
@@ -87,52 +102,95 @@ type UpgradePreview = {
   projects: { id: string; name: string; placement: 'focus' | 'deck' | 'archived' }[]
 }
 
-function Upgrade({mode}: {mode: WorkspaceClient['mode']}) {
+function Upgrade({ mode }: { mode: WorkspaceClient['mode'] }) {
   const [preview, setPreview] = useState<UpgradePreview>()
   const [focus, choose] = useState('')
   const [issue, fail] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     const c = new AbortController()
-    void workspaceRequest(mode, 'upgrade', 'POST', undefined, c.signal).then(data => {
-      if (c.signal.aborted) return
-      if (!data || typeof data !== 'object' || !('proof' in data) || typeof data.proof !== 'string'
-        || !('projects' in data) || !Array.isArray(data.projects)) throw Error()
-      setPreview(data as UpgradePreview)
-    }).catch(() => { if (!c.signal.aborted) fail(true) })
+    void workspaceRequest(mode, 'upgrade', 'POST', undefined, c.signal)
+      .then((data) => {
+        if (c.signal.aborted) return
+        if (
+          !data ||
+          typeof data !== 'object' ||
+          !('proof' in data) ||
+          typeof data.proof !== 'string' ||
+          !('projects' in data) ||
+          !Array.isArray(data.projects)
+        )
+          throw Error()
+        setPreview(data as UpgradePreview)
+      })
+      .catch(() => {
+        if (!c.signal.aborted) fail(true)
+      })
     return () => c.abort()
   }, [mode])
   async function apply() {
     if (!preview || busy || (preview.choose && !focus)) return
     setBusy(true)
-    const query = new URLSearchParams({confirm: preview.proof})
-    if (focus) query.set('focus',focus)
+    const query = new URLSearchParams({ confirm: preview.proof })
+    if (focus) query.set('focus', focus)
     try {
-      const data = await workspaceRequest(mode,'upgrade?' + query,'POST')
+      const data = await workspaceRequest(mode, 'upgrade?' + query, 'POST')
       if (!data || typeof data !== 'object' || !('ready' in data) || data.ready !== true) throw Error()
       location.reload()
-    } catch { fail(true) }
+    } catch {
+      fail(true)
+    }
   }
-  return <main className="workspace-message">
-    <section className="upgrade-review">
-      <h1>Bring your projects into APEX</h1>
-      {issue ? <>
-        <p role="alert">Could not verify the upgrade. Reload to check your profile before continuing.</p>
-        <button onClick={() => location.reload()}>Reload</button>
-      </> : !preview ? <p role="status">Checking your projects...</p> : <>
-        <p>{preview.pins} pins become thoughts. Done goes to the archive. {preview.references} references stay linked.</p>
-        {preview.choose && <p>Choose one project to start in focus.</p>}
-        {preview.projects.map(project => <label key={project.id}>
-          {preview.choose && project.placement !== 'archived' &&
-            <input type="radio" name="focus" checked={focus===project.id} disabled={busy} onChange={()=>choose(project.id)}/>}
-          {project.name}
-          <span>{focus===project.id || project.placement==='focus' ? 'In focus' : project.placement==='archived' ? 'Archived' : 'On deck'}</span>
-        </label>)}
-        <p>A recovery copy keeps the original order, roles and status. Your external files stay in place.</p>
-        <button disabled={busy || (preview.choose && !focus)} onClick={apply}>{busy ? 'Upgrading...' : 'Upgrade workspace'}</button>
-      </>}
-    </section>
-  </main>
+  return (
+    <main className="workspace-message">
+      <section className="upgrade-review">
+        <h1>Bring your projects into APEX</h1>
+        {issue ? (
+          <>
+            <p role="alert">Could not verify the upgrade. Reload to check your profile before continuing.</p>
+            <button onClick={() => location.reload()}>Reload</button>
+          </>
+        ) : !preview ? (
+          <p role="status">Checking your projects...</p>
+        ) : (
+          <>
+            <p>
+              {preview.pins} pins become thoughts. Done goes to the archive. {preview.references} references
+              stay linked.
+            </p>
+            {preview.choose && <p>Choose one project to start in focus.</p>}
+            {preview.projects.map((project) => (
+              <label key={project.id}>
+                {preview.choose && project.placement !== 'archived' && (
+                  <input
+                    type="radio"
+                    name="focus"
+                    checked={focus === project.id}
+                    disabled={busy}
+                    onChange={() => choose(project.id)}
+                  />
+                )}
+                {project.name}
+                <span>
+                  {focus === project.id || project.placement === 'focus'
+                    ? 'In focus'
+                    : project.placement === 'archived'
+                      ? 'Archived'
+                      : 'On deck'}
+                </span>
+              </label>
+            ))}
+            <p>
+              A recovery copy keeps the original order, roles and status. Your external files stay in place.
+            </p>
+            <button disabled={busy || (preview.choose && !focus)} onClick={apply}>
+              {busy ? 'Upgrading...' : 'Upgrade workspace'}
+            </button>
+          </>
+        )}
+      </section>
+    </main>
+  )
 }
 
 function toStar(p: WorkspaceProject): SkyProject {
@@ -273,7 +331,7 @@ function Session({
     () =>
       projects.map((p) => ({
         ...toStar(p),
-        cue: notes[p.id] ? notes[p.id].find((t) => t.bookmarked)?.text : (p.bookmark ?? undefined),
+        cue: notes[p.id] ? resumeThought(notes[p.id])?.text : (p.bookmark ?? undefined),
       })),
     [projects, notes],
   )
@@ -286,7 +344,7 @@ function Session({
   const [error, setError] = useState('')
   const merge = useCallback((thought: Thought) => {
     setReminders((old) => [
-      ...(thought.scheduled_at && !thought.archived ? [thought] : []),
+      ...(thought.scheduled_at && thoughtView(thought) === 'Active' ? [thought] : []),
       ...old.filter((t) => t.id !== thought.id),
     ])
     setNotes((old) => {
@@ -308,7 +366,7 @@ function Session({
           if (controller.signal.aborted) return
           setReminders((old) => [
             ...old.filter((t) => t.project_id !== id),
-            ...board.thoughts.filter((t) => !t.archived && t.scheduled_at),
+            ...board.thoughts.filter((t) => thoughtView(t) === 'Active' && t.scheduled_at),
           ])
           setBoards((old) => ({ ...old, [id]: board }))
           setNotes((old) => ({ ...old, [id]: board.thoughts }))
@@ -349,7 +407,7 @@ function Session({
       setMoving(false)
     }
   }
-  async function remind(t: Thought, reminder: Reminder) {
+  async function remind(t: Thought, reminder: Reminder | { intent: Thought['intent'] }) {
     const [saved] = await client.commit('thoughts', {
       operation_id: crypto.randomUUID(),
       project_id: t.project_id,
@@ -361,15 +419,25 @@ function Session({
     merge(saved)
     if (t.project_id) visit(t.project_id)
   }
-  const [library, setLibrary] = useState<{ id: string; source?: ThoughtLink; draft?: ThoughtDraft }>()
-  function editor(id: string | null, history = false) {
+  const [library, setLibrary] = useState<{
+    id: string
+    source?: ThoughtLink
+    draft?: ThoughtDraft
+    target?: Thought
+  }>()
+  const [reveal, setReveal] = useState<{ project: string; id: string; editing: boolean }>()
+  function editor(id: string | null, history = false, inline?: Thought, close?: () => void) {
+    const writing = session(id, history, inline?.id ?? null)
     return (
       <ThoughtComposer
         ask={(item) => setChat({ id: id ?? undefined, item })}
-        attach={id && !history ? () => setLibrary({ id, draft: session(id).active?.draft }) : undefined}
+        attach={id && !history ? () => setLibrary({ id, draft: writing.active?.draft }) : undefined}
+        inline={inline}
+        close={close}
+        titles={id ? boards[id]?.link_titles : undefined}
         home={id === null}
         visit={id ? visits[id] : undefined}
-        session={session(id, history)}
+        session={writing}
         groups={id ? boards[id]?.groups : undefined}
         group={!history && id && filter(id) !== 'unsorted' ? filter(id) || null : null}
         projects={projects}
@@ -377,16 +445,29 @@ function Session({
       />
     )
   }
-  function edit(note: Thought) {
-    const scope = session(note.project_id)
-    const existing = [scope.active, ...scope.others].find((entry) => entry?.draft.thought_id === note.id)
-    if (existing) scope.select(existing.draft.id)
-    else scope.start(note.text, note)
-    if (note.project_id) {
-      setPast(undefined)
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLTextAreaElement>('.flight-reading textarea')?.focus(),
-      )
+  function inspection(id: string | null): Inspection {
+    return {
+      editor: (t, close) => editor(id, false, t, close),
+      hasDraft: (t) => !!session(id, false, t.id).active,
+      update: remind,
+      visit: id ? visits[id] : undefined,
+      ask: (t) =>
+        setChat({
+          id: id ?? undefined,
+          item: {
+            project_id: id ?? '',
+            item_kind: 'thought',
+            item_id: t.id,
+            title: t.text,
+            revision: t.revision,
+          },
+        }),
+      link: id
+        ? (t) => {
+            const draft = session(id, false, t.id).active?.draft
+            setLibrary(draft ? { id, draft } : { id, target: t })
+          }
+        : undefined,
     }
   }
   function closePast() {
@@ -395,7 +476,7 @@ function Session({
       document.querySelector<HTMLButtonElement>('.history-launch')?.focus({ preventScroll: true }),
     )
   }
-  const inbox = notes['']
+  const inbox = notes[''].filter((t) => thoughtView(t) === 'Active')
   return (
     <>
       {chat && (
@@ -406,13 +487,14 @@ function Session({
             api: client,
             changed: (id, rows) => {
               if (id) visit(id)
-              else for (const row of rows) {
-                merge(row)
-                if (row.archived) setNotes(old => ({ ...old, '': old[''].filter(t => t.id !== row.id) }))
-              }
+              else rows.forEach(merge)
             },
             sessions,
-            editor: session,
+            editor: (origin, history, draftId) => {
+              const scope = session(origin, history)
+              const match = [scope.active, ...scope.others].find((e) => e?.draft.id === draftId)
+              return session(origin, history, match?.draft.thought_id ?? null)
+            },
             projects: projects.filter((p) => p.placement !== 'archived'),
             close: closeChat,
             conflict,
@@ -453,9 +535,7 @@ function Session({
               recover={(note, text) => {
                 session(id).start(text, note)
                 setPast(undefined)
-                requestAnimationFrame(() =>
-                  document.querySelector<HTMLTextAreaElement>('.flight-reading textarea')?.focus(),
-                )
+                setReveal({ project: id, id: note.id, editing: true })
               }}
             />
           ),
@@ -471,19 +551,34 @@ function Session({
                 ask={(item) => setChat({ id, item })}
                 initial={library.source}
                 draft={library.draft}
-                session={session(id)}
-                edit={edit}
+                session={session(id, false, library.draft ? library.draft.thought_id : undefined)}
+                targetThought={library.target}
+                draftTitles={(titles) =>
+                  setBoards((old) => ({
+                    ...old,
+                    [id]: { ...old[id], link_titles: { ...old[id].link_titles, ...titles } },
+                  }))
+                }
+                onReferenceChange={() => startCommit().saved(id, visits[id])}
+                edit={(note) => {
+                  setPast(undefined)
+                  setReveal({ project: id, id: note.id, editing: false })
+                }}
                 close={() => setLibrary(undefined)}
                 refresh={async () => {
                   visit(id)
                   await reload()
                 }}
-                saved={merge}
+                saved={(note) => {
+                  merge(note)
+                  visit(id)
+                }}
               />
             ),
           arrangement,
           feedback,
           leave: () => {
+            setReveal(undefined)
             setPast(undefined)
             api.clock.begin()
             return leave()
@@ -525,8 +620,8 @@ function Session({
             <CreateLocalProject
               first={!projects.some((p) => p.placement !== 'archived')}
               preview={(color) => <PreviewStar color={color} />}
-              create={async (name, operation, color) => {
-                const saved = await client.create(name, operation, color)
+              create={async (name, operation, color, logo) => {
+                const saved = await client.create(name, operation, color, logo)
                 const { projects: latest } = await reload()
                 const project = latest.find((p) => p.id === saved.id)
                 if (!project || project.placement === 'archived') throw new Error('Project unavailable')
@@ -535,13 +630,21 @@ function Session({
             />
           ),
           general: (
-            <div className="visit-thoughts">
-              {inbox.map((t) => (
-                <button key={t.id} onClick={() => edit(t)}>
-                  {t.text}
-                </button>
-              ))}
-            </div>
+            <GeneralThoughts
+              notes={notes['']}
+              projects={projects}
+              inspection={inspection(null)}
+              client={client}
+              merge={merge}
+              file={(id, t) => void move(id, t)}
+              moving={moving}
+              fileError={error}
+              undoFile={receipt ? () => void move(receipt.project) : undefined}
+              refresh={async () => {
+                const current = await client.thoughts(null, undefined, true)
+                setNotes((old) => ({ ...old, '': current }))
+              }}
+            />
           ),
           overview: ({ id }) =>
             !boards[id] ? (
@@ -572,10 +675,14 @@ function Session({
                     filter(id) === 'unsorted' ? null : filter(id) || null,
                     sources,
                   )
-                  document.querySelector<HTMLTextAreaElement>('.flight-reading textarea')?.focus()
+                  document
+                    .querySelector<HTMLTextAreaElement>('.flight-reading > .thought-composer textarea')
+                    ?.focus()
                 }}
                 notes={notes[id]}
-                edit={edit}
+                inspection={inspection(id)}
+                reveal={reveal?.project === id ? reveal : undefined}
+                consumed={() => setReveal(undefined)}
                 inbox={
                   <>
                     {loadError === id && <button onClick={() => visit(id)}>Refresh failed · Retry</button>}

@@ -1,5 +1,5 @@
 import type { SkyLayout, SkyProject } from './sky'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type SubmitEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type SubmitEvent } from 'react'
 
 import { ApexLogo } from '../components/ApexLogo'
 import { useLynx } from './lynxContext'
@@ -527,11 +527,11 @@ function WaitEditor({ project, mode, blocked, onClose, onSave, linkPolicy }: {
   </form>
 }
 
-export function ProjectStars({ stars, open, hover, arranging, selected, swap, spotlight }: {
+export function ProjectStars({ stars, open, hover, arranging, selected, target, spotlight }: {
   stars: SkyLayout['stars']
   arranging?:boolean
   selected?:string
-  swap?:(from:string,to:string)=>void
+  target?: string
   spotlight?:(id:string)=>void
   open: (project: SkyProject) => void
   hover: (id: string | null) => void
@@ -542,15 +542,13 @@ export function ProjectStars({ stars, open, hover, arranging, selected, swap, sp
       data-focus={focused}
       data-project={project.id}
       key={project.id}
-      style={{ left: x, top: y, width: d }}
+      style={{ left: x, top: y, width: d, '--star-color': project.color } as CSSProperties}
       title={project.name}
       aria-label={arranging ? project.name + (focused ? ', in focus' : ', on deck') : undefined}
-      draggable={!!arranging}
+      draggable={false}
+      data-target={target === project.id || undefined}
       aria-pressed={arranging ? selected===project.id : undefined}
       data-spotlight={project.spotlight || undefined}
-      onDragStart={e=>{e.dataTransfer.setData('application/x-apex-project',project.id);e.dataTransfer.effectAllowed='move'}}
-      onDragOver={e=>{if(arranging&&e.dataTransfer.types.includes('application/x-apex-project'))e.preventDefault()}}
-      onDrop={e=>{if(arranging){e.preventDefault();swap?.(e.dataTransfer.getData('application/x-apex-project'),project.id)}}}
       onClick={e => e.shiftKey&&focused&&spotlight?spotlight(project.id):open(project)}
       onPointerEnter={() => {
         hover(project.id)

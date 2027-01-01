@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { installDialogStub } from '../test/portfolioFixture'
+import { GeneralThoughts } from './GeneralThoughts'
 import { ProjectBoard } from './ProjectBoard'
 import { workspaceClient } from './workspaceData'
 import type { Thought } from './types'
@@ -40,7 +41,6 @@ function screenFor(notes: Thought[], filter = '', develop = vi.fn()) {
       notes={notes}
       filter={filter}
       setFilter={vi.fn()}
-      edit={vi.fn()}
       develop={develop}
       inbox={null}
     />
@@ -50,6 +50,8 @@ it('uses text recency until an explicit bookmark wins and never resumes archived
   const { rerender } = render(screenFor([earlier, later]))
   expect(screen.getByRole('heading', { name: later.text })).toBeVisible()
   rerender(screenFor([{ ...earlier, bookmarked: true }, later]))
+  expect(screen.getByRole('heading', { name: earlier.text })).toBeVisible()
+  rerender(screenFor([earlier, { ...later, completed: true }]))
   expect(screen.getByRole('heading', { name: earlier.text })).toBeVisible()
   rerender(screenFor([earlier, { ...later, archived: true }]))
   expect(screen.getByRole('heading', { name: earlier.text })).toBeVisible()
@@ -88,4 +90,36 @@ it('requires a fresh impact preview and explicit confirmation before erasure', a
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('drops the General Undo affordance after a completed thought is filed', async () => {
+  const client = workspaceClient('production', vi.fn())
+  const note = { ...earlier, project_id: null }
+  const completed = { ...note, completed: true, revision: note.revision + 1 }
+  const commit = vi.spyOn(client, 'commit').mockResolvedValue([completed])
+  const merge = vi.fn()
+  const view = (notes: Thought[]) => (
+    <GeneralThoughts
+      client={client}
+      inspection={{ editor: vi.fn(), update: vi.fn(), hasDraft: () => false, ask: vi.fn() }}
+      notes={notes}
+      projects={[]}
+      merge={merge}
+      file={vi.fn()}
+      moving={false}
+      fileError=""
+      refresh={vi.fn()}
+    />
+  )
+  const { rerender } = render(view([note]))
+  fireEvent.click(screen.getByRole('button', { name: note.text }))
+  fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+  await waitFor(() => expect(merge.mock.calls[0]?.[0]).toEqual(completed))
+  expect(commit).toHaveBeenCalledWith('organize', expect.objectContaining({
+    action: 'complete', project_id: null, thoughts: [{ id: note.id, revision: note.revision }],
+  }))
+  rerender(view([completed]))
+  expect(screen.getByRole('button', { name: 'Undo change' })).toBeEnabled()
+  rerender(view([]))
+  expect(screen.queryByRole('button', { name: 'Undo change' })).toBeNull()
 })

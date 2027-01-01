@@ -11,6 +11,9 @@ type LibrarySource = keyof typeof identityKinds
 type LibraryState = typeof states[number]
 
 export type ProjectLibraryQuery = {
+  drawer?: 'browse' | 'issues' | 'linked' | 'activity'
+  repository_id?: string
+  pending_items?: string[]
   key?: ProjectLibraryRow['key']
   scope?: 'all' | 'issues' | 'pull_requests' | 'pins' | 'saved'
   query?: string

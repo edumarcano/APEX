@@ -314,6 +314,9 @@ class LibraryIdentity(ProjectContract):
 
 
 class ProjectLibraryQuery(ProjectContract):
+    drawer: Literal["browse", "issues", "linked", "activity"] | None = None
+    repository_id: PortfolioItemId | None = None
+    pending_items: tuple[PortfolioItemId, ...] = Field(default=(), max_length=100)
     key: LibraryIdentity | None = None
     scope: Literal["all", "issues", "pull_requests", "pins", "saved"] = "all"
     query: Annotated[str, StringConstraints(strict=True, max_length=200, pattern=r"^[^\x00]*$")] = ""

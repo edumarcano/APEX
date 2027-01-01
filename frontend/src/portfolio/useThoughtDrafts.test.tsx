@@ -229,3 +229,28 @@ it('moves an edit through filing and Undo without displacing other writing or re
   })
   expect(result.current('p').others).toHaveLength(0)
 })
+
+it('keeps capture selected independently and only persists an inline edit after typing', async () => {
+  const client = workspaceClient('production', vi.fn())
+  const preserve = vi.spyOn(client, 'preserve').mockResolvedValue(undefined)
+  const note = { id: 'n', project_id: null, group_id: null, intent: 'note' as const, text: 'saved',
+    revision: 2, text_version: 1, archived: false, bookmarked: false, links: [], scheduled_at: null,
+    decision_version: null, edited_at: null, created_at: null }
+  function Editors() {
+    const session = useThoughtDrafts(client, [], vi.fn())
+    return <>
+      <ThoughtComposer home session={session(null, false, null)} projects={[]} thoughts={[note]} />
+      <ThoughtComposer home inline={note} session={session(null, false, note.id)} projects={[]} thoughts={[note]} />
+    </>
+  }
+  render(<Editors />)
+  const capture = screen.getByLabelText('Write a thought')
+  const edit = screen.getByLabelText('Edit thought')
+  expect(edit).toHaveValue(note.text)
+  expect(preserve).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.change(capture, { target: { value: 'new idea' } }) })
+  await act(async () => { fireEvent.change(edit, { target: { value: 'unfinished edit' } }) })
+  expect(capture).toHaveValue('new idea')
+  expect(edit).toHaveValue('unfinished edit')
+  expect(preserve.mock.calls.map(([d]) => d.thought_id)).toEqual([null, note.id])
+})

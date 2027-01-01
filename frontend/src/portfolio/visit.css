@@ -376,8 +376,22 @@ dialog.erase-review {
       0 0 0 4px #edfaff87,
       0 0 24px #ffe1aa66;
   }
+  .new-properties .logo-picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 20px;
+    font-size: 14px;
+  }
+  .logo-picker input[hidden] {
+    display: none;
+  }
+  .logo-picker input + button {
+    margin-left: auto;
+  }
   .new-properties footer {
-    margin-top: 42px;
+    margin-top: 20px;
     border-top: 1px solid #c3d9fa24;
     padding-top: 20px;
   }

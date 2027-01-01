@@ -74,6 +74,86 @@ class WorkspaceTests(unittest.TestCase):
         with closing(self.connect()) as db:
             self.assertEqual(db.execute("SELECT project_id FROM portfolio_repositories").fetchall(), [(first.id,)])
 
+    def test_converted_workspace_recovery_and_transactional_upgrade(self):
+        from datetime import UTC, datetime
+        from unittest.mock import patch
+        from core.portfolio import thoughts
+        from core.portfolio.migration import preflight
+        from core.portfolio.store import PortfolioStoreError
+        from core.portfolio.workspace import validate_workspace
+
+        self.assertIsNone(preflight(self.path))
+        with closing(PortfolioStore(self.connect())) as store:
+            store.prepare_workspace(None)
+            for scope in ("production", "sandbox"):
+                project = store.create_local_project(scope, LocalProjectCreate(name=scope, operation_id=uuid4()))
+                saved, = thoughts.apply(store, scope, thoughts.Save(
+                    operation_id=uuid4(), text=scope, project_id=project.id, intent="decided"), datetime.now(UTC)).thoughts
+                archive = thoughts.apply(store, scope, thoughts.Organize(
+                    operation_id=uuid4(), action="archive", project_id=project.id,
+                    thoughts=[thoughts.Target(id=saved.id, revision=1)]), datetime.now(UTC))
+        with closing(self.connect()) as db:
+            self.assertEqual(validate_workspace(db), 5)
+            db.execute("UPDATE workspace_operations SET result=json_remove(result, '$.thoughts[0].completed', '$.previous[0].completed')")
+            db.commit()
+            snapshots = db.execute("SELECT * FROM workspace_events").fetchall()
+            archives = db.execute("SELECT * FROM workspace_thoughts").fetchall()
+        stages = {4: ("completions",), 3: ("reference_events",), 2: ("logos", "milestones"), 1: ("details", "groups")}
+        copies = {}
+        for version in stages:
+            with self.subTest(version=version):
+                with closing(self.connect()) as db, db:
+                    for n, tables in stages.items():
+                        if n >= version:
+                            for table in tables:
+                                db.execute(f"DROP TABLE workspace_{table}")
+                    db.execute("UPDATE schema_versions SET version=? WHERE domain='workspace'", (version,))
+                    original = list(db.iterdump())
+                if version == 4:
+                    with patch("core.portfolio.migration.zip_longest", return_value=[("source", "different")]):
+                        with self.assertRaises(PortfolioStoreError):
+                            preflight(self.path)
+                    with closing(self.connect()) as db:
+                        self.assertEqual(list(db.iterdump()), original)
+                backup = preflight(self.path)
+                self.assertEqual(preflight(self.path), backup)
+                copies[backup] = backup.read_bytes()
+                restored = self.root / f"restore-{version}"
+                restored.mkdir()
+                with closing(sqlite3.connect(backup)) as source, closing(sqlite3.connect(restored / self.path.name)) as dest:
+                    source.backup(dest)
+                    self.assertEqual(list(dest.iterdump()), original)
+                    self.assertEqual(validate_workspace(dest), version)
+                with closing(PortfolioStore(self.connect())) as store:
+                    with self.assertRaises(PortfolioStoreError):
+                        store.prepare_workspace(None)
+                    with closing(sqlite3.connect(backup)) as altered, altered:
+                        altered.execute("UPDATE workspace_versions SET text='wrong'")
+                    with self.assertRaises(PortfolioStoreError):
+                        store.prepare_workspace(backup)
+                    backup.write_bytes(copies[backup])
+                    with patch("core.portfolio.migration._convert", side_effect=sqlite3.OperationalError("interrupted")):
+                        with self.assertRaises(sqlite3.OperationalError):
+                            store.prepare_workspace(backup)
+                with closing(self.connect()) as db:
+                    self.assertEqual(list(db.iterdump()), original)
+                with closing(PortfolioStore(self.connect())) as store:
+                    store.prepare_workspace(backup)
+                self.assertIsNone(preflight(self.path))
+                with closing(PortfolioStore(self.connect())) as reopened:
+                    reopened.prepare_workspace(None)
+                    old = thoughts.reconcile(reopened, "sandbox", archive.operation_id)
+                    self.assertFalse(old.thoughts[0].completed or old.previous[0].completed)
+                with closing(self.connect()) as db:
+                    self.assertEqual(validate_workspace(db), 5)
+                    self.assertEqual(db.execute("SELECT * FROM workspace_events").fetchall(), snapshots)
+                    self.assertEqual(db.execute("SELECT * FROM workspace_thoughts").fetchall(), archives)
+                    self.assertFalse(db.execute("SELECT * FROM workspace_completions").fetchall())
+                    self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+        self.assertEqual(len(copies), len(stages))
+        for path, contents in copies.items():
+            self.assertEqual(path.read_bytes(), contents)
+
     def test_upgrade_rehearsal_restore_and_reopen(self):
         from core.portfolio.migration import preflight, upgrade
         with closing(self.connect()) as db:
