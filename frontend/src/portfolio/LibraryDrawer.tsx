@@ -34,6 +34,7 @@ type Props = {
   notes: Thought[]
   initial?: ThoughtLink
   draft?: ThoughtDraft
+  draftTitles?: (labels: Record<string, string>) => void
   targetThought?: Thought
   onReferenceChange?: () => void
   session: DraftSession
@@ -104,6 +105,7 @@ export function LibraryDrawer({
   initial,
   draft,
   targetThought,
+  draftTitles,
   onReferenceChange,
   session,
   edit,
@@ -127,6 +129,7 @@ export function LibraryDrawer({
   )
   const [panel, setPanel] = useState<'item' | 'add' | 'link'>('item')
   const [find, setFind] = useState('')
+  const labels = useRef<Record<string, string>>({})
   const [pending, setPending] = useState(linking?.links ?? [])
   const picks = view === 'linked' ? pending : undefined
   const filters = useMemo<ProjectLibraryQuery>(() => ({
@@ -359,6 +362,7 @@ export function LibraryDrawer({
         return
       }
       setError('')
+      labels.current[source.link.kind + ':' + source.link.target] = source.title
       setPending(toggleSource(pending, source))
       return
     }
@@ -768,7 +772,10 @@ export function LibraryDrawer({
               className="shelf-primary"
               disabled={session.active?.draft !== draft || pending.length > 100}
               onClick={() => {
-                if (pending !== draft.links) session.change(draft, { links: pending })
+                if (pending !== draft.links) {
+                  draftTitles?.(labels.current)
+                  session.change(draft, { links: pending })
+                }
                 close()
               }}
             >

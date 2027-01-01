@@ -30,7 +30,7 @@ export function GeneralThoughts({
 }) {
   const [view, setView] = useState<ThoughtView>('Active')
   const [open, setOpen] = useState('')
-  const [receipt, setReceipt] = useState('')
+  const [undo, setUndo] = useState<{ receipt: string; id: string; revision: number }>()
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const busy = working || moving
@@ -47,9 +47,11 @@ export function GeneralThoughts({
             project_id: null,
             thoughts: [{ id: note.id, revision: note.revision }],
           })
-        : await client.commit('undo', { operation_id, receipt })
+        : await client.commit('undo', { operation_id, receipt: undo?.receipt })
       rows.forEach(merge)
-      setReceipt(note ? operation_id : '')
+      setUndo(
+        note && rows[0] ? { receipt: operation_id, id: rows[0].id, revision: rows[0].revision } : undefined,
+      )
       if (!note && rows[0]) setView(thoughtView(rows[0]))
       setOpen('')
     } catch {
@@ -73,7 +75,7 @@ export function GeneralThoughts({
           setOpen('')
         }}
       />
-      {receipt && (
+      {undo && notes.some((t) => t.id === undo.id && t.revision === undo.revision) && (
         <button disabled={busy} onClick={() => void act()}>
           Undo change
         </button>

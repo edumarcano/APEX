@@ -553,6 +553,12 @@ function Session({
                 draft={library.draft}
                 session={session(id, false, library.draft ? library.draft.thought_id : undefined)}
                 targetThought={library.target}
+                draftTitles={(titles) =>
+                  setBoards((old) => ({
+                    ...old,
+                    [id]: { ...old[id], link_titles: { ...old[id].link_titles, ...titles } },
+                  }))
+                }
                 onReferenceChange={() => startCommit().saved(id, visits[id])}
                 edit={(note) => {
                   setPast(undefined)

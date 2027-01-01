@@ -435,7 +435,7 @@ export function ProjectBoard({
                     <div className="thought-meta">
                       {t.intent !== 'note' && (
                         <span>
-                          {t.intent === 'thinking' ? 'Thinking' : 'Decided ? v' + t.decision_version}
+                          {t.intent === 'thinking' ? 'Thinking' : 'Decided · v' + t.decision_version}
                         </span>
                       )}
                       <span>{board.groups.find((g) => g.id === t.group_id)?.name ?? 'Unsorted'}</span>

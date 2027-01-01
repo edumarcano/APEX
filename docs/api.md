@@ -140,6 +140,8 @@ Existing placements retain their positions. New sources reuse saved references w
 
 Send `POST /api/v1/portfolio/projects/{project_id}/library/query` with the displayed `X-APEX-Portfolio-Mode` and a JSON body. For example, `{"scope":"issues","query":"owner/repo#172"}` looks for a confirmed open issue across the tracked project's cache. An empty object searches the entire local collection.
 
+The workspace sends `drawer` (`browse`, `issues`, `linked` or `activity`) and an optional `repository_id` before pagination. Pair `drawer: "issues"` with `scope: "issues"` for confirmed open issues. Use `pending_items` to include unsaved item selections in the linked view. This query never saves the selection.
+
 | Field | Accepted values |
 | --- | --- |
 | `key` | Pass a row key such as `{"kind":"pin","id":"?"}` to fetch at most one matching row without paging. The kind must be `github`, `pin`, `reference` or `notion`. Other filters still apply. |
