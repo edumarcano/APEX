@@ -46,12 +46,17 @@ def portfolio_window(now: datetime) -> tuple[datetime, datetime]:
     return end - timedelta(days=WINDOW_DAYS), end
 
 
+# A 64px square of RGBA pixels, never an executable file or external URL.
+ProjectLogo = Annotated[str, StringConstraints(min_length=32768, max_length=32768, pattern="^[0-9a-f]+$")]
+
+
 class LocalProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: ProjectName
     color: Annotated[str, StringConstraints(pattern=r"^#[a-fA-F0-9]{6}$")] | None = None
     operation_id: UUID
+    logo: ProjectLogo | None = None
 
 
 class ManageProject(BaseModel):
@@ -64,8 +69,7 @@ class ManageProject(BaseModel):
     replacement: PortfolioItemId | None = None
     name: ProjectName | None = None
     color: Annotated[str, StringConstraints(pattern=r"^#[a-fA-F0-9]{6}$")] | None = None
-    # A 64px square of RGBA pixels, never an executable file or external URL.
-    logo: Annotated[str, StringConstraints(min_length=32768, max_length=32768, pattern="^[0-9a-f]+$")] | None = None
+    logo: ProjectLogo | None = None
 
     @model_validator(mode="after")
     def valid_action(self) -> Self:
@@ -109,6 +113,7 @@ class WorkspaceProject(BaseModel):
     id: str
     name: ProjectName
     bookmark: str | None = None
+    has_logo: bool = False
     activity: StarActivity = StarActivity()
     placement: Literal["focus", "deck", "archived"]
     position: int

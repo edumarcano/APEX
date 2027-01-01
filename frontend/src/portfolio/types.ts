@@ -169,6 +169,7 @@ export type ThoughtDraft = Writing & {
 }
 
 export type WorkspaceProject = {
+  has_logo?: boolean
   activity?: { saved: number; active:number; days_since_edit:number; weeks:number }
   bookmark?:string|null
   id: string

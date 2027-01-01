@@ -1,3 +1,4 @@
+import { Logo, LogoPicker, ProjectLogo } from './ProjectLogo'
 import { ConfirmChange } from './ConfirmChange'
 import { EraseButton } from './EraseButton'
 import { ProjectHistory } from './ProjectHistory'
@@ -8,8 +9,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChevronRight,
-  ImagePlus,
   Pencil,
   Plus,
   Search,
@@ -33,49 +32,6 @@ export type CatalogProps = {
 }
 const labels = { focus: 'In focus', deck: 'On deck', archived: 'Archived' }
 const tint = (color: string): CSSProperties => ({ '--tint': color }) as CSSProperties
-
-async function pixels(file: File) {
-  if (file.size > 5 * 1024 * 1024) throw new Error()
-  const bytes = new DataView(await file.slice(0, 24).arrayBuffer())
-  if (
-    bytes.getUint32(0) !== 0x89504e47 ||
-    bytes.getUint32(4) !== 0x0d0a1a0a ||
-    Math.max(bytes.getUint32(16), bytes.getUint32(20)) > 4096
-  )
-    throw new Error()
-  const image = await createImageBitmap(file)
-  try {
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 64
-    const ctx = canvas.getContext('2d')!
-    const scale = 64 / Math.max(image.width, image.height)
-    const w = image.width * scale,
-      h = image.height * scale
-    ctx.drawImage(image, (64 - w) / 2, (64 - h) / 2, w, h)
-    return Array.from(ctx.getImageData(0, 0, 64, 64).data, (byte) => byte.toString(16).padStart(2, '0')).join(
-      '',
-    )
-  } finally {
-    image.close()
-  }
-}
-
-function Logo({ value }: { value: string }) {
-  return (
-    <canvas
-      aria-hidden="true"
-      width="64"
-      height="64"
-      ref={(canvas) => {
-        const ctx = canvas?.getContext('2d')
-        if (!ctx) return
-        const img = ctx.createImageData(64, 64)
-        for (let i = 0; i < img.data.length; i++) img.data[i] = parseInt(value.slice(i * 2, i * 2 + 2), 16)
-        ctx.putImageData(img, 0, 0)
-      }}
-    />
-  )
-}
 
 function ArchivedReading({
   project,
@@ -114,7 +70,7 @@ function ArchivedReading({
         <ArrowLeft />
         Projects
       </button>
-      <h2>{project.name}</h2>
+      <h2><ProjectLogo project={project} client={client} />{project.name}</h2>
       <small>Archived · Read only</small>
       <button onClick={() => setPast(true)}>History</button>
       <input
@@ -196,7 +152,7 @@ export function ProjectCatalog({
   const color = (draft ? draft.color : project?.color) ?? '#ffc16d'
   const logoKey = project?.id + ':' + project?.revision
   const logo =
-    draft?.logo !== undefined ? draft.logo : savedLogo?.key === logoKey ? savedLogo.value : undefined
+    draft?.logo !== undefined ? draft.logo : !project?.has_logo ? null : savedLogo?.key === logoKey ? savedLogo.value : undefined
   const deck = projects.filter((p) => p.placement === 'deck')
   const replace =
     project?.placement === 'focus' &&
@@ -211,7 +167,7 @@ export function ProjectCatalog({
     return () => node.close()
   }, [])
   useEffect(() => {
-    if (!project) return
+    if (!project?.has_logo) return
     const c = new AbortController()
     void client.logo(project.id, c.signal).then(
       (value) => {
@@ -400,7 +356,9 @@ export function ProjectCatalog({
                         style={tint(p.color ?? '#ffc16d')}
                         onClick={() => select(p.id)}
                       >
-                        <i />
+                        {p.id === project?.id
+                          ? logo ? <Logo value={logo} /> : <i />
+                          : p.has_logo ? <ProjectLogo project={p} client={client} /> : <i />}
                         <span>{p.name}</span>
                       </button>
                     ))}
@@ -450,6 +408,7 @@ export function ProjectCatalog({
                   />
                 ) : (
                   <h2>
+                    {logo && <Logo value={logo} />}
                     <span>{project.name}</span>
                     {!archived && (
                       <button
@@ -497,43 +456,8 @@ export function ProjectCatalog({
                     </button>
                   ))}
                 </div>
-                <div className="catalog-row">
-                  {logo ? <Logo value={logo} /> : <ImagePlus />}Project logo
-                  {!archived && (
-                    <>
-                      <input
-                        hidden
-                        id="project-png"
-                        type="file"
-                        accept="image/png"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0]
-                          e.target.value = ''
-                          if (!file) return
-                          setBusy(true)
-                          setError('')
-                          try {
-                            edit({ logo: await pixels(file) })
-                          } catch {
-                            setError('Choose a PNG up to 5 MB and 4096 pixels per side.')
-                          } finally {
-                            setBusy(false)
-                          }
-                        }}
-                      />
-                      <button
-                        disabled={logo === undefined}
-                        onClick={() =>
-                          dialog.current?.querySelector<HTMLInputElement>('#project-png')?.click()
-                        }
-                      >
-                        {logo ? 'Replace' : 'Add PNG'}
-                        <ChevronRight />
-                      </button>
-                      {logo && <button onClick={() => edit({ logo: null })}>Remove</button>}
-                    </>
-                  )}
-                </div>
+                <LogoPicker value={logo} change={(logo) => edit({ logo })} archived={archived}
+                  busy={setBusy} error={setError} />
                 {!draft && (
                   <>
                     <div className="catalog-row">

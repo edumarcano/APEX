@@ -486,9 +486,6 @@ body:has(.flight-stage[data-still='true']) .aurora * {
   transition: none !important;
   animation: none !important;
 }
-body:has(.aurora [data-busy='true']) .flight-seal {
-  filter: hue-rotate(235deg) drop-shadow(0 0 16px #af74ff);
-}
 
 .aurora[open] + .flight-stage {
   --shelf-width: clamp(390px,42vw,515px);

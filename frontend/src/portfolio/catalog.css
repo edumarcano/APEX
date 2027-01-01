@@ -201,7 +201,7 @@
     opacity: 0.54;
     z-index: -2;
   }
-  .catalog-hero canvas {
+  .catalog-hero > canvas {
     position: absolute;
     inset: 102px auto auto 50%;
     transform: translate(-50%, -50%);
@@ -362,7 +362,7 @@
     .catalog-hero {
       padding-top: 172px;
     }
-    .catalog-hero canvas {
+    .catalog-hero > canvas {
       top: 90px;
     }
     .catalog-row {

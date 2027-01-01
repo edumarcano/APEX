@@ -74,20 +74,6 @@
     outline-offset: 6px;
     box-shadow: 0 0 34px #efb44920;
   }
-  & header:has(.flight-word[data-signal='saved']) .flight-seal {
-    filter: drop-shadow(0 0 22px #ffc456aa);
-  }
-  & header:has(.flight-word[data-signal='error']) .flight-seal {
-    filter: drop-shadow(0 0 22px #ff585899);
-  }
-  .flight-word[data-signal='saved'] {
-    color: #ffdc91;
-    text-shadow: 0 0 18px #ffbe4f;
-  }
-  .flight-word[data-signal='error'] {
-    color: #ff947a;
-    text-shadow: 0 0 18px #ff563d;
-  }
   @media (max-width: 760px) {
     .flight-home :is(.arrange-start, .arrange-end, .arrange-actions) {
       font-size: 12px;

@@ -1,4 +1,5 @@
-﻿import { useEffect, useRef, useState } from 'react'
+﻿import { CrestContext } from './crest'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { BookOpen, CalendarDays, GitBranch, Unplug } from 'lucide-react'
 import { useMcpStatus } from '../hooks/useMcpStatus'
 import CalendarSettingsSection from '../components/CalendarSettingsSection'
@@ -12,6 +13,7 @@ import type { DesktopServicesStatus } from '../platform/contracts'
 import { Toggle } from './PreferenceControls'
 
 function GitHub({ editor }: Pick<SectionProps, 'editor'>) {
+  const activity = useContext(CrestContext)
   const [revision, update] = useState(0)
   const { repositories } = useSyncSummary(editor.mode, revision)
   const [busy, refreshing] = useState('')
@@ -24,6 +26,8 @@ function GitHub({ editor }: Pick<SectionProps, 'editor'>) {
     pending.current = c
     refreshing(id)
     report('')
+    const finish = activity?.beginSync()
+    let failed = true
     try {
       const response = await fetch(
         API_ENDPOINTS.portfolio + '/repositories/' + encodeURIComponent(id) + '/refresh',
@@ -44,12 +48,14 @@ function GitHub({ editor }: Pick<SectionProps, 'editor'>) {
               : 'Refresh unavailable. Check GitHub access.',
         )
       else {
+        failed = result.status === 'failed' || result.status === 'partial'
         report('Latest check · ' + result.status)
         update((n) => n + 1)
       }
     } catch {
       if (!c.signal.aborted) report('Could not confirm the refresh.')
     } finally {
+      finish?.(failed && !c.signal.aborted)
       if (!c.signal.aborted) refreshing('')
     }
   }

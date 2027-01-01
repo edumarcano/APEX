@@ -1,7 +1,9 @@
+import { useCrestSignal } from './crest'
 import { Settings } from 'lucide-react'
 import { useWorkspacePreferences } from '../hooks/useSettingsEditor'
 import { applyDisplayPreferences } from '../lib/display'
 import { Contour, WorkspaceSettings } from './WorkspaceSettings'
+import { ProjectLogo } from './ProjectLogo'
 import { ProjectCatalog, type CatalogProps } from './ProjectCatalog'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -78,17 +80,8 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
     workspace?.mode,
     ui && !!ui.remember_spotlight,
   )
-  const [signal, setSignal] = useState<'saved' | 'error'>()
   const feedback = workspace?.feedback
-  useEffect(() => {
-    if (!feedback) return
-    const show = setTimeout(() => setSignal(feedback.kind), 0)
-    const clear = setTimeout(() => setSignal(undefined), feedback.kind === 'saved' ? 1400 : 2600)
-    return () => {
-      clearTimeout(show)
-      clearTimeout(clear)
-    }
-  }, [feedback])
+  const signal = useCrestSignal(feedback)
   const [trip, setTrip] = useState(initial)
   const [anchor, setAnchor] = useState(initial?.star.id)
   const priorPage = useRef<string | undefined>(undefined)
@@ -135,6 +128,11 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
   const inside = trip?.route === 'enter' || trip?.route === 'switch'
   const viewing = !!current && workspace?.past === current.id && inside
   const choices = arrange.sky.filter((p) => p.placement !== 'archived')
+  const identities = new Map(workspace?.manage?.projects.map((p) => [p.id, p]))
+  function logo(id: string) {
+    const project = identities.get(id)
+    return project?.has_logo && workspace?.manage && <ProjectLogo project={project} client={workspace.manage.client} />
+  }
   const { deck, start, limit, stars } = layout
   const { drag, preview, events } = useStarDrag(
     home, layout, arrange.order,
@@ -306,7 +304,7 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
             )}
           </>
         )}
-        signal={feedback ? signal : undefined}
+        signal={signal}
         inside={inside}
         still={still}
         locked={reduce || !!frame}
@@ -471,7 +469,7 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
           <>
             <div className="flight-page">
               <div className="flight-title">
-                <h1 tabIndex={-1}>{current.name}</h1>
+                <h1 tabIndex={-1}>{logo(current.id)}{current.name}</h1>
                 <span className="bookmark-action" />
                 {viewing ? (
                   <button className="library-launch" onClick={workspace?.closePast}>
@@ -580,7 +578,7 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
           .filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
           .map((p) => (
             <button key={p.id} onClick={() => open(p)}>
-              {p.name}
+              {logo(p.id)}{p.name}
             </button>
           ))}
       </dialog>

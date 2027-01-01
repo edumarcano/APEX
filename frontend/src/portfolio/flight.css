@@ -37,6 +37,23 @@
     height: 1em;
     color: #a6c5ea;
   }
+  & .project-logo {
+    display: inline-block;
+    vertical-align: middle;
+    position: static;
+    flex: none;
+    width: 24px;
+    height: 24px;
+  }
+  & h1 > .project-logo {
+    margin-right: 8px;
+    width: 31px;
+    height: 31px;
+  }
+  & .project-logo > canvas {
+    width: 100%;
+    height: 100%;
+  }
   & canvas,
   .flight-home,
   .flight-veil,
@@ -99,6 +116,50 @@
   }
   .flight-seal .apex-blue-metal {
     filter: brightness(1.33);
+  }
+  & header[data-crest] {
+    --tone: #ff9788;
+    --aura: #ff5345;
+    --core: url(#apexRedMetal);
+    .flight-seal {
+      filter: drop-shadow(0 0 16px color-mix(in srgb, var(--aura) 60%, transparent));
+    }
+    .flight-seal .apex-core-metal {
+      fill: var(--core);
+      filter: drop-shadow(0 0 14px var(--aura));
+      transition: none;
+    }
+    .flight-word {
+      color: var(--tone);
+      text-shadow: 0 0 13px color-mix(in srgb, var(--aura) 68%, transparent);
+      letter-spacing: .05em;
+      padding: 0;
+      white-space: nowrap;
+    }
+    .flight-word::before, .flight-word::after { display: none; }
+  }
+  & header[data-crest='sync'] {
+    --tone: #80ffc7;
+    --aura: #18dfa4;
+    --core: url(#apexGreenMetal);
+  }
+  & header:is([data-crest='lynx'], [data-crest='stopping']) {
+    --tone: #dabdff;
+    --aura: #995dff;
+    --core: url(#apexPurpleMetal);
+  }
+  & header[data-crest='saved'] {
+    --tone: #ffdc91;
+    --aura: #ffba50;
+    --core: url(#apexGoldMetal);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-still='false'] header:is([data-crest='sync'], [data-crest='lynx']) .apex-core-metal {
+      animation: crest-flow 1.95s ease-in-out infinite;
+    }
+    &[data-still='false'] header[data-crest='saved'] .apex-core-metal {
+      animation: crest-flow .85s ease-in-out;
+    }
   }
   .flight-seal svg {
     height: auto;
@@ -577,4 +638,9 @@
       text-overflow: ellipsis;
     }
   }
+}
+
+@keyframes crest-flow {
+  0%, 100% { opacity: .78; }
+  44% { opacity: 1; filter: brightness(1.65) drop-shadow(0 0 24px var(--aura)); }
 }

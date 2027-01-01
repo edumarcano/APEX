@@ -2271,7 +2271,13 @@ class PortfolioStore:
             )
             activity = self._star_activity(conn, scope, now or datetime.now(UTC))
             bookmarks = {}
-            if validate_workspace(conn) >= 2:
+            version = validate_workspace(conn)
+            logos = set()
+            if version >= 3:
+                logos = {r[0] for r in conn.execute(
+                    "SELECT project_id FROM workspace_logos WHERE partition=?", (scope,),
+                )}
+            if version >= 2:
                 bookmarks = dict(conn.execute(
                     """SELECT d.bookmark_project,v.text FROM workspace_details d
                        JOIN workspace_thoughts t ON (t.partition,t.id)=(d.partition,d.thought_id)
@@ -2279,7 +2285,8 @@ class PortfolioStore:
                        WHERE d.partition=? AND d.bookmark_project=t.project_id AND t.archived=0""", (scope,),
                 ))
             return self._home_revision(conn, scope), [
-                WorkspaceProject(**dict(row), activity=activity.get(row["id"], StarActivity()),
+                WorkspaceProject(**dict(row), has_logo=row["id"] in logos,
+                                 activity=activity.get(row["id"], StarActivity()),
                                  bookmark=bookmarks[row["id"]].split("\n", 1)[0] if row["id"] in bookmarks else None)
                 for row in rows
             ]
@@ -2287,7 +2294,9 @@ class PortfolioStore:
     def create_local_project(self, scope: PortfolioScope, request: LocalProjectCreate) -> WorkspaceProject:
         with self._transaction(write=True) as conn:
             self._require_workspace(conn, scope)
-            digest = sha256(request.model_dump_json().encode()).digest()
+            # Keep the digest of pre-logo creation receipts unchanged.
+            payload = request.model_dump_json(exclude={"logo"} if request.logo is None else set())
+            digest = sha256(payload.encode()).digest()
             key = (scope, str(request.operation_id))
             receipt = conn.execute(
                 "SELECT * FROM workspace_operations WHERE partition=? AND operation_id=?", key,
@@ -2312,13 +2321,17 @@ class PortfolioStore:
                     )
             project = WorkspaceProject(
                 id=str(uuid4()), name=request.name, color=request.color, placement="deck" if live else "focus",
-                position=0, completed_at=None, revision=1,
+                position=0, completed_at=None, revision=1, has_logo=request.logo is not None,
             )
             self._insert_project(conn, scope, project.id, project.name)
             conn.execute(
                 """INSERT INTO workspace_projects(partition,project_id,placement,position,color)
                    VALUES (?,?,?,0,?)""", (scope, project.id, project.placement, project.color),
             )
+            if request.logo is not None:
+                initialize_management(conn)
+                conn.execute("INSERT INTO workspace_logos VALUES (?,?,?)",
+                             (scope, project.id, bytes.fromhex(request.logo)))
             conn.execute("INSERT INTO workspace_operations VALUES (?,?,'project',?,?)",
                          (*key, digest, project.model_dump_json()))
             return project

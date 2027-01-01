@@ -1,3 +1,4 @@
+import { CrestContext, useCrestActivity } from './crest'
 import type { ChatMemory } from '../hooks/useLynxThread'
 import type { ConversationAttachment } from '../types/runs'
 import { DeferredPresentation } from '../components/DeferredPresentation'
@@ -32,6 +33,8 @@ type Initial = {
 type State = Initial | 'loading' | 'changed' | 'failed' | {upgrade: WorkspaceClient['mode']}
 
 export default function WorkspaceVisit() {
+  const activity = useCrestActivity()
+  const { beginSync } = activity
   const [state, setState] = useState<State>('loading')
   const conflict = useCallback(() => setState('changed'), [])
   useEffect(() => {
@@ -42,7 +45,7 @@ export default function WorkspaceVisit() {
       if (mode !== 'production' && mode !== 'sandbox' && mode !== 'demo') throw Error('Unknown profile')
       const client = workspaceClient(mode, () => {
         if (!signal.aborted) setState('changed')
-      })
+      }, beginSync)
       const collection = await client.projects(signal).catch(error => {
         if (!(error instanceof WorkspaceError) || error.status !== 409) throw error
         if (!signal.aborted) setState({upgrade: mode})
@@ -59,9 +62,9 @@ export default function WorkspaceVisit() {
       if (!signal.aborted) setState(current => current === 'changed' ? current : 'failed')
     })
     return () => controller.abort()
-  }, [])
+  }, [beginSync])
   if (typeof state !== 'string' && 'upgrade' in state) return <Upgrade mode={state.upgrade} />
-  if (typeof state !== 'string') return <Session {...state} conflict={conflict} />
+  if (typeof state !== 'string') return <CrestContext value={activity}><Session {...state} conflict={conflict} /></CrestContext>
   return (
     <main className="workspace-message">
       <p role="status">
@@ -525,8 +528,8 @@ function Session({
             <CreateLocalProject
               first={!projects.some((p) => p.placement !== 'archived')}
               preview={(color) => <PreviewStar color={color} />}
-              create={async (name, operation, color) => {
-                const saved = await client.create(name, operation, color)
+              create={async (name, operation, color, logo) => {
+                const saved = await client.create(name, operation, color, logo)
                 const { projects: latest } = await reload()
                 const project = latest.find((p) => p.id === saved.id)
                 if (!project || project.placement === 'archived') throw new Error('Project unavailable')

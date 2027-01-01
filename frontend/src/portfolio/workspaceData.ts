@@ -71,6 +71,7 @@ function project(v: unknown): v is WorkspaceProject {
   return (
     record(v) &&
     activity(v.activity) &&
+    (v.has_logo === undefined || typeof v.has_logo === 'boolean') &&
     typeof v.id === 'string' &&
     typeof v.name === 'string' &&
     (v.bookmark === undefined || nullable(v.bookmark)) &&
@@ -147,7 +148,7 @@ export function historyClock() {
   }
 }
 
-export function workspaceClient(mode: Portfolio['mode'], invalidate: () => void) {
+export function workspaceClient(mode: Portfolio['mode'], invalidate: () => void, beginSync?: import('./crest').BeginSync) {
   const clock = historyClock()
   async function request(path: string, method?: string, body?: unknown, signal?: AbortSignal) {
     try {
@@ -160,7 +161,7 @@ export function workspaceClient(mode: Portfolio['mode'], invalidate: () => void)
   return {
     mode,
     clock,
-    sources: workspaceSources(mode, invalidate, clock.stamp),
+    sources: workspaceSources(mode, invalidate, clock.stamp, beginSync),
     async erasure(project: string, note?: Thought) {
       const path = 'projects/' + encodeURIComponent(project) + '/erasure?'
         + (note ? 'thought=' + encodeURIComponent(note.id) : '')
@@ -236,8 +237,8 @@ export function workspaceClient(mode: Portfolio['mode'], invalidate: () => void)
       if (!record(response) || !positive(response.revision)) throw new Error('Invalid arrangement receipt')
       return response.revision
     },
-    async create(name: string, operation_id: string, color: string) {
-      const data = await request('projects', 'POST', { name, operation_id, color })
+    async create(name: string, operation_id: string, color: string, logo?: string) {
+      const data = await request('projects', 'POST', { name, operation_id, color, logo })
       if (!project(data)) throw new Error('Invalid project')
       return data
     },

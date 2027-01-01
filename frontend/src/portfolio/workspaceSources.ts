@@ -108,6 +108,7 @@ export function workspaceSources(
   mode: Portfolio['mode'],
   invalidate: () => void,
   stamp = (url: string) => url,
+  beginSync?: import('./crest').BeginSync,
 ) {
   const policy: ReferenceLinkPolicy = {
     repositoryLinksByMode: {},
@@ -134,10 +135,17 @@ export function workspaceSources(
   async function refreshRepository(id: string, signal = new AbortController().signal) {
     return checked(async () => {
       const url = API_ENDPOINTS.portfolio + '/repositories/' + encodeURIComponent(id) + '/refresh'
-      const res = await projectRequest(url, signal, mode, { method: 'POST' }, githubRequestDeadline)
-      const row: unknown = await res.json()
-      if (!isRepository(row) || row.id !== id) throw new Error('Invalid repository')
-      policy.recordRepositoryLinks(mode, { [id]: repositoryLink(row) })
+      const finish = beginSync?.()
+      let failed = true
+      try {
+        const res = await projectRequest(url, signal, mode, { method: 'POST' }, githubRequestDeadline)
+        const row: unknown = await res.json()
+        if (!isRepository(row) || row.id !== id) throw new Error('Invalid repository')
+        policy.recordRepositoryLinks(mode, { [id]: repositoryLink(row) })
+        failed = row.status === 'failed' || row.status === 'partial'
+      } finally {
+        finish?.(failed && !signal.aborted)
+      }
     })
   }
   return {

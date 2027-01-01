@@ -1,6 +1,7 @@
 import { ArrowLeft, Grid2x2, Pause, Play } from 'lucide-react'
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 
+import { crestLabels } from './crest'
 import { ApexLogo } from '../components/ApexLogo'
 import { CelestialBackground } from '../components/CelestialBackground'
 import { DeferredPresentation } from '../components/DeferredPresentation'
@@ -349,7 +350,7 @@ function ProjectView({ destination, requestPortfolio, portfolio, onBack, navigat
 
 export function FlightHeader({ inside, still, locked, navigate, toggle, signal, controls }: {
   controls?: ReactNode
-  signal?: 'saved' | 'error'
+  signal?: keyof typeof crestLabels
   inside: boolean
   still: boolean
   locked: boolean
@@ -357,13 +358,13 @@ export function FlightHeader({ inside, still, locked, navigate, toggle, signal, 
   toggle: () => void
 }) {
   return (
-    <header>
+    <header data-crest={signal}>
       <button onClick={navigate}>
         {inside ? <ArrowLeft /> : <Grid2x2 />}
         {inside ? 'Home' : 'Projects'}
       </button>
-      <ApexLogo status={signal==='error'?'error':'success'} className="flight-seal" />
-      <span className="flight-word" role="status" data-signal={signal}>{signal==='saved'?'SAVED':signal==='error'?'ERROR':'APEX'}</span>
+      <ApexLogo status={signal === 'error' || signal === 'syncError' || signal === 'lynxError' ? 'error' : 'success'} className="flight-seal" />
+      <span className="flight-word" role="status" data-signal={signal}>{signal ? crestLabels[signal] : 'APEX'}</span>
       <div className="flight-actions">
         {controls}
         <button disabled={locked} aria-label={still ? 'Resume motion' : 'Pause motion'} onClick={toggle}>
