@@ -541,12 +541,14 @@ class ThoughtTests(unittest.TestCase):
         first, second = save("outline"), save("notes")
         links = tuple(thoughts.Link(kind="reference", target=ref.id) for ref in (first, second))
         note = self.write_project("Compare", links=links)
+        self.assertEqual(self.board().link_titles, {"reference:" + r.id: r.title for r in (first, second)})
         repaired = save("new-outline", first.id)
         self.assertEqual((repaired.id, repaired.url), (first.id, "https://notion.so/new-outline"))
         self.store.delete_reference("production", project, first.id,
                                     self.store.read_references("production", project).revision)
         self.assertEqual(list(self.store.read_references("production", project).references), [second])
         self.assertCountEqual(self.board().thoughts[0].links, links)
+        self.assertEqual(self.board().link_titles, {"reference:" + second.id: second.title})
         updated = self.write_project("Still editable", thought_id=note.id, expected_revision=note.revision, links=links)
         self.assertCountEqual(updated.links, links)
 

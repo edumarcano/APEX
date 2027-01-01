@@ -1,0 +1,200 @@
+.flight-stage {
+  .thought-tabs,
+  .thought-command,
+  .thought-fields,
+  .thought-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px 16px;
+  }
+  .thought-tabs {
+    margin-right: auto;
+    gap: 6px clamp(12px, 2cqw, 24px);
+  }
+  .thought-tabs button {
+    padding: 9px 0;
+    font: 600 clamp(14px, 1.25cqw, 18px) var(--hud-body);
+    color: var(--workspace-muted);
+    border-bottom: 2px solid transparent;
+  }
+  .thought-tabs button[aria-pressed='true'] {
+    color: var(--workspace-gold);
+    border-color: currentColor;
+  }
+  .thought-meta {
+    color: var(--workspace-muted);
+    font-size: 13px;
+    flex: 1 0 100%;
+    min-width: 0;
+    gap: 4px 12px;
+  }
+  .thought-meta .source-chip {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    max-width: min(100%, 40ch);
+    color: #8bdfd6;
+    font-size: inherit;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .thought-meta .source-chip:hover {
+    color: white;
+  }
+  .thought-actions {
+    width: 100%;
+    padding: 7px 0 2px;
+    color: #bfcee2;
+    font-size: 14px;
+    animation: reveal-actions 0.18s ease-out;
+  }
+  .thought-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+  }
+  .thought-command > button:first-child {
+    color: #8bdfd6;
+  }
+  .thought-command.extra > button:first-child {
+    color: var(--workspace-violet);
+  }
+  .thought-actions button:hover {
+    color: white;
+  }
+  .thought-actions svg {
+    width: 16px;
+    height: 16px;
+  }
+  .thought-fields {
+    margin-top: 3px;
+    font-size: 13px;
+    color: #b4c6dc;
+  }
+  .thought-fields select {
+    padding: 5px 0;
+    max-width: min(100%, 18em);
+    text-overflow: ellipsis;
+  }
+  .thought-fields option {
+    background: #101b2b;
+  }
+  .thought-fields .reminder-trigger:not(:has(span))::after {
+    content: 'Remind me';
+  }
+  .thought-composer[data-inline] {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 4px;
+  }
+  .thought-composer[data-inline] .flight-jot {
+    display: grid;
+    padding: 10px 12px;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    background: #122035a6;
+  }
+  .thought-composer[data-inline] .flight-jot > svg {
+    display: none;
+  }
+  .thought-composer[data-inline] textarea {
+    grid-column: 1/-1;
+    width: 100%;
+    min-height: 4.5em;
+  }
+  .thought-composer[data-inline] .flight-jot button {
+    max-width: 100%;
+    width: auto;
+  }
+  .thought-composer[data-inline] .flight-jot button:last-child {
+    grid-column: 2;
+    padding: 3px 14px;
+  }
+  .thought-composer[data-inline] .thought-options {
+    gap: 4px 12px;
+    max-height: none;
+  }
+  .thought-options button {
+    overflow-wrap: anywhere;
+  }
+  .general-thoughts {
+    margin: 0 0 18px;
+  }
+  .general-thoughts > button {
+    margin: 10px 12px 0 0;
+    color: var(--workspace-gold);
+  }
+  .general-thoughts article {
+    padding: 12px 0;
+    border-bottom: 1px solid #aacfff30;
+  }
+  .general-thoughts .note-body {
+    display: flex;
+    align-items: start;
+    justify-content: space-between;
+    width: 100%;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    gap: 10px;
+  }
+  .general-thoughts .note-body svg {
+    flex: none;
+    width: 18px;
+  }
+}
+.flight-stage .project-board {
+  .thought-rows article {
+    align-items: flex-start;
+    padding: 14px 1px;
+  }
+  .thought-rows article:not([data-open]) .note-body {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  article[data-intent='thinking'] .thought-meta > span:first-child {
+    color: #d1b1ff;
+  }
+  article[data-intent='decided'] .thought-meta > span:first-child {
+    color: var(--workspace-gold);
+  }
+  article > button:first-child {
+    margin-top: 4px;
+  }
+  article > button:last-child svg {
+    width: 18px;
+    height: 18px;
+  }
+  article .note-body {
+    flex-basis: 100%;
+  }
+  article:has([data-inline]) :is(.note-body, .thought-meta) {
+    display: none;
+  }
+  .thought-rows article[data-open] > div {
+    align-items: flex-start;
+  }
+  .board-tools nav {
+    padding-top: 6px;
+  }
+  .board-tools nav button {
+    font-size: 13px;
+  }
+}
+@keyframes reveal-actions {
+  from {
+    opacity: 0.5;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flight-stage .thought-actions {
+    animation: none;
+  }
+}

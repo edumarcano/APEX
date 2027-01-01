@@ -39,7 +39,7 @@ type Props = {
   sessions: Map<string, ChatMemory>
   id?: string
   item?: ConversationAttachment
-  editor: (origin: string | null, history: boolean) => DraftSession
+  editor: (origin: string | null, history: boolean, draftId:string) => DraftSession
   conflict: () => void
   close: () => void
 }
@@ -170,7 +170,7 @@ function DraftPreview({
 function rewriteAction(passage: LynxPassage, replacement: string, id: string, editor: Props['editor']) {
   const target = passage.target
   if (!target) return null
-  const session = editor(target.origin, target.history)
+  const session = editor(target.origin, target.history,target.id)
   if (session.active?.rewrite?.message === id) return <button onClick={session.undoRewrite}>Undo</button>
   const apply = session.suggest(passage, replacement, id)
   return apply ? <button onClick={apply}>Apply</button> : null

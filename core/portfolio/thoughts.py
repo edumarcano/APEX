@@ -551,6 +551,7 @@ class StripReference(Contract):
 
 
 class Board(Contract):
+    link_titles: dict[str, str]
     groups: list[Group]
     thoughts: list[Thought]
     references: list[StripReference]
@@ -572,7 +573,7 @@ def board(store: PortfolioStore, scope: PortfolioScope, project: str, *, archive
             (scope, project),
         )]
         items = store._desk_snapshot(conn, scope, project)["items"]
-        return Board(groups=groups, thoughts=_load(conn, scope, "t.project_id=?", [project]),
+        return Board(link_titles=store.linked_titles(conn, scope, project), groups=groups, thoughts=_load(conn, scope, "t.project_id=?", [project]),
                      references=[StripReference(id=r.id, title=r.title, available=r.available) for r in items if r.source.kind != "pin"])
 
 

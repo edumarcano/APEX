@@ -40,6 +40,7 @@ function thought(v: unknown): v is Thought {
     (v.decision_version === null || positive(v.decision_version)) &&
     nullable(v.created_at) &&
     nullable(v.edited_at) &&
+    (v.completed === undefined || typeof v.completed === 'boolean') &&
     typeof v.archived === 'boolean'
   )
 }
@@ -242,17 +243,17 @@ export function workspaceClient(mode: Portfolio['mode'], invalidate: () => void,
       if (!project(data)) throw new Error('Invalid project')
       return data
     },
-    async thoughts(id: string | null, signal?: AbortSignal) {
+    async thoughts(id: string | null, signal?: AbortSignal, includeArchived = false) {
       const data = checked(
         await request(
-          id === null ? 'general' : 'projects/' + encodeURIComponent(id) + '/thoughts',
+          id === null ? (includeArchived ? 'general?include_archived=true' : 'general') : 'projects/' + encodeURIComponent(id) + '/thoughts',
           'GET',
           undefined,
           signal,
         ),
         thought,
       )
-      if (data.some((t) => t.project_id !== id || t.archived))
+      if (data.some((t) => t.project_id !== id || (!includeArchived && t.archived)))
         throw new Error('Unexpected thought destination')
       return data
     },
@@ -265,9 +266,13 @@ export function workspaceClient(mode: Portfolio['mode'], invalidate: () => void,
       )
       if (!record(data)) throw new Error('Invalid board')
       const thoughts = checked(data.thoughts, thought)
+      const titles = data.link_titles
+      if (titles !== undefined && (!record(titles) || Object.values(titles).some(v => typeof v !== 'string')))
+        throw new Error('Invalid source titles')
       if (thoughts.some((t) => t.project_id !== id)) throw new Error('Unexpected project')
       return {
         thoughts,
+        link_titles: titles as Board['link_titles'],
         groups: checked(
           data.groups,
           (v): v is ThoughtGroup => record(v) && typeof v.id === 'string' && typeof v.name === 'string',
@@ -284,7 +289,7 @@ export function workspaceClient(mode: Portfolio['mode'], invalidate: () => void,
     },
     async scheduled(signal?: AbortSignal) {
       const list = checked(await request('scheduled', 'GET', undefined, signal), thought)
-      if (list.some((t) => !t.scheduled_at || t.archived)) throw new Error('Invalid scheduled thought')
+      if (list.some((t) => !t.scheduled_at || t.archived || t.completed)) throw new Error('Invalid scheduled thought')
       return list
     },
     async drafts(signal?: AbortSignal) {

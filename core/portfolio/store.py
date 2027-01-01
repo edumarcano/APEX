@@ -955,6 +955,38 @@ class PortfolioStore:
                     number=number if number is not None and number <= (1 << 53) - 1 else None)
 
     @classmethod
+    def linked_titles(cls, conn: sqlite3.Connection, scope: PortfolioScope, project: str) -> dict[str, str]:
+        targets = """
+            WITH targets(kind,target) AS (
+                SELECT l.kind,l.target FROM workspace_links l JOIN workspace_thoughts t
+                ON (t.partition,t.id)=(l.partition,l.thought_id)
+                WHERE (t.partition,t.project_id)=(?,?)
+                UNION
+                SELECT j.value->>'kind',j.value->>'target'
+                FROM workspace_drafts d, json_each(d.payload,'$.links') j
+                WHERE d.partition=? AND d.payload->>'project_id'=?
+            )
+        """
+        args = (scope, project) * 3
+        titles = {}
+        for row in conn.execute(f"""{targets} {_REFERENCE_ROWS}
+                WHERE (ref.partition,ref.project_id)=(?,?) AND ref.source_kind!='pin'
+                AND ref.id IN (SELECT target FROM targets WHERE kind='reference')""", args):
+            ref = cls._reference(row)
+            if ref.available:
+                titles["reference:" + ref.id] = ref.title
+        for row in conn.execute(f"""{targets} SELECT i.id,i.title,{_GITHUB_FIELDS}
+                FROM portfolio_items i {_GITHUB_JOINS}
+                WHERE (i.partition,i.project_id)=(?,?)
+                AND i.id IN (SELECT target FROM targets WHERE kind='item')""", args):
+            context = cls._github_context(row)
+            if context["available"]:
+                number = context.get("number")
+                prefix = f"{row['full_name']} #{number} " if number else ""
+                titles["item:" + row["id"]] = prefix + row["title"]
+        return titles
+
+    @classmethod
     def _github_source_title(cls, conn: sqlite3.Connection, scope: PortfolioScope, project_id: str, item_id: str) -> str:
         item = conn.execute(
             f"""SELECT i.title, {_GITHUB_FIELDS} FROM portfolio_items i {_GITHUB_JOINS}
@@ -2353,7 +2385,7 @@ class PortfolioStore:
                    VALUES (?,?,?,0,?)""", (scope, project.id, project.placement, project.color),
             )
             if request.logo is not None:
-                initialize_management(conn)
+                initialize_workspace(conn, upgrade=True)
                 conn.execute("INSERT INTO workspace_logos VALUES (?,?,?)",
                              (scope, project.id, bytes.fromhex(request.logo)))
             conn.execute("INSERT INTO workspace_operations VALUES (?,?,'project',?,?)",

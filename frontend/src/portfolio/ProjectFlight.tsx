@@ -253,7 +253,7 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
         }
         if (inside && !traveling && e.key.toLowerCase() === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault()
-          reading.current?.querySelector('textarea')?.focus()
+          reading.current?.querySelector<HTMLTextAreaElement>(':scope > .thought-composer textarea')?.focus()
         }
         if (!inside && !traveling && e.key.toLowerCase() === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault()
@@ -587,14 +587,7 @@ export function ProjectFlight({ projects, study, initial = null, frame, workspac
           <X />
         </button>
         <h2>General</h2>
-        {!workspace?.count && <p>Save a thought here and choose a project later.</p>}
-        <div
-          onClick={(e) => {
-            if ((e.target as Element).closest('button')) captureThought()
-          }}
-        >
-          {workspace?.general}
-        </div>
+        {workspace?.general}
         <button className="gold-action" onClick={captureThought}>
           New thought
         </button>

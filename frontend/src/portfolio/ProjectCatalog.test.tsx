@@ -134,7 +134,7 @@ it('checks only due production repositories and keeps links when the initial ref
   repo.last_usable_at = null
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json(data))
-    .mockResolvedValueOnce(Response.json(repo))
+    .mockResolvedValueOnce(Response.json({ ...repo, status: 'complete', reason_code: 'ok' }))
     .mockResolvedValueOnce(Response.json({ repository_id: 'new-repo' }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
   vi.stubGlobal('fetch', fetch)

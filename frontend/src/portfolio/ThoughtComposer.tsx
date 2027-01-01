@@ -24,7 +24,13 @@ export function ThoughtComposer({
   visit,
   ask,
   attach,
+  inline,
+  close,
+  titles,
 }: {
+  inline?: Thought
+  close?: () => void
+  titles?: Record<string, string>
   home?: boolean
   session: DraftSession
   projects: WorkspaceProject[]
@@ -73,7 +79,8 @@ export function ThoughtComposer({
       ? { ...draft, next_visit_after: visit, revision: draft.revision + 1, operation_id: crypto.randomUUID() }
       : draft
     if (await session.finish(ready)) {
-      if (dialog) dialog.close()
+      if (inline) close?.()
+      else if (dialog) dialog.close()
       else if (
         field.current?.closest('.flight-reading:not([inert])') &&
         document.activeElement?.closest('.thought-composer')
@@ -82,7 +89,7 @@ export function ThoughtComposer({
     }
   }
   return (
-    <div className="thought-composer">
+    <div className="thought-composer" data-inline={inline ? true : undefined}>
       <div className="thought-options">
         {draft && (
           <>
@@ -94,20 +101,27 @@ export function ThoughtComposer({
             {active.status === 'conflict' && (
               <span role="alert">The saved copy changed. Your writing is still here.</span>
             )}
-            {editing && <small>Editing thought</small>}
-            {conflict && original && !original.archived && draft.project_id === original.project_id &&
+            {editing && !inline && <small>Editing thought</small>}
+            {conflict &&
+              original &&
+              !original.archived &&
+              draft.project_id === original.project_id &&
               draft.base_text_version === original.text_version && (
-                <button disabled={busy} onClick={() => session.adoptDetails(original)}
-                  title="Keep your writing and replace draft details with the saved group, type, links and reminder">
+                <button
+                  disabled={busy}
+                  onClick={() => session.adoptDetails(original)}
+                  title="Keep your writing and replace draft details with the saved group, type, links and reminder"
+                >
                   Use latest details
                 </button>
               )}
             {(conflict || active.status === 'conflict') && editing && (
               <button
                 disabled={busy}
-                onClick={() =>
+                onClick={() => {
                   session.start(draft.text, undefined, draft.project_id, unavailable ? null : draft.group_id)
-                }
+                  close?.()
+                }}
               >
                 Copy to new thought
               </button>
@@ -177,7 +191,8 @@ export function ThoughtComposer({
                   >
                     {l.kind === 'thought'
                       ? (thoughts.find((t) => t.id === l.target)?.text.slice(0, 60) ?? 'Unavailable thought')
-                      : l.kind}{' '}
+                      : (titles?.[l.kind + ':' + l.target] ??
+                        (l.kind === 'item' ? 'GitHub item' : 'Source'))}{' '}
                     ×
                   </button>
                 ))}
@@ -189,16 +204,29 @@ export function ThoughtComposer({
               </button>
             )}
             {missing && <span role="alert">Destination unavailable</span>}
-            <button disabled={busy} onClick={() => session.select('')}>
-              New thought
-            </button>
-            <button disabled={busy} onClick={() => void session.finish(draft, true)}>
+            {!inline && (
+              <button disabled={busy} onClick={() => session.select('')}>
+                New thought
+              </button>
+            )}
+            <button
+              disabled={busy}
+              onClick={async () => {
+                if (await session.finish(draft, true)) close?.()
+              }}
+            >
               Discard
             </button>
             {active.status === 'pending' && <DraftProgress />}
           </>
         )}
+        {inline && (
+          <button disabled={busy} onClick={close}>
+            {draft ? 'Keep draft' : 'Cancel'}
+          </button>
+        )}
         {!draft &&
+          !inline &&
           others.map(({ draft: d }) => (
             <button className="resume-writing" key={d.id} onClick={() => session.select(d.id)}>
               Resume draft · {d.text.slice(0, 38)}
@@ -215,9 +243,10 @@ export function ThoughtComposer({
         <Pencil />
         <textarea
           ref={field}
-          rows={home ? 3 : 1}
+          rows={inline ? 4 : home ? 3 : 1}
+          autoFocus={!!inline}
           maxLength={100000}
-          aria-label="Write a thought"
+          aria-label={inline ? 'Edit thought' : 'Write a thought'}
           placeholder={
             home
               ? 'What do you want to remember?'
@@ -226,11 +255,11 @@ export function ThoughtComposer({
                 : 'Write a thought…'
           }
           readOnly={busy}
-          value={draft?.text ?? ''}
+          value={draft?.text ?? inline?.text ?? ''}
           onChange={(e) =>
             draft
               ? session.change(draft, { text: e.target.value })
-              : session.start(e.target.value, undefined, undefined, group)
+              : session.start(e.target.value, inline, undefined, group)
           }
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -239,7 +268,7 @@ export function ThoughtComposer({
             }
           }}
         />
-        {home && !editing && (
+        {home && !inline && !editing && (
           <select
             aria-label="Destination"
             disabled={busy}
@@ -265,16 +294,22 @@ export function ThoughtComposer({
               ))}
           </select>
         )}
-        <ReminderPicker
-          visit={visit}
-          disabled={busy}
-          value={draft ?? {}}
-          change={(r) =>
-            draft ? session.change(draft, r) : session.start('', undefined, undefined, group, [], r)
-          }
-        />
-        <button disabled={!canSave} aria-label="Save thought">
-          {home ? 'Save' : <ArrowUp />}
+        {!inline?.completed && (
+          <ReminderPicker
+            visit={visit}
+            disabled={busy}
+            value={draft ?? inline ?? {}}
+            change={(r) =>
+              draft
+                ? session.change(draft, r)
+                : inline
+                  ? session.start(inline.text, inline, undefined, group, [], r)
+                  : session.start('', undefined, undefined, group, [], r)
+            }
+          />
+        )}
+        <button disabled={!canSave} aria-label={inline ? 'Save edit' : 'Save thought'}>
+          {home || inline ? 'Save' : <ArrowUp />}
         </button>
       </form>
     </div>

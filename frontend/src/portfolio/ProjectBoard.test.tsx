@@ -40,7 +40,6 @@ function screenFor(notes: Thought[], filter = '', develop = vi.fn()) {
       notes={notes}
       filter={filter}
       setFilter={vi.fn()}
-      edit={vi.fn()}
       develop={develop}
       inbox={null}
     />
@@ -50,6 +49,8 @@ it('uses text recency until an explicit bookmark wins and never resumes archived
   const { rerender } = render(screenFor([earlier, later]))
   expect(screen.getByRole('heading', { name: later.text })).toBeVisible()
   rerender(screenFor([{ ...earlier, bookmarked: true }, later]))
+  expect(screen.getByRole('heading', { name: earlier.text })).toBeVisible()
+  rerender(screenFor([earlier, { ...later, completed: true }]))
   expect(screen.getByRole('heading', { name: earlier.text })).toBeVisible()
   rerender(screenFor([earlier, { ...later, archived: true }]))
   expect(screen.getByRole('heading', { name: earlier.text })).toBeVisible()
